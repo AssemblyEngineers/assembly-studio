@@ -25,8 +25,19 @@ public final class CommandPalette {
 
   private static final QuickPicker.Recents RECENTS = new QuickPicker.Recents(RECENT_ACTIONS);
   private static final Map<Window, JDialog> dialogs = new HashMap<>();
+  private static final Object FOCUS_ORIGIN = new Object();
 
   private CommandPalette() {}
+
+  /// The palette returns focus to the control it covered when a choice closes it.
+  public static Component focusBeforePalette(Component focus) {
+    if (focus == null) return null;
+    var picker = SwingUtilities.getAncestorOfClass(QuickPicker.class, focus);
+    return picker instanceof QuickPicker<?> palette
+            && palette.getClientProperty(FOCUS_ORIGIN) instanceof Component origin
+        ? origin
+        : focus;
+  }
 
   /// Shows the action palette and restores focus to the component that had it when the palette
   /// closes.
@@ -78,7 +89,13 @@ public final class CommandPalette {
   /// The same picker ranking against a given set of recent actions.
   static QuickPicker<StudioAction> createPicker(
       ActionContext context, QuickPicker.Recents recents) {
-    var origin = MenuBars.focusedComponent();
+    return createPicker(context, recents, MenuBars.focusedComponent());
+  }
+
+  /// The origin is captured before the picker takes focus. Action routing and dock navigation both
+  /// use that control while focus is in the picker.
+  static QuickPicker<StudioAction> createPicker(
+      ActionContext context, QuickPicker.Recents recents, Component origin) {
     var paths = new HashMap<>(MenuBars.actionPaths(context));
     var picker =
         new QuickPicker<>(
@@ -97,6 +114,7 @@ public final class CommandPalette {
             recents,
             blank -> "No actions match your search.",
             action -> run(context, action, origin));
+    picker.putClientProperty(FOCUS_ORIGIN, origin);
     picker.groupRecentMatches();
     picker.unavailableLast(action -> unavailableReason(context, action.id(), origin) != null);
     picker.results().setName("commandPaletteActions");

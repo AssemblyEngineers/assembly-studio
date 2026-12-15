@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Component;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
 import java.io.IOException;
 import java.util.List;
 import javax.swing.JComponent;
 import javax.swing.LayoutFocusTraversalPolicy;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.CommandPalette;
 
 /// What the workspace asks of whichever host places its panes: the split-pane [DockArea] with no
 /// display, or ModernDocking in a real window.
@@ -52,6 +55,41 @@ interface DockHost {
 
   /// Restores the preview's space and brings the center 3D view forward.
   void revealPreview();
+
+  /// Makes the editor visible before the workspace focuses a particular source location.
+  default void revealEditor() {
+    showPane("editor");
+    // A drawer can still occupy the work area when the window is too short to split it.
+    if (bottomExpanded()) hideDrawer();
+  }
+
+  /// The placement a late source jump would change, and the pane the user was working in.
+  record SourceJumpState(
+      PaneFocus focus, String task, String drawer, String maximized, WorkArea workArea) {
+    record PaneFocus(String pane, boolean floating) {}
+
+    record WorkArea(boolean sourceOpen, boolean previewOpen, boolean drawerExpanded) {}
+  }
+
+  default SourceJumpState sourceJumpState() {
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var owner = keys.getPermanentFocusOwner();
+    var active = keys.getActiveWindow();
+    if (owner == null && active != null) owner = active.getMostRecentFocusOwner();
+    var pane = paneContaining(CommandPalette.focusBeforePalette(owner));
+    if (pane == null) pane = focusedPane();
+    return new SourceJumpState(
+        new SourceJumpState.PaneFocus(pane, pane != null && isFloating(pane)),
+        selectedTaskPane(),
+        selectedDrawerPane(),
+        maximizedPane(),
+        new SourceJumpState.WorkArea(isOpen("editor"), isOpen("view3d"), bottomExpanded()));
+  }
+
+  /// The pane that owns a control, including controls in a detached pane.
+  default String paneContaining(Component control) {
+    return null;
+  }
 
   /// Restores the default layout without changing what the panes show.
   void resetLayout();

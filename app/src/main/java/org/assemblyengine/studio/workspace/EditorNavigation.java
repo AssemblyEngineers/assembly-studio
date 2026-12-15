@@ -2,9 +2,9 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.IntUnaryOperator;
 import java.util.regex.Pattern;
 
@@ -24,7 +24,7 @@ final class EditorNavigation {
   private static final int HISTORY_LIMIT = 100;
   private static final Pattern LINE_AND_COLUMN = Pattern.compile("(\\d+)(?:\\s*:\\s*(\\d*))?");
   private final List<Location> history = new ArrayList<>();
-  private final Set<Path> loading = new HashSet<>();
+  private final Map<Path, PendingOpen> loading = new HashMap<>();
   private int index = -1;
   private long generation;
   private boolean languageJumpPending;
@@ -82,16 +82,24 @@ final class EditorNavigation {
   }
 
   boolean loading(Path file) {
-    return loading.contains(file);
+    return loading.containsKey(file);
   }
 
   PendingOpen startLoading(Path file, boolean allowBackground) {
-    if (!loading.add(file)) return null;
-    return new PendingOpen(file, generation, allowBackground);
+    var pending = new PendingOpen(file, generation, allowBackground);
+    return loading.putIfAbsent(file, pending) == null ? pending : null;
+  }
+
+  /// A second finding in the same file can name a different range. Only the latest read may open
+  /// the file, and finishing the earlier read must leave the later one pending.
+  PendingOpen loadForFinding(Path file) {
+    var pending = new PendingOpen(file, generation, false);
+    loading.put(file, pending);
+    return pending;
   }
 
   Destination finishLoading(PendingOpen request) {
-    loading.remove(request.file());
+    if (!loading.remove(request.file(), request)) return Destination.ABANDON;
     if (request.generation() == generation) return Destination.SELECT;
     return request.allowBackground() ? Destination.BACKGROUND : Destination.ABANDON;
   }

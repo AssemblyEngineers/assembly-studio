@@ -10,6 +10,7 @@ import static org.assemblyengine.studio.workspace.StudioKit.surface;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
@@ -782,17 +783,24 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   @Override
   public String focusedPane() {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+    var pane =
+        paneContaining(
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner());
+    if (pane != null) return lastFocus = pane;
+    return lastFocus != null && isOpen(lastFocus) ? lastFocus : null;
+  }
+
+  @Override
+  public String paneContaining(Component focus) {
     if (focus != null) {
       var window = SwingUtilities.getWindowAncestor(focus);
-      for (var entry : floating.entrySet())
-        if (window == entry.getValue()) return lastFocus = entry.getKey();
+      for (var entry : floating.entrySet()) if (window == entry.getValue()) return entry.getKey();
       for (var pane : registry.panes()) {
         if (SwingUtilities.isDescendingFrom(focus, pages.getOrDefault(pane.id(), pane.component())))
-          return lastFocus = pane.id();
+          return pane.id();
       }
     }
-    return lastFocus != null && isOpen(lastFocus) ? lastFocus : null;
+    return null;
   }
 
   @Override

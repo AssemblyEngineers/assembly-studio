@@ -100,17 +100,16 @@ final class SceneMarks {
 
   void goToFindingSource() {
     var finding = sourceFinding;
-    if (finding == null) return;
-    clearFindingProblem();
-    goToSource.accept(finding);
+    if (finding != null) goToSource.accept(finding);
+  }
+
+  void sourceOpened(Finding finding) {
+    // Keep the link and its focus while the source is being read, including if the read fails.
+    if (finding.equals(sourceFinding)) clearFindingProblem();
   }
 
   private void showSourceAction(Finding finding, String message, String details) {
-    var location =
-        finding.diagnostic() == null
-            ? DiagnosticLocation.from(finding.sourceLocation())
-            : DiagnosticLocation.from(finding.diagnostic());
-    if (goToSource != null && location.isPresent()) {
+    if (goToSource != null && DiagnosticLocation.fromFinding(finding).isPresent()) {
       sourceFinding = finding;
       pane.noticeAction(message, "Go to source", FINDING_SOURCE, this::goToFindingSource, details);
     } else if (details != null) {

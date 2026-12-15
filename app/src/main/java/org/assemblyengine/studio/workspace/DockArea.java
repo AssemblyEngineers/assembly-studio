@@ -404,6 +404,11 @@ final class DockArea extends StudioPanel implements DockHost {
   @Override
   public String focusedPane() {
     var owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    return paneContaining(owner);
+  }
+
+  @Override
+  public String paneContaining(Component owner) {
     if (owner != null)
       for (var spec : registry.panes()) {
         if (javax.swing.SwingUtilities.isDescendingFrom(owner, spec.component())) return spec.id();

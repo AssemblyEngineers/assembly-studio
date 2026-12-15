@@ -130,6 +130,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   private boolean disposed;
   private boolean unpinned;
   private javax.swing.Timer refocusing;
+  private long focusRequest;
   private Runnable arrangementChanged = () -> {};
   private boolean namingTabs;
 
@@ -590,13 +591,16 @@ final class DockingHost extends StudioPanel implements DockHost {
   private void maximizeChanged(Dockable dockable, boolean maximized) {
     overlay.dismiss();
     unpinned = true;
+    long request = ++focusRequest;
     SwingUtilities.invokeLater(() -> unpinned = false);
     // The library records the change after this event, so what depends on it is read afterwards.
     SwingUtilities.invokeLater(() -> {
       if (disposed || released) return;
       nameTabsLater();
       arrangementChanged.run();
-      if (dockable instanceof PaneDockable pane && dockables.contains(pane)) refocus(pane);
+      if (request == focusRequest
+          && dockable instanceof PaneDockable pane
+          && dockables.contains(pane)) refocus(pane);
     });
   }
 
@@ -1160,6 +1164,17 @@ final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
+  public void revealEditor() {
+    if (!usable()) return;
+    // The editor belongs to the main window. A maximized pane in a floating window can stay there.
+    var current = maximized();
+    if (current != null && current.window() == window && !"editor".equals(current.id()))
+      restorePane(current.id());
+    supersedeFocusRestore();
+    showPane("editor");
+  }
+
+  @Override
   public void resetLayout() {
     if (window == null) return;
     redockDefaults();
@@ -1343,10 +1358,17 @@ final class DockingHost extends StudioPanel implements DockHost {
   public String focusedPane() {
     if (!usable()) return null;
     var pane =
-        paneOf(KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner());
-    if (pane != null) return pane.spec.id();
+        paneContaining(
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner());
+    if (pane != null) return pane;
     var last = lastFocused == null ? null : registry.find(lastFocused);
     return last != null && Docking.isDocked(dockable(last)) ? lastFocused : null;
+  }
+
+  @Override
+  public String paneContaining(Component control) {
+    var pane = usable() ? paneOf(control) : null;
+    return pane == null ? null : pane.spec.id();
   }
 
   @Override
@@ -1380,12 +1402,17 @@ final class DockingHost extends StudioPanel implements DockHost {
   public void focusPane(String id) {
     var spec = registry.find(id);
     if (!usable() || spec == null) return;
-    // A deliberate focus command supersedes any retry left over from restoring the window.
-    if (refocusing != null) refocusing.stop();
+    supersedeFocusRestore();
     var dockable = dockable(spec);
     showPane(id);
     if (isFloating(id)) Docking.bringToFront(dockable);
     DockHost.focusIn(overlay.paneOf(spec.component()) == null ? dockable : spec.component());
+  }
+
+  private void supersedeFocusRestore() {
+    // Include restores whose focus timer has been queued but has yet to start.
+    focusRequest++;
+    if (refocusing != null) refocusing.stop();
   }
 
   @Override

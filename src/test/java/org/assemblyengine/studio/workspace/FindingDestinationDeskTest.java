@@ -1,0 +1,476 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.ActionEvent;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
+import javax.swing.AbstractButton;
+import javax.swing.JList;
+import javax.swing.JTree;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.actions.PaletteSelection;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class FindingDestinationDeskTest {
+  private static final String SOURCE = "finding.go-to-source";
+  private final DeskFocus focus = new DeskFocus();
+  private KeyboardFocusManager previousFocus;
+  private WorkspaceView view;
+
+  private void openDemo() throws Exception {
+    openDemo(StudioDesk::new);
+  }
+
+  private void openDemo(BiFunction<PaneRegistry, WorkspaceView, DockHost> hostFactory)
+      throws Exception {
+    var loaded = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var previousHost = WorkspaceView.hostFactory;
+      WorkspaceView.hostFactory = hostFactory;
+      try {
+        view =
+            new WorkspaceView(DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+      } finally {
+        WorkspaceView.hostFactory = previousHost;
+      }
+      view.onStateChanged(() -> {
+        if (!view.loading()) loaded.countDown();
+      });
+      if (!view.loading()) loaded.countDown();
+      previousFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+    });
+    assertTrue(loaded.await(10, TimeUnit.SECONDS), "The demo site did not open");
+  }
+
+  @AfterEach
+  void closeDemo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      if (view != null) view.dispose();
+      if (previousFocus != null) KeyboardFocusManager.setCurrentKeyboardFocusManager(previousFocus);
+    });
+  }
+
+  @Test
+  void compactSourceLinksPreserveTheBufferAndSplits() throws Exception {
+    openDemo();
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      var area = sourceArea();
+      prepareCompactProfile();
+      var dock = view.dockHost();
+      var sizes = new PaneLayout.Sizes(dock.sizes().left(), dock.sizes().right(), .51, .3);
+      dock.sizes(sizes);
+      area.setCaretPosition(area.getDocument().getLength());
+      area.replaceSelection("\n// Unsaved work\n");
+      var workingText = area.getText();
+      click(view, "view.findings");
+      var drawer = view.allFindings().surface();
+      find(drawer, JList.class, list -> true).setSelectedIndex(0);
+      assertTrue(dock.isOpen("view3d"));
+      assertEquals(sizes, dock.sizes());
+      click(drawer, SOURCE);
+      assertSourceVisible();
+
+      click(view, DockActions.focusId("view3d"));
+      assertFalse(dock.isOpen("editor"));
+      click(view.elementInspector(), SOURCE);
+      assertSourceVisible();
+
+      click(view, DockActions.focusId("view3d"));
+      click(view.view3dPane(), SOURCE);
+      assertSourceVisible();
+
+      view.run("scene.show-finding");
+      PaletteSelection.forAction(view, "scene.finding-source", focus.getFocusOwner())
+          .chooseSelected();
+      layout(view);
+      assertSourceVisible();
+      assertEquals("inspector", dock.selectedTaskPane());
+      assertEquals("findings", dock.selectedDrawerPane());
+      assertEquals(sizes, dock.sizes());
+      assertEquals(workingText, editor.currentText());
+      assertTrue(editor.selectedEditor().unsaved());
+      assertSame(area, sourceArea());
+    });
+  }
+
+  @Test
+  void sourceInAMaximizedPreviewRestoresTheSideBySideWorkArea() throws Exception {
+    openDemo();
+    SwingUtilities.invokeAndWait(() -> {
+      resize(1440, 900);
+      selectPlatformDeck();
+      click(view, "view.inspector");
+      var dock = view.dockHost();
+      var sizes = new PaneLayout.Sizes(dock.sizes().left(), dock.sizes().right(), .44, .27);
+      dock.sizes(sizes);
+      view.goTo(location("plots/east.ae", 7, 6));
+      dock.maximizePane("view3d");
+      layout(view);
+      assertEquals("view3d", dock.maximizedPane());
+      click(view.view3dPane(), SOURCE);
+
+      assertNull(dock.maximizedPane());
+      assertTrue(dock.isOpen("view3d"));
+      assertTrue(dock.isOpen("editor"));
+      assertEquals("inspector", dock.selectedTaskPane());
+      assertEquals(sizes, dock.sizes());
+      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertSame(sourceArea(), focus.getFocusOwner());
+
+      dock.maximizePane("editor");
+      view.goTo(location("plots/east.ae", 7, 6));
+      assertEquals("editor", dock.maximizedPane());
+    });
+  }
+
+  @Test
+  void findingsLeaveRoomForInlineSourceEvenWhenTheDrawerNeedsTheWholeWindow() throws Exception {
+    openDemo();
+    SwingUtilities.invokeAndWait(() -> {
+      prepareCompactProfile();
+      click(view, "view.findings");
+      var dock = view.dockHost();
+      var sizes = dock.sizes();
+      resize(960, 400);
+      assertTrue(dock.bottomExpanded());
+      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      assertNotNull(list);
+      list.setSelectedIndex(0);
+      focus.grant(list);
+      list.getActionMap()
+          .get("open-finding")
+          .actionPerformed(new ActionEvent(list, ActionEvent.ACTION_PERFORMED, "open-finding"));
+      layout(view);
+
+      assertTrue(dock.isOpen("editor"));
+      assertFalse(dock.bottomExpanded());
+      assertNull(dock.selectedDrawerPane());
+      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals(6, view.editorPanel().caretColumn());
+      var card = assertInstanceOf(FindingCard.class, focus.getFocusOwner());
+      assertTrue(SwingUtilities.isDescendingFrom(card, sourceArea()));
+      assertEquals(sizes, dock.sizes());
+    });
+  }
+
+  @Test
+  void delayedSourceLinkLeavesPreviewAloneAfterTheFindingSelectionChanges() throws Exception {
+    openDemo();
+    var replies = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      closeYard();
+      prepareCompactProfile();
+      click(view, "view.findings");
+      selectYardFinding();
+      assertFalse(yardIsOpen());
+      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      click(view.allFindings().surface(), SOURCE);
+    });
+    var oldReply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> {
+      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      assertNotNull(list);
+      list.setSelectedIndex(0);
+      focus.grant(list);
+      var caret = view.caretPlace();
+      oldReply.run();
+      assertEquals(caret, view.caretPlace());
+      assertFalse(yardIsOpen());
+      assertTrue(view.dockHost().isOpen("view3d"));
+      assertSame(list, focus.getFocusOwner());
+
+      click(view.allFindings().surface(), SOURCE);
+      assertSourceVisible();
+    });
+  }
+
+  @Test
+  void aNewerLocationInTheSameFileWinsEvenIfTheOlderReadFinishesLast() throws Exception {
+    openDemo();
+    var replies = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      closeYard();
+      prepareCompactProfile();
+      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      view.goTo(location("plots/yard.ae", 1, 1));
+    });
+    var oldReply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> view.goTo(location("plots/yard.ae", 7, 6)));
+    var newReply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> {
+      newReply.run();
+      oldReply.run();
+      layout(view);
+      assertEquals("plots/yard.ae:7", view.caretPlace());
+      assertEquals(6, view.editorPanel().caretColumn());
+      assertTrue(view.dockHost().isOpen("editor"));
+      assertFalse(view.dockHost().isOpen("view3d"));
+      assertSame(
+          find(
+              view.editorPanel(),
+              JTextComponent.class,
+              item -> item.getText().equals(view.editorPanel().currentText())),
+          focus.getFocusOwner());
+      assertFalse(view.editorPanel().opening());
+    });
+  }
+
+  private boolean yardIsOpen() {
+    return view.editorPanel().openTabs().stream()
+        .anyMatch(tab -> tab.editor.file().equals(Path.of("plots/yard.ae")));
+  }
+
+  private void closeYard() {
+    assertTrue(view.editorPanel().selectPath(Path.of("plots/yard.ae")));
+    view.run("file.close-tab");
+    assertFalse(yardIsOpen());
+  }
+
+  @Test
+  void missingSourceKeepsTheCurrentLocationAndFocus() throws Exception {
+    openDemo();
+    var replies = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      prepareCompactProfile();
+      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      view.goTo(location("plots/missing.ae", 1, 1));
+    });
+    var reply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> {
+      var caret = view.caretPlace();
+      var owner = focus.getFocusOwner();
+      var sizes = view.dockHost().sizes();
+      reply.run();
+      assertEquals(caret, view.caretPlace());
+      assertEquals("platform_deck", view.selectedElementForTest());
+      assertTrue(view.dockHost().isOpen("view3d"));
+      assertFalse(view.dockHost().isOpen("editor"));
+      assertSame(owner, focus.getFocusOwner());
+      assertEquals(sizes, view.dockHost().sizes());
+      assertTrue(
+          view.statusBar().message().contains("design file is unavailable"),
+          () -> "Status after the failed read: " + view.statusBar().message());
+    });
+  }
+
+  @Test
+  void closingThePaletteRestoresItsOriginWhileTheFindingReadContinues() throws Exception {
+    openDemo(DockArea::new);
+    var replies = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      resize(1440, 900);
+      assertTrue(view.editorPanel().selectPath(Path.of("plots/east.ae")));
+      view.run("file.close-tab");
+      view.run("view.findings");
+      layout(view);
+      var list = find(view.allFindings().surface(), JList.class, item -> true);
+      assertNotNull(list);
+      list.setSelectedIndex(0);
+      focus.grant(list);
+      var dock = view.dockHost();
+      var origin = dock.sourceJumpState();
+      assertEquals(new DockHost.SourceJumpState.PaneFocus("findings", false), origin.focus());
+      var palette = PaletteSelection.forAction(view, "go.next-finding", list);
+      focus.grant(palette.search());
+      assertEquals(origin, dock.sourceJumpState(), "The picker represents the pane it covered");
+      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      palette.chooseSelected();
+      assertTrue(view.editorPanel().opening());
+      // The real picker closes after dispatch, and its window gives focus back to the list.
+      focus.grant(list);
+      assertEquals(origin, dock.sourceJumpState());
+    });
+    var reply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> {
+      reply.run();
+      layout(view);
+      assertEquals("plots/east.ae:7", view.caretPlace());
+      assertEquals(6, view.editorPanel().caretColumn());
+      assertInstanceOf(FindingCard.class, focus.getFocusOwner());
+      assertEquals("findings", view.dockHost().selectedDrawerPane());
+      assertFalse(view.editorPanel().opening());
+    });
+  }
+
+  @Test
+  void focusingAnAlreadyOpenPaneSupersedesTheFindingRead() throws Exception {
+    openDemo();
+    var replies = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      closeYard();
+      resize(1440, 900);
+      selectPlatformDeck();
+      click(view, "view.inspector");
+      click(view, "view.findings");
+      selectYardFinding();
+      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      click(view.allFindings().surface(), SOURCE);
+    });
+    var reply = nextReply(replies);
+    SwingUtilities.invokeAndWait(() -> {
+      var dock = view.dockHost();
+      var before = dock.sourceJumpState();
+      var caret = view.caretPlace();
+      view.run(DockActions.focusId("inspector"));
+      var inspectorControl =
+          find(view.elementInspector(), AbstractButton.class, AbstractButton::isFocusable);
+      assertNotNull(inspectorControl);
+      focus.grant(inspectorControl);
+      assertEquals("inspector", dock.focusedPane());
+      assertEquals(before.workArea(), dock.sourceJumpState().workArea());
+      reply.run();
+      assertEquals(caret, view.caretPlace());
+      assertFalse(yardIsOpen());
+      assertSame(inspectorControl, focus.getFocusOwner());
+    });
+  }
+
+  private void selectYardFinding() {
+    var yard =
+        view.allFindings().live().stream()
+            .filter(finding -> finding.diagnostic().file().equals("plots/yard.ae"))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(view.allFindings().select(yard));
+  }
+
+  private static Runnable nextReply(LinkedBlockingQueue<Runnable> replies)
+      throws InterruptedException {
+    var reply = replies.poll(5, TimeUnit.SECONDS);
+    assertNotNull(reply, "The read did not deliver its result");
+    return reply;
+  }
+
+  private static Diagnostic location(String file, int line, int column) {
+    return new Diagnostic(file, line - 1, column - 1, column - 1, 1, "AE1000", "", "", "");
+  }
+
+  private void prepareCompactProfile() {
+    resize(1440, 900);
+    selectPlatformDeck();
+    click(view, "view.inspector");
+    view.run("scene.mode-profile");
+    assertEquals(ViewMode.PROFILE, view.view3dPane().mode());
+    resize(960, 640);
+    click(view, DockActions.focusId("view3d"));
+    assertFalse(view.dockHost().isOpen("editor"));
+  }
+
+  private void selectPlatformDeck() {
+    var tree = find(view, JTree.class, item -> true);
+    var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
+    var nodes = root.breadthFirstEnumeration();
+    while (nodes.hasMoreElements()) {
+      var row = (DefaultMutableTreeNode) nodes.nextElement();
+      if (!"platform_deck".equals(row.toString())) continue;
+      var path = new TreePath(row.getPath());
+      tree.expandPath(path.getParentPath());
+      tree.setSelectionPath(path);
+      break;
+    }
+    assertEquals("platform_deck", view.selectedElementForTest());
+  }
+
+  private void assertSourceVisible() {
+    var editor = view.editorPanel();
+    assertEquals("plots/east.ae:7", view.caretPlace());
+    assertEquals(6, editor.caretColumn());
+    assertEquals("east_approach", view.selectedElementForTest());
+    assertTrue(view.dockHost().isOpen("editor"));
+    assertFalse(view.dockHost().isOpen("view3d"));
+    assertSame(sourceArea(), focus.getFocusOwner());
+  }
+
+  private JTextComponent sourceArea() {
+    return find(
+        view.editorPanel(),
+        JTextComponent.class,
+        item -> item.getText().contains("cells platform_deck"));
+  }
+
+  private void click(Container surface, String action) {
+    var button =
+        find(
+            surface,
+            AbstractButton.class,
+            item -> action.equals(item.getName()) || action.equals(item.getActionCommand()));
+    assertNotNull(button, action);
+    focus.grant(button);
+    button.doClick(0);
+    layout(view);
+  }
+
+  private void resize(int width, int height) {
+    view.setSize(width, height);
+    layout(view);
+  }
+
+  private static void layout(Container surface) {
+    surface.doLayout();
+    for (var child : surface.getComponents())
+      if (child.isVisible() && child instanceof Container nested) layout(nested);
+  }
+
+  private static <T extends Component> T find(
+      Component surface, Class<T> type, Predicate<T> matches) {
+    if (surface.isVisible() && type.isInstance(surface) && matches.test(type.cast(surface)))
+      return type.cast(surface);
+    if (surface.isVisible() && surface instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child, type, matches);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  /// The desk runs without a window. Like a real focus manager, accept only a visible target.
+  private static final class DeskFocus extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants {
+    private Component owner;
+
+    @Override
+    public Component getFocusOwner() {
+      return owner;
+    }
+
+    @Override
+    public Component getPermanentFocusOwner() {
+      return owner;
+    }
+
+    @Override
+    public void grant(Component next) {
+      for (var ancestor = next; ancestor != null; ancestor = ancestor.getParent())
+        if (!ancestor.isVisible()) return;
+      owner = next;
+    }
+  }
+}

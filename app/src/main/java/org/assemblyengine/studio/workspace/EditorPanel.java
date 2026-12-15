@@ -54,6 +54,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -2678,6 +2679,34 @@ final class EditorPanel extends ToolWindow {
         completed);
   }
 
+  /// The workspace owns focus for a finding, since it may have to expose the editor first. Check
+  /// that its origin still applies before a file read can change the tab, caret or history.
+  void openFindingLocation(
+      Optional<DiagnosticLocation> target,
+      BooleanSupplier current,
+      Consumer<DiagnosticNavigation> completed) {
+    if (fileOperationBlocked()) {
+      completed.accept(DiagnosticNavigation.UNAVAILABLE);
+      return;
+    }
+    // A refused request also supersedes an earlier finding on its way back from disk.
+    navigation.finishLanguageJump();
+    navigation.advance();
+    if (target.isEmpty()) {
+      completed.accept(DiagnosticNavigation.INVALID);
+    } else {
+      var place = target.orElseThrow();
+      openLocation(
+          new LocationRequest(
+              new Location(place.file(), place.line(), place.column()),
+              true,
+              () -> {},
+              place::fits,
+              completed,
+              current));
+    }
+  }
+
   private void openLocation(Location destination, boolean record, Runnable completed) {
     openLocation(destination, record, completed, null, ignored -> {});
   }
@@ -2688,7 +2717,12 @@ final class EditorPanel extends ToolWindow {
       boolean recordHistory,
       Runnable completed,
       Predicate<String> diagnostic,
-      Consumer<DiagnosticNavigation> diagnosticDone) {}
+      Consumer<DiagnosticNavigation> diagnosticDone,
+      BooleanSupplier findingCurrent) {
+    boolean workspaceFinding() {
+      return findingCurrent != null;
+    }
+  }
 
   private void openLocation(
       Location destination,
@@ -2696,21 +2730,29 @@ final class EditorPanel extends ToolWindow {
       Runnable completed,
       Predicate<String> diagnostic,
       Consumer<DiagnosticNavigation> diagnosticDone) {
-    var request = new LocationRequest(destination, record, completed, diagnostic, diagnosticDone);
-    Path file = destination.file();
+    openLocation(
+        new LocationRequest(destination, record, completed, diagnostic, diagnosticDone, null));
+  }
+
+  private void openLocation(LocationRequest request) {
+    Path file = request.destination().file();
     int at = indexOf(file);
     if (at >= 0) {
       openExistingLocation(at, request);
       return;
     }
     if (fileOperationBlocked()) return;
-    var pending = navigation.startLoading(file, record && diagnostic == null);
+    var pending =
+        request.workspaceFinding()
+            ? navigation.loadForFinding(file)
+            : navigation.startLoading(
+                file, request.recordHistory() && request.diagnostic() == null);
     if (pending == null) return;
     stateChanged.run();
     fileOperations.open(
         site.root(),
         file,
-        diagnostic == null ? SwingUtilities::invokeLater : diagnosticDelivery,
+        request.diagnostic() == null ? SwingUtilities::invokeLater : diagnosticDelivery,
         result -> deliverLocation(request, pending, result));
   }
 
@@ -2722,16 +2764,18 @@ final class EditorPanel extends ToolWindow {
       return;
     }
     if (diagnostic != null) rememberCurrentPosition(current());
-    pauseForSourceNavigation(navigation.generation());
+    long generation = navigation.generation();
+    pauseForSourceNavigation(generation);
     navigation.changeSelection(() -> {
       var area = openTabs.get(index).editor.area();
       var destination = request.destination();
       positionCaret(area, destination.line(), destination.column());
       tabs.setSelectedIndex(index);
-      if (navigation.takesFocus(navigation.generation())) FocusReturn.request(area);
+      if (!request.workspaceFinding() && navigation.takesFocus(navigation.generation()))
+        FocusReturn.request(area);
     });
     if (request.recordHistory()) recordLocation(location(current()));
-    completeLocation(request);
+    completeLocation(request, generation);
     stateChanged.run();
   }
 
@@ -2741,18 +2785,29 @@ final class EditorPanel extends ToolWindow {
       EditorNavigation.PendingOpen pending,
       EditorFileOperations.OpenResult result) {
     if (disposed) return;
+    var disposition = navigation.finishLoading(pending);
+    if (disposition != EditorNavigation.Destination.ABANDON
+        && (!request.workspaceFinding() || request.findingCurrent().getAsBoolean()))
+      applyLocationResult(
+          request,
+          pending.generation(),
+          disposition == EditorNavigation.Destination.BACKGROUND,
+          result);
+    stateChanged.run();
+  }
+
+  private void applyLocationResult(
+      LocationRequest request,
+      long generation,
+      boolean superseded,
+      EditorFileOperations.OpenResult result) {
     var destination = request.destination();
     Path file = destination.file();
     var diagnostic = request.diagnostic();
-    var disposition = navigation.finishLoading(pending);
-    if (disposition == EditorNavigation.Destination.ABANDON) {
-      stateChanged.run();
-      return;
-    }
-    boolean superseded = disposition == EditorNavigation.Destination.BACKGROUND;
     var error = result.error();
     var loaded = result.document();
-    if (error != null && diagnostic != null) {
+    if (diagnostic != null
+        && (error != null || request.workspaceFinding() && fileOperationBlocked())) {
       request.diagnosticDone().accept(DiagnosticNavigation.UNAVAILABLE);
     } else if (error != null) {
       showEditorProblem(
@@ -2767,16 +2822,18 @@ final class EditorPanel extends ToolWindow {
       request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
     } else {
       if (diagnostic != null) rememberCurrentPosition(current());
-      if (!superseded) pauseForSourceNavigation(pending.generation());
+      if (!superseded) pauseForSourceNavigation(generation);
       var tab = createLocationTab(destination, loaded, superseded);
-      mountLocationTab(file, tab, pending.generation(), superseded);
+      mountLocationTab(
+          file, tab, superseded, !request.workspaceFinding() && navigation.takesFocus(generation));
       if (request.recordHistory() && !superseded) recordLocation(location(current()));
-      completeLocation(request);
+      completeLocation(request, generation);
     }
-    stateChanged.run();
   }
 
-  private static void completeLocation(LocationRequest request) {
+  private void completeLocation(LocationRequest request, long generation) {
+    // Selecting the destination can notify listeners before the workspace presents it.
+    if (request.workspaceFinding() && (disposed || generation != navigation.generation())) return;
     request.completed().run();
     if (request.diagnostic() != null) request.diagnosticDone().accept(DiagnosticNavigation.OPENED);
   }
@@ -2852,7 +2909,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// Keeps the tab model and Swing tabs in lockstep before exposing the new selection.
-  private void mountLocationTab(Path file, Tab tab, long generation, boolean superseded) {
+  private void mountLocationTab(Path file, Tab tab, boolean superseded, boolean focus) {
     navigation.changeSelection(() -> {
       openTabs.add(tab);
       var path = fileName(file);
@@ -2860,7 +2917,7 @@ final class EditorPanel extends ToolWindow {
       tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
       if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
       refreshTab(tab);
-      if (!superseded && navigation.takesFocus(generation)) FocusReturn.request(tab.editor.area());
+      if (!superseded && focus) FocusReturn.request(tab.editor.area());
     });
   }
 
@@ -2923,6 +2980,10 @@ final class EditorPanel extends ToolWindow {
     int line = root.getElementIndex(offset);
     return new Location(
         tab.editor.file(), line + 1, offset - root.getElement(line).getStartOffset() + 1);
+  }
+
+  Location currentLocation() {
+    return location(current());
   }
 
   private void rememberCurrentPosition(Tab tab) {
@@ -3095,6 +3156,18 @@ final class EditorPanel extends ToolWindow {
     if (tab != null) {
       tab.editor.area().requestFocusInWindow();
     }
+  }
+
+  /// A hidden editor's caret may have moved before it had a viewport to scroll.
+  JComponent revealDiagnosticCaret() {
+    var area = current().editor.area();
+    try {
+      var position = area.modelToView2D(area.getCaretPosition());
+      if (position != null) area.scrollRectToVisible(position.getBounds());
+    } catch (BadLocationException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+    return area;
   }
 
   boolean canSearch() {

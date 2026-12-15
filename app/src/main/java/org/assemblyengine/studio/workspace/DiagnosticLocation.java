@@ -3,11 +3,18 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
+import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 
 /// A diagnostic start in editor coordinates (one-based line and column), retaining the zero-based
 /// exclusive end column for validation against the actual document.
 record DiagnosticLocation(Path file, int line, int column, int end) {
+  static Optional<DiagnosticLocation> fromFinding(Finding finding) {
+    return finding.diagnostic() == null
+        ? from(finding.sourceLocation())
+        : from(finding.diagnostic());
+  }
+
   boolean fits(String text) {
     int startOffset = 0;
     for (int i = 1; i < line; i++) {
@@ -39,6 +46,7 @@ record DiagnosticLocation(Path file, int line, int column, int end) {
 
   static Optional<DiagnosticLocation> from(Diagnostic diagnostic) {
     if (diagnostic == null
+        || !diagnostic.positioned()
         || diagnostic.line() < 0
         || diagnostic.start() < 0
         || diagnostic.end() < diagnostic.start()

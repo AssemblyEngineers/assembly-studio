@@ -6,6 +6,7 @@ import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -754,14 +755,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectPreviewAndFindings() {
-    marks.onFindingActions(
-        () -> run("view.findings"),
-        finding ->
-            navigateFinding(
-                finding.diagnostic() == null
-                    ? DiagnosticLocation.from(finding.sourceLocation())
-                    : DiagnosticLocation.from(finding.diagnostic()),
-                true));
+    marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
 
     // A demo has no live tile source, so its slice modes use the recorded design cells.
@@ -968,7 +962,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::runAt,
         this::stopsFor,
         this::showStopInView,
-        finding -> navigateFinding(finding.diagnostic(), true));
+        this::goToFindingSource);
   }
 
   private void connectInspectorMessagesAndSelection() {
@@ -1708,39 +1702,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     active.findingMarks(lineMarks);
   }
 
-  private void showInline(Findings.Finding f) {
+  private FindingCard showInline(Findings.Finding f) {
     var active = editor.selectedEditor();
     var d = f.diagnostic();
-    if (active == null || !active.file().toString().equals(d.file())) return;
+    if (active == null || !active.file().toString().equals(d.file())) return null;
     if (inlineEditor != null && inlineEditor != active) inlineEditor.hideCard();
     inlineFinding = f;
     inlineEditor = active;
     var card = new FindingCard(messages.finding(f), () -> run("finding.close"));
     inlineCard = card;
     card.bindFindingKeys(this::run);
-    active.showCard(d.line(), card, true);
+    active.showCard(d.line(), card, false);
+    card.scrollRectToVisible(new Rectangle(card.getSize()));
+    return card;
   }
 
   private void openFinding(Findings.Finding f) {
-    if (f.diagnostic() == null) {
-      navigateFinding(DiagnosticLocation.from(f.sourceLocation()), true);
-      return;
-    }
-    var target = DiagnosticLocation.from(f.diagnostic());
-    if (target.isEmpty()) {
-      status.message("This finding has no usable location in a design file.");
-      return;
-    }
-    editor.openDiagnostic(
-        target.get(),
-        result -> {
-          if (result == EditorPanel.DiagnosticNavigation.OPENED
-              && lsp.diagnostics().contains(f.diagnostic())) {
-            status.message(null);
-            if (dock.bottomExpanded()) dock.toggleBottom();
-            showInline(f);
-          } else status.message("This finding’s location is no longer available.");
-        });
+    navigateFinding(
+        DiagnosticLocation.fromFinding(f),
+        f,
+        f.diagnostic() == null ? FindingPresentation.SOURCE : FindingPresentation.INLINE);
+  }
+
+  private void goToFindingSource(Findings.Finding finding) {
+    navigateFinding(DiagnosticLocation.fromFinding(finding), finding, FindingPresentation.SOURCE);
   }
 
   private void showFindingRun(LocalCommandRuns.Entry entry) {
@@ -3591,32 +3576,84 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Opens the diagnostic's file with the caret on the start of its range.
   void goTo(LanguageServer.Diagnostic diagnostic) {
-    navigateFinding(diagnostic, false);
+    navigateFinding(DiagnosticLocation.from(diagnostic), null, FindingPresentation.SOURCE);
   }
 
-  private void navigateFinding(LanguageServer.Diagnostic diagnostic, boolean revealEditor) {
-    navigateFinding(DiagnosticLocation.from(diagnostic), revealEditor);
+  private enum FindingPresentation {
+    SOURCE,
+    INLINE
   }
 
-  private void navigateFinding(Optional<DiagnosticLocation> location, boolean revealEditor) {
-    if (location.isEmpty()) {
-      status.message("This finding has no usable location in a design file.");
-      return;
+  /// The editor guards its navigation order. Also remember where the builder was working, since
+  /// changing the preview subject or docked pane can leave the editor's navigation unchanged.
+  private record FindingOrigin(
+      String element,
+      Path file,
+      Findings.Finding selectedFinding,
+      EditorNavigation.Location source,
+      long designRevision,
+      Window window,
+      DockHost.SourceJumpState dock) {}
+
+  private FindingOrigin findingOrigin() {
+    var window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+    // A command palette or floating tool dialog may close before its source read completes.
+    while (window != null && window.getOwner() != null) window = window.getOwner();
+    return new FindingOrigin(
+        selection.current(),
+        selection.file(),
+        findings.selectedFinding(),
+        editor.currentLocation(),
+        editor.designEditGeneration(),
+        window,
+        dock.sourceJumpState());
+  }
+
+  private void navigateFinding(
+      Optional<DiagnosticLocation> location,
+      Findings.Finding finding,
+      FindingPresentation presentation) {
+    if (disposed) return;
+    var origin = findingOrigin();
+    var diagnostic = finding == null ? null : finding.diagnostic();
+    boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
+    editor.openFindingLocation(
+        location,
+        () ->
+            !disposed
+                && origin.equals(findingOrigin())
+                && (!live || lsp.diagnostics().contains(diagnostic)),
+        result -> finishFindingNavigation(result, finding, presentation));
+  }
+
+  private void finishFindingNavigation(
+      EditorPanel.DiagnosticNavigation result,
+      Findings.Finding finding,
+      FindingPresentation presentation) {
+    switch (result) {
+      case INVALID -> status.message("This finding has no usable location in a design file.");
+      case UNAVAILABLE ->
+          status.message(
+              "Studio couldn’t go to the finding because its design file is unavailable.");
+      case OPENED -> {
+        status.message(null);
+        if (finding != null) marks.sourceOpened(finding);
+        dock.revealEditor();
+        var window = actionWindow();
+        if (window != null) window.validate();
+        var card =
+            presentation == FindingPresentation.INLINE
+                    && lsp.diagnostics().contains(finding.diagnostic())
+                ? showInline(finding)
+                : null;
+        var focus = card == null ? editor.revealDiagnosticCaret() : card;
+        if (window != null && !window.isFocused()) {
+          // A source link in a floating pane must return keyboard focus across windows.
+          window.toFront();
+          focus.requestFocus();
+        } else FocusReturn.request(focus);
+      }
     }
-    editor.openDiagnostic(
-        location.orElseThrow(),
-        result -> {
-          switch (result) {
-            case INVALID -> status.message("This finding has no usable location in a design file.");
-            case UNAVAILABLE ->
-                status.message(
-                    "Studio couldn’t go to the finding because its design file is unavailable.");
-            case OPENED -> {
-              status.message(null);
-              if (revealEditor && dock.bottomExpanded()) dock.toggleBottom();
-            }
-          }
-        });
   }
 
   void jumpTo(LanguageServer.Diagnostic diagnostic) {
@@ -3626,7 +3663,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         return;
       }
     }
-    navigateFinding(diagnostic, true);
+    goTo(diagnostic);
   }
 
   void showConflict(String element) {
