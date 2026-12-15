@@ -1404,6 +1404,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     disposed = true;
     keyboard.removePropertyChangeListener("permanentFocusOwner", workFocus);
     layouts.close();
+    // Retire the browse request before AWT disposes a floating Inspector's owned picker.
+    cells.dispose();
     for (var detached : floating.values()) detached.dispose();
     floating.clear();
     stopPanes.run();
@@ -1412,7 +1414,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     stopSelection.run();
     stopLabels.run();
     textures.dispose();
-    cells.dispose();
   }
 
   @Override

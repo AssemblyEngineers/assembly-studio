@@ -2,6 +2,7 @@ package org.assemblyengine.studio.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -58,6 +59,7 @@ class DialogEditAcceleratorsTest {
       });
       focused.get(5, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(fixture.frame.getMenuBar(), "Aqua must attach the screen menu bar");
         assertEquals(fixture.dialog, keyboard.getFocusedWindow());
         assertEquals(fixture.field, keyboard.getFocusOwner());
         for (var id : COMMANDS) {

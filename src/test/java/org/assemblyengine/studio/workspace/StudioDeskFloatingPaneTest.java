@@ -14,6 +14,7 @@ import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.HierarchyListener;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -206,6 +207,56 @@ class StudioDeskFloatingPaneTest {
       assertPaneShownIn(notes, frame);
       assertEquals("annotations", desk.selectedTaskPane());
     });
+  }
+
+  @Test
+  void closingTheWorkspaceDisposesTheBlockPickerBeforeFloatingPanes() throws Exception {
+    openWorkspace();
+    SwingUtilities.invokeAndWait(() -> {
+      view.reveal("platform_deck");
+      desk.showPane("findings");
+      desk.showPane("inspector");
+    });
+    String browse = "studio.choose-block";
+    CellEditorWorkspaceTest.await(
+        "the platform block in the Inspector",
+        () ->
+            "platform_deck".equals(view.elementInspector().shownElement())
+                && view.unavailableReason(browse) == null);
+    // With Findings floated first, it starts closing before AWT can reach the Inspector's picker.
+    var findings = CellEditorWorkspaceTest.onEdt(() -> floatPane("findings"));
+    var inspector =
+        CellEditorWorkspaceTest.onEdt(() -> {
+          var window = floatPane("inspector");
+          button(window, browse).doClick(0);
+          return window;
+        });
+    CellEditorWorkspaceTest.await(
+        "the floating Inspector's block picker", () -> blockPicker(inspector) != null);
+    SwingUtilities.invokeAndWait(() -> verifyPickerClosesFirst(findings, inspector));
+  }
+
+  private static JDialog blockPicker(JDialog inspector) {
+    for (var owned : inspector.getOwnedWindows()) {
+      if (owned instanceof JDialog picker
+          && picker.isShowing()
+          && StudioDeskTest.find(picker, JTextField.class, "blocksSearch") != null) return picker;
+    }
+    return null;
+  }
+
+  private void verifyPickerClosesFirst(JDialog findings, JDialog inspector) {
+    var picker = blockPicker(inspector);
+    assertNotNull(picker, "The block picker must still be open when closing the workspace");
+    var pickerDisplayable = new AtomicReference<Boolean>();
+    findings.addHierarchyListener(event -> {
+      if ((event.getChangeFlags() & HierarchyEvent.DISPLAYABILITY_CHANGED) != 0
+          && !findings.isDisplayable()) pickerDisplayable.set(picker.isDisplayable());
+    });
+    StudioDeskTest.closeWorkspace(view, frame);
+    assertEquals(Boolean.FALSE, pickerDisplayable.get(), "The picker closes before Findings");
+    assertFalse(inspector.isDisplayable());
+    assertFalse(frame.isDisplayable());
   }
 
   @Test

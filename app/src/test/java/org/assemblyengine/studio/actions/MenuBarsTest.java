@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JComponent;
 import javax.swing.JFormattedTextField;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
@@ -285,6 +288,53 @@ final class MenuBarsTest {
       }
       assertEquals(0, context.listeners.size(), "a bar that leaves its window stops listening");
     });
+  }
+
+  @Test
+  void reinstallingAppMenuKeepsOneUndoHookPerFocusManager() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var first = new MenuKeyboard();
+      try {
+        verifyAppMenuUndo(first);
+        verifyAppMenuUndo(new MenuKeyboard());
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(first);
+        MenuBars.installNativeAppMenu();
+        first.assertHooks();
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  private static void verifyAppMenuUndo(MenuKeyboard keyboard) {
+    KeyboardFocusManager.setCurrentKeyboardFocusManager(keyboard);
+    MenuBars.installNativeAppMenu();
+    MenuBars.installNativeAppMenu();
+    keyboard.assertHooks();
+
+    var field = new JTextField();
+    keyboard.focus(field);
+    field.replaceSelection("platform");
+    var undo = Actions.get("edit.undo").keyStroke();
+    assertEquals("edit.undo", field.getInputMap(JComponent.WHEN_FOCUSED).get(undo));
+    assertTrue(
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(
+                field, KeyEvent.KEY_PRESSED, 0, undo.getModifiers(), undo.getKeyCode(), 'z')));
+    assertEquals("", field.getText());
+  }
+
+  private static final class MenuKeyboard extends DefaultKeyboardFocusManager {
+    void focus(JTextField field) {
+      firePropertyChange("focusOwner", null, field);
+    }
+
+    void assertHooks() {
+      assertEquals(1, getPropertyChangeListeners("focusOwner").length);
+      var dispatchers = getKeyEventDispatchers();
+      assertEquals(StudioAction.MAC ? 1 : 0, dispatchers == null ? 0 : dispatchers.size());
+    }
   }
 
   @Test

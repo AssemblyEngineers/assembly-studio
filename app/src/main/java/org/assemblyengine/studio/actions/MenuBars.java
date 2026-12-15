@@ -10,9 +10,11 @@ import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
+import java.beans.PropertyChangeListener;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -86,6 +88,10 @@ public final class MenuBars {
           .filter(id -> Actions.get(id).keyStroke() != null)
           .collect(Collectors.toUnmodifiableMap(id -> Actions.get(id).keyStroke(), id -> id));
   private static final Object TEXT_UNDO = new Object();
+  private static final PropertyChangeListener FIELD_UNDO_FOCUS =
+      event -> {
+        if (event.getNewValue() instanceof JTextComponent text) installFieldUndo(text);
+      };
 
   private static final class NativeFullScreen {
     private static final String PACKAGE = "com.apple.eawt";
@@ -689,15 +695,17 @@ public final class MenuBars {
     return window;
   }
 
-  /// Installs application-wide text undo and the macOS application menu handlers once.
+  /// Installs text editing hooks once per focus manager and sets the macOS app menu handlers.
   public static void installNativeAppMenu() {
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-    keys.addPropertyChangeListener(
-        "focusOwner",
-        event -> {
-          if (event.getNewValue() instanceof JTextComponent text) installFieldUndo(text);
-        });
-    if (usesScreenMenuBar()) keys.addKeyEventDispatcher(MenuBars::dispatchDialogEditAccelerator);
+    synchronized (keys) {
+      // The listener marks the registration on its owner, without retaining replaced managers.
+      if (!Arrays.asList(keys.getPropertyChangeListeners("focusOwner"))
+          .contains(FIELD_UNDO_FOCUS)) {
+        keys.addPropertyChangeListener("focusOwner", FIELD_UNDO_FOCUS);
+        if (StudioAction.MAC) keys.addKeyEventDispatcher(MenuBars::dispatchDialogEditAccelerator);
+      }
+    }
     if (!StudioAction.MAC || !Desktop.isDesktopSupported()) return;
     var desktop = Desktop.getDesktop();
     if (desktop.isSupported(Desktop.Action.APP_PREFERENCES)) {
@@ -745,6 +753,8 @@ public final class MenuBars {
   private static boolean dispatchDialogEditAccelerator(KeyEvent event) {
     if (event.isConsumed() || event.getID() != KeyEvent.KEY_PRESSED || !event.isMetaDown())
       return false;
+    // A menu mode can change while the same focus manager is still in use.
+    if (!usesScreenMenuBar()) return false;
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     if (!(keyboardWindow(keys) instanceof JDialog dialog)
         || !(focusedComponent() instanceof JTextComponent text)) return false;
