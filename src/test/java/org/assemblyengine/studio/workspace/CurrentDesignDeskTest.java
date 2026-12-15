@@ -109,7 +109,7 @@ class CurrentDesignDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(current, view.newestPlanId());
       assertEquals(ViewMode.PLAN, view.view3dPane().mode());
-      assertEquals(previous, view.previewData().displayedPlan());
+      assertTrue(view.previewData().isPlan(previous));
       assertEquals(
           "Current plan "
               + current

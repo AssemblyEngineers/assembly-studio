@@ -665,9 +665,12 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var message = "Current plan " + current.id() + "\n" + current.text();
     if (!isOpen("view3d")) return message;
     var preview = owner.view3dPane();
-    var shown =
+    String shown =
         switch (preview.mode()) {
-          case SCENE, PLAN, ELEVATION -> owner.previewData().displayedPlan();
+          case SCENE, PLAN, ELEVATION -> {
+            var inspected = owner.previewData().displayedPlan();
+            yield inspected == null ? null : inspected.id();
+          }
           case RENDER -> preview.renders().selectedPlanId();
           case PROFILE -> null;
         };
