@@ -229,23 +229,44 @@ public final class MutationReview {
   /// Verifies the Engine and server configuration before a follow-up read, off the event thread.
   /// The completed write is expected to have changed the site's receipts and ownership index.
   public record ReadTarget(String executableDigest, String configurationDigest) {
+    public enum Validation {
+      MATCH,
+      /// A readable fingerprint differs from the review.
+      CHANGED,
+      /// Access failed before Studio could verify the target.
+      UNAVAILABLE,
+      /// The target does not meet the review's path or file limits.
+      INVALID
+    }
+
     public ReadTarget {
       if (!executableDigest.matches("[0-9a-f]{64}") || !configurationDigest.matches("[0-9a-f]{64}"))
         throw new IllegalArgumentException("Invalid target fingerprint");
     }
 
     public boolean matches(Path executable, Path site, Path configuration) {
+      return validate(executable, site, configuration) == Validation.MATCH;
+    }
+
+    /// Checks the supplied paths and fingerprints off the event thread. Only MATCH permits a read.
+    public Validation validate(Path executable, Path site, Path configuration) {
       requireBackground();
       try {
         checkAncestors(executable);
         checkAncestors(site);
         checkAncestors(configuration);
-        return Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS)
-            && Files.isExecutable(executable)
-            && executableDigest.equals(HexFormat.of().formatHex(engineFingerprint(executable)))
-            && configurationDigest.equals(digest(configuration, MAX_CONFIG));
-      } catch (IOException | ReviewException | SecurityException unavailable) {
-        return false;
+        if (!Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(executable))
+          return Validation.UNAVAILABLE;
+        return executableDigest.equals(HexFormat.of().formatHex(engineFingerprint(executable)))
+                && configurationDigest.equals(digest(configuration, MAX_CONFIG))
+            ? Validation.MATCH
+            : Validation.CHANGED;
+      } catch (ReviewException refused) {
+        return refused.reason() == Failure.UNAVAILABLE
+            ? Validation.UNAVAILABLE
+            : Validation.INVALID;
+      } catch (IOException | SecurityException unavailable) {
+        return Validation.UNAVAILABLE;
       }
     }
 

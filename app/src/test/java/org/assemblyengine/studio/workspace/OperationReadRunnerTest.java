@@ -93,6 +93,88 @@ final class OperationReadRunnerTest {
   }
 
   @Test
+  void reopenedWorkspaceRetriesOnlyTheBlockListAfterTheReviewedFileReturns(@TempDir Path folder)
+      throws Exception {
+    var fixture = install(folder);
+    installComparisonServer(folder.toRealPath());
+    var site = fixture.site();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    Files.writeString(site.resolve("comparison-mode"), "compared");
+    var clock = new ManualEngineTimer();
+    var preferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    var operation = fixture.operation();
+    var pending = PendingOperationStore.file(preferences.directory(), site, "site");
+    var calls = site.resolve("calls");
+    var config = fixture.config();
+    var offline = config.resolveSibling("servers-offline.json");
+    var first = openWorkspace(fixture, preferences, clock);
+    try {
+      SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
+      awaitState(
+          () -> first.statusBar().message().contains("Retry the block list read."),
+          "saved snapshot");
+      var partial = PendingOperationStore.load(pending, site).get(5, TimeUnit.SECONDS);
+      assertNotNull(partial);
+      assertEquals(SNAPSHOT, partial.snapshot());
+      Files.move(config, offline);
+      Files.createFile(site.resolve("ready"));
+      confirmBlockList(first, operation);
+      awaitState(
+          () -> first.statusBar().message().startsWith("Rolled back on main."),
+          "refusal while the reviewed file is unavailable");
+      assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
+      assertFalse(Files.exists(site.resolve("comparison-calls")));
+      var saved = PendingOperationStore.load(pending, site).get(5, TimeUnit.SECONDS);
+      assertNotNull(saved, "The refusal must leave the saved retry on disk");
+      assertEquals(Phase.READ_FAILED, saved.phase());
+      assertEquals(SNAPSHOT, saved.snapshot());
+      assertEquals(operation, saved.operation());
+      assertTrue(
+          onEdt(() -> first.statusBar().message())
+              .contains("couldn’t access the reviewed engine, site folder or servers file"));
+    } finally {
+      closeWorkspace(first);
+    }
+
+    Files.move(offline, config);
+    var reopened = openWorkspace(fixture, preferences, clock);
+    try {
+      awaitState(
+          () -> reopened.statusBar().message().contains("Snapshot refresh is pending."),
+          "restored retry");
+      assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
+      assertFalse(Files.exists(site.resolve("comparison-calls")));
+      confirmBlockList(reopened, operation);
+      awaitState(
+          () ->
+              reopened.statusBar().message().contains("1 of 2 compared rollback positions differ"),
+          "completed comparison");
+      assertEquals(List.of("snapshot", "registry", "registry"), Files.readAllLines(calls));
+      assertEquals(
+          List.of(operation.reads().getLast().withReadTarget(operation.target())),
+          reopened.commandRuns().history(site, "fetchRegistry").getFirst().invocations);
+      assertEquals(List.of(expectedQuery()), comparisonCalls(site));
+    } finally {
+      closeWorkspace(reopened);
+    }
+  }
+
+  private static void confirmBlockList(WorkspaceView workspace, Operation operation)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      workspace.confirmFollowReadsForTest(text -> {
+        assertTrue(text.startsWith("Read only the missing block list on main again?"));
+        assertTrue(
+            text.endsWith(CommandConfirmation.commands(List.of(operation.reads().getLast()))));
+        assertFalse(text.contains("fetch snapshot"));
+        return true;
+      });
+      workspace.run(VERIFY);
+    });
+  }
+
+  @Test
   void reopenedWorkspaceRetriesTheSavedComparisonThroughItsRegisteredAction(@TempDir Path folder)
       throws Exception {
     var fixture = install(folder);

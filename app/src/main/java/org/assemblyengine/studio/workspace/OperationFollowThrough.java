@@ -16,6 +16,7 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationReview.ReadTarget.Validation;
 import org.assemblyengine.studio.serve.RollbackComparison;
 import org.assemblyengine.studio.serve.RollbackComparison.Query;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
@@ -100,11 +101,15 @@ final class OperationFollowThrough {
     }
 
     boolean matchesReviewedTarget() {
-      if (target == null) return false;
+      return validateReviewedTarget() == Validation.MATCH;
+    }
+
+    Validation validateReviewedTarget() {
+      if (target == null) return Validation.INVALID;
       try {
-        return target.matches(executable, site, readConfiguration());
-      } catch (IllegalArgumentException changed) {
-        return false;
+        return target.validate(executable, site, readConfiguration());
+      } catch (IllegalArgumentException invalid) {
+        return Validation.INVALID;
       }
     }
 
@@ -300,22 +305,53 @@ final class OperationFollowThrough {
       return;
     }
     Thread.startVirtualThread(() -> {
-      boolean matches = operation.matchesReviewedTarget();
-      SwingUtilities.invokeLater(() -> {
-        if (!active(refreshing)) return;
-        if (matches) read(refreshing);
-        else
-          set(
-              operation,
-              Phase.INCOMPLETE,
-              null,
-              List.of(),
-              List.of(),
-              OperationStatusText.finished(operation)
-                  + " The engine or servers file has changed. Open Fetch world to review"
-                  + " the current target.");
-      });
+      var validation = operation.validateReviewedTarget();
+      SwingUtilities.invokeLater(() -> targetValidated(refreshing, validation));
     });
+  }
+
+  private void targetValidated(State refreshing, Validation validation) {
+    if (!active(refreshing)) return;
+    switch (validation) {
+      case MATCH -> read(refreshing);
+      case UNAVAILABLE -> targetUnavailable(refreshing);
+      case CHANGED -> retireRead(refreshing.operation(), "The engine or servers file has changed.");
+      case INVALID ->
+          retireRead(refreshing.operation(), "Studio couldn’t use the reviewed target.");
+    }
+  }
+
+  private void targetUnavailable(State refreshing) {
+    var operation = refreshing.operation();
+    String reason = "Studio couldn’t access the reviewed engine, site folder or servers file.";
+    if (!refreshing.waitingForRegistry()) {
+      retireRead(operation, reason);
+      return;
+    }
+    // Failed access leaves the saved snapshot bound to the same review. Resume checks it again.
+    set(
+        operation,
+        Phase.READ_FAILED,
+        refreshing.snapshot(),
+        refreshing.unchecked(),
+        refreshing.differences(),
+        OperationStatusText.finished(operation)
+            + " "
+            + reason
+            + " The snapshot is saved. Restore access and retry the block list read.");
+  }
+
+  private void retireRead(Operation operation, String reason) {
+    set(
+        operation,
+        Phase.INCOMPLETE,
+        null,
+        List.of(),
+        List.of(),
+        OperationStatusText.finished(operation)
+            + " "
+            + reason
+            + " Open Fetch world to review the current target.");
   }
 
   private void read(State refreshing) {
