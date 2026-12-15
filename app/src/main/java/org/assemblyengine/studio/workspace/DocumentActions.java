@@ -382,16 +382,19 @@ final class DocumentActions implements AutoCloseable {
   }
 
   private void showSaveFailure(EditorPanel.SaveOutcome outcome, boolean batch) {
-    problems.details(
-        batch ? "Save all" : "Save file",
-        DocumentDialogs.saveFailureText(
-            root, outcome.path(), batch ? editor.dirtyFiles() : List.of()),
-        WorkspaceProblems.failureText(outcome.error()),
-        batch ? "file.save-all" : "file.save",
-        batch ? "Save all" : "Save",
-        batch
-            ? () -> run.accept("file.save-all")
-            : () -> retryFileAction("file.save", outcome.path()));
+    var title = batch ? "Save all" : "Save file";
+    var dialog =
+        problems.reportDialog(
+            "Studio couldn’t save this file. Your edits are still open.",
+            DocumentDialogs.saveFailureDetails(
+                root, outcome.path(), batch ? editor.dirtyFiles() : List.of()),
+            WorkspaceProblems.failureText(outcome.error()),
+            batch ? "file.save-all" : "file.save",
+            batch ? "Save all" : "Save",
+            batch
+                ? () -> run.accept("file.save-all")
+                : () -> retryFileAction("file.save", outcome.path()));
+    dialogs.showFileDialog(title, dialog);
   }
 
   private void showReloadFailure(EditorPanel.SaveOutcome outcome) {

@@ -3,14 +3,21 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.stream.Collectors;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.Ui;
 
 /// File decisions are modal. Callers must recheck the active document after the answer.
 final class DocumentDialogs {
@@ -53,32 +60,51 @@ final class DocumentDialogs {
   }
 
   private final Component parent;
+  private BiConsumer<String, DialogScaffold> fileDialogDisplay;
   private Function<String, VerificationClose> verificationCloseDecision;
 
   DocumentDialogs(Component parent) {
     this.parent = parent;
+    fileDialogDisplay = (title, dialog) -> dialog.showModal(parent, title);
   }
 
-  /// Two sites can share a folder name. Keep the entire path visible in the question.
-  static String closeQuestion(Path root, List<Path> dirty, boolean kits) {
-    var text = new StringBuilder("Save changes in ");
-    text.append(root.getFileName()).append(" before closing it?\n").append(root);
-    int count = dirty.size();
-    if (count > 0) {
-      text.append("\n\n")
-          .append(count == 1 ? "1 file has" : count + " files have")
-          .append(" unsaved changes:");
-      appendFiles(text, root, dirty);
+  int askCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
+    // The path distinguishes open sites that share the same folder name.
+    var details =
+        Ui.stack(DialogScaffold.gap(), pathText("Site path", "documentSitePath", root.toString()));
+    if (kits) {
+      var note = Prose.of("A kit has unsaved painting.", "text-secondary");
+      note.setName("unsavedKitPainting");
+      details.add(note);
     }
-    if (kits) text.append("\n\nA kit has unsaved painting.");
-    return text.toString();
+    var count = dirty.size();
+    appendFiles(
+        details,
+        root,
+        dirty,
+        count == 1 ? "1 file has unsaved changes" : count + " files have unsaved changes");
+    return askUnsaved(title, "Save changes before closing this site?", "Save all", details);
   }
 
   /// Dialogs render the safe default last. Callers use the same choice order as the editor.
   int askUnsaved(String title, String message, String saveLabel) {
+    return askUnsaved(title, message, saveLabel, null);
+  }
+
+  private int askUnsaved(String title, String message, String saveLabel, JComponent details) {
     var answer = new int[] {-1};
-    unsavedChoice(message, saveLabel, choice -> answer[0] = choice).showModal(parent, title);
+    var dialog = unsavedChoice(message, saveLabel, choice -> answer[0] = choice);
+    if (details != null) dialog.body(details);
+    showFileDialog(title, dialog);
     return answer[0] == 1 ? 0 : answer[0] == 0 ? 1 : 2;
+  }
+
+  void showFileDialog(String title, DialogScaffold dialog) {
+    fileDialogDisplay.accept(title, dialog);
+  }
+
+  void fileDialogDisplayForTest(BiConsumer<String, DialogScaffold> display) {
+    fileDialogDisplay = display;
   }
 
   VerificationClose askVerificationClose(
@@ -159,32 +185,38 @@ final class DocumentDialogs {
     return Messages.safeChoicePanel(message, List.of("Discard changes"), saveLabel, choose);
   }
 
-  /// Two open sites can share a folder name. Identify the site by path and list what remains
-  /// unsaved when a batch stops at the first failed write.
-  static String saveFailureText(Path root, Path failed, List<Path> unsaved) {
-    var text =
-        new StringBuilder("Studio couldn’t save ")
-            .append(shownPath(root, failed))
-            .append(" in ")
-            .append(root.getFileName())
-            .append(". Your edits are still open.\n")
-            .append(root);
-    if (!unsaved.isEmpty()) {
-      text.append("\n\nStill unsaved here:");
-      appendFiles(text, root, unsaved);
-    }
-    return text.toString();
+  static JComponent saveFailureDetails(Path root, Path failed, List<Path> unsaved) {
+    var details =
+        Ui.stack(
+            DialogScaffold.gap(),
+            pathText("File Studio couldn’t save", "failedSavePath", shownPath(root, failed)),
+            pathSection("Site", "documentSitePath", root.toString()));
+    appendFiles(details, root, unsaved, "Still unsaved here");
+    return details;
   }
 
-  private static void appendFiles(StringBuilder text, Path root, List<Path> files) {
-    int shown = Math.min(files.size(), 8);
-    for (var file : files.subList(0, shown)) text.append("\n").append(shownPath(root, file));
-    if (files.size() > shown) text.append("\n").append(files.size() - shown).append(" more");
+  // Preserve the captured tab order even when some paths lie below the visible part of the body.
+  private static void appendFiles(JPanel details, Path root, List<Path> files, String label) {
+    if (files.isEmpty()) return;
+    var paths = files.stream().map(file -> shownPath(root, file)).collect(Collectors.joining("\n"));
+    details.add(pathSection(label, "unsavedPaths", paths));
+  }
+
+  private static JComponent pathSection(String label, String name, String paths) {
+    return Ui.stack(
+        StudioTheme.px("space-4"), Ui.label(label, "text-secondary"), pathText(label, name, paths));
+  }
+
+  private static Prose pathText(String label, String name, String paths) {
+    var text = Prose.mono(paths, "text-primary");
+    text.setName(name);
+    text.getAccessibleContext().setAccessibleName(label);
+    return text;
   }
 
   private static String shownPath(Path root, Path file) {
-    var path = file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
-    return SitePath.slashed(path);
+    if (!file.isAbsolute()) return SitePath.slashed(file);
+    return file.startsWith(root) ? SitePath.slashed(root.relativize(file)) : file.toString();
   }
 
   int askConflictDecision(Path path, boolean canCompareText) {

@@ -5254,10 +5254,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private int decideClose(String title) {
     if (closeDecision != null) return closeDecision.getAsInt();
-    return dialogs.askUnsaved(
-        title,
-        DocumentDialogs.closeQuestion(site.root(), editor.dirtyFiles(), closing.unsavedKit()),
-        "Save all");
+    return dialogs.askCloseSite(title, site.root(), editor.dirtyFiles(), closing.unsavedKit());
   }
 
   private ClosePolicy closePolicy() {
@@ -5268,10 +5265,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         proposals.solveAcceptanceDeferred(),
         editor.isBusy() || editor.writes().pending() || proposals.changingFiles(),
         kitPanes != null && kitPanes.saving());
-  }
-
-  static String closeQuestion(Path root, List<Path> dirty, boolean kits) {
-    return DocumentDialogs.closeQuestion(root, dirty, kits);
   }
 
   private void showWorldCloseBlock() {
@@ -5340,6 +5333,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void closeDecisionForTest(IntSupplier decision) {
     closeDecision = decision;
+  }
+
+  void fileDialogDisplayForTest(BiConsumer<String, DialogScaffold> display) {
+    dialogs.fileDialogDisplayForTest(display);
   }
 
   void verificationCloseDecisionForTest(
@@ -5596,10 +5593,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       }
     });
     dialog.showModal(this, "Go to line");
-  }
-
-  static String saveFailureText(Path root, Path failed, List<Path> unsaved) {
-    return DocumentDialogs.saveFailureText(root, failed, unsaved);
   }
 
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {

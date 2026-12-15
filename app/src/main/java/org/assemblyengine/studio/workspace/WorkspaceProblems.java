@@ -4,11 +4,13 @@ import java.awt.Component;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.function.BooleanSupplier;
+import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.ui.Ui;
 
 /// A retry offered in a details dialog belongs to the window that reported the failure.
 final class WorkspaceProblems {
@@ -44,19 +46,28 @@ final class WorkspaceProblems {
       String actionId,
       String actionLabel,
       Runnable action) {
-    dialog(
-            DialogScaffold.Risk.ORDINARY,
-            headline,
-            null,
-            details,
-            actionId,
-            actionLabel,
-            action == null
-                ? null
-                : () -> {
-                  if (!disposed.getAsBoolean()) action.run();
-                })
-        .showModal(owner, title);
+    reportDialog(headline, null, details, actionId, actionLabel, action).showModal(owner, title);
+  }
+
+  DialogScaffold reportDialog(
+      String headline,
+      JComponent context,
+      String details,
+      String actionId,
+      String actionLabel,
+      Runnable action) {
+    return withDetails(
+        new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
+            .heading(headline),
+        context,
+        details,
+        actionId,
+        actionLabel,
+        action == null
+            ? null
+            : () -> {
+              if (!disposed.getAsBoolean()) action.run();
+            });
   }
 
   static DialogScaffold dialog(
@@ -69,10 +80,20 @@ final class WorkspaceProblems {
       Runnable action) {
     var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, risk).heading(headline);
     if (choice != null) dialog.intro(choice).closeLabel("Cancel").cancelByDefault();
+    return withDetails(dialog, null, details, actionId, actionLabel, action);
+  }
+
+  private static DialogScaffold withDetails(
+      DialogScaffold dialog,
+      JComponent context,
+      String details,
+      String actionId,
+      String actionLabel,
+      Runnable action) {
     var disclosure = (Disclosure) ProblemDetails.disclosure("workspaceDetails", details);
     disclosure.toggle().setActionCommand("status.details");
-    disclosure.setExpanded(choice == null);
-    dialog.body(disclosure);
+    disclosure.setExpanded(dialog.introText() == null);
+    dialog.body(context == null ? disclosure : Ui.stack(DialogScaffold.gap(), context, disclosure));
     if (action != null) {
       var recover = dialog.primary(actionLabel);
       recover.setActionCommand(actionId);

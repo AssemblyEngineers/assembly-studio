@@ -1,11 +1,15 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 
 /// Tab labels distinguish files that share a name. Close and save prompts identify the site by path
@@ -32,35 +36,48 @@ class TabLabelAndCloseTextTest {
   }
 
   @Test
-  void theCloseQuestionNamesTheSiteItsPathAndEachUnsavedFile() {
+  void theCloseQuestionShowsRelativePathsAndKeepsTheKitOnlyCase() throws Exception {
     var root = Path.of("/work/rail-yard");
-    var text =
-        WorkspaceView.closeQuestion(
-            root, List.of(root.resolve("plots/post.ae"), root.resolve("platform.ae")), false);
-    assertTrue(text.startsWith("Save changes in rail-yard before closing it?"), text);
-    assertTrue(text.contains("/work/rail-yard"), text);
-    assertTrue(text.contains("2 files have unsaved changes:"), text);
-    assertTrue(text.contains("plots/post.ae") && text.contains("platform.ae"), text);
-    var other = WorkspaceView.closeQuestion(Path.of("/other/rail-yard"), List.of(), true);
-    assertTrue(other.contains("/other/rail-yard"), "equal folder names are told apart by path");
-    assertTrue(other.contains("A kit has unsaved painting."));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var dialogs = new DocumentDialogs(null);
+      dialogs.fileDialogDisplayForTest((title, dialog) -> {
+        assertEquals("Close site", title);
+        assertEquals("/work/rail-yard", text(dialog, "documentSitePath"));
+        assertEquals("plots/post.ae\nplatform.ae", text(dialog, "unsavedPaths"));
+        dialog.closeButton().doClick(0);
+      });
+      assertEquals(
+          2,
+          dialogs.askCloseSite(
+              "Close site",
+              root,
+              List.of(root.resolve("plots/post.ae"), Path.of("platform.ae")),
+              false));
+      dialogs.fileDialogDisplayForTest((_, dialog) -> {
+        assertEquals("/work/rail-yard", text(dialog, "documentSitePath"));
+        assertEquals("A kit has unsaved painting.", text(dialog, "unsavedKitPainting"));
+        assertNull(ExtensionUiFixture.named(dialog, "unsavedPaths"));
+        dialog.closeButton().doClick(0);
+      });
+      dialogs.askCloseSite("Close site", root, List.of(), true);
+    });
   }
 
   @Test
-  void aFailedSaveNamesItsSiteByPathAndWhatIsStillUnsavedThere() {
+  void aSingleFileFailureNamesItsSiteAndTargetWithoutABatchList() throws Exception {
     var east = Path.of("/east/rail-yard");
-    var text =
-        WorkspaceView.saveFailureText(
-            east,
-            east.resolve("plots/post.ae"),
-            List.of(east.resolve("plots/post.ae"), east.resolve("platform.ae")));
-    assertTrue(
-        text.startsWith(
-            "Studio couldn’t save plots/post.ae in rail-yard. Your edits are still open."),
-        text);
-    assertTrue(text.contains("/east/rail-yard"), "two sites named rail-yard are told apart");
-    assertTrue(text.contains("Still unsaved here:\nplots/post.ae\nplatform.ae"), text);
-    var single = WorkspaceView.saveFailureText(east, east.resolve("platform.ae"), List.of());
-    assertFalse(single.contains("Still unsaved"), single);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var details =
+          DocumentDialogs.saveFailureDetails(east, east.resolve("plots/post.ae"), List.of());
+      assertEquals("/east/rail-yard", text(details, "documentSitePath"));
+      assertEquals("plots/post.ae", text(details, "failedSavePath"));
+      assertNull(ExtensionUiFixture.named(details, "unsavedPaths"));
+    });
+  }
+
+  private static String text(Component root, String name) {
+    return ((JTextComponent) ExtensionUiFixture.named(root, name)).getText();
   }
 }
