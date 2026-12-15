@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -9,8 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -77,6 +81,44 @@ class PreviewNoticesTest {
       fixture.refresh(false);
       assertTrue(fixture.readout.isVisible());
       assertEquals("Less ground is shown", notices.progressDetails(ViewMode.SCENE));
+    });
+  }
+
+  @Test
+  void pathHelpSharesTheFooterWithPassiveNoticesWhileProblemsAndRecoveryKeepPriority()
+      throws Exception {
+    onEdt(fixture -> {
+      var notices = fixture.notices;
+      notices.solveOwners(List.of("prepare"));
+      fixture.refreshPathHint(ViewMode.ELEVATION, true);
+      assertNotNull(named(notices.slot(), "previewSolvingElements"));
+      var owner =
+          assertInstanceOf(JButton.class, named(notices.slot(), "previewGoToSolvingElement"));
+      assertEquals("scene.go-to-solving-element", owner.getClientProperty("studio.actionId"));
+      assertTrue(fixture.readout.isVisible());
+      fixture.refreshPathHint(ViewMode.ELEVATION, false);
+      assertNotNull(named(notices.slot(), "previewSolvingElements"));
+      assertFalse(fixture.readout.isVisible());
+
+      var recovery = new JLabel("Open design file");
+      notices.designMessage(recovery);
+      fixture.refreshPathHint(ViewMode.ELEVATION, true);
+      assertTrue(SwingUtilities.isDescendingFrom(recovery, notices.slot()));
+      assertFalse(fixture.readout.isVisible());
+
+      notices.designMessage(null);
+      notices.solveOwners(List.of());
+      notices.banner(
+          "Untextured preview", "Choose asset archive", "scene.choose-assets", () -> {}, null);
+      notices.assetHint(true);
+      fixture.refreshPathHint(ViewMode.SCENE, true);
+      assertTrue(notices.hasNotice());
+      assertTrue(fixture.readout.isVisible());
+
+      notices.loading().world(progress("Could not load the world"));
+      fixture.refreshPathHint(ViewMode.SCENE, true);
+      assertNotNull(named(notices.slot(), "previewLoadingText"));
+      assertFalse(fixture.readout.isVisible());
     });
   }
 
@@ -157,9 +199,30 @@ class PreviewNoticesTest {
         new PreviewNotices(new JPanel(), slices, (id, fallback) -> fallback.run());
 
     private void refresh(boolean leads) {
-      var context =
+      refresh(
           new PreviewNotices.Context(
-              ViewMode.SCENE, false, true, false, leads, false, DesignState.Facts.empty());
+              ViewMode.SCENE, false, true, false, false, leads, false, DesignState.Facts.empty()));
+    }
+
+    private void refreshPathHint(ViewMode mode, boolean hint) {
+      var ready =
+          new DesignState.Facts(
+              DesignState.Engine.READY,
+              1,
+              0,
+              0,
+              0,
+              false,
+              false,
+              Optional.empty(),
+              DesignState.Cells.HERE,
+              false,
+              null,
+              true);
+      refresh(new PreviewNotices.Context(mode, false, true, false, hint, false, false, ready));
+    }
+
+    private void refresh(PreviewNotices.Context context) {
       notices.refreshProgress(context.mode());
       notices.syncBanner(context);
       notices.refresh(context, readout);

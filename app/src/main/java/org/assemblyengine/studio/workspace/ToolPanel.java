@@ -568,8 +568,8 @@ final class ToolPanel {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     if (!EngineReadiness.accepts(lsp.state())) return catalogNote;
     if (selection == null) return "Select an element first.";
-    if (!selection.readOnly()) return null;
-    return readOnlyReason("shape");
+    if (selection.readOnly()) return readOnlyReason("shape");
+    return currentSelection() ? null : "Wait for the selected element to finish loading.";
   }
 
   void startDrawing(ToolSession.HostDraft draft) {
@@ -1622,6 +1622,13 @@ final class ToolPanel {
   }
 
   private String finishRefusal() {
+    var draft = session.hostDraft();
+    if (draft != null
+        && draft.placement() instanceof ToolClient.Sequence
+        && draft.footprint() != null) {
+      String reason = shapeEditReason();
+      if (reason != null) return reason;
+    }
     String measurement = layer.measurementFinishRefusal();
     if (measurement != null) return measurement;
     String coordinates = drawingEditor.finishRefusal();

@@ -276,7 +276,8 @@ public class InspectorViewTest {
         layout(fixture.pane);
         var from = HandleLayerTest.pixel(fixture.pane, 9, -59, 7.5);
         var to = HandleLayerTest.pixel(fixture.pane, 9, -58, 7.5);
-        drag(fixture.pane, new double[] {from[0], from[1]}, new double[] {to[0], to[1]});
+        mouse(fixture.pane, MouseEvent.MOUSE_PRESSED, from[0], from[1]);
+        mouse(fixture.pane, MouseEvent.MOUSE_RELEASED, to[0], to[1]);
         assertEquals(new MemberValue.IntegerValue(-58), fixture.level());
         focus.key(fixture.pane, KeyEvent.VK_DOWN, 0);
         assertEquals(new MemberValue.IntegerValue(-59), fixture.level());

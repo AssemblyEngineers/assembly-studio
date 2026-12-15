@@ -144,6 +144,7 @@ final class SlicePane extends StudioPanel {
   private SliceSource.Extent selectedBounds;
   private SliceSource.Extent selectionFrame;
   private boolean selectedOutline;
+  private OutlineSelection selectedGeometry;
   // The views the builder already holds a frame in. A view is framed once, on its first arrival or
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
@@ -166,6 +167,7 @@ final class SlicePane extends StudioPanel {
     selectionFrame = frame.context();
     footprintSelected = frame.footprint();
     selectedOutline = frame.outline();
+    selectedGeometry = frame.geometry();
     refresh(true);
     view.repaint();
   }
@@ -668,19 +670,16 @@ final class SlicePane extends StudioPanel {
   }
 
   /// The pixel rectangle the selection covers in this slice, or null when there is no selection.
-  private java.awt.Rectangle selectionPixels() {
-    if (selectedBounds == null) return null;
+  private java.awt.Rectangle selectionPixels(SliceSource.Extent bounds) {
+    if (bounds == null) return null;
     double[] a, b;
     if (view.mode() == Mode.PLAN) {
-      a = view.shapePixel(selectedBounds.minX(), view.layerY(), selectedBounds.minZ());
-      b =
-          view.shapePixel(
-              (double) selectedBounds.maxX() + 1,
-              view.layerY(),
-              (double) selectedBounds.maxZ() + 1);
+      a = view.shapePixel(bounds.minX(), view.layerY(), bounds.minZ());
+      b = view.shapePixel((double) bounds.maxX() + 1, view.layerY(), (double) bounds.maxZ() + 1);
     } else {
-      a = view.shapePixel(selectedBounds.minX(), (double) selectedBounds.maxY() + 1, 0);
-      b = view.shapePixel((double) selectedBounds.maxX() + 1, selectedBounds.minY(), 0);
+      double top = horizontalSelection() ? bounds.maxY() : bounds.maxY() + 1.0;
+      a = view.shapePixel(bounds.minX(), top, 0);
+      b = view.shapePixel((double) bounds.maxX() + 1, bounds.minY(), 0);
     }
     int x = (int) Math.floor(Math.min(a[0], b[0])), y = (int) Math.floor(Math.min(a[1], b[1]));
     int width = (int) Math.ceil(Math.abs(a[0] - b[0])),
@@ -691,16 +690,36 @@ final class SlicePane extends StudioPanel {
   /// Whether the selection is entirely outside the frame the builder holds, which the view never
   /// moves for them.
   boolean selectionOutOfView() {
-    if (!canFrameSelection() || showingEmpty) return false;
+    if (!canFrameSelection() || (showingEmpty && !horizontalSelection())) return false;
     if (selectionCut() != null) return true;
-    if (view.getWidth() <= 0 || view.getHeight() <= 0) return false;
-    var pixels = selectionPixels();
+    if (showingEmpty || view.getWidth() <= 0 || view.getHeight() <= 0) return false;
+    var pixels = selectionPixels(selectionInSlice(currentCut()));
     return pixels != null && !pixels.intersects(view.drawingBounds());
   }
 
+  private boolean horizontalSelection() {
+    return selectedGeometry != null && selectedGeometry.horizontal();
+  }
+
+  private SliceSource.Extent selectionInSlice(int at) {
+    if (!horizontalSelection()) return selectedBounds;
+    var plane = view.mode() == Mode.PLAN ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION;
+    return selectedGeometry.slice(plane, at);
+  }
+
+  private SliceSource.Extent selectionContext(int at) {
+    if (!horizontalSelection()) return selectionFrame != null ? selectionFrame : selectedBounds;
+    var bounds = selectionInSlice(at);
+    return bounds != null ? ViewSelection.withContext(bounds) : null;
+  }
+
   private Integer selectionCut() {
-    if (selectedBounds == null) return null;
     int at = currentCut();
+    if (horizontalSelection()) {
+      int target = view.mode() == Mode.PLAN ? at : selectedGeometry.nearestSection(at);
+      return target == at ? null : target;
+    }
+    if (selectedBounds == null) return null;
     int target =
         view.mode() == Mode.PLAN
             ? footprintSelected ? at : Math.clamp(at, selectedBounds.minY(), selectedBounds.maxY())
@@ -724,13 +743,15 @@ final class SlicePane extends StudioPanel {
   void showSelection() {
     if (!canFrameSelection()) return;
     var target = selectionCut();
+    var frame = selectionContext(target != null ? target : currentCut());
+    if (frame == null) return;
     if (target != null) showCut(target);
-    view.fitBounds(box(selectionFrame != null ? selectionFrame : selectedBounds));
+    view.fitBounds(box(frame));
     framedModes.add(view.mode());
   }
 
   boolean selectionUsesOutlineOnly() {
-    return selectedOutline && source == null;
+    return horizontalSelection() || selectedOutline && source == null;
   }
 
   boolean selectionHiddenByOutlines() {
@@ -739,7 +760,9 @@ final class SlicePane extends StudioPanel {
 
   private boolean canFrameSelection() {
     // A different cut cannot reveal an outline that the builder has turned off.
-    return !closed && !planShowing && selectedBounds != null && !selectionHiddenByOutlines();
+    if (closed || planShowing || selectionHiddenByOutlines()) return false;
+    if (!horizontalSelection()) return selectedBounds != null;
+    return view.mode() == Mode.PLAN || selectedGeometry.bounds() != null;
   }
 
   void fit() {
@@ -1136,6 +1159,8 @@ final class SlicePane extends StudioPanel {
 
   private SliceSource.Extent designExtent(SliceSource.Extent sourceExtent) {
     var outlineExtent = outlines == null ? null : outlines.extent();
+    if (outlines != null && view.mode() == Mode.PLAN)
+      outlineExtent = union(outlineExtent, outlines.horizontalExtent(view.layerY()));
     return union(
         union(union(union(sourceExtent, findingExtent), outlineExtent), selectedBounds),
         stop == null ? null : stopFrame(stop, stopSetting));
@@ -1186,6 +1211,13 @@ final class SlicePane extends StudioPanel {
     // A footprint can be drawn on every layer. Its full drawing range would center Top
     // halfway up the site, so use the same work heights as the first 3D frame.
     var work = outlines != null && outlines.visible() ? outlines.framingExtent() : null;
+    if (work == null
+        && sourceExtent != null
+        && outlines != null
+        && outlines.shown()
+        && outlines.hasHorizontalPaths())
+      return source.nearest(
+          SliceSource.Plane.LAYER, midpoint(sourceExtent.minY(), sourceExtent.maxY()));
     var extent = work == null ? designExtent : union(work, sourceExtent);
     return nearest(SliceSource.Plane.LAYER, midpoint(extent.minY(), extent.maxY()), sourceExtent);
   }
@@ -1217,16 +1249,26 @@ final class SlicePane extends StudioPanel {
     batching = true;
     try {
       view.setSlice(box(extent), cells, outlineSlice == null ? null : box(outlineSlice), keepFrame);
-      if (!keepFrame) {
-        if (proposalExtent != null) view.fitBounds(box(proposalExtent));
-        else if (selectionFrame != null && arrived.contains(key.mode()) && !fitDesign)
-          view.fitBounds(box(selectionFrame));
-        else view.fit();
-      }
+      if (!keepFrame) fitSlice(key, fitDesign);
     } finally {
       batching = false;
     }
     framedModes.add(key.mode());
+  }
+
+  private void fitSlice(Key key, boolean fitDesign) {
+    if (proposalExtent != null) {
+      view.fitBounds(box(proposalExtent));
+      return;
+    }
+    var frame =
+        arrived.contains(key.mode())
+                && !fitDesign
+                && (!horizontalSelection() || !selectionHiddenByOutlines())
+            ? selectionContext(key.at())
+            : null;
+    if (frame != null) view.fitBounds(box(frame));
+    else view.fit();
   }
 
   private Integer recoveryCut(SliceSource.Extent sourceExtent, SliceSource.Plane plane, Key key) {

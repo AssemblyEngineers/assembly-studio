@@ -36,6 +36,7 @@ final class PreviewNotices {
       boolean opening,
       boolean hasTools,
       boolean gripReadout,
+      boolean pathEditHint,
       boolean readoutLeads,
       boolean drawing,
       DesignState.Facts design) {
@@ -287,27 +288,33 @@ final class PreviewNotices {
 
   void refresh(Context context, Component readout) {
     var next = nextNotice(context);
-    if (hasNotice() && slot.getComponent(0) == next) return;
-    slot.removeAll();
-    if (next != null) slot.add(next, BorderLayout.CENTER);
-    slot.setVisible(next != null);
+    var previous = hasNotice() ? slot.getComponent(0) : null;
+    if (next != previous) {
+      slot.removeAll();
+      if (next != null) slot.add(next, BorderLayout.CENTER);
+      slot.setVisible(next != null);
+      slot.revalidate();
+      slot.repaint();
+    }
     if (context.hasTools())
       readout.setVisible(
-          (next == null || keepsReadout(context.mode()))
+          (next == null || keepsReadout(context))
               && context.mode() != ViewMode.RENDER
               && !context.opening());
-    slot.revalidate();
-    slot.repaint();
   }
 
   boolean hasNotice() {
     return slot.getComponentCount() != 0;
   }
 
-  /// A standing report leaves the readout and the cell under the pointer available.
-  boolean keepsReadout(ViewMode mode) {
+  /// A standing report leaves the pointer readout available. Solve ownership and the asset hint can
+  /// share the footer with path editing help.
+  boolean keepsReadout(Context context) {
+    if (context.pathEditHint()
+        && (solveBar.getParent() == slot || assetHint && bannerBar.getParent() == slot))
+      return true;
     if (loadingBar.getParent() != slot) return false;
-    var display = loading.display(mode);
+    var display = loading.display(context.mode());
     return display != null && display.standing();
   }
 

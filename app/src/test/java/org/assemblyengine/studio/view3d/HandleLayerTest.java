@@ -441,6 +441,145 @@ class HandleLayerTest {
   }
 
   @Test
+  void sceneBoxUsesTheFinalPointerAndIgnoresAnUnrelatedButtonRelease() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var changes = new ArrayList<MemberValue>();
+        recordingBoxGrips(pane, changes);
+        var from = pixel(pane, 7, 4, 9);
+        var end = pixel(pane, 9, 4, 10);
+        pointer(
+            pane, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(
+            pane, MouseEvent.MOUSE_RELEASED, from, MouseEvent.BUTTON1, MouseEvent.SHIFT_DOWN_MASK);
+        assertTrue(changes.isEmpty(), "changing Shift during a click does not move the box");
+
+        pointer(
+            pane, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(
+            pane, MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON3, MouseEvent.BUTTON1_DOWN_MASK);
+        assertTrue(changes.isEmpty(), "only the left release can finish this press");
+        pointer(
+            pane, MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1, MouseEvent.SHIFT_DOWN_MASK);
+        pointer(pane, MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1, 0);
+        assertEquals(List.of(boxWithMax(8, 3, 9)), changes);
+
+        var resized = pixel(pane, 9, 4, 10);
+        var pastOppositeFace = pixel(pane, -3, 4, 10);
+        pointer(
+            pane,
+            MouseEvent.MOUSE_PRESSED,
+            resized,
+            MouseEvent.BUTTON1,
+            MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(pane, MouseEvent.MOUSE_RELEASED, pastOppositeFace, MouseEvent.BUTTON1, 0);
+        assertEquals(List.of(boxWithMax(8, 3, 9), boxWithMax(2, 3, 9)), changes);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void theLastMotionChoosesTheAxisForTheFinalScenePosition() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var changes = new ArrayList<MemberValue>();
+        var layer = recordingBoxGrips(pane, changes);
+        var from = pixel(pane, 7, 4, 9);
+        var middle = pixel(pane, 8, 4, 9);
+        var end = pixel(pane, 9, 4, 10);
+        pointer(
+            pane, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(
+            pane,
+            MouseEvent.MOUSE_DRAGGED,
+            middle,
+            MouseEvent.NOBUTTON,
+            MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(
+            pane, MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1, MouseEvent.SHIFT_DOWN_MASK);
+        assertEquals(List.of(boxWithMax(8, 3, 9)), changes);
+
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        pointer(
+            pane, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(
+            pane,
+            MouseEvent.MOUSE_DRAGGED,
+            pixel(pane, 7, 5, 9),
+            MouseEvent.NOBUTTON,
+            MouseEvent.BUTTON1_DOWN_MASK | MouseEvent.SHIFT_DOWN_MASK);
+        pointer(pane, MouseEvent.MOUSE_RELEASED, pixel(pane, 7, 6, 9), MouseEvent.BUTTON1, 0);
+        assertEquals(List.of(boxWithMax(8, 3, 9), boxWithMax(6, 5, 8)), changes);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void changingTheSectionRetiresThePressEvenIfTheOriginalSectionReturns() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var changes = new ArrayList<MemberValue>();
+        recordingBoxGrips(pane, changes);
+        pane.setMode(ViewMode.ELEVATION);
+        var view = pane.sliceView();
+        view.setSize(600, 300);
+        view.setSectionZ(4);
+        var grip = view.shapePixel(2, 3, 4);
+        int x = (int) Math.round(grip[0]);
+        int y = (int) Math.round(grip[1]);
+        int cell = (int) Math.round(view.cellSize());
+        var from = new int[] {x, y};
+        var to = new int[] {x - cell, y + cell};
+        pointer(
+            view, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        view.setSectionZ(5);
+        view.setSectionZ(4);
+        pointer(view, MouseEvent.MOUSE_RELEASED, to, MouseEvent.BUTTON1, 0);
+        assertTrue(changes.isEmpty());
+
+        pointer(
+            view, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, MouseEvent.BUTTON1_DOWN_MASK);
+        pointer(view, MouseEvent.MOUSE_RELEASED, to, MouseEvent.BUTTON1, 0);
+        assertEquals(
+            List.of(new MemberValue.BoxValue(new Span(new Point(1, 2, 4), new Point(6, 3, 8)))),
+            changes);
+        assertEquals(4, view.sectionZ());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static HandleLayer recordingBoxGrips(View3dPane pane, List<MemberValue> changes) {
+    var layer =
+        new HandleLayer(
+            pane,
+            path -> "original",
+            (member, value, guard, done) -> {
+              assertEquals("box", member);
+              assertTrue(guard.getAsBoolean());
+              changes.add(value);
+              done.accept(null);
+            });
+    layer.show(TARGET, TypedHandlesTest.extension(), false);
+    return layer;
+  }
+
+  private static MemberValue.BoxValue boxWithMax(long x, long y, long z) {
+    return new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(x, y, z)));
+  }
+
+  @Test
   void textChangedDuringDragIsRefusedAndInFlightGuardFollowsTheCapturedText() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -715,6 +854,11 @@ class HandleLayerTest {
 
   private static void mouse(View3dPane pane, int id, int x, int y, int modifiers) {
     pane.dispatchEvent(new MouseEvent(pane, id, 0, modifiers, x, y, 1, false, MouseEvent.BUTTON1));
+  }
+
+  private static void pointer(Component view, int id, int[] at, int button, int modifiers) {
+    view.dispatchEvent(
+        new MouseEvent(view, id, 0, modifiers, at[0], at[1], button == 0 ? 0 : 1, false, button));
   }
 
   private static BufferedImage paint(HandleLayer layer, View3dPane pane) {

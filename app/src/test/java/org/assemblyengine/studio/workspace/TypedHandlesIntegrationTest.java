@@ -57,7 +57,7 @@ class TypedHandlesIntegrationTest {
   void releaseRequestsOneEnginePrintAndWritesOnlyTheChangedValueAsOneUndoableEdit()
       throws Exception {
     try (var fixture = new Fixture()) {
-      fixture.drag();
+      fixture.drag(false);
       assertEquals(1, fixture.prints.get());
       assertEquals(0, fixture.applies.get(), "the edit waits for print, but dragging never did");
       fixture.finishPrint();
@@ -390,36 +390,29 @@ class TypedHandlesIntegrationTest {
     }
 
     void drag() throws Exception {
+      drag(true);
+    }
+
+    void drag(boolean sendMotion) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         var from = pixel(7, 4, 9);
         var to = pixel(7, 5, 9);
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane,
-                MouseEvent.MOUSE_PRESSED,
-                0,
-                0,
-                from[0],
-                from[1],
-                1,
-                false,
-                MouseEvent.BUTTON1));
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane,
-                MouseEvent.MOUSE_DRAGGED,
-                0,
-                MouseEvent.SHIFT_DOWN_MASK,
-                to[0],
-                to[1],
-                1,
-                false,
-                MouseEvent.BUTTON1));
+        int leftDown = MouseEvent.BUTTON1_DOWN_MASK;
+        int shift = MouseEvent.SHIFT_DOWN_MASK;
+        int pressModifiers = sendMotion ? leftDown : leftDown | shift;
+        gripEvent(MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, pressModifiers);
+        if (sendMotion)
+          gripEvent(
+              MouseEvent.MOUSE_DRAGGED, pixel(7, 4.4, 9), MouseEvent.NOBUTTON, leftDown | shift);
         assertEquals(0, prints.get());
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane, MouseEvent.MOUSE_RELEASED, 0, 0, to[0], to[1], 1, false, MouseEvent.BUTTON1));
+        gripEvent(MouseEvent.MOUSE_RELEASED, to, MouseEvent.BUTTON1, 0);
       });
+    }
+
+    private void gripEvent(int type, int[] at, int button, int modifiers) {
+      pane.dispatchEvent(
+          new MouseEvent(
+              pane, type, 0, modifiers, at[0], at[1], button == 0 ? 0 : 1, false, button));
     }
 
     int[] pixel(double x, double y, double z) {

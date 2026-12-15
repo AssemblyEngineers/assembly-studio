@@ -53,25 +53,34 @@ public final class TypedHandles {
     this.shapes = shapes;
     shape = shapes.currentShape().orElse(null);
     value = shape == null ? null : (MemberValue) shape.value();
+    handles = readOnly || shape == null ? List.of() : handlesFor(shape, value);
+  }
+
+  private static List<Handle> handlesFor(ElementShapes.Shape shape, MemberValue value) {
+    if (value instanceof MemberValue.BoxValue) return boxHandles(shape);
+    if (!(value instanceof MemberValue.PositionsValue positions)) return List.of();
+    int axes = shape.horizontalPath() ? 5 : 7;
+    var generated = new ArrayList<Handle>(positions.points().size());
+    for (int index = 0; index < positions.points().size(); index++)
+      generated.add(new Handle(shape.name(), Shape.POINT, index, 0, axes));
+    return List.copyOf(generated);
+  }
+
+  private static List<Handle> boxHandles(ElementShapes.Shape shape) {
+    boolean footprint = shape.footprint();
+    int axes = footprint ? 5 : 7;
+    String name = shape.name();
     var generated = new ArrayList<Handle>();
-    if (!readOnly && shape != null) {
-      String name = shape.name();
-      if (value instanceof MemberValue.BoxValue) {
-        for (int corner = 0; corner < 8; corner++) {
-          if (shape.footprint() && (corner & 2) != 0) continue;
-          generated.add(new Handle(name, Shape.CORNER, corner, corner, shape.footprint() ? 5 : 7));
-        }
-        for (int axis = 0; axis < 3; axis++) {
-          if (shape.footprint() && axis == 1) continue;
-          for (int side = 0; side < 2; side++)
-            generated.add(new Handle(name, Shape.FACE, axis * 2 + side, side << axis, 1 << axis));
-        }
-      } else if (value instanceof MemberValue.PositionsValue positions) {
-        for (int index = 0; index < positions.points().size(); index++)
-          generated.add(new Handle(name, Shape.POINT, index, 0, 7));
-      }
+    for (int corner = 0; corner < 8; corner++) {
+      if (footprint && (corner & 2) != 0) continue;
+      generated.add(new Handle(name, Shape.CORNER, corner, corner, axes));
     }
-    handles = List.copyOf(generated);
+    for (int axis = 0; axis < 3; axis++) {
+      if ((axes & (1 << axis)) == 0) continue;
+      for (int side = 0; side < 2; side++)
+        generated.add(new Handle(name, Shape.FACE, axis * 2 + side, side << axis, 1 << axis));
+    }
+    return List.copyOf(generated);
   }
 
   public List<Handle> handles() {
@@ -83,8 +92,8 @@ public final class TypedHandles {
   }
 
   public double[] position(Handle handle) {
-    if (value instanceof MemberValue.PositionsValue points) {
-      var point = points.points().get(handle.index());
+    if (value instanceof MemberValue.PositionsValue) {
+      var point = pointAt(handle);
       return new double[] {point.x(), point.y(), point.z()};
     }
     var box = ((MemberValue.BoxValue) value).span();
@@ -101,6 +110,10 @@ public final class TypedHandles {
     return result;
   }
 
+  Point pointAt(Handle handle) {
+    return ((MemberValue.PositionsValue) value).points().get(handle.index());
+  }
+
   public void begin(Handle handle) {
     cancel();
     if (!handles.contains(handle)) throw new IllegalArgumentException("Unknown handle");
@@ -111,8 +124,8 @@ public final class TypedHandles {
   /// Every update is relative to the press, never to the previous rounded frame.
   public void move(double dx, double dy, double dz) {
     if (dragging == null) return;
-    long[] delta = {snap(dx), snap(dy), snap(dz)};
-    for (int axis = 0; axis < 3; axis++) if ((dragging.axes() & (1 << axis)) == 0) delta[axis] = 0;
+    // The grip's axes define which coordinates may change, including which deltas are validated.
+    long[] delta = {delta(1, dx), delta(2, dy), delta(4, dz)};
     if (before instanceof MemberValue.PositionsValue points) {
       var next = new ArrayList<>(points.points());
       var old = coordinates(next.get(dragging.index()));
@@ -131,6 +144,10 @@ public final class TypedHandles {
       }
       value = new MemberValue.BoxValue(new Span(point(min), point(max)));
     }
+  }
+
+  private long delta(int axisMask, double movement) {
+    return (dragging.axes() & axisMask) == 0 ? 0 : snap(movement);
   }
 
   /// Returns the single member change, or null for a click or a drag back to the starting cell.

@@ -195,6 +195,86 @@ class GroundPathsTest {
   }
 
   @Test
+  void aDraftWithoutAnOutlineLosesAndRecoversItsPlaneWithResidentTerrain() throws Exception {
+    try (var sampler = new Sampler()) {
+      var column = GroundPaths.Column.center(WRITTEN.points());
+      assertEquals(new GroundPaths.Column(-2, -2), column);
+      sampler.draft(column);
+      sampler.show(groundTile(-61));
+      assertTrue(sampler.height(column).isEmpty());
+      sampler.finishSample();
+      assertEquals(OptionalLong.of(-60), sampler.height(column));
+
+      sampler.show();
+      assertTrue(sampler.height(column).isEmpty());
+      sampler.show(groundTile(-52));
+      sampler.finishSample();
+      assertEquals(OptionalLong.of(-51), sampler.height(column));
+
+      sampler.draft(null);
+      assertTrue(sampler.height(column).isEmpty());
+      assertTrue(sampler.worker.jobs.isEmpty());
+    }
+  }
+
+  @Test
+  void clearingDraftDemandKeepsSharedAndInFlightOutlineSamples() throws Exception {
+    try (var sampler = new Sampler()) {
+      var outline = path(WRITTEN);
+      var shared = GroundPaths.Column.center(WRITTEN.points());
+      var draft = new GroundPaths.Column(-1, -1);
+      sampler.track(outline);
+      sampler.draft(draft);
+      sampler.show(
+          PickMeshes.tile(
+              "ground",
+              -64,
+              -64,
+              List.of(PickMeshes.Box.block(62, -61, 62, 0), PickMeshes.Box.block(63, -52, 63, 0))));
+      sampler.draft(null);
+      sampler.finishSample();
+      assertEquals(OptionalLong.of(-60), sampler.height(outline));
+      assertTrue(sampler.height(draft).isEmpty());
+      sampler.draft(shared);
+      assertEquals(OptionalLong.of(-60), sampler.height(shared));
+      sampler.draft(null);
+      assertEquals(OptionalLong.of(-60), sampler.height(shared));
+      assertTrue(sampler.worker.jobs.isEmpty());
+    }
+  }
+
+  @Test
+  void draftChangesNotifyWhenTheyObserveASceneReplacementBeforeRefresh() throws Exception {
+    try (var sampler = new Sampler()) {
+      var outline = path(WRITTEN);
+      var retained = GroundPaths.Column.center(WRITTEN.points());
+      sampler.track(outline);
+      sampler.show(groundTile(-61));
+      sampler.finishSample();
+      assertDraftReplacement(sampler, retained, retained, -51);
+      assertDraftReplacement(sampler, retained, new GroundPaths.Column(-1, -1), -41);
+      assertDraftReplacement(sampler, retained, null, -31);
+    }
+  }
+
+  private static void assertDraftReplacement(
+      Sampler sampler, GroundPaths.Column retained, GroundPaths.Column draft, int block)
+      throws Exception {
+    int before = onEdt(() -> sampler.changes);
+    SwingUtilities.invokeAndWait(() -> {
+      sampler.world.show(List.of(groundTile(block)));
+      sampler.ground.trackDraft(draft);
+      assertTrue(sampler.ground.height(retained).isEmpty());
+      sampler.ground.refresh();
+      assertEquals(before, sampler.changes, "Draft updates do not call observers recursively");
+    });
+    SwingUtilities.invokeAndWait(() -> assertEquals(before + 1, sampler.changes));
+    sampler.finishSample();
+    assertEquals(OptionalLong.of(block + 1), sampler.height(retained));
+    SwingUtilities.invokeAndWait(() -> assertEquals(before + 2, sampler.changes));
+  }
+
+  @Test
   void aReplacementRetiresThePlaneAndRejectsAQueuedAnswerForTheSameColumn() throws Exception {
     try (var sampler = new Sampler()) {
       var path = pathAt(-2, -2);
@@ -236,7 +316,7 @@ class GroundPathsTest {
         sampler.ground.close();
       });
       SwingUtilities.invokeAndWait(() -> {});
-      assertEquals(1, sampler.changes);
+      assertEquals(2, sampler.changes, "The extent retired the prior plane before disposal");
       assertTrue(sampler.height(path).isEmpty());
       assertTrue(sampler.worker.isShutdown());
     }
@@ -403,6 +483,10 @@ class GroundPathsTest {
       SwingUtilities.invokeAndWait(() -> ground.track(Stream.of(shapes), null));
     }
 
+    void draft(GroundPaths.Column column) throws Exception {
+      SwingUtilities.invokeAndWait(() -> ground.trackDraft(column));
+    }
+
     void show(TileMesh... meshes) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         world.show(List.of(meshes));
@@ -412,6 +496,10 @@ class GroundPathsTest {
 
     OptionalLong height(Shape shape) throws Exception {
       return onEdt(() -> ground.height(shape));
+    }
+
+    OptionalLong height(GroundPaths.Column column) throws Exception {
+      return onEdt(() -> ground.height(column));
     }
 
     Runnable takeWork() throws Exception {

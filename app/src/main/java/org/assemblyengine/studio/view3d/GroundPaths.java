@@ -16,20 +16,25 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 
-/// Caches resident world planes for the current outline columns. The event thread owns the
-/// requested columns and published heights. A single background task reads the matching vertices.
+/// Caches resident world planes for outlines and the active drawing. The event thread owns demand
+/// and published heights. The worker alone reads the sampled meshes' vertices.
 final class GroundPaths implements AutoCloseable {
   record Column(long x, long z) {
     static Column center(Shape shape) {
       if (!shape.horizontalPath() || !(shape.value() instanceof MemberValue.PositionsValue path))
         return null;
-      if (path.points().isEmpty()) return null;
+      return center(path.points());
+    }
+
+    static Column center(List<Point> points) {
+      if (points.isEmpty()) return null;
       long minX = Long.MAX_VALUE, maxX = Long.MIN_VALUE;
       long minZ = Long.MAX_VALUE, maxZ = Long.MIN_VALUE;
-      for (var point : path.points()) {
+      for (var point : points) {
         minX = Math.min(minX, point.x());
         maxX = Math.max(maxX, point.x());
         minZ = Math.min(minZ, point.z());
@@ -57,18 +62,22 @@ final class GroundPaths implements AutoCloseable {
 
   private record Work(Map<Column, Sample> samples, AtomicBoolean cancelled) {
     boolean obsolete(Map<Column, Sample> current) {
-      return samples.entrySet().stream().anyMatch(e -> current.get(e.getKey()) != e.getValue());
+      // Dropping one request must not discard other work from the same batch.
+      return samples.entrySet().stream().noneMatch(e -> current.get(e.getKey()) == e.getValue());
     }
   }
 
   private final ExecutorService worker;
   private final Map<Shape, Column> centers = new IdentityHashMap<>();
+  private Column draftColumn;
   private Map<Column, Sample> columns = Map.of();
   private SceneSource source;
   private Runnable changed = () -> {};
   private List<TileMesh> world = List.of();
+  private GroundTileIndex tiles = new GroundTileIndex(world);
   private Span editingExtent;
   private Work running;
+  private boolean changeQueued;
   private boolean closed;
 
   GroundPaths() {
@@ -91,8 +100,19 @@ final class GroundPaths implements AutoCloseable {
     if (closed || shape == null) return OptionalLong.empty();
     var center = centers.get(shape);
     if (center == null) center = Column.center(shape);
-    var sample = center == null ? null : columns.get(center);
+    return height(center);
+  }
+
+  OptionalLong height(Column column) {
+    var sample = column == null ? null : columns.get(column);
     return sample == null || sample.height() == null ? OptionalLong.empty() : sample.height();
+  }
+
+  /// Draft demand shares any matching outline sample and expires when the drawing ends.
+  void trackDraft(Column column) {
+    if (closed || Objects.equals(draftColumn, column)) return;
+    draftColumn = column;
+    updateDemand(false);
   }
 
   void track(Stream<Shape> shapes, Span extent) {
@@ -107,45 +127,64 @@ final class GroundPaths implements AutoCloseable {
     centers.putAll(tracked);
     boolean extentChanged = !Objects.equals(editingExtent, extent);
     editingExtent = extent;
-    if (centers.isEmpty()) {
-      world = List.of();
-      if (!columns.isEmpty()) updateColumns(false);
-      return;
-    }
-    var meshes = source == null ? world : source.meshes();
-    if (!extentChanged
-        && world == meshes
-        && columns.keySet().equals(new HashSet<>(centers.values()))) return;
-    world = meshes;
-    updateColumns(extentChanged);
+    updateDemand(extentChanged);
   }
 
   /// Called by the pane's existing scene notification, and synchronously on world replacement.
   void refresh() {
-    if (closed || source == null || centers.isEmpty()) return;
-    var meshes = source.meshes();
+    if (closed) return;
+    var meshes = residentMeshes();
     if (world == meshes) return;
-    world = meshes;
-    if (updateColumns(false)) changed.run();
+    if (syncColumns(meshes, false)) changed.run();
+    schedule();
   }
 
-  private boolean updateColumns(boolean reset) {
-    var next = new HashMap<Column, Sample>();
-    if (!centers.isEmpty()) {
-      var tiles = new GroundTileIndex(world);
-      for (var center : centers.values())
-        next.computeIfAbsent(center, column -> sampleFor(column, tiles, reset));
+  private void updateDemand(boolean reset) {
+    if (syncColumns(residentMeshes(), reset)) queueChange();
+    schedule();
+  }
+
+  private List<TileMesh> residentMeshes() {
+    if (centers.isEmpty() && draftColumn == null) return List.of();
+    return source == null ? world : source.meshes();
+  }
+
+  private boolean syncColumns(List<TileMesh> meshes, boolean reset) {
+    var demanded = new HashSet<>(centers.values());
+    if (draftColumn != null) demanded.add(draftColumn);
+    if (!reset && world == meshes && columns.keySet().equals(demanded)) return false;
+    if (world != meshes) {
+      world = meshes;
+      tiles = new GroundTileIndex(world);
     }
+    return updateColumns(demanded, reset);
+  }
+
+  private boolean updateColumns(Set<Column> demanded, boolean reset) {
+    var next = new HashMap<Column, Sample>();
+    for (var column : demanded) next.put(column, sampleFor(column, reset));
     boolean lostPlane =
-        columns.entrySet().stream()
-            .anyMatch(e -> e.getValue().visible() && next.get(e.getKey()) != e.getValue());
+        next.entrySet().stream()
+            .anyMatch(e -> {
+              var previous = columns.get(e.getKey());
+              return previous != null && previous.visible() && previous != e.getValue();
+            });
     columns = next;
     if (running != null && running.obsolete(columns)) running.cancelled().set(true);
-    schedule();
     return lostPlane;
   }
 
-  private Sample sampleFor(Column column, GroundTileIndex tiles, boolean reset) {
+  private void queueChange() {
+    if (changeQueued) return;
+    changeQueued = true;
+    // Demand can change inside a draft or outline update. Notify after that update unwinds.
+    SwingUtilities.invokeLater(() -> {
+      changeQueued = false;
+      if (!closed) changed.run();
+    });
+  }
+
+  private Sample sampleFor(Column column, boolean reset) {
     var matching = tiles.at(column);
     var previous = columns.get(column);
     // A replacement can use the same tile key. Compare by immutable mesh instance.
@@ -209,7 +248,9 @@ final class GroundPaths implements AutoCloseable {
     source = null;
     changed = () -> {};
     centers.clear();
+    draftColumn = null;
     world = List.of();
+    tiles = new GroundTileIndex(world);
     columns = Map.of();
     worker.shutdownNow();
   }

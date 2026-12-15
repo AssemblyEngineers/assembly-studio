@@ -34,8 +34,8 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 
-/// An EDT-owned, screen-space overlay. Only the handles move during a gesture; the design remains
-/// untouched until the Engine's printed edit lands. Shift-drag and Shift-Up/Down move vertically.
+/// An EDT-owned, screen-space overlay. A gesture previews movement until the Engine's printed edit
+/// lands. A horizontal path projects the preview onto saved ground and edits only X and Z.
 public final class HandleLayer {
   private static final String MOVE_PROBLEM = "handle-move";
   private static final String OPEN_FILE = "handles.open-design-file";
@@ -44,6 +44,8 @@ public final class HandleLayer {
   public interface Commit {
     void apply(String member, MemberValue value, BooleanSupplier unchanged, Consumer<String> done);
   }
+
+  private record PointerSample(int x, int y, boolean shift) {}
 
   private final View3dPane pane;
   private final Function<String, String> text;
@@ -67,8 +69,9 @@ public final class HandleLayer {
   private int hovered = -1;
   private boolean waitForTab;
   private int dragging = -1;
-  private int pressX;
-  private int pressY;
+  private PointerSample press;
+  private PointerSample lastDragSample;
+  private int pressCut;
   private double[] anchor;
   private String expected;
   private String cancelledFile;
@@ -109,6 +112,7 @@ public final class HandleLayer {
         });
     bindKeys(pane);
     bindKeys(pane.sliceView());
+    pane.sliceView().onViewChange(this::cancelDragOnCutChange);
     pane.onModeChange(() -> {
       cancel();
       waitForTab = false;
@@ -266,7 +270,8 @@ public final class HandleLayer {
   }
 
   private List<LevelGrip> shownLevels() {
-    return active == null
+    // A horizontal path's display plane is a terrain reference, so it has no level grip.
+    return active == null || horizontalPath()
         ? List.of()
         : shapes.levelsFor(active.id()).stream()
             .filter(level -> level.value().isPresent())
@@ -291,7 +296,11 @@ public final class HandleLayer {
   }
 
   boolean hasEditableHandles() {
-    return !readOnly && (showsGeometryGrips() || !levels.isEmpty() && footprint != null);
+    return !readOnly && hasGrips() && pathViewUnavailable() == null;
+  }
+
+  private boolean hasGrips() {
+    return showsGeometryGrips() || !levels.isEmpty() && footprint != null;
   }
 
   private boolean showsGeometryGrips() {
@@ -310,6 +319,25 @@ public final class HandleLayer {
     return model == null ? 0 : model.handles().size();
   }
 
+  private boolean horizontalPath() {
+    return active != null && active.horizontalPath();
+  }
+
+  private String pathViewUnavailable() {
+    if (!horizontalPath() || pane.mode() == ViewMode.PLAN) return null;
+    if (pane.footprintHeight(active).isEmpty())
+      return "Saved ground height unavailable. Edit points in Top.";
+    return pane.mode() == ViewMode.ELEVATION ? "Edit path points in Top or 3D." : null;
+  }
+
+  String pathEditingGuidance() {
+    if (readOnly
+        || !showsGeometryGrips()
+        || pane.hasToolSession()
+        || pane.slicePane().isPlanShowing()) return null;
+    return pathViewUnavailable();
+  }
+
   private LevelGrip levelGrip(int index) {
     int at = index - gripCount();
     return model != null && at >= 0 && at < levels.size() ? levels.get(at) : null;
@@ -317,6 +345,10 @@ public final class HandleLayer {
 
   private boolean slice() {
     return pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION;
+  }
+
+  private int sliceCut() {
+    return pane.mode() == ViewMode.PLAN ? pane.sliceView().layerY() : pane.sliceView().sectionZ();
   }
 
   private boolean editableSlice() {
@@ -339,14 +371,22 @@ public final class HandleLayer {
     if (pane.hasToolSession()) return "Finish or cancel the edit already in the preview.";
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
     if (pending) return "Wait for this edit to finish.";
-    return null;
+    return selectedGripUnavailable();
+  }
+
+  String selectedGripUnavailable() {
+    if (path != null && readOnly) return readOnlyReason();
+    return hasGrips() ? pathViewUnavailable() : noEditableGrip();
   }
 
   void focusFirstGrip() {
     if (!hasEditableHandles() || focusGripsUnavailable() != null) return;
     if (!slice() && pane.mode() != ViewMode.SCENE) pane.setMode(ViewMode.SCENE);
     int first = firstVisible();
-    if (slice() && showsGeometryGrips() && (first < 0 || first >= gripCount())) {
+    if (slice()
+        && !horizontalPath()
+        && showsGeometryGrips()
+        && (first < 0 || first >= gripCount())) {
       bringGripsIntoSlice();
       first = firstVisible();
     }
@@ -362,7 +402,7 @@ public final class HandleLayer {
   private void bringGripsIntoSlice() {
     var view = pane.sliceView();
     boolean top = pane.mode() == ViewMode.PLAN;
-    int at = top ? view.layerY() : view.sectionZ();
+    int at = sliceCut();
     var value = model.value();
     long closest = at;
     if (value instanceof MemberValue.BoxValue box) {
@@ -386,13 +426,14 @@ public final class HandleLayer {
 
   private boolean visible(int index) {
     if (pane.hasToolSession() || pane.slicePane().isPlanShowing()) return false;
-    if (index < gripCount() && !showsGeometryGrips()) return false;
-    if (index >= gripCount() && footprint == null) return false;
+    if (index >= gripCount()) return footprint != null && levelInSlice();
+    if (!showsGeometryGrips()) return false;
+    if (horizontalPath())
+      return (pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.SCENE)
+          && pathViewUnavailable() == null;
     if (!slice()) return pane.mode() == ViewMode.SCENE;
-    if (!editableSlice()) return false;
     boolean top = pane.mode() == ViewMode.PLAN;
-    int at = top ? pane.sliceView().layerY() : pane.sliceView().sectionZ();
-    if (index >= gripCount()) return levelInSlice();
+    int at = sliceCut();
     var handle = model.handles().get(index);
     if (model.value() instanceof MemberValue.BoxValue box)
       return boxGripVisible(box, handle, top, at);
@@ -448,8 +489,10 @@ public final class HandleLayer {
 
   private String editUnavailableReason(String id) {
     if (path != null && readOnly) return readOnlyReason();
-    if (!hasEditableHandles()) return noEditableGrip();
+    if (!hasGrips()) return noEditableGrip();
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
+    var pathReason = pathViewUnavailable();
+    if (pathReason != null) return pathReason;
     if (pane.mode() != ViewMode.SCENE && !editableSlice())
       return "Switch to 3D, Top or Side to edit grips.";
     if (pending) return "Wait for this edit to finish.";
@@ -583,8 +626,9 @@ public final class HandleLayer {
     dragging = index;
     var level = levelGrip(index);
     if (level == null) {
-      model.begin(model.handles().get(index));
-      anchor = model.position(model.handles().get(index));
+      var handle = model.handles().get(index);
+      anchor = displayedPosition(handle);
+      model.begin(handle);
     } else {
       levelBefore = level.value();
       anchor = level.anchor(footprint);
@@ -710,6 +754,27 @@ public final class HandleLayer {
     pane.repaint();
   }
 
+  void cancelPathDrag() {
+    if (horizontalPath() && dragging >= 0) cancel();
+  }
+
+  private void cancelDragOnCutChange() {
+    if (pointerOwned && dragging >= 0 && slice() && sliceCut() != pressCut) cancel();
+  }
+
+  void groundPathChanged() {
+    if (!horizontalPath()) return;
+    // The sampler withdraws a retired plane before publishing its replacement, even at the
+    // same elevation. The release still belongs to the original press after cancellation.
+    if (pane.mode() == ViewMode.SCENE && pane.footprintHeight(active).isEmpty()) {
+      cancelPathDrag();
+      hovered = -1;
+      focused = -1;
+    }
+    pane.refreshHandleTraversal();
+    pane.handleReadoutChanged();
+  }
+
   /// An outside reload can clear members before the editor publishes its replacement text.
   public void externalReload(Path file, String replacement) {
     if (pointerOwned
@@ -757,20 +822,36 @@ public final class HandleLayer {
   }
 
   private boolean updateOwnedDrag(MouseEvent event) {
-    if (event.getID() == MouseEvent.MOUSE_RELEASED) {
+    if (dragging >= 0 && !visible(dragging)) cancel();
+    if (event.getID() == MouseEvent.MOUSE_RELEASED && SwingUtilities.isLeftMouseButton(event)) {
       observeDrag();
-      pointerOwned = false;
-      cancelledFile = null;
-      cancelledText = null;
-      release();
+      finishPointerDrag(event);
       return true;
     }
     if (event.getID() == MouseEvent.MOUSE_DRAGGED) {
       observeDrag();
-      if (dragging >= 0) drag(event);
+      if (dragging >= 0) movePointer(event, event.isShiftDown());
       return true;
     }
     return false;
+  }
+
+  private void finishPointerDrag(MouseEvent event) {
+    // The release supplies the final position. Only the press or a drag sample chooses the axis.
+    if (dragging >= 0) movePointer(event, lastDragSample.shift());
+    pointerOwned = false;
+    cancelledFile = null;
+    cancelledText = null;
+    release();
+    // Even a click removes the moving wire and the drag appearance.
+    pane.repaint();
+  }
+
+  private void movePointer(MouseEvent event, boolean shift) {
+    var next = new PointerSample(event.getX(), event.getY(), shift);
+    if (next.equals(lastDragSample)) return;
+    lastDragSample = next;
+    drag(next);
   }
 
   private boolean overEditableGeometry(MouseEvent event) {
@@ -800,8 +881,9 @@ public final class HandleLayer {
     hovered = hit;
     canvas().requestFocusInWindow();
     pointerOwned = true;
-    pressX = event.getX();
-    pressY = event.getY();
+    press = new PointerSample(event.getX(), event.getY(), event.isShiftDown());
+    lastDragSample = press;
+    if (slice()) pressCut = sliceCut();
     begin(hit);
     pane.handleReadoutChanged();
     pane.repaint();
@@ -817,30 +899,32 @@ public final class HandleLayer {
     }
   }
 
-  private void drag(MouseEvent event) {
+  private void drag(PointerSample pointer) {
     var level = levelGrip(dragging);
     try {
       if (level != null) {
         if (pane.mode() == ViewMode.PLAN) return;
         double delta =
             slice()
-                ? (pressY - (double) event.getY()) / pane.sliceView().cellSize()
-                : verticalDelta(event.getY());
+                ? (press.y() - (double) pointer.y()) / pane.sliceView().cellSize()
+                : verticalDelta(pointer.y());
         level.set(ElementShapes.Level.shifted(levelBefore, TypedHandles.snap(delta)));
         pane.handleReadoutChanged();
       } else if (slice()) {
         double cell = pane.sliceView().cellSize();
-        double dx = (event.getX() - pressX) / cell, dv = (event.getY() - pressY) / cell;
+        double dx = (pointer.x() - (double) press.x()) / cell;
+        double dv = (pointer.y() - (double) press.y()) / cell;
         if (pane.mode() == ViewMode.PLAN) model.move(dx, 0, dv);
         else model.move(dx, -dv, 0);
       } else if (!active.footprint()
-          && (event.isShiftDown() || model.handles().get(dragging).axes() == 2)) {
-        model.move(0, verticalDelta(event.getY()), 0);
+          && (pointer.shift() || model.handles().get(dragging).axes() == 2)) {
+        model.move(0, verticalDelta(pointer.y()), 0);
       } else {
-        var from = horizontal(pressX, pressY, anchor[1]);
-        var to = horizontal(event.getX(), event.getY(), anchor[1]);
+        var from = horizontal(press.x(), press.y(), anchor[1]);
+        var to = horizontal(pointer.x(), pointer.y(), anchor[1]);
         if (from != null && to != null) model.move(to[0] - from[0], 0, to[1] - from[1]);
       }
+      if (horizontalPath()) pane.handleReadoutChanged();
       pane.repaint();
     } catch (IllegalArgumentException | ArithmeticException failure) {
       String label = gripName(dragging);
@@ -853,7 +937,7 @@ public final class HandleLayer {
     var a = project(anchor[0], anchor[1], anchor[2]);
     var b = project(anchor[0], anchor[1] + 1, anchor[2]);
     double scale = a == null || b == null ? 0 : b[1] - a[1];
-    return Math.abs(scale) > 0.001 ? (y - pressY) / scale : 0;
+    return Math.abs(scale) > 0.001 ? (y - (double) press.y()) / scale : 0;
   }
 
   private double[] horizontal(int x, int y, double height) {
@@ -879,8 +963,7 @@ public final class HandleLayer {
     float[] matrix = projectionMatrix();
     for (int index = 0; index < gripCount(); index++) {
       if (!visible(index)) continue;
-      var point = model.position(model.handles().get(index));
-      var screen = screen(matrix, point);
+      var screen = gripPixel(matrix, model.handles().get(index));
       if (screen == null) continue;
       double distance = Math.hypot(x - screen[0], y - screen[1]);
       // Keep the focused grip only to break a tie between coincident grips.
@@ -924,20 +1007,8 @@ public final class HandleLayer {
           + levelKeys()
           + " move Y.";
     var grip = model.handles().get(focused);
-    boolean side = pane.mode() == ViewMode.ELEVATION;
-    String keys =
-        switch (grip.axes()) {
-          case 1 -> "Left and Right move X.";
-          case 2 -> side ? "Up and Down move Y." : "Shift Up and Down move Y.";
-          case 4 -> side ? "Shift Up and Down move Z." : "Up and Down move Z.";
-          case 5 ->
-              side ? "Left and Right move X. Shift Up and Down move Z." : "Arrows move X and Z.";
-          default ->
-              side
-                  ? "Arrows move X and Y. Shift Up and Down move Z."
-                  : "Arrows move X and Z. Shift Up and Down move Y.";
-        };
-    return grip.label() + ". " + keys;
+    String title = horizontalPath() ? grip.label() + ". " + gripCoordinates(grip) : grip.label();
+    return title + ". " + movementKeys(grip);
   }
 
   int accessibleHandleCount() {
@@ -967,7 +1038,15 @@ public final class HandleLayer {
   String accessibleHandleValue(int index) {
     var level = levelGrip(index);
     if (level != null) return String.valueOf(level.value().toJson());
-    var point = model.position(model.handles().get(index));
+    return gripCoordinates(model.handles().get(index));
+  }
+
+  private String gripCoordinates(TypedHandles.Handle grip) {
+    if (horizontalPath()) {
+      var authored = model.pointAt(grip);
+      return "X " + authored.x() + ", Z " + authored.z();
+    }
+    var point = model.position(grip);
     return "X "
         + coordinate(point[0])
         + ", Y "
@@ -1007,21 +1086,24 @@ public final class HandleLayer {
     if (level != null)
       return "Use " + levelKeys() + " to move this level. Tab moves between handles.";
     var handle = model.handles().get(index);
-    boolean side = pane.mode() == ViewMode.ELEVATION;
-    String keys =
-        switch (handle.axes()) {
-          case 1 -> "Left and Right move X.";
-          case 2 -> side ? "Up and Down move Y." : "Shift Up and Down move Y.";
-          case 4 -> side ? "Shift Up and Down move Z." : "Up and Down move Z.";
-          case 5 ->
-              side ? "Left and Right move X. Shift Up and Down move Z." : "Arrows move X and Z.";
-          default ->
-              side
-                  ? "Arrows move X and Y. Shift Up and Down move Z."
-                  : "Arrows move X and Z. Shift Up and Down move Y.";
-        };
     String refusal = index == refusedIndex ? refusedMessage : null;
-    return (refusal == null ? "" : refusal + " ") + keys + " Tab moves between handles.";
+    return (refusal == null ? "" : refusal + " ")
+        + movementKeys(handle)
+        + " Tab moves between handles.";
+  }
+
+  private String movementKeys(TypedHandles.Handle handle) {
+    boolean side = pane.mode() == ViewMode.ELEVATION;
+    return switch (handle.axes()) {
+      case 1 -> "Left and Right move X.";
+      case 2 -> side ? "Up and Down move Y." : "Shift Up and Down move Y.";
+      case 4 -> side ? "Shift Up and Down move Z." : "Up and Down move Z.";
+      case 5 -> side ? "Left and Right move X. Shift Up and Down move Z." : "Arrows move X and Z.";
+      default ->
+          side
+              ? "Arrows move X and Y. Shift Up and Down move Z."
+              : "Arrows move X and Z. Shift Up and Down move Y.";
+    };
   }
 
   private String levelKeys() {
@@ -1053,6 +1135,19 @@ public final class HandleLayer {
     return pane.sliceView().shapePixel(point[0] + center, point[1] + center, point[2] + center);
   }
 
+  /// Top projects X and Z independently of the layer. In 3D only, visible path grips share the
+  /// terrain plane of the accepted shape throughout a move.
+  private double[] displayedPosition(TypedHandles.Handle handle) {
+    var point = model.position(handle);
+    if (horizontalPath() && pane.mode() == ViewMode.SCENE)
+      point[1] = pane.footprintHeight(active).orElseThrow();
+    return point;
+  }
+
+  private double[] gripPixel(float[] matrix, TypedHandles.Handle handle) {
+    return screen(matrix, displayedPosition(handle));
+  }
+
   private float[] projectionMatrix() {
     return slice()
         ? null
@@ -1064,7 +1159,7 @@ public final class HandleLayer {
     int radius = StudioTheme.px("cad-handle-hit") / 2, gap = StudioTheme.px("space-2");
     for (int index = 0; index < gripCount(); index++) {
       if (!visible(index)) continue;
-      var point = screen(matrix, model.position(model.handles().get(index)));
+      var point = gripPixel(matrix, model.handles().get(index));
       if (point == null) continue;
       int reach = index == focused && canvas().isFocusOwner() ? radius + gap : radius;
       bounds.add(
@@ -1151,6 +1246,10 @@ public final class HandleLayer {
     if (dragging < 0 || dragging >= gripCount()) return;
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
     g.setColor(StudioTheme.color("cad-selection"));
+    if (horizontalPath()) {
+      if (pane.outlinesShown()) paintMovingPathEdges(g, matrix);
+      return;
+    }
     for (int index = 0; index < model.handles().size(); index++) {
       var handle = model.handles().get(index);
       if (handle.shape() != TypedHandles.Shape.CORNER) continue;
@@ -1167,12 +1266,29 @@ public final class HandleLayer {
     }
   }
 
+  private void paintMovingPathEdges(Graphics2D g, float[] matrix) {
+    var handles = model.handles();
+    var moving = gripPixel(matrix, handles.get(dragging));
+    if (moving == null) return;
+    int last = handles.size() - 1;
+    boolean wraps = active.closed() && last > 1;
+    if (dragging > 0 || wraps)
+      paintPathEdge(g, matrix, moving, handles.get(dragging > 0 ? dragging - 1 : last));
+    if (dragging < last || wraps)
+      paintPathEdge(g, matrix, moving, handles.get(dragging < last ? dragging + 1 : 0));
+  }
+
+  private void paintPathEdge(
+      Graphics2D g, float[] matrix, double[] moving, TypedHandles.Handle neighbor) {
+    var end = gripPixel(matrix, neighbor);
+    if (end != null) g.draw(new Line2D.Double(moving[0], moving[1], end[0], end[1]));
+  }
+
   private void paintGrip(
       Graphics2D g, float[] matrix, int index, int radius, int ring, String role) {
     if (index < 0 || index >= gripCount() || !visible(index)) return;
     var handle = model.handles().get(index);
-    var point = model.position(handle);
-    var screen = screen(matrix, point);
+    var screen = gripPixel(matrix, handle);
     if (screen == null) return;
     double x = screen[0], y = screen[1];
     boolean focus = index == focused && canvas().isFocusOwner();
@@ -1260,15 +1376,7 @@ public final class HandleLayer {
       boolean draggingHandle,
       boolean unavailable,
       boolean refused) {
-    var point = model.position(handle);
-    String value =
-        handle.label()
-            + "  X "
-            + coordinate(point[0])
-            + ", Y "
-            + coordinate(point[1])
-            + ", Z "
-            + coordinate(point[2]);
+    String value = handle.label() + "  " + gripCoordinates(handle);
     if (refused) value += " · " + refusedMessage;
     var clip = slice() ? pane.sliceView().drawingBounds() : pane.editBounds();
     if (clip.isEmpty()) return new Rectangle();

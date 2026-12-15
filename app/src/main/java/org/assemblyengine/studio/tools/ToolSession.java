@@ -170,6 +170,9 @@ public final class ToolSession implements AutoCloseable {
   /// The Y extent a footprint box is written with.
   public record Heights(long floor, long ceiling) {}
 
+  /// A horizontal sequence carries an empty footprint. The optional values below belong to boxes
+  /// alone, and never take part in constructing a sequence's authored coordinates.
+  ///
   /// @param heights the extent the design's other boxes of this kind have, or null for the whole
   ///   height of the site
   public record Footprint(FootprintLevel level, Long redrawY, Heights heights) {
@@ -198,6 +201,12 @@ public final class ToolSession implements AutoCloseable {
       LevelReach reach) {
     public HostDraft {
       ghost = List.copyOf(ghost);
+      if (placement instanceof ToolClient.Sequence
+          && footprint != null
+          && (footprint.level() != null
+              || footprint.redrawY() != null
+              || footprint.heights() != null))
+        throw new IllegalArgumentException("A horizontal sequence has no box levels");
     }
 
     public HostDraft(
@@ -333,7 +342,9 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean drawingFootprint() {
-    return hostDraft != null && hostDraft.footprint() != null;
+    return hostDraft != null
+        && hostDraft.placement() instanceof ToolClient.Box
+        && hostDraft.footprint() != null;
   }
 
   public FootprintLevel footprintLevel() {
@@ -548,7 +559,8 @@ public final class ToolSession implements AutoCloseable {
     var min = bounds.min();
     var max = bounds.max();
     String reason = outside("X", point.x(), min.x(), max.x());
-    if (reason == null && !drawingFootprint()) reason = outside("Y", point.y(), min.y(), max.y());
+    if (reason == null && (hostDraft == null || hostDraft.footprint() == null))
+      reason = outside("Y", point.y(), min.y(), max.y());
     if (reason == null) reason = outside("Z", point.z(), min.z(), max.z());
     return reason;
   }
@@ -677,6 +689,12 @@ public final class ToolSession implements AutoCloseable {
         return;
       }
       if (drawing.isEmpty()) groundCorner = point;
+    } else if (hostDraft != null && hostDraft.footprint() != null) {
+      String reason = typedPointError(point);
+      if (reason != null) {
+        drawingError(reason);
+        return;
+      }
     }
     drawingError = null;
     drawing.add(point);
@@ -1137,7 +1155,8 @@ public final class ToolSession implements AutoCloseable {
             default -> null;
           };
       case "commit" -> commitUnavailable();
-      case "move", "insert", "remove", "pick", "range", "place" ->
+      case "insert", "remove" -> workerPointUnavailable();
+      case "move", "pick", "range", "place" ->
           phase == Phase.ACTIVE
               ? null
               : phase == Phase.IDLE
@@ -1147,10 +1166,17 @@ public final class ToolSession implements AutoCloseable {
     };
   }
 
+  private String workerPointUnavailable() {
+    String reason = unavailableReason("move");
+    if (reason != null) return reason;
+    return session == null ? "Select a point in an extension tool first." : null;
+  }
+
   private String commitUnavailable() {
     if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
     if (placement() != null && drawing.size() < placement().min()) {
-      return "Place at least " + placement().min() + " points first.";
+      int minimum = placement().min();
+      return minimum == 1 ? "Place a point first." : "Place at least " + minimum + " points first.";
     }
     if (footprintLevelStep() && levelValue() == null) {
       return "No ground is loaded at the centre of this footprint.";

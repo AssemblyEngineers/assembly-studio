@@ -12,9 +12,11 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -60,6 +62,11 @@ public final class ToolLayer {
   private Runnable changeHeight;
   private ToolSession.HostDraft appendDraft;
   private boolean appendClosed;
+  private GroundPaths groundPaths;
+  private ToolSession.HostDraft pathDraft;
+  private GroundPaths.Column retainedColumn;
+  private GroundPaths.Column draftColumn;
+  private OptionalLong draftPathHeight = OptionalLong.empty();
   private Function<String, String> drawingRefusal = this::drawingReason;
   private Consumer<String> drawingCommand = this::runDrawingCommand;
   private Supplier<List<TileMesh>> terrain = List::of;
@@ -128,6 +135,7 @@ public final class ToolLayer {
     pane.onModeChange(() -> {
       trackingHeight = false;
       heightInset.endDrag();
+      if (pathDraft != null) clearDrawingPointer();
       refreshPrompt();
     });
     top.onViewChange(() -> {
@@ -169,6 +177,7 @@ public final class ToolLayer {
     }
     if (session.session() == null) dragging = -1;
     if (appendDraft != session.hostDraft()) appendDraft = null;
+    updatePathDraft();
     if (!session.adjustableHeight()) trackingHeight = false;
     if (session.placement() == null || session.drawing().isEmpty() && session.busy()) {
       sampledCorner = sampledOpposite = terrainLevel = null;
@@ -182,6 +191,51 @@ public final class ToolLayer {
     top.repaint();
     pane.refreshHandleTraversal();
     pane.repaint();
+  }
+
+  private void updatePathDraft() {
+    var draft = session.hostDraft();
+    var path =
+        draft != null
+                && draft.placement() instanceof ToolClient.Sequence
+                && draft.footprint() != null
+            ? draft
+            : null;
+    if (path != pathDraft) {
+      pathDraft = path;
+      retainedColumn = path == null ? null : GroundPaths.Column.center(path.ghost());
+      clearDrawingPointer();
+    }
+    trackDraftColumn();
+  }
+
+  private void trackDraftColumn() {
+    var column = draftCenter();
+    if (Objects.equals(draftColumn, column)) return;
+    draftColumn = column;
+    groundPaths.trackDraft(column);
+    groundPathsChanged();
+  }
+
+  private GroundPaths.Column draftCenter() {
+    if (pathDraft == null) return null;
+    var placed = session.drawing();
+    if (placed.isEmpty()) return retainedColumn;
+    if (appendDraft == null) return GroundPaths.Column.center(placed);
+    var combined = new ArrayList<>(pathDraft.ghost());
+    combined.addAll(placed);
+    return GroundPaths.Column.center(combined);
+  }
+
+  void groundPaths(GroundPaths paths) {
+    groundPaths = paths;
+  }
+
+  void groundPathsChanged() {
+    var height = groundPaths.height(draftColumn);
+    if (draftPathHeight.equals(height)) return;
+    draftPathHeight = height;
+    clearDrawingPointer();
   }
 
   /// A newly armed tool needs a snap point even when the pointer has not moved.
@@ -379,6 +433,7 @@ public final class ToolLayer {
   public void appendPoints(boolean closed) {
     appendDraft = session.hostDraft();
     appendClosed = closed;
+    trackDraftColumn();
     drawingInputChanged();
     pane.repaint();
     pane.sliceView().repaint();
@@ -475,7 +530,7 @@ public final class ToolLayer {
 
   public void terrain(Supplier<List<TileMesh>> visibleMeshes) {
     terrain = visibleMeshes;
-    session.refreshFootprintGround();
+    terrainChanged();
   }
 
   public void terrainChanged() {
@@ -488,7 +543,9 @@ public final class ToolLayer {
 
   public boolean redrawingShape() {
     var draft = session.hostDraft();
-    return draft != null && !draft.ghost().isEmpty();
+    return draft != null
+        && !draft.ghost().isEmpty()
+        && (pathDraft == null || pane.mode() != ViewMode.ELEVATION);
   }
 
   public void externalJobs(BooleanSupplier running) {
@@ -755,6 +812,10 @@ public final class ToolLayer {
   private void trackDrawingCell(List<Point> points, boolean top, boolean place) {
     hover = placementCell(pointerX, pointerY, top);
     if (hover != null && session.redrawingBox()) hover = redrawPick(hover);
+    if (place && pathDraft != null) {
+      placePathPoint();
+      return;
+    }
     if (hover == null || !place) return;
     if (session.placement() instanceof ToolClient.Box && points.size() == 1) {
       session.oppositeCorner(hover);
@@ -769,6 +830,19 @@ public final class ToolLayer {
     } else if (points.size() < session.placement().max()) {
       session.addCell(hover);
     }
+  }
+
+  private void placePathPoint() {
+    if (hover != null) {
+      session.addCell(hover);
+      return;
+    }
+    session.drawingError(
+        pane.mode() == ViewMode.ELEVATION
+            ? "Use Top or 3D to click a point, or type its coordinates."
+            : draftColumn != null
+                ? "No saved ground is loaded at the path’s centre. Use Top or type coordinates."
+                : "Pick saved ground, switch to Top, or type the point’s coordinates.");
   }
 
   private boolean closesSequence(List<Point> points, boolean top) {
@@ -857,6 +931,7 @@ public final class ToolLayer {
   }
 
   private Point placementCell(int x, int yPixel, boolean slice) {
+    if (pathDraft != null) return pathCell(x, yPixel, slice);
     if (slice) return pane.sliceView().placementCell(x, yPixel);
     if (session.redrawingBox()) {
       long y =
@@ -876,6 +951,22 @@ public final class ToolLayer {
             ? Math.round(pane.camera().y())
             : session.drawing().getLast().y();
     return cellAtHeight(x, yPixel, y);
+  }
+
+  private Point pathCell(int x, int y, boolean slice) {
+    if (slice) return pane.mode() == ViewMode.PLAN ? pane.sliceView().placementCell(x, y) : null;
+    var plane = groundPaths.height(draftColumn);
+    var hit = plane.isPresent() ? cellAtHeight(x, y, plane.getAsLong()) : initialPathCell(x, y);
+    // Both pointer views author at Top's layer. The 3D hit only supplies X and Z.
+    return hit == null ? null : new Point(hit.x(), pane.sliceView().layerY(), hit.z());
+  }
+
+  private Point initialPathCell(int x, int y) {
+    if (draftColumn != null) return null;
+    return ground(
+        pane.rayAt(x, y),
+        pane.cutLevel(),
+        terrain.get().stream().filter(mesh -> mesh.detail() == TilePlan.WHOLE).toList());
   }
 
   private Point cellAtHeight(int x, int yPixel, long y) {
@@ -904,11 +995,30 @@ public final class ToolLayer {
 
   private void paintDrawing(Graphics2D g, Projection projection) {
     if (session.placement() == null) return;
-    var points = session.drawing();
-    var draft = session.hostDraft();
+    if (pathDraft != null) {
+      paintHorizontalPath(g, projection);
+      return;
+    }
     boolean footprint = session.drawingFootprint();
     long footprintY = footprint ? session.footprintY() : 0;
-    paintDraftGhost(g, projection, draft, footprint, footprintY);
+    paintDraftGhost(g, projection, session.hostDraft(), footprint, footprintY);
+    paintPlacedPoints(g, projection, footprint, footprintY);
+  }
+
+  private void paintHorizontalPath(Graphics2D g, Projection projection) {
+    // An append shares one plane with its prefix. A redraw keeps the previous outline as a
+    // reference.
+    var plane = groundPaths.height(draftColumn);
+    var ghostHeight = appendDraft == null ? groundPaths.height(retainedColumn) : plane;
+    var ghost = pathProjection(projection, ghostHeight);
+    if (ghost != null) paintDraftGhost(g, ghost, pathDraft, false, 0);
+    var placed = pathProjection(projection, plane);
+    if (placed != null) paintPlacedPoints(g, placed, false, 0);
+  }
+
+  private void paintPlacedPoints(
+      Graphics2D g, Projection projection, boolean footprint, long footprintY) {
+    var points = session.drawing();
     g.setColor(StudioTheme.color("cad-snap"));
     g.setStroke(draftStroke);
     Point firstPoint = points.isEmpty() ? null : points.getFirst();
@@ -924,6 +1034,20 @@ public final class ToolLayer {
       paintBoxMeasurements(g, projection, firstPoint, end, footprint, footprintY);
     paintMeasurement(g);
     paintPlacementPointer(g, projection, points, previous, box, radius);
+  }
+
+  private Projection pathProjection(Projection projection, OptionalLong height) {
+    return switch (pane.mode()) {
+      case PLAN -> projection;
+      case SCENE -> {
+        if (height.isPresent()) {
+          long y = height.getAsLong();
+          yield (x, ignored, z) -> projection.pixel(x, y, z);
+        }
+        yield draftColumn == null ? projection : null;
+      }
+      default -> null;
+    };
   }
 
   private void paintDraftGhost(
@@ -1047,7 +1171,8 @@ public final class ToolLayer {
     g.drawLine(pointerX - radius, pointerY, pointerX + radius, pointerY);
     g.drawLine(pointerX, pointerY - radius, pointerX, pointerY + radius);
     if (points.isEmpty()) {
-      paintPointerChip(g, "X " + hover.x() + "  Y " + hover.y() + "  Z " + hover.z());
+      String y = pathDraft == null ? "  Y " + hover.y() : "";
+      paintPointerChip(g, "X " + hover.x() + y + "  Z " + hover.z());
     } else if (!box) {
       paintPointerChip(g, segmentMeasurement(points));
     }
@@ -1058,7 +1183,7 @@ public final class ToolLayer {
     double length =
         Math.hypot(
             Math.hypot((double) hover.x() - last.x(), (double) hover.z() - last.z()),
-            (double) hover.y() - last.y());
+            pathDraft == null ? (double) hover.y() - last.y() : 0);
     return String.format(
         Locale.ROOT,
         "%.1f blocks · %d %s",

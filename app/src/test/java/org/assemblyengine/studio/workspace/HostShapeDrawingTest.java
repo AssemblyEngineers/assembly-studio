@@ -11,11 +11,14 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,8 +27,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
@@ -52,10 +58,15 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.view3d.Bounds;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.CellRun;
+import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.TestScene;
+import org.assemblyengine.studio.view3d.TextureAtlas;
+import org.assemblyengine.studio.view3d.TileMesh;
+import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
@@ -97,12 +108,39 @@ class HostShapeDrawingTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"path-append", "path-redraw", "path-add", "path-remove"})
+  void horizontalEditsPrintOnlyTheIntendedAuthoredPoints(String operation) throws Exception {
+    var scenario = Scenario.valueOf(operation.replace('-', '_').toUpperCase(Locale.ROOT));
+    var design = new DesignText(scenario);
+    var file = site.resolve("valid.ae");
+    Files.writeString(file, design.original());
+    try (var fixture = new DrawingFixture(file, design)) {
+      SwingUtilities.invokeAndWait(fixture::open);
+      fixture.loaded.get(5, TimeUnit.SECONDS);
+      if (scenario == Scenario.PATH_APPEND) {
+        SwingUtilities.invokeAndWait(fixture::startPathAppend);
+        fixture.awaitAppendPlane();
+        ReviewScreenshotTest.shootEveryTheme(
+            "horizontal-path-append", fixture.preview, new Dimension(640, 420));
+      }
+      SwingUtilities.invokeAndWait(fixture::keepDrawing);
+      fixture.assertKeptDrawing();
+    }
+  }
+
   private static final ElementShapes.ShapeId SECOND_ROW =
       new ElementShapes.ShapeId("rows", 1, "box");
+  private static final ElementShapes.ShapeId POINTS = new ElementShapes.ShapeId("points", -1, null);
   private static final Span EXISTING_BOX = new Span(new Point(0, 0, 0), new Point(2, 3, 4));
   private static final Span ADDED_BOX = new Span(new Point(1, 2, 3), new Point(7, 8, 9));
   private static final List<Point> EXISTING_POINTS =
       List.of(new Point(2, 4, 4), new Point(3, 4, 7), new Point(7, 4, 8));
+  private static final List<Point> AUTHORED_PATH =
+      List.of(new Point(2, -27, 4), new Point(3, 0, 7), new Point(7, 35, 8));
+  private static final Point TYPED_PATH_POINT = new Point(4, 19, 6);
+  private static final Point TOP_PATH_POINT = new Point(7, 2, 6);
+  private static final Point THIRD_PATH_POINT = new Point(6, -39, 7);
   private static final Point FIRST_EXTRA_POINT = new Point(4, 4, 6);
   private static final Point SECOND_EXTRA_POINT = new Point(8, 4, 6);
   private static final String SNAPSHOT = "0".repeat(64);
@@ -114,6 +152,9 @@ class HostShapeDrawingTest {
     REDRAW_ROW,
     CHANGE_HEIGHT,
     APPEND_POINTS,
+    REDRAW_PATH,
+    ADD_PATH,
+    REMOVE_PATH_POINT,
     PICK_LEVEL,
     ADD_PAD,
     REDRAW_PAD
@@ -148,6 +189,10 @@ class HostShapeDrawingTest {
     HEIGHT(Operation.CHANGE_HEIGHT, ViewMode.ELEVATION),
     POINTS_RIDGE(Operation.APPEND_POINTS, ViewMode.SCENE),
     POINTS_HILL(Operation.APPEND_POINTS, ViewMode.SCENE),
+    PATH_APPEND(Operation.APPEND_POINTS, ViewMode.PLAN),
+    PATH_REDRAW(Operation.REDRAW_PATH, ViewMode.PLAN),
+    PATH_ADD(Operation.ADD_PATH, ViewMode.PLAN),
+    PATH_REMOVE(Operation.REMOVE_PATH_POINT, ViewMode.PLAN),
     LEVEL(Operation.PICK_LEVEL, ViewMode.SCENE),
     FOOTPRINT(Operation.ADD_PAD, ViewMode.PLAN),
     FOOTPRINT_DEFAULT(Operation.ADD_PAD, ViewMode.PLAN, LevelChoice.DEFAULT),
@@ -186,11 +231,21 @@ class HostShapeDrawingTest {
     }
 
     boolean closedPoints() {
-      return this == POINTS_HILL;
+      return this == POINTS_HILL || this == PATH_REDRAW;
     }
 
     String pointShape() {
+      if (horizontalPath()) return closedPoints() ? "loop" : "line";
       return closedPoints() ? "hill" : "ridge";
+    }
+
+    String pointLabel() {
+      return switch (this) {
+        case PATH_APPEND -> "Terrace points";
+        case PATH_REDRAW -> "GPS points";
+        case PATH_ADD -> "Hudson path";
+        default -> "Points";
+      };
     }
 
     List<Point> appendedPoints() {
@@ -198,6 +253,37 @@ class HostShapeDrawingTest {
       points.add(FIRST_EXTRA_POINT);
       if (!closedPoints()) points.add(SECOND_EXTRA_POINT);
       return List.copyOf(points);
+    }
+
+    boolean horizontalPath() {
+      return switch (this) {
+        case PATH_APPEND, PATH_REDRAW, PATH_ADD, PATH_REMOVE -> true;
+        default -> false;
+      };
+    }
+
+    boolean editsPoints() {
+      return horizontalPath() || operation == Operation.APPEND_POINTS;
+    }
+
+    List<Point> originalPoints() {
+      return horizontalPath() ? AUTHORED_PATH : EXISTING_POINTS;
+    }
+
+    List<Point> printedPoints() {
+      return switch (this) {
+        case PATH_APPEND ->
+            List.of(
+                AUTHORED_PATH.get(0),
+                AUTHORED_PATH.get(1),
+                AUTHORED_PATH.get(2),
+                TYPED_PATH_POINT,
+                TOP_PATH_POINT);
+        case PATH_REDRAW -> List.of(TYPED_PATH_POINT, TOP_PATH_POINT, THIRD_PATH_POINT);
+        case PATH_ADD -> List.of(TYPED_PATH_POINT);
+        case PATH_REMOVE -> List.of(AUTHORED_PATH.getFirst(), AUTHORED_PATH.getLast());
+        default -> appendedPoints();
+      };
     }
 
     Span drawnBox() {
@@ -208,7 +294,8 @@ class HostShapeDrawingTest {
         case REDRAW_ROW, REDRAW_PAD -> redrawnBox();
         case CHANGE_HEIGHT -> new Span(new Point(0, -1, 0), new Point(2, 4, 4));
         case PICK_LEVEL -> EXISTING_BOX;
-        case APPEND_POINTS -> throw new AssertionError("A point list has no drawn box");
+        case APPEND_POINTS, REDRAW_PATH, ADD_PATH, REMOVE_PATH_POINT ->
+            throw new AssertionError("A point list has no drawn box");
       };
     }
 
@@ -243,7 +330,10 @@ class HostShapeDrawingTest {
     }
 
     String original() {
-      return document(secondRow(EXISTING_BOX, "4"), "", EXISTING_POINTS);
+      return document(
+          secondRow(EXISTING_BOX, "4"),
+          "",
+          scenario.operation == Operation.ADD_PATH ? null : scenario.originalPoints());
     }
 
     String printed() {
@@ -256,8 +346,8 @@ class HostShapeDrawingTest {
                 + " }";
         return document(secondRow(EXISTING_BOX, "4"), added, EXISTING_POINTS);
       }
-      if (scenario.operation == Operation.APPEND_POINTS) {
-        return document(secondRow(EXISTING_BOX, "4"), "", scenario.appendedPoints());
+      if (scenario.editsPoints()) {
+        return document(secondRow(EXISTING_BOX, "4"), "", scenario.printedPoints());
       }
       var level = scenario.operation == Operation.PICK_LEVEL ? "6" : "4";
       return document(secondRow(scenario.drawnBox(), level), "", EXISTING_POINTS);
@@ -268,15 +358,13 @@ class HostShapeDrawingTest {
     }
 
     private String document(String second, String added, List<Point> points) {
-      String end =
-          scenario.operation == Operation.APPEND_POINTS
-              ? " shape = "
-                  + scenario.pointShape()
-                  + " points = "
-                  + points.stream()
-                      .map(HostShapeDrawingTest::pointText)
-                      .collect(Collectors.joining(",", "[", "]"))
-              : "";
+      String end = scenario.editsPoints() ? " shape = " + scenario.pointShape() : "";
+      if (scenario.editsPoints() && points != null)
+        end +=
+            " points = "
+                + points.stream()
+                    .map(HostShapeDrawingTest::pointText)
+                    .collect(Collectors.joining(",", "[", "]"));
       return "# untouched comment\nterrace explicit { rows = ["
           + firstRow()
           + ", "
@@ -311,6 +399,7 @@ class HostShapeDrawingTest {
     final CompletableFuture<WorkspaceEditApplier.Outcome> heightApplied = new CompletableFuture<>();
     final ElementShapes shapes = new ElementShapes();
     String refusal;
+    boolean checking;
     String reported;
     SiteActions actions;
     View3dPane preview;
@@ -327,12 +416,15 @@ class HostShapeDrawingTest {
     void open() {
       StudioTheme.install(Theme.DARK);
       actions = new SiteActions();
-      preview = new View3dPane(new TestScene(), ignored -> {});
-      preview.setSize(420, 280);
+      var scene = scenario == Scenario.PATH_APPEND ? pathTerrain() : new TestScene();
+      preview = new View3dPane(scene, ignored -> {});
+      if (scenario.horizontalPath()) preview.setSize(640, 420);
+      else preview.setSize(420, 280);
       preview.moveTo(new Camera(4, 0, 5, Math.toRadians(145), Math.toRadians(30), 30));
       preview.useSlices(new DrawingSlice(scenario.choice));
       preview.setMode(scenario.mode);
-      var language = recordLanguage();
+      if (scenario.horizontalPath()) preview.sliceView().setLayerY(2);
+      var language = recordLanguage(() -> checking);
       var channel = new DrawingPrinter(file, design, prints, new RecordedServe(RECORD_FIELDS));
       panel =
           new ToolPanel(
@@ -353,11 +445,13 @@ class HostShapeDrawingTest {
               selection,
               new WorkspaceClient(channel),
               this::applyPrint,
-              ignored -> {});
+              id -> inspector.runFormAction(id));
       inspector.onMembers(this::publishMembers);
       drawing =
           new HostShapeDrawing(
               panel, shapes, inspector, () -> refusal, (member, row, field) -> null);
+      if (scenario.operation == Operation.REMOVE_PATH_POINT)
+        inspector.configureShapes(shapes, drawing);
       selection.select("explicit");
     }
 
@@ -412,7 +506,7 @@ class HostShapeDrawingTest {
     }
 
     private String shapeLabel(String member, boolean singular) {
-      if (member.equals("points")) return "Points";
+      if (member.equals("points")) return scenario.pointLabel();
       if (scenario.footprint()) return singular ? "Pad" : "Pads";
       return singular ? "Row" : "Rows";
     }
@@ -470,11 +564,162 @@ class HostShapeDrawingTest {
       switch (scenario.operation) {
         case PICK_LEVEL -> pickStepLevel();
         case CHANGE_HEIGHT -> resizeExistingRow();
-        case APPEND_POINTS -> appendPoints();
+        case APPEND_POINTS -> {
+          if (scenario.horizontalPath()) appendPath();
+          else appendPoints();
+        }
+        case REDRAW_PATH -> redrawPath();
+        case ADD_PATH -> addPath();
+        case REMOVE_PATH_POINT -> removePathPoint();
         case ADD_PAD -> addPad();
         case REDRAW_ROW, REDRAW_PAD -> redraw();
         case ADD_BOX -> addBox();
       }
+    }
+
+    private void startPathAppend() {
+      assertSavedInputsGate();
+      drawing.addPoint(POINTS);
+      var session = panel.session();
+      assertEquals("Point 4 · Add point after X 7, Z 8", promptName());
+      assertFinishCopy("Update terrace points", "Place a point first.");
+      var prompt = find(preview, DrawingPrompt.class, null);
+      assertTrue(
+          prompt
+              .getAccessibleContext()
+              .getAccessibleDescription()
+              .contains("Start typing X, Y, Z, then press Enter to place the point."));
+      assertEquals(AUTHORED_PATH, session.hostDraft().ghost());
+      assertNotNull(drawing.changeHeightReason(POINTS));
+      assertNotNull(session.unavailableReason("insert"));
+      assertNotNull(session.unavailableReason("remove"));
+      assertNotNull(session.backReason());
+      typePoint(TYPED_PATH_POINT);
+      assertFinishCopy("Update terrace points", null);
+      var slice = preview.sliceView();
+      var drawingArea = slice.drawingBounds();
+      var center = slice.placementPixel(4, 2, 6);
+      slice.panBy(drawingArea.getCenterX() - center[0], drawingArea.getCenterY() - center[1]);
+    }
+
+    private void awaitAppendPlane() throws Exception {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      var ready = new AtomicBoolean();
+      do {
+        SwingUtilities.invokeAndWait(() ->
+            ready.set(
+                preview
+                    .footprintHeight(shapes.currentShape().orElseThrow())
+                    .equals(OptionalLong.of(1))));
+        if (ready.get()) return;
+        Thread.sleep(5);
+      } while (System.nanoTime() < deadline);
+      fail("The resident ground did not resolve the append plane");
+    }
+
+    private void appendPath() {
+      var session = panel.session();
+      pick(preview, TOP_PATH_POINT);
+      press(canvas(preview), KeyEvent.VK_BACK_SPACE);
+      assertEquals(List.of(TYPED_PATH_POINT), session.drawing());
+      assertEquals(AUTHORED_PATH, session.hostDraft().ghost());
+      assertTrue(prints.isEmpty());
+      preview.setMode(ViewMode.SCENE);
+      preview.sliceView().setLayerY(2);
+      pick(preview, new Point(TOP_PATH_POINT.x(), 1, TOP_PATH_POINT.z()));
+      assertEquals(List.of(TYPED_PATH_POINT, TOP_PATH_POINT), session.drawing());
+      checking = true;
+      assertEquals(
+          "Wait for the selected element to finish loading.",
+          panel.unavailableReason("tools.commit"));
+      press(canvas(preview), KeyEvent.VK_ENTER);
+      assertTrue(prints.isEmpty());
+      checking = false;
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void assertSavedInputsGate() {
+      checking = true;
+      var reason = "Wait for the selected element to finish loading.";
+      assertEquals(reason, drawing.addPointReason(POINTS));
+      assertEquals(reason, drawing.pickReason(POINTS));
+      assertEquals(reason, drawing.addReason("points"));
+      drawing.addPoint(POINTS);
+      drawing.redraw(POINTS);
+      drawing.add("points");
+      assertNull(panel.session().hostDraft());
+      assertTrue(prints.isEmpty());
+      checking = false;
+    }
+
+    private void redrawPath() {
+      drawing.redraw(POINTS);
+      var session = panel.session();
+      assertEquals(AUTHORED_PATH, session.hostDraft().ghost());
+      assertEquals(3, session.placement().min());
+      assertFinishCopy("Update GPS points", "Place at least 3 points first.");
+      preview.setMode(ViewMode.SCENE);
+      pick(preview, 4, 0, 6);
+      assertTrue(session.drawing().isEmpty(), "The camera and authored Y cannot replace ground");
+      preview.setMode(ViewMode.ELEVATION);
+      pick(preview, 4, 2, 6);
+      assertTrue(session.drawing().isEmpty(), "Side does not set horizontal points");
+      preview.setMode(ViewMode.PLAN);
+      preview.sliceView().setLayerY(2);
+      typePoint(TYPED_PATH_POINT);
+      pick(preview, TOP_PATH_POINT);
+      assertFinishCopy("Update GPS points", "Place at least 3 points first.");
+      press(canvas(preview), KeyEvent.VK_ENTER);
+      assertTrue(prints.isEmpty(), "The replacement needs its own third point");
+      typePoint(THIRD_PATH_POINT);
+      assertFinishCopy("Update GPS points", null);
+      assertFalse(session.heightStep());
+      assertFalse(session.footprintLevelStep());
+      assertEquals(POINTS, shapes.current().orElseThrow());
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void addPath() {
+      drawing.add("points");
+      assertTrue(panel.session().hostDraft().ghost().isEmpty());
+      assertFinishCopy("Add “Hudson path”", "Place a point first.");
+      typePoint(TYPED_PATH_POINT);
+      assertFinishCopy("Add “Hudson path”", null);
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void removePathPoint() {
+      assertTrue(
+          inspector.runAddressAction(
+              new ElementShapes.ShapeId("points", 1, null), "inspector.removeRow"));
+    }
+
+    private void typePoint(Point point) {
+      assertNull(panel.unavailableReason("tools.draw"));
+      String coordinates = point.x() + ", " + point.y() + ", " + point.z();
+      var surface = canvas(preview);
+      java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+          .redispatchEvent(
+              surface,
+              new KeyEvent(
+                  surface, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, coordinates.charAt(0)));
+      var input = findAfterLayout(preview, JTextField.class, "Drawing point X, Y, Z in blocks");
+      assertNotNull(input);
+      assertEquals(coordinates.substring(0, 1), input.getText());
+      assertEquals(
+          "Submit the typed value or clear the field first.",
+          panel.unavailableReason("tools.commit"));
+      input.setText(coordinates);
+      input.postActionEvent();
+    }
+
+    private void assertFinishCopy(String label, String reason) {
+      var button = findAfterLayout(preview, JButton.class, label);
+      assertNotNull(button);
+      assertEquals(label, button.getText());
+      assertEquals(reason == null, button.isEnabled());
+      assertEquals(reason, panel.unavailableReason("tools.commit"));
+      if (reason != null) assertTrue(button.getToolTipText().contains(reason));
     }
 
     private void pickStepLevel() {
@@ -629,10 +874,10 @@ class HostShapeDrawingTest {
       assertEquals(1, prints.size());
       var request = prints.getFirst();
       assertEquals(SNAPSHOT, request.get("snapshot"));
-      if (scenario.operation == Operation.APPEND_POINTS) {
+      if (scenario.editsPoints()) {
         assertEquals("points", request.get("member"));
         assertEquals(
-            scenario.appendedPoints().stream().map(Point::toJson).toList(), request.get("value"));
+            scenario.printedPoints().stream().map(Point::toJson).toList(), request.get("value"));
       } else {
         assertPrintedRows(request);
         assertRedrawHeightBehavior();
@@ -776,7 +1021,7 @@ class HostShapeDrawingTest {
     }
   }
 
-  private static LanguageServer recordLanguage() {
+  private static LanguageServer recordLanguage(BooleanSupplier checking) {
     var fallback = new UnavailableLanguageServer();
     return (LanguageServer)
         Proxy.newProxyInstance(
@@ -785,6 +1030,7 @@ class HostShapeDrawingTest {
             (proxy, method, args) ->
                 switch (method.getName()) {
                   case "state" -> LanguageServer.State.READY;
+                  case "checkingDesign" -> checking.getAsBoolean();
                   case "elements" ->
                       List.of(
                           new LanguageServer.Element(
@@ -818,6 +1064,31 @@ class HostShapeDrawingTest {
     }
 
     public void onChange(Runnable listener) {}
+  }
+
+  private static SceneSource pathTerrain() {
+    var vertices =
+        ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
+    // One upward face, on the plane above saved block Y 0.
+    for (var corner : new int[][] {{0, 0}, {0, 12}, {12, 12}, {12, 0}}) {
+      vertices.putShort((short) (corner[0] * VertexLayout.UNITS));
+      vertices.putShort((short) VertexLayout.UNITS);
+      vertices.putShort((short) (corner[1] * VertexLayout.UNITS));
+      vertices.putInt(0).putShort((short) TileMesh.UNTEXTURED).putInt(-1);
+    }
+    vertices.flip();
+    var meshes = List.of(new TileMesh("ground", 0, vertices, 1, new Bounds(0, 0, 0, 0)));
+    return new SceneSource() {
+      public List<TileMesh> meshes() {
+        return meshes;
+      }
+
+      public TextureAtlas atlas() {
+        return null;
+      }
+
+      public void onChange(Runnable listener) {}
+    };
   }
 
   private record DrawingPrinter(
@@ -900,7 +1171,7 @@ class HostShapeDrawingTest {
             Json.array(result.get("members")).stream()
                 .map(payload -> drawingMember(payload, updatedValue, scenario))
                 .toList());
-    if (scenario.operation == Operation.APPEND_POINTS) {
+    if (scenario.editsPoints()) {
       members.addAll(pointMembers(scenario));
     }
     result.put("members", members);
@@ -946,19 +1217,26 @@ class HostShapeDrawingTest {
     shape.put("name", "shape");
     shape.put("type", "CHOICE");
     shape.put("presence", "required");
-    shape.put("words", List.of("hill", "ridge"));
+    shape.put(
+        "words", scenario.horizontalPath() ? List.of("loop", "line") : List.of("hill", "ridge"));
     shape.put("fields", null);
     shape.put("value", scenario.pointShape());
     shape.put("range", range);
     var points = new LinkedHashMap<String, Object>();
     points.put("name", "points");
     points.put("type", "POSITIONS");
-    points.put("presence", "required");
+    points.put("label", scenario.pointLabel());
+    points.put("presence", scenario.operation == Operation.ADD_PATH ? "optional" : "required");
     points.put("words", null);
     points.put("fields", null);
-    points.put("value", EXISTING_POINTS.stream().map(Point::toJson).toList());
-    points.put("range", range);
-    points.put("closedWhen", Map.of("member", "shape", "words", List.of("hill")));
+    boolean written = scenario.operation != Operation.ADD_PATH;
+    points.put(
+        "value", written ? scenario.originalPoints().stream().map(Point::toJson).toList() : null);
+    points.put("range", written ? range : null);
+    if (scenario.horizontalPath()) points.put("footprint", true);
+    points.put(
+        "closedWhen",
+        Map.of("member", "shape", "words", List.of(scenario.horizontalPath() ? "loop" : "hill")));
     return List.of(shape, points);
   }
 

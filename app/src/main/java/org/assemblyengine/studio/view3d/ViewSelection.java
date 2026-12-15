@@ -24,9 +24,14 @@ final class ViewSelection {
     }
   }
 
-  record SliceFrame(Extent bounds, Extent context, boolean footprint, boolean outline) {}
+  record SliceFrame(
+      Extent bounds,
+      Extent context,
+      boolean footprint,
+      boolean outline,
+      OutlineSelection geometry) {}
 
-  record Visibility(String name, Sight sight, String hidden, boolean newElement) {
+  record Visibility(String name, Sight sight, String hidden, boolean newElement, boolean canShow) {
     String footerName() {
       return hidden != null || (sight.outOfView() && !newElement) ? name : null;
     }
@@ -89,8 +94,8 @@ final class ViewSelection {
   }
 
   Extent bounds() {
-    var outline = outlines.selectedExtent();
-    return outline != null ? outline : elementBounds;
+    var geometry = outlines.selection();
+    return geometry.bounds() != null || geometry.horizontal() ? geometry.bounds() : elementBounds;
   }
 
   String name() {
@@ -102,18 +107,21 @@ final class ViewSelection {
   }
 
   SliceFrame sliceFrame() {
-    var outline = outlines.selectedExtent();
-    var bounds = outline != null ? outline : elementBounds;
+    var geometry = outlines.selection();
+    if (geometry.horizontal()) return new SliceFrame(null, null, true, true, geometry);
+    var bounds = bounds();
     var frame = withLevels(bounds);
     if (frame != null && shape != null) {
       var enclosing = outlines.enclosingExtent(frame);
       frame = enclosing != null && !enclosing.equals(frame) ? enclosing : withContext(frame);
     }
-    return new SliceFrame(bounds, frame, shape != null && shape.footprint(), outline != null);
+    return new SliceFrame(
+        bounds, frame, shape != null && shape.footprint(), geometry.bounds() != null, geometry);
   }
 
   Extent withLevels(Extent bounds) {
-    if (bounds == null || shape == null || shapes == null) return bounds;
+    if (bounds == null || shape == null || shapes == null || outlines.selection().horizontal())
+      return bounds;
     int low = bounds.minY(), high = bounds.maxY();
     for (var level : shapes.levelsFor(shape.id())) {
       var value = level.value().orElse(null);
@@ -167,6 +175,7 @@ final class ViewSelection {
 
   Sight sight(Situation situation, Function<Extent, Sight> sceneSight, BooleanSupplier sliceAway) {
     if (situation.selectionSuppressed()) return Sight.IN;
+    if (outlines.selection().horizontal()) return pathSight(situation, sceneSight, sliceAway);
     var bounds = bounds();
     // An element can be selected after it was made and before its outline arrives.
     if (bounds == null) bounds = unseen.bounds(elementName);
@@ -185,13 +194,37 @@ final class ViewSelection {
     };
   }
 
+  private Sight pathSight(
+      Situation situation, Function<Extent, Sight> sceneSight, BooleanSupplier sliceAway) {
+    if (pathUnavailable(situation) != null) return Sight.IN;
+    return switch (situation.mode()) {
+      case SCENE -> {
+        if (pathCut(situation) != null) yield Sight.IN;
+        yield sceneSight.apply(bounds());
+      }
+      case PLAN, ELEVATION -> sliceAway.getAsBoolean() ? Sight.OUT : Sight.IN;
+      default -> Sight.IN;
+    };
+  }
+
   Visibility visibility(
       Situation situation, Function<Extent, Sight> sceneSight, BooleanSupplier sliceAway) {
+    var unavailable = pathUnavailable(situation);
+    if (unavailable == null && namesMissingGround(situation))
+      unavailable = "Saved ground height is unavailable for the outlines.";
     return new Visibility(
         name(),
         sight(situation, sceneSight, sliceAway),
-        hidden(situation),
-        situation.showsScene() && unseen.contains(elementName));
+        unavailable != null ? unavailable : hidden(situation),
+        situation.showsScene() && unseen.contains(elementName),
+        unavailable == null);
+  }
+
+  private boolean namesMissingGround(Situation situation) {
+    return name() == null
+        && !situation.selectionSuppressed()
+        && (situation.mode() == ViewMode.SCENE || situation.mode() == ViewMode.ELEVATION)
+        && outlines.hasUnplacedOutlinesOnly();
   }
 
   View3dPane.Shown shown(ViewMode mode, boolean comparing) {
@@ -200,11 +233,15 @@ final class ViewSelection {
     // The builder knows the element by its name. A shape's label may only say Box.
     var name = elementName != null ? elementName : name();
     return new View3dPane.Shown(
-        name == null ? "the selection" : name, bounds.minY(), bounds.maxY());
+        name == null ? "the selection" : name,
+        bounds.minY(),
+        bounds.maxY(),
+        outlines.selection().horizontal());
   }
 
   private String hidden(Situation situation) {
     if (situation.selectionSuppressed()) return null;
+    if (outlines.selection().horizontal()) return pathCut(situation);
     var selection = shown(situation.mode(), situation.comparing());
     if (selection == null || name() == null) return null;
     int cut = situation.cut();
@@ -228,6 +265,31 @@ final class ViewSelection {
         : null;
   }
 
+  String pathUnavailable(Situation situation) {
+    if (situation.selectionSuppressed()
+        || situation.mode() == ViewMode.RENDER
+        || !outlines.selection().horizontal()) return null;
+    if (!outlines.shown()) return "Design outlines are hidden.";
+    return situation.mode() != ViewMode.PLAN && bounds() == null
+        ? "Saved ground height is unavailable for " + name() + "."
+        : null;
+  }
+
+  private String pathCut(Situation situation) {
+    var geometry = outlines.selection();
+    if (situation.mode() != ViewMode.SCENE
+        || geometry.bounds() == null
+        || situation.cut() == RenderThread.NO_CUT) return null;
+    for (var path : geometry.footprints()) if (path.visibleAtCut(situation.cut())) return null;
+    return "The 3D cutaway at Y "
+        + situation.cut()
+        + " hides "
+        + name()
+        + " at Y "
+        + geometry.bounds().minY()
+        + ".";
+  }
+
   boolean designLayerShown(boolean shown) {
     if (designLayerShown == shown) return false;
     designLayerShown = shown;
@@ -239,7 +301,8 @@ final class ViewSelection {
     for (var name : unseen.takeNotice()) {
       var box = unseen.bounds(name);
       unseen.forget(name);
-      if (box == null && name.equals(elementName)) box = outlines.selectedExtent();
+      if (name.equals(elementName) && (box == null || outlines.selection().horizontal()))
+        box = outlines.selection().bounds();
       all = SlicePane.union(all, box);
     }
     return all;

@@ -686,7 +686,10 @@ public final class DrawingPrompt extends StudioPanel {
       var existing = draft.ghost();
       if (count == 0 && !existing.isEmpty()) {
         var last = existing.getLast();
-        title = "Add point after " + last.x() + ", " + last.y() + ", " + last.z();
+        title =
+            horizontalSequence(draft)
+                ? "Add point after X " + last.x() + ", Z " + last.z()
+                : "Add point after " + last.x() + ", " + last.y() + ", " + last.z();
       }
       int number = existing.size() + count + (count < placement.max() ? 1 : 0);
       String pointStep = "Point " + number;
@@ -700,7 +703,7 @@ public final class DrawingPrompt extends StudioPanel {
         copy(problem != null || next.isEmpty() ? title : title + ": " + next, hints, problem);
       }
     } else {
-      String stepTitle = sequenceStep(placement, pickLevel, count);
+      String stepTitle = sequenceStep(placement, pickLevel, count, horizontalSequence(draft));
       compactCopy(
           stepTitle, title, join(workerGuidance(session), next, hints), session.drawingError());
       standaloneLevelPick = pickLevel && !session.busy();
@@ -708,16 +711,25 @@ public final class DrawingPrompt extends StudioPanel {
     }
   }
 
+  private static boolean horizontalSequence(ToolSession.HostDraft draft) {
+    return draft != null
+        && draft.placement() instanceof ToolClient.Sequence
+        && draft.footprint() != null;
+  }
+
   private String workerGuidance(ToolSession session) {
     return session.tool() == null ? "" : workerGuidance;
   }
 
-  private static String sequenceStep(ToolClient.Placement placement, boolean pickLevel, int count) {
+  private static String sequenceStep(
+      ToolClient.Placement placement, boolean pickLevel, int count, boolean horizontal) {
     return pickLevel
         ? "Set level"
         : count < placement.min()
             ? step(count + 1, placement.min(), count == 0 ? "First point" : "Next point")
-            : ((ToolClient.Sequence) placement).closed() ? "Close outline" : "Add another point";
+            : !horizontal && ((ToolClient.Sequence) placement).closed()
+                ? "Close outline"
+                : "Add another point";
   }
 
   private String sequenceHints(
@@ -741,6 +753,8 @@ public final class DrawingPrompt extends StudioPanel {
     else if (placement == null) next = session.message();
     else if (pickLevel) {
       next = levelPickInstruction(session, side, draft);
+    } else if (horizontalSequence(draft)) {
+      next = horizontalSequenceInstruction(side, placement, count);
     } else if (count < placement.min()) {
       int need = placement.min() - count;
       next =
@@ -753,6 +767,13 @@ public final class DrawingPrompt extends StudioPanel {
     if (draft != null && !pickLevel && !draft.instructions().isEmpty())
       next = draft.instructions() + " " + next;
     return next;
+  }
+
+  private static String horizontalSequenceInstruction(
+      boolean side, ToolClient.Placement placement, int count) {
+    if (count >= placement.max()) return "";
+    String keys = "Start typing X, Y, Z, then press Enter to place the point.";
+    return keys + (side ? " Click in Top or 3D." : " Clicks use Top’s layer Y.");
   }
 
   private String levelPickInstruction(

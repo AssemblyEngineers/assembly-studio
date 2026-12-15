@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.tools.ToolSession;
 /// Keeps a draft local to the view until its single whole-member print is confirmed.
 final class HostShapeDrawing implements ShapeDrawing {
   private static final int MAX_DRAWING_POINTS = 4096;
+  private static final Pattern CAPITALIZED_WORD = Pattern.compile("^\\p{Lu}\\p{Ll}+(?=\\b)");
 
   private final ToolPanel tools;
   private final ElementShapes shapes;
@@ -188,10 +190,10 @@ final class HostShapeDrawing implements ShapeDrawing {
     var reason = startReason();
     if (reason != null) return reason;
     var shape = shape(id);
-    if (shape != null && shape.footprint()) return "A footprint has no height to change.";
-    return shape != null && shape.value() instanceof MemberValue.BoxValue
-        ? null
-        : "Select a box to change its height.";
+    if (shape == null) return "Select a box to change its height.";
+    if (shape.horizontalPath()) return "Only X and Z shape the path.";
+    if (shape.kind() != ElementShapes.ShapeKind.BOX) return "Select a box to change its height.";
+    return shape.footprint() ? "A footprint has no height to change." : null;
   }
 
   @Override
@@ -249,20 +251,16 @@ final class HostShapeDrawing implements ShapeDrawing {
         id.member(),
         "Add point to",
         "Add point (" + shape.name() + ")",
-        "Update " + shape.name(),
+        updateLabel(shape),
         "Point list updated for " + shape.name() + ".",
-        "Click to add a point at the end.",
+        shape.horizontalPath() ? "" : "Click to add a point at the end.",
         new ToolClient.Sequence(minimum, MAX_DRAWING_POINTS, false),
         existing,
         id,
-        null,
-        (value, level) -> {
-          var placed = ((MemberValue.PositionsValue) value).points();
-          var points = new ArrayList<Point>(existing.size() + placed.size());
-          points.addAll(existing);
-          points.addAll(placed);
-          return (MemberValue) shapes.withValue(id, new MemberValue.PositionsValue(points));
-        });
+        shape.horizontalPath() ? new ToolSession.Footprint(null, null) : null,
+        (value, level) ->
+            (MemberValue)
+                shapes.withValue(id, append(existing, (MemberValue.PositionsValue) value)));
     tools.layer().appendPoints(shape.closed());
   }
 
@@ -275,28 +273,7 @@ final class HostShapeDrawing implements ShapeDrawing {
     }
     var shape = shape(id);
     if (shape == null) {
-      var field = missingField(id);
-      var presentation = inspector.presentation(member(id.member()));
-      var fieldPresentation = presentation.field(field.name());
-      String title =
-          "Add "
-              + fieldPresentation.label().toLowerCase(Locale.ROOT)
-              + " to "
-              + presentation.rowName(id.row());
-      start(
-          id.member(),
-          "Add",
-          title,
-          title,
-          fieldPresentation.label() + " added to " + presentation.rowName(id.row()) + ".",
-          "",
-          placement(field.type() == MemberType.BOX, false),
-          List.of(),
-          id,
-          field.type() == MemberType.BOX && fieldPresentation.footprint()
-              ? new ToolSession.Footprint(null, null)
-              : null,
-          (value, level) -> (MemberValue) shapes.withValue(id, value));
+      addMissingField(id, missingField(id));
       return;
     }
     var ghost =
@@ -316,14 +293,61 @@ final class HostShapeDrawing implements ShapeDrawing {
         id.member(),
         "Redraw",
         "Redraw (" + shape.name() + ")",
-        "Update " + shape.name(),
+        updateLabel(shape),
         shape.name() + " redrawn.",
         instructions,
         placement(box, shape.closed()),
         ghost,
         id,
-        shape.footprint() ? new ToolSession.Footprint(null, Math.round(shape.footprintY())) : null,
+        redrawFootprint(shape),
         (value, drawLevel) -> (MemberValue) shapes.withValue(id, value));
+  }
+
+  private static ToolSession.Footprint redrawFootprint(ElementShapes.Shape shape) {
+    if (shape.horizontalPath()) return new ToolSession.Footprint(null, null);
+    return shape.kind() == ElementShapes.ShapeKind.BOX && shape.footprint()
+        ? new ToolSession.Footprint(null, Math.round(shape.footprintY()))
+        : null;
+  }
+
+  private String updateLabel(ElementShapes.Shape shape) {
+    String name =
+        shape.horizontalPath() ? pathLabel(shape.name(), shape.id().member()) : shape.name();
+    return "Update " + name;
+  }
+
+  private String pathLabel(String label, String member) {
+    var leading = CAPITALIZED_WORD.matcher(label);
+    if (!leading.find()) return label;
+    String word = leading.group().toLowerCase(Locale.ROOT);
+    String memberWord = member.split("_", 2)[0];
+    String kindWord = tools.selection().members().element().kind().split("_", 2)[0];
+    // Only recase a declaration word. Quote other capitalized labels to keep names as supplied.
+    if (word.equals(memberWord)
+        || word.equals(MemberNames.singular(memberWord))
+        || word.equals(kindWord)) return word + label.substring(leading.end());
+    return "“" + label + "”";
+  }
+
+  private void addMissingField(ShapeId id, Member.Field field) {
+    var presentation = inspector.presentation(member(id.member()));
+    var fieldPresentation = presentation.field(field.name());
+    String row = presentation.rowName(id.row());
+    String label = fieldPresentation.label();
+    String title = "Add " + label.toLowerCase(Locale.ROOT) + " to " + row;
+    boolean box = field.type() == MemberType.BOX;
+    start(
+        id.member(),
+        "Add",
+        title,
+        title,
+        label + " added to " + row + ".",
+        "",
+        placement(box, false),
+        List.of(),
+        id,
+        box && fieldPresentation.footprint() ? new ToolSession.Footprint(null, null) : null,
+        (value, level) -> (MemberValue) shapes.withValue(id, value));
   }
 
   @Override
@@ -359,6 +383,11 @@ final class HostShapeDrawing implements ShapeDrawing {
       return;
     }
     var member = member(name);
+    var existing = shape(new ShapeId(name, -1, null));
+    if (existing != null && existing.horizontalPath()) {
+      addPoint(existing.id());
+      return;
+    }
     var presentation = inspector.presentation(member);
     var field = geometryField(member);
     var addition =
@@ -366,11 +395,13 @@ final class HostShapeDrawing implements ShapeDrawing {
             member, presentation, field, member.written().map(Member.Written::value).orElse(null));
     String label = presentation.singularLabel();
     var added = addition.address();
-    boolean footprint = addition.footprint();
-    var levelField = footprint && field != null ? levelField(member, presentation) : null;
-    var draftFootprint = footprint ? additionFootprint(addition, added, levelField) : null;
+    var levelField =
+        addition.boxFootprint() && field != null ? levelField(member, presentation) : null;
+    var draftFootprint = draftFootprint(addition, added, levelField);
     String addedName = field == null ? label : presentation.rowName(added.row());
-    String addLabel = "Add " + label.toLowerCase(Locale.ROOT);
+    String addLabel =
+        "Add "
+            + (addition.horizontalPath() ? pathLabel(label, name) : label.toLowerCase(Locale.ROOT));
     start(
         name,
         "Add",
@@ -385,8 +416,10 @@ final class HostShapeDrawing implements ShapeDrawing {
         (value, level) -> addition.withGeometry(value, levelField, level));
   }
 
-  private ToolSession.Footprint additionFootprint(
+  private ToolSession.Footprint draftFootprint(
       Addition addition, ShapeId added, Member.Field levelField) {
+    if (addition.horizontalPath()) return new ToolSession.Footprint(null, null);
+    if (!addition.boxFootprint()) return null;
     ToolSession.FootprintLevel level = null;
     if (levelField != null) {
       var facts = addition.presentation().level(levelField.name()).orElseThrow();
@@ -414,11 +447,15 @@ final class HostShapeDrawing implements ShapeDrawing {
       return (geometry == null ? member.type() : geometry.type()) == MemberType.BOX;
     }
 
-    boolean footprint() {
+    boolean boxFootprint() {
       if (!box()) return false;
       return geometry == null
           ? presentation.footprint()
           : presentation.field(geometry.name()).footprint();
+    }
+
+    boolean horizontalPath() {
+      return member.type() == MemberType.POSITIONS && presentation.footprint();
     }
 
     MemberValue withGeometry(MemberValue value, Member.Field levelField, MemberValue level) {
@@ -432,12 +469,19 @@ final class HostShapeDrawing implements ShapeDrawing {
         return new MemberValue.RecordsValue(rows);
       }
       if (existing instanceof MemberValue.PositionsValue sequence) {
-        var points = new ArrayList<>(sequence.points());
-        points.addAll(((MemberValue.PositionsValue) value).points());
-        return new MemberValue.PositionsValue(points);
+        return append(sequence.points(), (MemberValue.PositionsValue) value);
       }
       return value;
     }
+  }
+
+  /// Only newly placed points are draft input. The prefix owns its written triples verbatim.
+  private static MemberValue.PositionsValue append(
+      List<Point> retained, MemberValue.PositionsValue placed) {
+    var points = new ArrayList<Point>(retained.size() + placed.points().size());
+    points.addAll(retained);
+    points.addAll(placed.points());
+    return new MemberValue.PositionsValue(points);
   }
 
   /// The Y extent a new footprint box shares with the design's boxes: the rows already in this list
