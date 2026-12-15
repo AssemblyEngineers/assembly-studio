@@ -233,7 +233,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void groundPathsChanged() {
     // Recompute the fit and slice inputs without running the initial framing workflow.
     outlines.groundChanged();
-    retireFirstGroundedFrame();
+    framing.groundedExtentChanged(outlines::groundedFramingExtent);
     elementPicker.clearTarget();
     refreshSelectionBounds();
     if (handles != null) handles.groundPathChanged();
@@ -290,120 +290,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return new SceneProjection(camera, getWidth(), getHeight(), editBounds());
   }
 
-  /// The design's first frame as [#frameFirstScene] placed it, or null before it is placed, and the
-  /// box it fits.
-  private Camera firstFrame;
-
-  private SliceSource.Extent firstFrameBox;
-
-  // Only a declaration publication can offer a footprint for the automatic design frame.
-  // A resident tile can resolve or replace its display plane after the builder has a view.
-  private SliceSource.Extent firstGroundedFrame;
-
-  private void retireFirstGroundedFrame() {
-    if (firstGroundedFrame != null && !firstGroundedFrame.equals(outlines.groundedFramingExtent()))
-      firstGroundedFrame = null;
-  }
-
-  /// Refits only when a smaller layout clips the initial frame and the builder has not moved the
-  /// camera. A wider pane or a design change keeps the current frame.
-  private void refitFirstFrame() {
-    if (firstFrame == null
-        || !sceneArrived
-        || cameraMoved
-        || mode != ViewMode.SCENE
-        || !firstFrame.equals(camera)) return;
-    var box = firstSceneBox();
-    if (box == null
-        || !box.equals(firstFrameBox)
-        || siteFrameProjection(camera).fits(box, StudioTheme.px("space-8"))) return;
-    placeFirstFrame(box);
-  }
-
-  /// The box the design's first frame fits: the design, down to the ground when it is known.
-  private SliceSource.Extent firstSceneBox() {
-    return SlicePane.union(designWithGround(outlines.authoredFramingExtent()), firstGroundedFrame);
-  }
-
-  private SliceSource.Extent designWithGround(SliceSource.Extent box) {
-    if (box == null || sceneGround == null) return box;
-    int ground = (int) Math.floor(sceneGround);
-    return new SliceSource.Extent(
-        box.minX(),
-        Math.min(box.minY(), ground),
-        box.minZ(),
-        box.maxX(),
-        Math.max(box.maxY(), ground),
-        box.maxZ());
-  }
-
-  private void frameFirstScene() {
-    if (sceneArrived || cameraMoved || mode != ViewMode.SCENE) return;
-    var box = firstSceneBox();
-    if (box != null) placeFirstFrame(box);
-  }
-
-  private void placeFirstFrame(SliceSource.Extent box) {
-    var fitted = fitSiteFrame(box);
-    if (fitted == null) return;
-    sceneArrived = true;
-    if (frame(fitted, true)) {
-      firstFrame = fitted;
-      firstFrameBox = box;
-    }
-  }
-
-  /// A site frame from the present direction, or null while the pane has no room for it.
-  private Camera fitSiteFrame(SliceSource.Extent box) {
-    return fitSiteFrame(camera, box);
-  }
-
-  /// As [#fitSiteFrame(SliceSource.Extent)], from the direction of `from`.
-  private Camera fitSiteFrame(Camera from, SliceSource.Extent box) {
-    return siteFrameProjection(from).frameCentered(box, StudioTheme.px("space-8"));
-  }
-
-  private SceneProjection siteFrameProjection(Camera from) {
-    // The site frame also becomes the reset pose, so fit it to the persistent preview chrome.
-    return new SceneProjection(from, getWidth(), getHeight(), sceneBounds());
-  }
-
-  /// The site's area at its ground, which the first view of a site with no design shows, or null
-  /// while no view of a site with no design has been framed.
-  private SliceSource.Extent groundBox;
-
-  /// The frame of [#groundBox] as it was placed, while it may be fitted again, and whether it was
-  /// fitted to the pane rather than placed before the pane had a size.
-  private Camera groundFrame;
-
-  private boolean groundFitted;
-
-  /// Fits the ground of a site with no design into the unobstructed part of the pane.
-  private void frameGround(Camera rough) {
-    var fitted = mode == ViewMode.SCENE ? fitSiteFrame(groundBox) : null;
-    var framing = fitted == null ? rough : fitted;
-    if (frame(framing, !sceneArrived)) {
-      groundFrame = framing;
-      groundFitted = fitted != null;
-    }
-  }
-
-  /// Fits the ground's first frame to the pane when it was placed before the pane had a size, or
-  /// when the pane has become too small for it, while the builder has not moved the camera and no
-  /// design frame has replaced it. As with the design's first frame, a pane that grows keeps it.
-  private void refitGround() {
-    if (groundFrame == null
-        || sceneArrived
-        || cameraMoved
-        || mode != ViewMode.SCENE
-        || !groundFrame.equals(camera)) return;
-    if (groundFitted && siteFrameProjection(camera).fits(groundBox, StudioTheme.px("space-8")))
-      return;
-    var fitted = fitSiteFrame(groundBox);
-    if (fitted != null && frame(fitted, true)) {
-      groundFrame = fitted;
-      groundFitted = true;
-    }
+  private SceneFraming.View framingView() {
+    return new SceneFraming.View(
+        mode,
+        new SceneProjection(camera, getWidth(), getHeight(), sceneBounds()),
+        StudioTheme.px("space-8"));
   }
 
   private DeclaredGeometry declaredGeometry;
@@ -618,18 +509,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
   private final ElementPicker elementPicker;
 
-  private Camera home;
+  private final SceneFraming framing;
   private Camera camera;
-  // Set by the first move the user makes, so a scene that frames itself never overrides the user.
-  private boolean cameraMoved;
-  // Set while a checked design has no element, so its first one is framed when it appears.
-  private boolean frameFirstElement;
-  private boolean cameraFramed;
-  private boolean sceneArrived;
-  private Double sceneGround;
-  private boolean seenCameraFrame;
-  private boolean homeFramed;
-  private boolean resetPending;
   private String notice = "";
   // What the design layer says (stale, missing, hidden layers) and what the last pick found, each
   // on the readout after the notice.
@@ -1201,9 +1082,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param source what to draw
   /// @param status shows a line in the window's status bar
   public View3dPane(SceneSource source, Consumer<String> status) {
-    this(source, status, Camera.initial());
-    cameraFramed = false;
-    homeFramed = false;
+    this(source, status, Camera.initial(), false);
   }
 
   /// Builds the pane looking from `home`, which the view returns to when its camera is reset.
@@ -1212,13 +1091,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param status shows a line in the window's status bar
   /// @param home where the view starts, such as a camera framed on the site's design
   public View3dPane(SceneSource source, Consumer<String> status, Camera home) {
+    this(source, status, home, true);
+  }
+
+  private View3dPane(SceneSource source, Consumer<String> status, Camera home, boolean homeReady) {
     super(new BorderLayout());
     this.source = source;
     this.status = status;
-    this.home = home;
     this.camera = home;
-    this.cameraFramed = true;
-    this.homeFramed = true;
+    framing = new SceneFraming(home, homeReady, this::place);
     setFocusable(true);
     // A card layout asks for the largest size of its cards, and the mode bar and the controls above
     // Top and Side add to it. The dock sizes the editor's tab row from the tabs' preferred
@@ -1407,11 +1288,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (comparison != null || mode != ViewMode.SCENE) return;
     // Refitting belongs to pane layout, outside the prompt's own layout. During entry and
     // validation, keep the drawing's current pose even as the available area changes.
-    if (!drawingActive) {
-      refitFirstFrame();
-      refitGround();
-    }
-    frameFirstScene();
+    framing.layout(outlines::authoredFramingExtent, framingView(), !drawingActive);
   }
 
   private void bindSliceInteractions() {
@@ -1666,6 +1543,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     groundPaths.close();
     sightRecheck.stop();
     heldFrameDeadline.stop();
+    framing.cancelWait();
     pointer.close();
     previewNotices.close();
     leadingNoticeTimer.stop();
@@ -1756,18 +1634,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Whether the user has moved the camera since the pane was made. Framing the scene with
   /// [#frameCamera] does not count.
   public boolean cameraMoved() {
-    return cameraMoved;
+    return framing.moved();
   }
 
   /// Whether the camera has taken a site frame, rather than the unframed starting pose.
   public boolean cameraFramed() {
-    return cameraFramed;
+    return framing.framed();
   }
 
   /// An automatic candidate made while looking at a slice is not a 3D view the builder has seen.
   public boolean rememberCamera() {
-    return cameraMoved
-        || cameraFramed && (sceneArrived || seenCameraFrame || mode == ViewMode.SCENE);
+    return framing.remember(mode);
   }
 
   /// Calls `listener`, on the event thread, with each camera the pane takes, from the user or from
@@ -1777,16 +1654,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Records the site's Reset pose, preserving any camera the user restored or moved.
-  public boolean frameCamera(Camera framing) {
-    return frame(framing, !sceneArrived);
+  public boolean frameCamera(Camera suggestion) {
+    return framing.offer(suggestion);
   }
 
   /// Includes the loaded ground in the first design frame without taking a moved camera.
   ///
   /// @param outlinesComing whether the design has elements whose outlines are on their way, so the
   ///   first frame waits for them
-  public void frameCamera(Camera framing, double groundHeight, boolean outlinesComing) {
-    frameCamera(framing, groundHeight, outlinesComing, null);
+  public void frameCamera(Camera suggestion, double groundHeight, boolean outlinesComing) {
+    frameCamera(suggestion, groundHeight, outlinesComing, null);
   }
 
   /// As [#frameCamera(Camera, double, boolean)], and with no design to frame, the first view fits
@@ -1794,30 +1671,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   ///
   /// @param ground the site's area at its ground, or null when there is none to fit
   public void frameCamera(
-      Camera framing, double groundHeight, boolean outlinesComing, SliceSource.Extent ground) {
-    sceneGround = groundHeight;
-    if (frameFromOutlines()) {
-      releaseHeldFrame(false);
-      return;
-    }
-    // Wait briefly for outlines so a world snapshot arriving first does not cause a camera jump.
-    if (outlinesComing && !cameraMoved && !cameraFramed) {
-      home = framing;
-      homeFramed = true;
-      heldFrame = framing;
+      Camera suggestion, double groundHeight, boolean outlinesComing, SliceSource.Extent ground) {
+    if (framing.worldArrived(
+        suggestion,
+        groundHeight,
+        outlinesComing,
+        ground,
+        outlines.authoredFramingExtent(),
+        framingView())) {
       heldFrameDeadline.restart();
-      return;
-    }
-    if (ground == null || outlinesComing) {
-      frameCamera(framing);
-      return;
-    }
-    groundBox = ground;
-    frameGround(framing);
+    } else finishFrameWait();
   }
-
-  /// The first frame of a design whose outlines have not arrived yet, or null.
-  private Camera heldFrame;
 
   // Whether the opening ended while the first frame was held, so it ends when the frame is placed.
   private boolean openingEndedWhileHeld;
@@ -1825,7 +1689,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private Timer heldFrameDeadline() {
     // Long enough for a check on a busy machine; only a check that never comes waits it out.
-    var timer = new Timer(10_000, event -> releaseHeldFrame(true));
+    var timer =
+        new Timer(
+            10_000,
+            event -> {
+              framing.finishWaitingForOutlines(outlines.authoredFramingExtent(), framingView());
+              finishFrameWait();
+            });
     timer.setRepeats(false);
     return timer;
   }
@@ -1835,46 +1705,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     heldFrameDeadline.setInitialDelay(millis);
   }
 
-  /// Stops holding the first frame, and places it when `place` and nothing has framed or moved the
-  /// camera since.
-  private void releaseHeldFrame(boolean place) {
-    if (heldFrame == null) return;
-    var framing = heldFrame;
-    heldFrame = null;
+  private void finishFrameWait() {
+    if (framing.waitingForOutlines()) return;
     heldFrameDeadline.stop();
-    if (place && !cameraMoved && !cameraFramed && !frameFromOutlines()) frameCamera(framing);
     if (openingEndedWhileHeld) {
       openingEndedWhileHeld = false;
       siteOpening(null, false, 0, 0);
     }
   }
 
-  /// Once design outlines arrive, they take precedence over a world-only frame.
-  private boolean frameFromOutlines() {
-    var extent = SlicePane.union(outlines.authoredFramingExtent(), firstGroundedFrame);
-    if (cameraMoved || extent == null) return false;
-    sceneArrived = false;
-    frameFirstScene();
-    frameDesignUnfitted(extent);
-    return true;
-  }
-
-  /// Uses a rough extent only when there is no fitted frame. In 3D, the initial layout supplies the
-  /// fitted frame, and an existing frame is never replaced by a rough one.
-  private void frameDesignUnfitted(SliceSource.Extent extent) {
-    if (sceneArrived || cameraFramed || cameraMoved || mode == ViewMode.SCENE) return;
-    frameCamera(framing(extent));
-  }
-
   /// Keeps a Reset pending if terrain is still being checked for the new home pose.
   public void awaitingCameraHome() {
-    homeFramed = false;
+    framing.awaitingHome();
   }
 
   /// Records a provisional Reset pose while automatic placement waits for fresh design elements. An
   /// explicit Reset need not wait for that compile to finish.
-  public void frameCameraHome(Camera framing) {
-    frameCameraHome(framing, null);
+  public void frameCameraHome(Camera suggestion) {
+    frameCameraHome(suggestion, null);
   }
 
   /// As [#frameCameraHome(Camera)], fitted as the first frame is: to `ground` for a site with no
@@ -1882,22 +1730,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// For a site with no design, keep the fitted ground as the reset pose after later updates.
   ///
   /// @param ground the site's area at its ground, or null when the site has a design
-  public void frameCameraHome(Camera framing, SliceSource.Extent ground) {
-    // The first frame's refit keeps the ground it fitted; only a new one replaces it.
-    if (ground != null) groundBox = ground;
-    var box = ground != null ? ground : firstSceneBox();
-    var fitted = box == null || mode != ViewMode.SCENE ? null : fitSiteFrame(framing, box);
-    frame(fitted == null ? framing : fitted, false);
-  }
-
-  private boolean frame(Camera framing, boolean placeAutomatically) {
-    home = framing;
-    homeFramed = true;
-    if (cameraMoved || (!placeAutomatically && !resetPending)) return false;
-    resetPending = false;
-    cameraFramed = true;
-    place(framing);
-    return true;
+  public void frameCameraHome(Camera suggestion, SliceSource.Extent ground) {
+    var authored = ground == null ? outlines.authoredFramingExtent() : null;
+    framing.offerHome(suggestion, ground, authored, framingView());
   }
 
   /// Moves the camera to `next` as a move by the user, as Go to coordinates does.
@@ -1906,8 +1741,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void setCamera(Camera next) {
-    cameraMoved = true;
-    place(next);
+    setCamera(next, null);
+  }
+
+  private void setCamera(Camera next, PreviewPointer.ZoomAnchor anchor) {
+    framing.builderMoved();
+    place(next, anchor);
   }
 
   private void place(Camera next) {
@@ -1987,7 +1826,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// The opening surface is replaced by the first drawable frame, not by a timer.
   public void siteOpening(String site, boolean drawing, int completed, int total) {
     // Nothing is drawn before the first frame of the design is placed.
-    if (site == null && heldFrame != null && openingRequested) {
+    if (site == null && framing.waitingForOutlines() && openingRequested) {
       openingEndedWhileHeld = true;
       return;
     }
@@ -2191,8 +2030,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     double depth = anchor == null ? Double.NaN : anchor.depth();
     double ndcX = 2 * (x + 0.5) / getWidth() - 1;
     double ndcY = 1 - 2 * (y + 0.5) / getHeight();
-    cameraMoved = true;
-    place(camera.zoomToward(factor, ndcX, ndcY, (double) getWidth() / getHeight(), depth), anchor);
+    setCamera(
+        camera.zoomToward(factor, ndcX, ndcY, (double) getWidth() / getHeight(), depth), anchor);
     cameraControlUsed();
   }
 
@@ -2218,10 +2057,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void fitDesignWithFootprints() {
-    var grounded = outlines.groundedFramingExtent();
-    var box = SlicePane.union(designWithGround(outlines.authoredFramingExtent()), grounded);
-    if (box == null) box = groundBox;
-    var fitted = box == null ? null : fitSiteFrame(box);
+    var fitted =
+        framing.fitWithCurrentFootprints(
+            outlines.authoredFramingExtent(), outlines.groundedFramingExtent(), framingView());
     if (fitted != null) moveTo(fitted);
   }
 
@@ -2265,10 +2103,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Returns to the site's framed pose, including a frame that is still loading.
   public void resetCamera() {
-    cameraMoved = false;
-    resetPending = !homeFramed;
-    cameraFramed = homeFramed;
-    place(home);
+    place(framing.reset());
   }
 
   /// Hides everything above a block level, or shows everything again for null.
@@ -2280,7 +2115,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     cutLevel = next;
     outlines.cutAbove(next);
-    retireFirstGroundedFrame();
+    framing.groundedExtentChanged(outlines::groundedFramingExtent);
     if (level != null && level != RenderThread.NO_CUT) lastCutHeight = level.toString();
     refreshEmptyState();
     refreshOutOfView();
@@ -2373,7 +2208,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (next == mode) return;
     org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
-    if (mode == ViewMode.SCENE && cameraFramed && getWidth() > 0) seenCameraFrame = true;
+    if (mode == ViewMode.SCENE && getWidth() > 0) framing.leftMeasurableScene();
     mode = next;
     pointer.modeChanged(next);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
@@ -2423,7 +2258,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     else modeTabs.tab(0).getModel().getGroup().clearSelection();
     modeTabs.revalidate();
     seeThroughButton.setVisible(mode == ViewMode.SCENE);
-    frameFirstScene();
+    framing.frameDesignIfPending(outlines::authoredFramingExtent, framingView());
     refreshOutOfView();
     syncTerrain();
     refreshPreviewProgress();
@@ -2857,46 +2692,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// The engine checked the design and found no element. The first one to appear after this is
   /// framed once, unless the builder has placed the camera.
   void designHasNoElements() {
-    frameFirstElement = true;
-    releaseHeldFrame(true);
+    framing.noDesignElements(outlines.authoredFramingExtent(), framingView());
+    finishFrameWait();
   }
 
   void useOutlines(List<OutlineLayer.Declaration> declarations) {
     outlines.use(declarations);
-    firstGroundedFrame = outlines.groundedFramingExtent();
-    framePublishedOutlines();
-    if (firstSceneBox() == null && !declarations.isEmpty()) releaseHeldFrame(true);
+    framing.outlinesPublished(
+        outlines.authoredFramingExtent(),
+        outlines.groundedFramingExtent(),
+        !declarations.isEmpty(),
+        framingView());
+    finishFrameWait();
     refreshSelectionBounds();
-  }
-
-  private void framePublishedOutlines() {
-    var extent = SlicePane.union(outlines.authoredFramingExtent(), firstGroundedFrame);
-    if (!cameraFramed && !cameraMoved && extent != null) {
-      // The design's frame at once, with the ground when it is known, so no rougher frame comes
-      // first.
-      frameFirstScene();
-      frameDesignUnfitted(extent);
-    } else if (frameFirstElement && !cameraMoved && extent != null) {
-      // The site was framed on its world before there was a design. The first element is what
-      // the builder just made, and it can be anywhere in the site, so it is brought into view.
-      cameraFramed = true;
-      place(framing(extent));
-    }
-    if (extent != null) frameFirstElement = false;
-    frameFirstScene();
-    if (extent != null) releaseHeldFrame(false);
-  }
-
-  private Camera framing(SliceSource.Extent extent) {
-    double x = (extent.minX() + (double) extent.maxX() + 1) / 2;
-    double y = (extent.minY() + (double) extent.maxY() + 1) / 2;
-    double z = (extent.minZ() + (double) extent.maxZ() + 1) / 2;
-    double span =
-        Math.max(
-            Math.max(
-                (double) extent.maxX() - extent.minX(), (double) extent.maxY() - extent.minY()),
-            (double) extent.maxZ() - extent.minZ());
-    return new Camera(x, y, z, camera.yaw(), camera.pitch(), Math.max(12, span * 2));
   }
 
   /// The cells the design's outlines span, or null while there are none.
@@ -2910,7 +2718,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void toggleOutlines() {
     outlines.toggle();
-    retireFirstGroundedFrame();
+    framing.groundedExtentChanged(outlines::groundedFramingExtent);
     outlinesChanged();
   }
 
@@ -2923,7 +2731,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void siteBounds(Span bounds) {
     selection.siteBounds(bounds);
     outlines.siteBounds(bounds);
-    retireFirstGroundedFrame();
+    framing.groundedExtentChanged(outlines::groundedFramingExtent);
     refreshSelectionBounds();
     repaint();
   }

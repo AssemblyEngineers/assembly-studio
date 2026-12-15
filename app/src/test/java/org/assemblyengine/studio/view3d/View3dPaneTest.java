@@ -16,6 +16,7 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,7 @@ import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -487,6 +489,80 @@ public class View3dPaneTest {
         layoutAll(pane);
         assertEquals(first, pane.camera());
         for (var camera : taken) assertFilled(pane, camera, width, height, area, "late");
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void aDeferredDesignRefitStillProtectsThePlacedCameraFromRoughSuggestions() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      try {
+        var world = new Camera(700, -90, 700, 2.5, 0.5, 1200);
+        pane.siteBounds(OutlineFramingTest.SITE);
+        pane.setSize(400, 820);
+        layoutAll(pane);
+        pane.useOutlines(OutlineFramingTest.fixtureDeclarations());
+        var design = pane.camera();
+
+        pane.setMode(ViewMode.RENDER);
+        pane.frameCamera(world, -90, true);
+        assertFalse(pane.frameCamera(world));
+        assertEquals(design, pane.camera());
+
+        pane.setMode(ViewMode.SCENE);
+        layoutAll(pane);
+        assertEquals(-72.5, pane.camera().y(), 1e-9);
+        assertEquals(design.x(), pane.camera().x());
+        assertEquals(design.z(), pane.camera().z());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void choosingAFrameSurvivesLateInputsDuringAComparison() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      try {
+        pane.siteBounds(OutlineFramingTest.SITE);
+        pane.setSize(400, 820);
+        layoutAll(pane);
+        var world = new Camera(700, -90, 700, 2.5, 0.5, 1200);
+        pane.frameCamera(world, -90, true);
+        pane.frameFinding(new SliceSource.Extent(100, -30, 150, 105, -25, 160));
+        var chosen = pane.camera();
+        assertTrue(pane.cameraMoved());
+
+        var review =
+            new Review(
+                1,
+                Instant.EPOCH,
+                List.of(),
+                Optional.empty(),
+                "",
+                Optional.empty(),
+                Optional.empty(),
+                List.of());
+        pane.compareReview(review, List.of(), ReviewMarks.NONE, null, false);
+        pane.frameReview(new double[] {30, 0, 30}, new double[] {40, 10, 40});
+        var pair = pane.reviewCameraForTest();
+        assertNotEquals(chosen, pair);
+        pane.useOutlines(OutlineFramingTest.fixtureDeclarations());
+        pane.frameCameraHome(world);
+        assertEquals(pair, pane.reviewCameraForTest());
+
+        pane.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
+        layoutAll(pane);
+        assertEquals(chosen, pane.camera());
+        pane.resetCamera();
+        assertEquals(7.5, pane.camera().x());
+        assertEquals(-72.5, pane.camera().y());
       } finally {
         pane.close();
       }
