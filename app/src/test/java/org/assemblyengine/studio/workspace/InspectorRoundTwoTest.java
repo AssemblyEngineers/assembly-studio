@@ -20,6 +20,8 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
+import java.awt.event.FocusEvent.Cause;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
@@ -41,6 +43,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JRootPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
@@ -244,12 +247,97 @@ class InspectorRoundTwoTest {
       FocusDelivery delivery, @TempDir Path site) throws Exception {
     var scenario = openOverride(site);
     try {
-      scenario.write(scenario.chooseOverride(), 6L);
+      var write = scenario.chooseWithReturn();
+      SwingUtilities.invokeAndWait(() -> scenario.searchObservation.assertReleased());
+      scenario.write(write, 6L);
       var requested = scenario.focus.requested.get(5, TimeUnit.SECONDS);
       if (delivery == FocusDelivery.BEFORE_REFRESH)
         SwingUtilities.invokeAndWait(scenario.focus::deliver);
       scenario.replaceWrittenField(requested);
       scenario.typeAsFocusArrives();
+      SwingUtilities.invokeAndWait(() -> scenario.fallbackObservation.assertReleased());
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void clickingTheAlreadyFocusedFallbackSupersedesTheHandoff(@TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
+    try {
+      var write = scenario.chooseWithReturn();
+      SwingUtilities.invokeAndWait(() -> {
+        assertSame(scenario.siteButton, scenario.focus.getFocusOwner());
+        scenario.siteButton.dispatchEvent(
+            new MouseEvent(
+                scenario.siteButton,
+                MouseEvent.MOUSE_PRESSED,
+                0,
+                MouseEvent.BUTTON1_DOWN_MASK,
+                2,
+                2,
+                1,
+                false,
+                MouseEvent.BUTTON1));
+      });
+      scenario.write(write, 6L);
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(scenario.focus.requested.isDone());
+        assertSame(scenario.siteButton, scenario.focus.getFocusOwner());
+        scenario.fallbackObservation.assertReleased();
+      });
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  private enum HandoffExit {
+    NEW_SELECTION,
+    REFUSAL,
+    DISPOSAL
+  }
+
+  @ParameterizedTest
+  @EnumSource(HandoffExit.class)
+  void abandoningTheHandoffDetachesItsListeners(HandoffExit exit, @TempDir Path site)
+      throws Exception {
+    var scenario = openOverride(site);
+    try {
+      var write = scenario.chooseWithReturn();
+      SwingUtilities.invokeAndWait(() -> {
+        scenario.fallbackObservation.assertWatching();
+        switch (exit) {
+          case NEW_SELECTION -> scenario.inspector.show(null);
+          case REFUSAL -> write.done().accept(new WorkspaceEditApplier.Refused("Write refused."));
+          case DISPOSAL -> scenario.inspector.dispose();
+        }
+        scenario.fallbackObservation.assertReleased();
+        scenario.searchObservation.assertReleased();
+        assertFalse(scenario.focus.requested.isDone());
+      });
+      scenario.assertDesign(null);
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void aRemovedPickerWithoutATraversalReleasesItsListenersOnDelivery(@TempDir Path site)
+      throws Exception {
+    var scenario = openOverride(site);
+    try {
+      var write = scenario.chooseOverride();
+      SwingUtilities.invokeAndWait(() -> {
+        var search = scenario.searchObservation.component();
+        assertFalse(SwingUtilities.isDescendingFrom(search, scenario.inspector));
+        assertSame(search, scenario.focus.getFocusOwner());
+        scenario.focus.clearDisplacedOwner();
+      });
+      scenario.write(write, 6L);
+      scenario.typeAsFocusArrives();
+      SwingUtilities.invokeAndWait(() -> scenario.searchObservation.assertReleased());
       scenario.assertWritten();
     } finally {
       SwingUtilities.invokeAndWait(scenario::dispose);
@@ -278,15 +366,16 @@ class InspectorRoundTwoTest {
   @Test
   void savingAnOverrideKeepsFocusWhereTheBuilderMovedIt(@TempDir Path site) throws Exception {
     var scenario = openOverride(site);
-    var elsewhere = edt(() -> new JTextField("Other work"));
+    var elsewhere = edt(RSyntaxTextArea::new);
     try {
-      var write = scenario.chooseOverride();
+      var write = scenario.chooseWithReturn();
       SwingUtilities.invokeAndWait(() -> scenario.focus.grant(elsewhere));
       scenario.write(write, 6L);
       SwingUtilities.invokeAndWait(() -> {
         scenario.focus.deliver();
         assertSame(elsewhere, scenario.focus.getFocusOwner());
         assertNull(scenario.interval().getSelectedText());
+        scenario.fallbackObservation.assertReleased();
       });
       scenario.assertWritten();
     } finally {
@@ -450,18 +539,40 @@ class InspectorRoundTwoTest {
 
   private record PendingWrite(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {}
 
+  private record FocusObservation(Component component, int focusListeners, int mouseListeners) {
+    FocusObservation(Component component) {
+      this(component, component.getFocusListeners().length, component.getMouseListeners().length);
+    }
+
+    void assertReleased() {
+      assertEquals(focusListeners, component.getFocusListeners().length);
+      assertEquals(mouseListeners, component.getMouseListeners().length);
+    }
+
+    void assertWatching() {
+      assertEquals(focusListeners + 1, component.getFocusListeners().length);
+      assertEquals(mouseListeners + 1, component.getMouseListeners().length);
+    }
+  }
+
   private static final class InheritedSettingScenario {
     private final Path site;
     private final Recording channel;
     private final LinkedBlockingQueue<PendingWrite> writes = new LinkedBlockingQueue<>();
     private final ElementInspector inspector;
     private final InspectorFocus focus;
+    private final JButton siteButton = new JButton("Site");
+    private final FocusObservation fallbackObservation = new FocusObservation(siteButton);
+    private FocusObservation searchObservation;
 
     InheritedSettingScenario(Path site, boolean deliverFocus) {
       this.site = site;
       StudioTheme.install(Theme.DARK);
       channel = new Recording(site);
       inspector = inspector(channel, (edit, done) -> writes.add(new PendingWrite(edit, done)));
+      var root = new JRootPane();
+      root.getContentPane().add(siteButton, java.awt.BorderLayout.NORTH);
+      root.getContentPane().add(inspector, java.awt.BorderLayout.CENTER);
       focus = new InspectorFocus(inspector);
       if (deliverFocus) inspector.focusRequest(focus::request);
     }
@@ -471,6 +582,14 @@ class InspectorRoundTwoTest {
     }
 
     PendingWrite chooseOverride() throws Exception {
+      return chooseOverride(false);
+    }
+
+    PendingWrite chooseWithReturn() throws Exception {
+      return chooseOverride(true);
+    }
+
+    private PendingWrite chooseOverride(boolean withReturn) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         dock(inspector);
         assertEquals("6", interval().getText());
@@ -480,6 +599,14 @@ class InspectorRoundTwoTest {
       // The picker is focused on its own turn before the next input event chooses an entry.
       SwingUtilities.invokeAndWait(focus::deliver);
       SwingUtilities.invokeAndWait(() -> {
+        var search = (JTextField) named(inspector, "settingSearch");
+        search.setText("interval");
+        searchObservation = new FocusObservation(search);
+        if (withReturn) {
+          focus.traverseOnRemoval(search, siteButton);
+          focus.pressReturn(search);
+          return;
+        }
         var list = (JList<?>) named(inspector, "unsetSettings");
         var cell = list.getCellBounds(0, 0);
         clickAt(
@@ -551,11 +678,17 @@ class InspectorRoundTwoTest {
     }
 
     void replaceWrittenField(JComponent requested) throws Exception {
+      var oldField =
+          edt(() -> {
+            focus.traverseOnRemoval(requested, siteButton);
+            return new FocusObservation(requested);
+          });
       changeGroup();
       SwingUtilities.invokeAndWait(() -> {
         assertNotSame(requested, interval());
         focus.grantIfMounted(requested);
         assertNull(requested.getClientProperty(FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY));
+        oldField.assertReleased();
         dock(inspector);
       });
     }
@@ -612,6 +745,7 @@ class InspectorRoundTwoTest {
     private final CompletableFuture<JComponent> requested = new CompletableFuture<>();
     private JComponent pending;
     private Component owner;
+    private Component permanentOwner;
 
     InspectorFocus(ElementInspector inspector) {
       this.inspector = inspector;
@@ -625,7 +759,7 @@ class InspectorRoundTwoTest {
 
     @Override
     public Component getPermanentFocusOwner() {
-      return owner;
+      return permanentOwner;
     }
 
     void request(JComponent target) {
@@ -640,18 +774,43 @@ class InspectorRoundTwoTest {
     }
 
     void grantIfMounted(JComponent target) {
-      if (target != null && SwingUtilities.isDescendingFrom(target, inspector)) grant(target);
+      if (target != null && SwingUtilities.isDescendingFrom(target, inspector))
+        grant(target, false, Cause.UNKNOWN);
     }
 
     void grant(Component next) {
+      grant(next, false, Cause.MOUSE_EVENT);
+    }
+
+    void clearDisplacedOwner() {
+      grant(null, false, Cause.CLEAR_GLOBAL_FOCUS_OWNER);
+    }
+
+    void traverseOnRemoval(Component component, Component next) {
+      component.addHierarchyListener(event -> {
+        if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0
+            && owner == component
+            && !SwingUtilities.isDescendingFrom(component, inspector))
+          grant(next, true, Cause.TRAVERSAL_FORWARD);
+      });
+    }
+
+    private void grant(Component next, boolean temporary, Cause cause) {
       var old = owner;
       if (old == next) return;
       owner = null;
+      if (!temporary) permanentOwner = null;
       if (old != null)
-        redispatchEvent(old, new FocusEvent(old, FocusEvent.FOCUS_LOST, false, next));
+        redispatchEvent(old, new FocusEvent(old, FocusEvent.FOCUS_LOST, temporary, next, cause));
       owner = next;
+      if (!temporary) permanentOwner = next;
       if (next != null)
-        redispatchEvent(next, new FocusEvent(next, FocusEvent.FOCUS_GAINED, false, old));
+        redispatchEvent(next, new FocusEvent(next, FocusEvent.FOCUS_GAINED, temporary, old, cause));
+    }
+
+    void pressReturn(JTextField field) {
+      redispatchEvent(
+          field, new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'));
     }
 
     void type(char key) {

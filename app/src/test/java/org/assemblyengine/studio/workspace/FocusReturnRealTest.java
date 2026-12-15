@@ -17,6 +17,8 @@ import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
+import java.awt.event.FocusEvent.Cause;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -30,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
+import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -75,14 +78,31 @@ class FocusReturnRealTest {
 
     @Override
     public void grant(Component next) {
+      grant(next, Cause.UNKNOWN);
+    }
+
+    private void grant(Component next, Cause cause) {
       var old = owner;
       if (old == next) return;
       owner = next;
       if (old != null)
         for (var listener : old.getFocusListeners())
-          listener.focusLost(new FocusEvent(old, FocusEvent.FOCUS_LOST, false, next));
+          listener.focusLost(new FocusEvent(old, FocusEvent.FOCUS_LOST, false, next, cause));
       for (var listener : next.getFocusListeners())
-        listener.focusGained(new FocusEvent(next, FocusEvent.FOCUS_GAINED, false, old));
+        listener.focusGained(new FocusEvent(next, FocusEvent.FOCUS_GAINED, false, old, cause));
+    }
+
+    void traverseOnRemoval(Component component) {
+      component.addHierarchyListener(event -> {
+        if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0
+            && owner == component
+            && !shown(component)) grant(named(window, "workspaceSite"), Cause.TRAVERSAL_FORWARD);
+      });
+    }
+
+    void type(char character) {
+      redispatchEvent(
+          owner, new KeyEvent(owner, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, character));
     }
 
     /// A mouse click: the press takes focus when the button asks for it, then the button acts.
@@ -115,6 +135,73 @@ class FocusReturnRealTest {
       }
       return false;
     }
+  }
+
+  private enum PickerInput {
+    RETURN,
+    CLICK
+  }
+
+  @ParameterizedTest
+  @EnumSource(PickerInput.class)
+  void choosingBenchIntervalTakesFocusAfterTheOverrideIsWritten(PickerInput input)
+      throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    Files.writeString(
+        fixture.site().resolve("earthworks.ae"), "settings earthworks { bench_every = 6 }\n");
+    var live = open(Theme.DARK, fixture);
+    try {
+      var inspector = live.view().elementInspector();
+      var add = await(() -> (AbstractButton) named(inspector, "addSetting"), "Add setting");
+      SwingUtilities.invokeAndWait(() -> chooseBenchInterval(live, add, input));
+      until(
+          () -> edt(() -> live.view().editorPanel().currentText().contains("bench_every = 6")),
+          "the printed Bench interval override");
+      until(
+          () -> edt(() -> live.window().getFocusOwner() == named(inspector, "field-bench_every")),
+          "focus on the written Bench interval");
+      SwingUtilities.invokeAndWait(() -> {
+        var field = (JTextField) live.window().getFocusOwner();
+        assertEquals("6", field.getSelectedText());
+        live.window().type('8');
+        assertEquals("8", field.getText());
+      });
+    } finally {
+      live.close();
+    }
+  }
+
+  private static void chooseBenchInterval(Earthwork live, AbstractButton add, PickerInput input) {
+    var view = live.view();
+    var inspector = view.elementInspector();
+    var window = live.window();
+    assertEquals("6", ((JTextField) named(inspector, "field-bench_every")).getText());
+    window.click(add);
+    var search = (JTextField) named(inspector, "settingSearch");
+    assertSame(search, window.getFocusOwner());
+    search.setText("bench");
+    if (input == PickerInput.RETURN) {
+      window.traverseOnRemoval(search);
+      window.press(new KeyEvent(search, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'));
+    } else {
+      layout(view);
+      var list = (JList<?>) named(inspector, "unsetSettings");
+      var cell = list.getCellBounds(0, 0);
+      window.grant(list);
+      window.traverseOnRemoval(list);
+      list.dispatchEvent(
+          new MouseEvent(
+              list,
+              MouseEvent.MOUSE_CLICKED,
+              0,
+              0,
+              cell.x + 2,
+              cell.y + 2,
+              1,
+              false,
+              MouseEvent.BUTTON1));
+    }
+    assertSame(named(view, "workspaceSite"), window.getFocusOwner());
   }
 
   private record Earthwork(Path site, WorkspaceView view, Platform window) {
@@ -899,7 +986,10 @@ class FocusReturnRealTest {
   }
 
   private Earthwork open(Theme theme) throws Exception {
-    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    return open(theme, EarthworksWorkspaceFixture.copy(temporary));
+  }
+
+  private static Earthwork open(Theme theme, EarthworksWorkspaceFixture fixture) throws Exception {
     var model = DemoSite.openLocal(fixture.site());
     var window = new Platform();
     var view =

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.forms;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
+import java.awt.Container;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.forms.MemberForm.TextBinding;
@@ -25,15 +26,18 @@ final class InheritedSettingRequest {
   private Phase phase = Phase.INHERITED;
   private String inheritedSpelling;
   private FieldSelection unmountedDraft;
-  private Component origin;
-  private boolean wantsFocus = true;
+  private SettingFocusHandoff focus;
+  private boolean selectOnArrival = true;
   private JTextField prepared;
   private Object focusPolicy;
 
-  InheritedSettingRequest(Member member, MemberInputs.Edit submission, Component origin) {
+  InheritedSettingRequest(Member member, MemberInputs.Edit submission) {
     this.member = member;
     this.submission = submission;
-    this.origin = origin;
+  }
+
+  void focusFrom(Component origin) {
+    focus = new SettingFocusHandoff(origin, this::leave);
   }
 
   ShapeId address() {
@@ -111,17 +115,35 @@ final class InheritedSettingRequest {
   }
 
   boolean canTakeFocus() {
-    if (wantsFocus && !MemberForm.canRestoreFocus(origin)) leave();
-    return wantsFocus;
+    if (focus != null && !focus.permitsRestore()) leave();
+    return focus != null;
   }
 
   boolean wantsFocus() {
-    return wantsFocus;
+    return focus != null;
+  }
+
+  void replacing(JComponent field, Component owner, Container subtree) {
+    if (focus == null && isWritten() && field != null && owner == field) {
+      selectOnArrival = false;
+      focusFrom(owner);
+    }
+    removing(subtree);
+  }
+
+  void removing(Container subtree) {
+    if (focus != null) focus.removing(subtree);
+  }
+
+  void requesting(Component target) {
+    if (focus != null) focus.requesting(target);
   }
 
   void leave() {
-    wantsFocus = false;
-    origin = null;
+    if (focus != null) {
+      focus.close();
+      focus = null;
+    }
     restoreFocusPolicy();
   }
 
@@ -137,7 +159,7 @@ final class InheritedSettingRequest {
   }
 
   void prepare(JTextField field) {
-    if (wantsFocus) field.selectAll();
+    if (focus != null && selectOnArrival) field.selectAll();
     if (field == prepared || field.isFocusOwner()) return;
     restoreFocusPolicy();
     prepared = field;
