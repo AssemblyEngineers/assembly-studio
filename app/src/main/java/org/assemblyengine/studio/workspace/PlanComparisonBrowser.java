@@ -3,11 +3,17 @@ package org.assemblyengine.studio.workspace;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JPanel;
@@ -17,12 +23,16 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanComparison;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -34,6 +44,11 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
     PlanInspection.Result inspect(String id);
 
+    /// Captured on the event thread from the last site read.
+    default List<SiteArtifacts.Plan> catalog() {
+      return List.of();
+    }
+
     default String cells(
         String from, String to, PlanInspection.Result first, PlanInspection.Result second) {
       return null;
@@ -43,9 +58,15 @@ final class PlanComparisonBrowser extends DialogScaffold {
   /// How many lines of the comparison show before it scrolls.
   private static final int DETAIL_LINES = 12;
 
+  private static final String FROM = "Plan A (from)";
+  private static final String DESTINATION = "Plan B (destination)";
+  private static final String CHOOSE_A = "Choose plan A…";
+  private static final String CHOOSE_B = "Choose plan B…";
+
   private final Backend backend;
-  private final JComboBox<String> left = new JComboBox<>();
-  private final JComboBox<String> right = new JComboBox<>();
+  private Map<String, PlanChoice> choices = Map.of();
+  private final JComboBox<String> left = picker("planComparisonA", FROM, CHOOSE_A);
+  private final JComboBox<String> right = picker("planComparisonB", DESTINATION, CHOOSE_B);
   private final JTextArea details = new JTextArea();
   private SwingWorker<?, ?> worker;
   private long generation;
@@ -77,7 +98,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   private Runnable readAction;
   private JComboBox<String> recoveryPicker;
 
-  static PlanComparisonBrowser local(Path site) {
+  static PlanComparisonBrowser local(Path site, Supplier<List<SiteArtifacts.Plan>> catalog) {
     return new PlanComparisonBrowser(
         new Backend() {
           public PlanInspection.Discovery discover() {
@@ -86,6 +107,11 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
           public PlanInspection.Result inspect(String id) {
             return PlanInspection.inspect(site, id);
+          }
+
+          @Override
+          public List<SiteArtifacts.Plan> catalog() {
+            return catalog.get();
           }
 
           @Override
@@ -106,12 +132,8 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   PlanComparisonBrowser(Backend backend, Runnable closeDialog) {
     super(Width.WIDE, Risk.ORDINARY);
-    heading("Compare plans from A to B. Plan B is the destination.");
+    heading("Compare saved plans");
     this.backend = backend;
-    left.setName("planComparisonA");
-    right.setName("planComparisonB");
-    left.getAccessibleContext().setAccessibleName("Plan A");
-    right.getAccessibleContext().setAccessibleName("Plan B");
     details.setName("planComparisonDetails");
     details.getAccessibleContext().setAccessibleName("Plan comparison details");
     details.setEditable(false);
@@ -123,7 +145,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     diagnosticHost.setOpaque(false);
     diagnosticHost.setVisible(false);
     var output = Ui.column(StudioTheme.px("space-4"), scroll, diagnosticHost);
-    var form = FormLayout.form().pair("Plan A", left, "Plan B", right).field("Comparison", output);
+    var form = FormLayout.form().pair(FROM, left, DESTINATION, right).field("Comparison", output);
     form.labelAt(1, 0).setLabelFor(details);
     bind(swap, SWAP);
     bind(render, RENDER);
@@ -147,6 +169,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     refresh.addActionListener(event -> readAction.run());
     secondary(refresh);
     primary(next);
+    initialFocus(left);
     onDismiss(() -> {
       close();
       closeDialog.run();
@@ -158,6 +181,129 @@ final class PlanComparisonBrowser extends DialogScaffold {
       setPickersEnabled(false);
       details.setText("Open a site to compare saved plans.");
     } else discover();
+  }
+
+  private JComboBox<String> picker(String name, String label, String placeholder) {
+    var picker = new JComboBox<String>();
+    picker.setName(name);
+    picker.getAccessibleContext().setAccessibleName(label);
+    // Size the closed picker for an exact ID without measuring every archived row.
+    picker.setPrototypeDisplayValue("p-0000000000000000");
+    var closedValue = new DefaultListCellRenderer();
+    var rows = ListRows.<String>renderer(this::popupRow);
+    picker.setRenderer((list, id, index, selected, focus) ->
+        index < 0
+            ? closedValue.getListCellRendererComponent(
+                list, id == null ? placeholder : id, index, selected, focus)
+            : rows.getListCellRendererComponent(list, id, index, selected, focus));
+    return picker;
+  }
+
+  private ListRows.Cell popupRow(String id) {
+    if (id == null) return new ListRows.Cell("No plan selected", null);
+    return choice(id).row();
+  }
+
+  private void describePickers() {
+    for (var picker : List.of(left, right)) {
+      var id = (String) picker.getSelectedItem();
+      var description = id == null ? null : choice(id).description();
+      picker.setToolTipText(description == null ? null : Html.literal(description));
+      picker.getAccessibleContext().setAccessibleDescription(description);
+    }
+  }
+
+  private PlanChoice choice(String id) {
+    var choice = choices.get(id);
+    return choice == null ? PlanChoice.unlisted(id) : choice;
+  }
+
+  /// Catalog facts describe the dated publication. Command targets come from pair inspection.
+  private record PlanChoice(PlanPickerLabel label, String version, String problem) {
+    private static final PlanPickerLabel.Receipts NO_RECEIPT_LABEL =
+        new PlanPickerLabel.Receipts("", "");
+
+    static PlanChoice fromCatalog(SiteArtifacts.Plan plan) {
+      var stages = plan.stages() == null ? "" : count(plan.stages(), "stage");
+      var version = plan.designInputs() == null ? null : plan.designInputs().manifestFingerprint();
+      var label =
+          new PlanPickerLabel(
+              plan.id(), ArtifactDate.fileTime(plan.modified()), stages, stages, NO_RECEIPT_LABEL);
+      return new PlanChoice(label, version, null);
+    }
+
+    static PlanChoice unlisted(String id) {
+      return new PlanChoice(new PlanPickerLabel(id, "", "", "", NO_RECEIPT_LABEL), null, null);
+    }
+
+    PlanChoice withRead(PlanRead plan) {
+      if (!plan.matches()) return new PlanChoice(label, version, readProblem(plan));
+      var elements = count(plan.result().manifest().elementCount(), "element");
+      var cells = plan.result().cells();
+      var cellCount =
+          cells.status() == PlanCells.Status.AVAILABLE ? count(cells.cells().size(), "cell") : null;
+      var inspectedVersion = plan.result().version();
+      // A same-ID replacement must not inherit the catalog date of the earlier publication.
+      var date = version != null && version.equals(inspectedVersion) ? label.date() : "";
+      return new PlanChoice(
+          new PlanPickerLabel(
+              label.id(),
+              date,
+              cellCount == null ? elements : elements + "\n" + cellCount,
+              cellCount == null ? elements : cellCount,
+              NO_RECEIPT_LABEL),
+          inspectedVersion,
+          null);
+    }
+
+    private static String readProblem(PlanRead plan) {
+      if (plan.changedId()) return "Saved plan ID changed.";
+      if (plan.result().usesOlderFormat()) return "Older plan format.";
+      return switch (plan.result().status()) {
+        case ABSENT, PARTIAL -> "Plan files are missing.";
+        case MALFORMED -> "Saved plan is invalid.";
+        case UNSUPPORTED -> "Unsupported plan format.";
+        default -> "Studio couldn't read this plan.";
+      };
+    }
+
+    ListRows.Cell row() {
+      String detail =
+          label.compactInputs().isEmpty() || problem != null ? null : label.compactInputs();
+      String supporting = problem != null ? problem : label.date();
+      if (supporting.isEmpty()) supporting = detail == null ? "Saved details unavailable" : null;
+      return new ListRows.Cell(label.id(), detail, null, problem, description(), supporting);
+    }
+
+    String description() {
+      if (problem != null) return problem;
+      if (label.date().isEmpty() && label.inputs().isEmpty()) return "Saved details unavailable";
+      return label.description().stripTrailing();
+    }
+
+    private static String count(int count, String noun) {
+      return count + " " + noun + (count == 1 ? "" : "s");
+    }
+  }
+
+  private void rememberChoice(PlanRead read) {
+    choices.put(read.id(), choice(read.id()).withRead(read));
+  }
+
+  private record Listing(PlanInspection.Discovery discovery, Map<String, PlanChoice> choices) {
+    boolean listed() {
+      return discovery.status() == PlanInspection.DiscoveryStatus.AVAILABLE
+          || discovery.status() == PlanInspection.DiscoveryStatus.ABSENT;
+    }
+  }
+
+  private Listing readListing(List<SiteArtifacts.Plan> catalog) {
+    var discovery = backend.discover();
+    var choices = new HashMap<String, PlanChoice>();
+    if (!discovery.planIds().isEmpty()) {
+      for (var plan : catalog) choices.put(plan.id(), PlanChoice.fromCatalog(plan));
+    }
+    return new Listing(discovery, choices);
   }
 
   private void bind(JButton button, String id) {
@@ -177,6 +323,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   String unavailable(String command) {
     if (closed || backend == null || !listed) return "Open a comparison of two saved plans first.";
+    if (left.isEnabled() && missingPicker() != null) return selectionPrompt();
     if (command.equals(SWAP)) {
       return left.getSelectedItem() != null
               && right.getSelectedItem() != null
@@ -239,9 +386,10 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   private void takeNext() {
     if (closed) return;
-    if (recoveryPicker != null) {
-      recoveryPicker.requestFocusInWindow();
-      if (recoveryPicker.isShowing()) recoveryPicker.showPopup();
+    var picker = nextPicker();
+    if (picker != null) {
+      picker.requestFocusInWindow();
+      if (picker.isShowing()) picker.showPopup();
       return;
     }
     String id = commandId();
@@ -253,19 +401,33 @@ final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   private void updateNext() {
-    boolean choose = recoveryPicker != null;
+    var picker = nextPicker();
     var id = commandId();
     boolean offer =
         !closed
-            && (choose
+            && (picker != null
                 || actions != null
                     && (backend == null || listed && left.getItemCount() < 3)
                     && actions.unavailableReason(id) == null);
-    next.setText(choose ? "Choose another plan…" : backend == null ? "Open site…" : "Create plan…");
-    next.setActionCommand(choose ? "planComparison.select" : id);
+    next.setText(
+        picker != null ? chooseLabel(picker) : backend == null ? "Open site…" : "Create plan…");
+    next.setActionCommand(picker != null ? "planComparison.select" : id);
     next.setVisible(offer);
     next.setEnabled(offer);
     if (dialog() != null) dialog().getRootPane().setDefaultButton(defaultButton());
+  }
+
+  private JComboBox<String> nextPicker() {
+    return recoveryPicker != null ? recoveryPicker : left.isEnabled() ? missingPicker() : null;
+  }
+
+  private JComboBox<String> missingPicker() {
+    if (left.getSelectedItem() == null) return left;
+    return right.getSelectedItem() == null ? right : null;
+  }
+
+  private String chooseLabel(JComboBox<String> picker) {
+    return picker == left ? CHOOSE_A : CHOOSE_B;
   }
 
   @Override
@@ -279,44 +441,48 @@ final class PlanComparisonBrowser extends DialogScaffold {
     setPickersEnabled(false);
     String a = (String) left.getSelectedItem();
     String b = (String) right.getSelectedItem();
+    var catalog = backend.catalog();
     progress("Refreshing plans.", this::discover);
     run(
-        () -> backend.discover(),
+        () -> readListing(catalog),
         result -> {
-          if (result.status() != PlanInspection.DiscoveryStatus.AVAILABLE
-              && result.status() != PlanInspection.DiscoveryStatus.ABSENT) {
-            discoveryFailed(result.reason());
+          if (!result.listed()) {
+            discoveryFailed(result.discovery().reason());
             return;
           }
-          updating = true;
-          left.removeAllItems();
-          right.removeAllItems();
-          left.addItem(null);
-          right.addItem(null);
-          result
-              .planIds()
-              .forEach(id -> {
-                left.addItem(id);
-                right.addItem(id);
-              });
-          String from = a == null ? initialFrom : a;
-          String to = b == null ? initialTo : b;
-          initialFrom = initialTo = null;
-          left.setSelectedItem(from != null && result.planIds().contains(from) ? from : null);
-          right.setSelectedItem(to != null && result.planIds().contains(to) ? to : null);
-          updating = false;
-          listed = true;
-          setPickersEnabled(result.planIds().size() >= 2);
-          if (result.planIds().size() >= 2
-              && left.getSelectedItem() != null
-              && right.getSelectedItem() != null) {
-            compareSelected();
-          } else {
-            observation = null;
-            prompt();
-          }
+          showListing(result, a, b);
         },
         error -> discoveryFailed(error.toString()));
+  }
+
+  private void showListing(Listing result, String a, String b) {
+    var ids = result.discovery().planIds();
+    choices = result.choices();
+    // A null entry allows clearing either role. The remaining values stay exact IDs for
+    // the combo box's native type-to-select and the comparison's identity checks.
+    var values = new String[ids.size() + 1];
+    for (int i = 0; i < ids.size(); i++) values[i + 1] = ids.get(i);
+    updating = true;
+    try {
+      left.setModel(new DefaultComboBoxModel<>(values));
+      right.setModel(new DefaultComboBoxModel<>(values));
+      String from = a == null ? initialFrom : a;
+      String to = b == null ? initialTo : b;
+      initialFrom = initialTo = null;
+      left.setSelectedItem(from != null && ids.contains(from) ? from : null);
+      right.setSelectedItem(to != null && ids.contains(to) ? to : null);
+    } finally {
+      updating = false;
+    }
+    listed = true;
+    setPickersEnabled(ids.size() >= 2);
+    describePickers();
+    if (left.isEnabled() && missingPicker() == null) {
+      compareSelected();
+    } else {
+      observation = null;
+      prompt();
+    }
   }
 
   private void discoveryFailed(String reason) {
@@ -331,18 +497,28 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   private void prompt() {
     readControl("Refresh", this::discover);
-    show(
-        switch (left.getItemCount() - 1) {
-          case 0 -> "No saved plans yet. Save two plans to compare them.";
-          case 1 -> "Save one more plan to compare them.";
-          default -> "Select two plans to compare their saved details.";
-        },
-        null);
     updateNext();
+    refreshActions();
+    show(selectionPrompt(), null);
+  }
+
+  private String selectionPrompt() {
+    return switch (left.getItemCount() - 1) {
+      case 0 -> "No saved plans yet. Save two plans to compare them.";
+      case 1 -> "Save one more plan to compare them.";
+      default -> {
+        if (right.getSelectedItem() == null && left.getSelectedItem() == null)
+          yield "Choose Plan A, then choose Plan B as the destination.";
+        yield missingPicker() == left
+            ? "Choose Plan A to compare with the selected destination."
+            : "Choose Plan B as the destination for the comparison.";
+      }
+    };
   }
 
   private void selectionChanged() {
     if (closed || updating || !listed || left.getItemCount() < 3) return;
+    describePickers();
     updateDestination(null);
     observation = null;
     recoveryPicker = null;
@@ -358,6 +534,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     if (a.equals(b)) {
       cancel();
       readControl("Refresh", this::discover);
+      updateNext();
       show("Choose two different plans. Plan B is the destination.", null);
       return;
     }
@@ -383,6 +560,9 @@ final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   private void publishComparison(ReadPair pair) {
+    rememberChoice(pair.first());
+    rememberChoice(pair.second());
+    describePickers();
     String description = pair.description();
     if (pair.matches()) {
       observation = new CompletedComparison(description, pair.fingerprints());

@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -45,6 +46,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ArtifactDispatchTest {
   private static final String BOX = "p-49bcd844612d72ac";
@@ -52,6 +55,54 @@ class ArtifactDispatchTest {
   private static final String APPLY = "r-000000000001";
   private static final String ROLLBACK = "r-000000000002";
   @TempDir Path directory;
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void compareFromHistoryPromptsForTheMissingSource(boolean chooseNewest) throws Exception {
+    var site = createSite();
+    var older = savePlans(site);
+    var selected = chooseNewest ? BOX : older;
+    var other = chooseNewest ? older : BOX;
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        var records = named(view.planPane(), "planRecords", JList.class);
+        int index = chooseNewest ? 0 : 1;
+        assertEquals(selected, ((PlanList.Row) records.getModel().getElementAt(index)).id());
+        records.setSelectedIndex(index);
+      });
+      awaitState(() -> view.planPane().readWhole(selected), "the plan selected in History");
+      var comparison =
+          onEdt(() -> {
+            view.run("plan.compare");
+            return view.activeComparison();
+          });
+      assertNotNull(comparison);
+      var left = onEdt(() -> named(comparison, "planComparisonA", JComboBox.class));
+      var right = onEdt(() -> named(comparison, "planComparisonB", JComboBox.class));
+      awaitState(left::isEnabled, "the comparison pickers");
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(left.getSelectedItem());
+        assertEquals(selected, right.getSelectedItem());
+        assertTrue(right.getToolTipText().contains("File modified"));
+        assertEquals("Choose plan A…", comparison.defaultButton().getText());
+        assertEquals(
+            "Choose Plan A to compare with the selected destination.",
+            named(comparison, "planComparisonDetails", JTextArea.class).getText());
+        left.setSelectedItem(other);
+      });
+      awaitState(
+          () ->
+              named(comparison, "planComparisonDetails", JTextArea.class)
+                  .getText()
+                  .contains("Cells by kind"),
+          "the comparison of both selected plans");
+      assertEquals(selected, onEdt(view::selectedPlanId));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
 
   @Test
   void compareRefusesApplyAndRenderForAnUnopenedEmptyDestination() throws Exception {

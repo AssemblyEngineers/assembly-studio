@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -21,16 +22,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.plaf.basic.ComboPopup;
+import javax.swing.text.Position;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanComparison;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class PlanComparisonBrowserTest {
   @org.junit.jupiter.api.BeforeAll
@@ -40,6 +48,145 @@ class PlanComparisonBrowserTest {
 
   private static final String A = "p-0000000000000001";
   private static final String B = "p-0000000000000002";
+  private static final String C = "p-0000000000000003";
+
+  @Test
+  void asksOnlyForTheMissingRoleAndKeepsExactIdsForTyping() throws Exception {
+    var backend = new ComparisonCatalog();
+    var browser =
+        onEdt(() -> {
+          var panel = new PlanComparisonBrowser(backend);
+          panel.seed(null, B);
+          return panel;
+        });
+    try {
+      await(() -> details(browser).getText().startsWith("Choose Plan A to compare"));
+      screenshots(browser, "choose-a");
+      SwingUtilities.invokeAndWait(() -> {
+        var left = combo(browser, "planComparisonA");
+        var right = combo(browser, "planComparisonB");
+        assertNull(left.getSelectedItem());
+        assertEquals(B, right.getSelectedItem());
+        assertEquals("Choose plan A…", browser.defaultButton().getText());
+        assertEquals("Choose plan A…", closedValue(left));
+        assertEquals(B, closedValue(right));
+        assertEquals(0, backend.inspections.get());
+        assertEquals(details(browser).getText(), browser.unavailable(PlanComparisonBrowser.RENDER));
+        assertEquals(1, popupList(left).getNextMatch(A, 0, Position.Bias.Forward));
+        assertEquals(2, popupList(left).getNextMatch(B, 0, Position.Bias.Forward));
+        assertTrue(left.selectWithKeyChar('p'));
+        assertEquals(A, left.getSelectedItem());
+        assertEquals(B, right.getSelectedItem());
+      });
+      await(() -> details(browser).getText().contains("Element count: different"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(2, backend.inspections.get());
+        assertEquals(A + ", 0 cells", rowName(combo(browser, "planComparisonA"), 1));
+        combo(browser, "planComparisonB").setSelectedItem(null);
+        assertEquals("Choose plan B…", browser.defaultButton().getText());
+        assertEquals("Choose plan B…", closedValue(combo(browser, "planComparisonB")));
+        assertEquals(
+            "Choose Plan B as the destination for the comparison.", details(browser).getText());
+        assertEquals(A, combo(browser, "planComparisonA").getSelectedItem());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void displaysCatalogFactsAndMissingFilesInTheCompactPicker(@TempDir Path site) throws Exception {
+    var plans = Files.createDirectories(site.resolve(".ae/plans"));
+    Files.createDirectory(plans.resolve(A));
+    Files.writeString(Files.createDirectory(plans.resolve(B)).resolve("manifest.json"), "{}");
+    var removed = Files.createDirectory(plans.resolve(C));
+    var modified = Instant.parse("2026-11-15T15:58:00Z");
+    var catalog =
+        new AtomicReference<>(
+            List.of(
+                new SiteArtifacts.Plan(B, modified, true, true, null, null, null, null, 3),
+                new SiteArtifacts.Plan(C, modified.minusSeconds(3600), false, true)));
+    var browser =
+        onEdt(() -> {
+          var panel =
+              PlanComparisonBrowser.local(
+                  site,
+                  () -> {
+                    assertTrue(SwingUtilities.isEventDispatchThread());
+                    return catalog.get();
+                  });
+          panel.seed(null, B);
+          return panel;
+        });
+    try {
+      assertCatalogRowsAndInspectMissingPlan(browser, modified);
+      Files.delete(removed);
+      var newerDate = modified.plusSeconds(60);
+      catalog.set(
+          List.of(new SiteArtifacts.Plan(B, newerDate, false, true), catalog.get().getLast()));
+      refreshUntilDetailsStartWith(browser, "Choose Plan A to compare");
+      SwingUtilities.invokeAndWait(() -> {
+        var left = combo(browser, "planComparisonA");
+        assertNull(left.getSelectedItem());
+        assertEquals(B, combo(browser, "planComparisonB").getSelectedItem());
+        assertEquals(3, left.getItemCount());
+        assertEquals("Saved details unavailable", rowDescription(left, 1));
+        assertEquals(B, rowName(left, 2));
+        assertEquals(ArtifactDate.fileTime(newerDate), rowDescription(left, 2));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  private static void assertCatalogRowsAndInspectMissingPlan(
+      PlanComparisonBrowser browser, Instant modified) throws Exception {
+    await(() -> details(browser).getText().startsWith("Choose Plan A to compare"));
+    SwingUtilities.invokeAndWait(() -> {
+      var left = combo(browser, "planComparisonA");
+      var right = combo(browser, "planComparisonB");
+      assertEquals("Saved details unavailable", rowDescription(left, 1));
+      assertEquals(ArtifactDate.fileTime(modified), rowDescription(left, 2));
+      assertEquals(B + ", 3 stages", rowName(left, 2));
+      assertFalse(right.getToolTipText().contains("Apply"));
+    });
+    pickerScreenshots(browser);
+    SwingUtilities.invokeAndWait(() -> combo(browser, "planComparisonA").setSelectedItem(A));
+    await(() -> details(browser).getText().startsWith("Studio couldn't compare"));
+    SwingUtilities.invokeAndWait(() -> {
+      var left = combo(browser, "planComparisonA");
+      assertEquals("Plan files are missing.", rowDescription(left, 1));
+      assertEquals("Saved plan is invalid.", rowDescription(left, 2));
+      left.setSelectedItem(null);
+    });
+  }
+
+  private static <T> String closedValue(JComboBox<T> picker) {
+    var list = new JList<T>();
+    var value = picker.getItemAt(picker.getSelectedIndex());
+    var component =
+        picker.getRenderer().getListCellRendererComponent(list, value, -1, false, false);
+    return ((JLabel) component).getText();
+  }
+
+  private static String rowName(JComboBox<?> picker, int index) {
+    return popupRow(picker, index).getAccessibleContext().getAccessibleName();
+  }
+
+  private static String rowDescription(JComboBox<?> picker, int index) {
+    return popupRow(picker, index).getAccessibleContext().getAccessibleDescription();
+  }
+
+  private static Component popupRow(JComboBox<?> picker, int index) {
+    var list = popupList(picker);
+    return list.getCellRenderer()
+        .getListCellRendererComponent(
+            list, list.getModel().getElementAt(index), index, false, false);
+  }
+
+  private static JList<Object> popupList(JComboBox<?> picker) {
+    return ((ComboPopup) picker.getAccessibleContext().getAccessibleChild(0)).getList();
+  }
 
   @Test
   void initialMissingPlansDirectoryShowsAbsenceWithoutStaleObservation() throws Exception {
@@ -217,7 +364,7 @@ class PlanComparisonBrowserTest {
           .addDocumentListener(
               listener(() -> {
                 String text = details(panel).getText();
-                if (text.contains("Select two plans to compare")) ready.countDown();
+                if (text.startsWith("Choose Plan A, then")) ready.countDown();
                 if (text.contains("Saved plan details only")) shown.countDown();
                 if (text.contains("Saved plan is missing files.")) refused.countDown();
               }));
@@ -248,7 +395,7 @@ class PlanComparisonBrowserTest {
       assertFalse(details(ref.get()).getText().contains("Manifest absent"));
       assertTrue(rawDetails(ref.get()).getText().contains("Manifest absent"));
       var choose = (JButton) find(ref.get(), "planComparisonNext");
-      assertEquals("Choose another plan…", choose.getText());
+      assertEquals("Choose plan B…", choose.getText());
       assertTrue(choose.isVisible() && choose.isFocusable());
     });
     screenshots(ref.get(), "absent");
@@ -332,7 +479,7 @@ class PlanComparisonBrowserTest {
           .addDocumentListener(
               listener(() -> {
                 String text = details(panel).getText();
-                if (text.contains("Select two plans to compare")) ready.countDown();
+                if (text.startsWith("Choose Plan A, then")) ready.countDown();
                 if (text.contains("Plan A: " + B) && text.startsWith("Studio couldn't compare"))
                   latest.countDown();
               }));
@@ -464,7 +611,8 @@ class PlanComparisonBrowserTest {
                     false,
                     id.equals(B) ? 3 : 1,
                     new PlanInspection.Provenance("design-" + id, "snapshot", "build"),
-                    List.of("iso")));
+                    List.of("iso")),
+                new PlanCells.Result(PlanCells.Status.AVAILABLE, "Saved cells", List.of()));
       };
     }
   }
@@ -476,7 +624,7 @@ class PlanComparisonBrowserTest {
     SwingUtilities.invokeAndWait(
         () -> assertFalse(details(browser).getText().contains("Showing the last comparison")));
     backend.state = CatalogState.AVAILABLE;
-    refreshUntilDetailsStartWith(browser, "Select two");
+    refreshUntilDetailsStartWith(browser, "Choose Plan A, then");
     awaitText(
         onEdt(() -> details(browser)),
         text -> text.contains("Element count: different"),
@@ -674,6 +822,41 @@ class PlanComparisonBrowserTest {
           "png",
           output.resolve("plan-comparison-" + state + "-" + theme.id() + ".png").toFile());
     }
+  }
+
+  private static void pickerScreenshots(PlanComparisonBrowser panel) throws Exception {
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    for (var theme : Theme.values()) {
+      var image = onEdt(() -> paintCompactPicker(panel, theme));
+      javax.imageio.ImageIO.write(
+          image,
+          "png",
+          output.resolve("plan-comparison-compact-choose-" + theme.id() + ".png").toFile());
+    }
+  }
+
+  private static BufferedImage paintCompactPicker(PlanComparisonBrowser panel, Theme theme) {
+    StudioTheme.install(theme);
+    StudioTheme.refreshTree(panel);
+    int width = StudioTheme.px("dialog-width-compact");
+    int height = panel.getPreferredSize().height;
+    panel.setSize(width, height);
+    layout(panel);
+    var picker = combo(panel, "planComparisonA");
+    assertTrue(picker.getWidth() < width / 2);
+    assertTrue(picker.getWidth() > picker.getPreferredSize().width);
+    var rows = popupList(picker);
+    rows.setSize(picker.getWidth(), rows.getPreferredSize().height);
+    rows.setSelectedIndex(3);
+    var below = SwingUtilities.convertPoint(picker, 0, picker.getHeight(), panel);
+    var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    panel.printAll(graphics);
+    graphics.translate(below.x, below.y);
+    rows.printAll(graphics);
+    graphics.dispose();
+    return image;
   }
 
   private static void layout(Component component) {

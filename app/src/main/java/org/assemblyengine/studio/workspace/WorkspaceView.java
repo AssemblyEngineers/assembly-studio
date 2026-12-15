@@ -4831,11 +4831,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     comparison =
-        site.isDemo() ? new PlanComparisonBrowser(null) : PlanComparisonBrowser.local(site.root());
+        site.isDemo()
+            ? new PlanComparisonBrowser(null)
+            : PlanComparisonBrowser.local(site.root(), () -> savedArtifacts.artifacts().plans());
+    comparison.seed(null, plan);
     comparison.attachActions(this);
-    var plans = savedArtifacts.artifacts().plans().stream().map(SiteArtifacts.Plan::id).toList();
-    int at = plan == null ? -1 : plans.indexOf(plan);
-    if (at >= 0) comparison.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
     comparison.route(this::openComparedPlan, this::comparedPlanReason);
     if (!java.awt.GraphicsEnvironment.isHeadless()) comparison.showWindow(this);
   }
