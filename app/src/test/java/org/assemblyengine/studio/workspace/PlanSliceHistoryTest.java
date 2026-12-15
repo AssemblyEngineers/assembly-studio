@@ -10,7 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,10 +25,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells.Cell;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -54,8 +58,8 @@ class PlanSliceHistoryTest {
   @Test
   void historyKeepsBothFramesThroughRevisionsAndRestoresTheWorkingDesign() throws Exception {
     var site = demoSite("first");
-    var older = writePlan(site, 66);
-    var revised = writePlan(site, 70);
+    var older = writePlan(site, 66, CANOPY_LAYER);
+    var revised = writePlan(site, 70, CANOPY_LAYER);
     var original = PlanInspection.inspect(site, older);
     assertEquals(31, original.cells().cells().size(), original.reason());
     var revision = PlanInspection.inspect(site, revised);
@@ -127,9 +131,57 @@ class PlanSliceHistoryTest {
   }
 
   @Test
+  void aShorterPlanKeepsTheInspectedLayerUntilTheKeyboardJump() throws Exception {
+    var site = demoSite("site");
+    var older = writePlan(site, 66, CANOPY_LAYER);
+    int raisedCanopy = CANOPY_LAYER + 1;
+    var revised = writePlan(site, 70, raisedCanopy);
+    var view = open(site);
+    try {
+      selectPlan(view, revised);
+      var top =
+          onEdt(() -> {
+            view.run("scene.mode-plan");
+            WorkspaceModesTest.layoutAll(view);
+            return framePlan(view, raisedCanopy);
+          });
+      selectPlan(view, older);
+      SwingUtilities.invokeAndWait(() -> {
+        WorkspaceModesTest.layoutAll(view);
+        assertEquals(ViewMode.PLAN, view.view3dPane().mode());
+        assertEquals(raisedCanopy, view.previewSlice().layerY());
+        assertEquals(raisedCanopy, slider(view).getValue());
+        assertTrue(view.previewSlice().visible().isEmpty());
+        assertFrame(view.previewSlice(), top);
+        assertTrue(
+            hasVisibleText(
+                view.view3dPane(), "No planned cells at Y 89. The nearest are at Y 88."));
+        assertTrue(hasVisibleText(view.view3dPane(), "Jump to Y 88"));
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "plan-history-empty-cut", view, new Dimension(1200, 800));
+      SwingUtilities.invokeAndWait(() -> {
+        String nearest = "view.nearest-changed-layer";
+        assertNull(view.unavailableReason(nearest));
+        CommandPaletteTest.chooseWithoutShortcut(view, nearest);
+        assertEquals(CANOPY_LAYER, slider(view).getValue());
+        assertEquals(CANOPY_LAYER, view.previewSlice().layerY());
+        assertEquals(9, view.previewSlice().visible().size());
+        assertTrue(
+            view.previewSlice().visible().stream()
+                .allMatch(mark -> mark.element().equals("canopy")));
+        assertNotNull(view.unavailableReason(nearest));
+        assertFalse(hasVisibleText(view.view3dPane(), "Jump to Y 88"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void selectionFollowsTheSavedPlanAcrossViewAndWorldSnapshotChanges() throws Exception {
     var site = demoSite("site");
-    var plan = writePlan(site, 66);
+    var plan = writePlan(site, 66, CANOPY_LAYER);
     var view = open(site);
     try {
       selectPlan(view, plan);
@@ -184,8 +236,8 @@ class PlanSliceHistoryTest {
   void openingAnotherSiteStartsWithItsOwnPlanFrame() throws Exception {
     var firstSite = demoSite("first");
     var secondSite = demoSite("second");
-    var firstPlan = writePlan(firstSite, 66);
-    var secondPlan = writePlan(secondSite, 70);
+    var firstPlan = writePlan(firstSite, 66, CANOPY_LAYER);
+    var secondPlan = writePlan(secondSite, 70, CANOPY_LAYER);
     var first = open(firstSite);
     try {
       selectPlan(first, firstPlan);
@@ -259,6 +311,15 @@ class PlanSliceHistoryTest {
 
   private static JSlider slider(WorkspaceView view) {
     return named(view.view3dPane(), JSlider.class, "previewCutSlider");
+  }
+
+  private static boolean hasVisibleText(Component component, String text) {
+    if (!component.isVisible()) return false;
+    if (component instanceof JLabel label) return text.equals(label.getText());
+    if (component instanceof JButton button) return text.equals(button.getText());
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) if (hasVisibleText(child, text)) return true;
+    return false;
   }
 
   private static JButton cellDetails(Container parent) {
@@ -348,12 +409,16 @@ class PlanSliceHistoryTest {
       WorkspaceView view, ViewMode mode, String element, Frame expected) {
     assertEquals(mode, view.view3dPane().mode());
     assertEquals(mode == ViewMode.PLAN ? Mode.PLAN : Mode.ELEVATION, view.previewSlice().mode());
-    var actual = Frame.capture(view.previewSlice());
+    assertFrame(view.previewSlice(), expected);
+    assertTrue(
+        view.previewSlice().visible().stream().anyMatch(mark -> mark.element().equals(element)));
+  }
+
+  private static void assertFrame(SchematicView slice, Frame expected) {
+    var actual = Frame.capture(slice);
     assertEquals(expected.zoom(), actual.zoom());
     assertArrayEquals(expected.post(), actual.post(), 0.01);
     assertArrayEquals(expected.canopy(), actual.canopy(), 0.01);
-    assertTrue(
-        view.previewSlice().visible().stream().anyMatch(mark -> mark.element().equals(element)));
   }
 
   private static void assertTarget(WorkspaceView view, String id, String version) {
@@ -370,7 +435,7 @@ class PlanSliceHistoryTest {
         .orElseThrow();
   }
 
-  private static String writePlan(Path site, int postBase) throws Exception {
+  private static String writePlan(Path site, int postBase, int canopyLayer) throws Exception {
     var catalog = Files.createDirectories(site.resolve(".ae/plans"));
     var folder = Files.createTempDirectory(catalog, "plan");
     var registry =
@@ -378,16 +443,16 @@ class PlanSliceHistoryTest {
             OneBoxPlanFixture.directory().resolve("registry.json"),
             folder.resolve("registry.json"));
     var positions = new ArrayList<List<Integer>>();
-    for (int y = postBase; y < CANOPY_LAYER; y++) positions.add(List.of(POST_X, y, POST_SECTION));
+    for (int y = postBase; y < canopyLayer; y++) positions.add(List.of(POST_X, y, POST_SECTION));
     for (int z = POST_SECTION; z <= POST_SECTION + 2; z++)
-      for (int x = POST_X; x <= POST_X + 2; x++) positions.add(List.of(x, CANOPY_LAYER, z));
+      for (int x = POST_X; x <= POST_X + 2; x++) positions.add(List.of(x, canopyLayer, z));
     var order = folder.resolve("order.json");
     Files.writeString(
         order, Json.encode(Map.of("units", positions.stream().map(List::of).toList())));
     // These positions all lie in one chunk. The order follows the contract's Y, Z, X order.
     var changes = Files.createDirectory(folder.resolve("cells")).resolve("c.0.6.json");
     Files.writeString(
-        changes, Json.encode(positions.stream().map(PlanSliceHistoryTest::write).toList()));
+        changes, Json.encode(positions.stream().map(at -> write(at, canopyLayer)).toList()));
     var manifest =
         new TreeMap<>(
             Json.object(Json.read(OneBoxPlanFixture.directory().resolve("manifest.json"))));
@@ -413,8 +478,8 @@ class PlanSliceHistoryTest {
     return id;
   }
 
-  private static Map<String, Object> write(List<Integer> at) {
-    var element = at.get(1) == CANOPY_LAYER ? "canopy" : "post";
+  private static Map<String, Object> write(List<Integer> at, int canopyLayer) {
+    var element = at.get(1) == canopyLayer ? "canopy" : "post";
     return new TreeMap<>(
         Map.of(
             "at", at,

@@ -140,7 +140,7 @@ class SchematicViewTest {
   }
 
   @Test
-  void aComparablePlanKeepsAnEmptyCutUntilTheNewRangeExcludesIt() throws Exception {
+  void aComparablePlanKeepsAnEmptyCutEvenOutsideTheNewRange() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var view = planView(writeCell(0, 0, 0), writeCell(0, 2, 2), writeCell(0, 4, 4));
       view.setLayerY(2);
@@ -155,9 +155,10 @@ class SchematicViewTest {
       assertArrayEquals(previous, view.shapePixel(0, 2, 2), 0.01);
 
       view.setPlanCells(List.of(writeCell(0, 3, 3), writeCell(0, 4, 4)));
-      assertEquals(3, view.layerY());
-      assertEquals(1, view.zoom());
-      assertFitted(view, writeCell(0, 3, 3));
+      assertArrayEquals(new int[] {3, 4}, view.yRange());
+      assertEquals(2, view.layerY());
+      assertTrue(view.visible().isEmpty());
+      assertArrayEquals(previous, view.shapePixel(0, 2, 2), 0.01);
     });
   }
 
@@ -231,9 +232,14 @@ class SchematicViewTest {
   @ValueSource(ints = {Integer.MIN_VALUE, Integer.MAX_VALUE})
   void aRevisionRetainsACutAtEitherCoordinateLimit(int limit) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      int inward = limit == Integer.MIN_VALUE ? 1 : -1;
+      boolean lowLimit = limit == Integer.MIN_VALUE;
+      int inward = lowLimit ? 1 : -1;
+      int outwardKeyInTop = lowLimit ? KeyEvent.VK_PAGE_DOWN : KeyEvent.VK_PAGE_UP;
+      int inwardKeyInTop = lowLimit ? KeyEvent.VK_PAGE_UP : KeyEvent.VK_PAGE_DOWN;
+      int adjacent = limit + inward;
+      int farther = limit + 2 * inward;
       var anchor = writeCell(limit, limit, limit);
-      var view = planView(anchor, writeCell(limit, limit + 2 * inward, limit + 2 * inward));
+      var view = planView(anchor, writeCell(limit, farther, farther));
       view.setLayerY(limit);
       view.setSectionZ(limit);
       view.zoomIn();
@@ -242,21 +248,42 @@ class SchematicViewTest {
       view.panBy(12, -9);
       var side = view.shapePixel(limit, limit, limit);
 
-      view.setPlanCells(List.of(anchor, writeCell(limit, limit + inward, limit + inward)));
+      view.setPlanCells(List.of(anchor, writeCell(limit, adjacent, adjacent)));
 
-      int adjacent = limit + inward;
       int[] range = {Math.min(limit, adjacent), Math.max(limit, adjacent)};
       assertArrayEquals(range, view.yRange());
       assertArrayEquals(range, view.zRange());
       assertEquals(limit, view.layerY());
       assertEquals(limit, view.sectionZ());
       assertArrayEquals(side, view.shapePixel(limit, limit, limit), 0.01);
-      assertTrue(press(view, inward == 1 ? KeyEvent.VK_PAGE_UP : KeyEvent.VK_PAGE_DOWN));
+      assertTrue(press(view, inwardKeyInTop));
       assertEquals(limit, view.sectionZ());
       view.setMode(Mode.PLAN);
       assertArrayEquals(top, view.shapePixel(limit, limit, limit), 0.01);
-      assertTrue(press(view, inward == 1 ? KeyEvent.VK_PAGE_DOWN : KeyEvent.VK_PAGE_UP));
+      assertTrue(press(view, outwardKeyInTop));
       assertEquals(limit, view.layerY());
+
+      view.setPlanCells(
+          List.of(writeCell(limit, adjacent, adjacent), writeCell(limit, farther, farther)));
+      int[] shortenedRange = {Math.min(adjacent, farther), Math.max(adjacent, farther)};
+      assertArrayEquals(shortenedRange, view.yRange());
+      assertArrayEquals(shortenedRange, view.zRange());
+      assertEquals(limit, view.layerY());
+      assertTrue(view.visible().isEmpty());
+      assertArrayEquals(top, view.shapePixel(limit, limit, limit), 0.01);
+      assertTrue(press(view, outwardKeyInTop));
+      assertEquals(limit, view.layerY());
+      assertTrue(press(view, inwardKeyInTop));
+      assertEquals(adjacent, view.layerY());
+
+      view.setMode(Mode.ELEVATION);
+      assertEquals(limit, view.sectionZ());
+      assertTrue(view.visible().isEmpty());
+      assertArrayEquals(side, view.shapePixel(limit, limit, limit), 0.01);
+      assertTrue(press(view, inwardKeyInTop));
+      assertEquals(limit, view.sectionZ());
+      assertTrue(press(view, outwardKeyInTop));
+      assertEquals(adjacent, view.sectionZ());
     });
   }
 

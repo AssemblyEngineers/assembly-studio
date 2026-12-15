@@ -498,7 +498,8 @@ public final class SchematicView extends JComponent {
   }
 
   /// Shows a saved plan's cells. Top and Side keep their world-space reference when a revision
-  /// overlaps the plan being inspected. The working design has its own cuts and frames.
+  /// overlaps the plan being inspected, even when the new plan has no cells at either cut. The
+  /// working design has its own cuts and frames.
   public void setPlanCells(List<PlanCells.Cell> planCells) {
     Viewport.Extent previousRange = null;
     if (cutBeforePlan == null) {
@@ -550,15 +551,15 @@ public final class SchematicView extends JComponent {
     } else {
       if (previousRange != null && overlaps(previousRange, range)) {
         planFramesByMode.put(mode(), viewport.frame());
-        viewport.setLayerY(retainPlanCut(Mode.PLAN, layerY(), range.firstY(), range.lastY()));
-        viewport.setSectionZ(
-            retainPlanCut(Mode.ELEVATION, sectionZ(), range.firstZ(), range.lastZ()));
+        // An empty cut shows what changed at the inspected coordinate. Keep it until asked to move.
+        forgetFrameIfSliceMoved(Mode.PLAN, layerY());
+        forgetFrameIfSliceMoved(Mode.ELEVATION, sectionZ());
       } else {
         planFramesByMode.clear();
         viewport.setLayerY(defaultPlanCut(Mode.PLAN, range.firstY(), range.lastY()));
         viewport.setSectionZ(defaultPlanCut(Mode.ELEVATION, range.firstZ(), range.lastZ()));
       }
-      // The sliders belong to the incoming plan even when the drawing keeps the old frame.
+      // The bounds belong to the incoming plan, independently of the frame and inspected cuts.
       viewport.setExtent(range);
     }
     var kept = planFramesByMode.get(mode());
@@ -568,19 +569,11 @@ public final class SchematicView extends JComponent {
     } else viewport.restore(kept);
   }
 
-  private int retainPlanCut(Mode plane, int previous, int low, int high) {
-    // An empty interior cut can show that cells were removed. Only a cut outside the new range
-    // moves, to the nearest boundary, which always has cells.
-    int at = Math.clamp(previous, low, high);
+  private void forgetFrameIfSliceMoved(Mode plane, int at) {
     var frame = planFramesByMode.get(plane);
-    if (frame != null && (at != previous || sliceMovedOutside(frame, plane, at)))
-      planFramesByMode.remove(plane);
-    return at;
-  }
-
-  private boolean sliceMovedOutside(Viewport.Frame frame, Mode plane, int at) {
+    if (frame == null) return;
     var slice = planSliceExtent(plane, at);
-    return slice != null && !overlaps(frame.extent(), slice);
+    if (slice != null && !overlaps(frame.extent(), slice)) planFramesByMode.remove(plane);
   }
 
   private static boolean overlaps(Viewport.Extent a, Viewport.Extent b) {
@@ -1057,13 +1050,18 @@ public final class SchematicView extends JComponent {
   // Page up raises the layer's Y, or lowers the section's Z, which is toward north.
   private void step(int by) {
     var extent = viewport.range();
-    if (viewport.mode() == Mode.PLAN) {
-      int y = Viewport.clamp((long) viewport.layerY() + by);
-      setLayerY(Math.max(extent.firstY(), Math.min(extent.lastY(), y)));
-    } else {
-      int z = Viewport.clamp((long) viewport.sectionZ() - by);
-      setSectionZ(Math.max(extent.firstZ(), Math.min(extent.lastZ(), z)));
+    if (mode() == Mode.PLAN) setLayerY(steppedCut(layerY(), by, extent.firstY(), extent.lastY()));
+    else setSectionZ(steppedCut(sectionZ(), -by, extent.firstZ(), extent.lastZ()));
+  }
+
+  private int steppedCut(int at, int by, int low, int high) {
+    // As in the cut bar, include a retained plan cut so a step cannot run in reverse.
+    if (planMarks != null) {
+      low = Math.min(low, at);
+      high = Math.max(high, at);
     }
+    int next = Viewport.clamp((long) at + by);
+    return Math.max(low, Math.min(high, next));
   }
 
   private void selectNext() {
