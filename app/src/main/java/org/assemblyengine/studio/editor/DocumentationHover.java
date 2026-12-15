@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import javax.swing.JToolTip;
 import javax.swing.JViewport;
 import javax.swing.MenuSelectionManager;
@@ -23,6 +24,7 @@ import javax.swing.Timer;
 import javax.swing.ToolTipManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.editor.AeEditor.HoverRequest;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.fife.ui.rsyntaxtextarea.Token;
@@ -39,8 +41,8 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
   private final Timer delay;
   private final LongSupplier connectionGeneration;
   private final KeyEventDispatcher dismissOnKey = this::keyPressed;
-  private IntFunction<CompletableFuture<Object>> request;
-  private CompletableFuture<Object> pending;
+  private IntFunction<HoverRequest> request;
+  private HoverRequest pending;
   private MouseEvent pointer;
   private Runnable hidePopup;
   private boolean watchingKeys;
@@ -82,6 +84,16 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
   }
 
   void requests(IntFunction<CompletableFuture<Object>> request) {
+    guardedRequests(
+        request == null
+            ? null
+            : offset -> {
+              var reply = request.apply(offset);
+              return reply == null ? null : new HoverRequest(reply, () -> true);
+            });
+  }
+
+  void guardedRequests(IntFunction<HoverRequest> request) {
     this.request = request;
   }
 
@@ -113,19 +125,26 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
   }
 
   void ask(int offset, Point point) {
+    ask(point, () -> request == null ? null : request.apply(offset));
+  }
+
+  void ask(Point point, Supplier<HoverRequest> query) {
     dismiss();
-    if (request == null) return;
     long generation = connectionGeneration.getAsLong();
-    var reply = request.apply(offset);
-    if (reply == null) return;
-    pending = reply;
+    var requested = query.get();
+    if (requested == null) return;
+    pending = requested;
     watchKeys();
-    reply.whenComplete((value, failure) ->
-        SwingUtilities.invokeLater(() -> {
-          if (pending != reply) return;
-          if (failure == null && connectionGeneration.getAsLong() == generation) show(value, point);
-          else dismiss();
-        }));
+    requested
+        .reply()
+        .whenComplete((value, failure) ->
+            SwingUtilities.invokeLater(() -> {
+              if (pending != requested) return;
+              if (failure == null
+                  && connectionGeneration.getAsLong() == generation
+                  && requested.current().getAsBoolean()) show(value, point);
+              else dismiss();
+            }));
   }
 
   void show(Object value, Point point) {
@@ -231,7 +250,7 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
     pointer = null;
     var reply = pending;
     pending = null;
-    if (reply != null) reply.cancel(false);
+    if (reply != null) reply.reply().cancel(false);
     if (hidePopup != null) hidePopup.run();
     hidePopup = null;
     if (watchingKeys) {

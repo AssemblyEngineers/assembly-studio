@@ -27,7 +27,6 @@ final class EditorNavigation {
   private final Map<Path, PendingOpen> loading = new HashMap<>();
   private int index = -1;
   private long generation;
-  private boolean languageJumpPending;
   private int selecting;
   private int quietScopes;
   // A callback may finish after the quiet scope has returned.
@@ -42,23 +41,7 @@ final class EditorNavigation {
     generation++;
   }
 
-  void startLanguageJump() {
-    languageJumpPending = true;
-    advance();
-  }
-
-  void finishLanguageJump() {
-    languageJumpPending = false;
-  }
-
-  void cancelLanguageJump() {
-    if (!languageJumpPending) return;
-    finishLanguageJump();
-    advance();
-  }
-
   void selectTab() {
-    finishLanguageJump();
     advance();
   }
 

@@ -32,22 +32,19 @@ class EditorNavigationStateTest {
   }
 
   @Test
-  void cancelingALanguageJumpDoesNotCancelTheNextSelection() {
+  void completingASupersededJumpDoesNotCancelTheNextSelection() {
     var navigation = new EditorNavigation();
     var target = Path.of("target.ae");
-    navigation.startLanguageJump();
+    navigation.advance();
     var jump = navigation.startLoading(target, false);
     assertNotNull(jump);
 
-    navigation.cancelLanguageJump();
-    long next = navigation.generation();
-    navigation.cancelLanguageJump();
+    navigation.advance();
+    var next = navigation.startLoading(Path.of("next.ae"), false);
 
-    assertEquals(next, navigation.generation());
     assertEquals(Destination.ABANDON, navigation.finishLoading(jump));
-    var retry = navigation.startLoading(target, false);
-    assertNotNull(retry);
-    assertEquals(Destination.SELECT, navigation.finishLoading(retry));
+    assertNotNull(next);
+    assertEquals(Destination.SELECT, navigation.finishLoading(next));
   }
 
   @Test

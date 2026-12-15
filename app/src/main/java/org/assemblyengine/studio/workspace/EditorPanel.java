@@ -14,6 +14,8 @@ import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
@@ -29,9 +31,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -39,14 +41,10 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.DefaultListModel;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
-import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -58,7 +56,6 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -81,7 +78,6 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FocusReturn;
-import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Progress;
@@ -89,6 +85,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadState;
+import org.assemblyengine.studio.workspace.EditorLanguageActions.PositionalAction;
 import org.assemblyengine.studio.workspace.EditorNavigation.Location;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 
@@ -107,6 +104,7 @@ final class EditorPanel extends ToolWindow {
 
   private final DemoSite site;
   private final LanguageServer lsp;
+  private final EditorLanguageActions language;
   private final JTabbedPane tabs = Tabs.create();
   private final java.awt.CardLayout contentCards = new java.awt.CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
@@ -309,6 +307,8 @@ final class EditorPanel extends ToolWindow {
     this.site = site;
     editing = new EditorEditingState(site.root());
     this.lsp = languageServer;
+    language =
+        new EditorLanguageActions(site.root(), site.isDemo(), languageServer, new LanguageView());
     this.caretStatus = caretStatus;
     this.bannerFor = bannerFor;
     StudioTheme.bg(this, "surface-editor");
@@ -325,6 +325,7 @@ final class EditorPanel extends ToolWindow {
           }
         });
     tabs.addChangeListener(e -> {
+      if (selectedTab != current()) language.sourceChanged();
       if (!navigation.changingSelection() && !disposed) {
         navigation.selectTab();
         rememberCurrentPosition(selectedTab);
@@ -585,7 +586,12 @@ final class EditorPanel extends ToolWindow {
   }
 
   private void installActionBindings(AeEditor editor) {
-    if (editor.isDesignFile()) editor.hoverRequests(offset -> hoverRequest(editor, offset));
+    if (editor.isDesignFile()) {
+      editor.guardedHoverRequests(offset ->
+          actionContext == null || actionContext.unavailableReason("go.hover") == null
+              ? language.pointerHover(editor, offset)
+              : null);
+    }
     if (actionContext == null) return;
     var area = editor.area();
     KeyBindings.install(area, JComponent.WHEN_FOCUSED, actionContext);
@@ -600,32 +606,24 @@ final class EditorPanel extends ToolWindow {
     return new SourceMenu(editor, offset, point);
   }
 
-  private static final Map<String, String> POSITIONAL_METHODS =
-      Map.of(
-          "go.definition", "textDocument/definition",
-          "go.references", "textDocument/references",
-          "go.hover", "textDocument/hover");
-  private static final Map<String, Object> REFERENCE_CONTEXT =
-      Map.of("context", Map.of("includeDeclaration", true));
+  private static int actionLine(AeEditor editor, int offset) {
+    return editor.area().getDocument().getDefaultRootElement().getElementIndex(offset);
+  }
 
-  /// Owns the clicked position separately from the caret, which can stay on the other end of a
-  /// selection. Only dispatch through this menu uses its position and its language replies.
+  /// Dispatch through this menu uses the clicked position, even if the caret is at the other end of
+  /// a selection. Keyboard and palette commands retain their normal source.
   private final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuListener {
     private final AeEditor editor;
     private final int offset;
-    private final Point point;
-    private final long editGeneration;
-    private final long connectionGeneration = lsp.connectionGeneration();
-    private final Map<String, CompletableFuture<Object>> pending = new HashMap<>();
-    private final Map<String, String> blocked = new HashMap<>();
-    private final Map<String, List<LanguageLocation>> locations = new HashMap<>();
-    private Object hoverReply;
+    private final long editRevision;
+    private final EditorLanguageActions.Menu query;
 
     SourceMenu(AeEditor editor, int offset, Point point) {
       this.editor = editor;
       this.offset = offset;
-      this.point = point;
-      editGeneration = current().buffer.editRevision();
+      var tab = current();
+      editRevision = tab == null ? -1 : tab.buffer.editRevision();
+      query = editor.isDesignFile() ? language.menu(editor, offset, point) : null;
       addPopupMenuListener(this);
       group("edit.undo", "edit.redo");
       group("edit.cut", "edit.copy", "edit.paste", "edit.select-all");
@@ -642,70 +640,31 @@ final class EditorPanel extends ToolWindow {
       for (var id : ids) {
         var item = MenuBars.contextItem(id, this, editor.area());
         add(item);
-        if (item.isEnabled() && POSITIONAL_METHODS.containsKey(id)) probe(id, item);
+        var action = PositionalAction.fromId(id);
+        if (item.isEnabled() && query != null && action != null) query.probe(action, item);
       }
-    }
-
-    private void probe(String id, JMenuItem item) {
-      setBlocked(id, item, "Checking this location…");
-      var params = positionParams(editor, offset);
-      if (id.equals("go.references")) params.putAll(REFERENCE_CONTEXT);
-      var request = askLanguage(POSITIONAL_METHODS.get(id), params);
-      pending.put(id, request);
-      request.whenComplete((reply, failure) ->
-          SwingUtilities.invokeLater(() -> {
-            if (pending.remove(id) != request) return;
-            if (!valid()) {
-              setBlocked(id, item, "The editor has changed. Open the menu again.");
-              return;
-            }
-            boolean available = false;
-            if (failure == null) {
-              if (id.equals("go.hover")) {
-                available = AeEditor.hasDocumentation(reply);
-                if (available) hoverReply = reply;
-              } else {
-                var destinations = languageLocations(reply);
-                available = !destinations.isEmpty();
-                if (available) locations.put(id, destinations);
-              }
-            }
-            setBlocked(
-                id,
-                item,
-                failure != null
-                    ? "The engine couldn't check this location. Reopen the menu to retry."
-                    : !available ? "There is no result at this location." : null);
-          }));
-    }
-
-    private void setBlocked(String id, JMenuItem item, String reason) {
-      if (reason == null) blocked.remove(id);
-      else blocked.put(id, reason);
-      item.setEnabled(reason == null);
-      item.setToolTipText(reason);
-      item.getAccessibleContext()
-          .setAccessibleDescription(reason == null ? Actions.get(id).keyText() : reason);
-    }
-
-    private boolean valid() {
-      var tab = current();
-      return !disposed
-          && tab != null
-          && tab.editor == editor
-          && tab.buffer.editRevision() == editGeneration
-          && lsp.connectionGeneration() == connectionGeneration;
     }
 
     @Override
     public String unavailableReason(String id) {
-      if (!valid()) return "The editor has changed. Open the menu again.";
-      var reason = blocked.get(id);
-      if (reason != null) return reason;
+      var tab = current();
+      if (disposed
+          || tab == null
+          || tab.editor != editor
+          || tab.buffer.editRevision() != editRevision)
+        return "The editor has changed. Open the menu again.";
+      var action = PositionalAction.fromId(id);
+      if (query != null && action != null) {
+        var reason = query.unavailableReason(action);
+        if (reason != null) return reason;
+      }
       var previous = actionSource;
       actionSource = this;
       try {
-        return actionContext.unavailableReason(id);
+        var reason = actionContext.unavailableReason(id);
+        return reason == null && action != null && query == null
+            ? "The editor has changed. Open the menu again."
+            : reason;
       } finally {
         actionSource = previous;
       }
@@ -737,361 +696,128 @@ final class EditorPanel extends ToolWindow {
 
     @Override
     public void popupMenuWillBecomeInvisible(PopupMenuEvent event) {
-      pending.values().forEach(future -> future.cancel(false));
-      pending.clear();
+      if (query != null) query.dismiss();
     }
 
     @Override
     public void popupMenuCanceled(PopupMenuEvent event) {
-      popupMenuWillBecomeInvisible(event);
+      if (query != null) query.cancel();
     }
   }
 
-  private long languageRequest;
-  private java.util.function.BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
+  private BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
       AeEditor::showCompletions;
 
-  private java.util.function.BiFunction<String, Object[], Object> chooseLanguageLocation =
-      this::chooseLocation;
+  private BiFunction<String, List<LanguageLocation>, LanguageLocation> chooseLanguageLocation =
+      (title, choices) -> LanguageLocationPicker.choose(this, title, choices);
 
-  /// Asks which of several locations to go to. Returns the one chosen, or null when the person
-  /// cancelled.
-  private Object chooseLocation(String action, Object[] choices) {
-    var list = languageLocationsList(choices);
-    var scaffold = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading("Choose where to go in the design.");
-    scaffold.fill(new JScrollPane(list), 8);
-    scaffold.initialFocus(list);
-    scaffold.closeLabel("Cancel");
-    var chosen = new AtomicReference<Object>();
-    Runnable accept =
-        () -> {
-          if (list.getSelectedValue() == null) return;
-          chosen.set(list.getSelectedValue());
-          scaffold.dismiss();
-        };
-    scaffold.primary("Go to location").addActionListener(event -> accept.run());
-    list.addMouseListener(
-        new java.awt.event.MouseAdapter() {
-          @Override
-          public void mouseClicked(java.awt.event.MouseEvent event) {
-            if (event.getClickCount() == 2) accept.run();
-          }
-        });
-    scaffold.showModal(this, action);
-    return chosen.get();
+  void languageLocationChoiceForTest(Function<List<LanguageLocation>, LanguageLocation> choice) {
+    chooseLanguageLocation = (title, choices) -> choice.apply(choices);
   }
 
-  static JList<Object> languageLocationsList(Object[] choices) {
-    var model = new DefaultListModel<Object>();
-    for (var choice : choices) model.addElement(choice);
-    var list = new JList<>(model);
-    list.setName("languageLocations");
-    list.getAccessibleContext().setAccessibleName("Locations");
-    ListRows.install(list, choice -> new ListRows.Cell(((LanguageLocation) choice).label(), null));
-    list.setSelectedIndex(0);
-    return list;
-  }
-
-  void languageLocationChoiceForTest(Function<Object[], Object> choice) {
-    chooseLanguageLocation = (action, destinations) -> choice.apply(destinations);
-  }
-
-  void completionDisplayForTest(
-      java.util.function.BiConsumer<AeEditor, LanguageServer.Completions> display) {
+  void completionDisplayForTest(BiConsumer<AeEditor, LanguageServer.Completions> display) {
     completionDisplay = display;
   }
 
-  private record RequestSnapshot(
-      Tab tab,
-      String text,
-      int caret,
-      long generation,
-      long editGeneration,
-      long caretGeneration,
-      long connectionGeneration,
-      long request) {}
-
-  private RequestSnapshot requestSnapshot() {
-    var tab = current();
-    if (tab == null || !tab.editor.isDesignFile() || disposed || isBusy()) return null;
-    return new RequestSnapshot(
-        tab,
-        tab.editor.area().getText(),
-        tab.editor.area().getCaretPosition(),
-        navigation.generation(),
-        tab.buffer.editRevision(),
-        tab.buffer.caretRevision(),
-        lsp.connectionGeneration(),
-        ++languageRequest);
-  }
-
-  private boolean current(RequestSnapshot snapshot) {
-    return !disposed
-        && !isBusy()
-        && current() == snapshot.tab()
-        && navigation.generation() == snapshot.generation()
-        && snapshot.tab().buffer.editRevision() == snapshot.editGeneration()
-        && snapshot.tab().buffer.caretRevision() == snapshot.caretGeneration()
-        && lsp.connectionGeneration() == snapshot.connectionGeneration()
-        && languageRequest == snapshot.request()
-        && snapshot.tab().editor.area().getCaretPosition() == snapshot.caret()
-        && snapshot.tab().editor.area().getText().equals(snapshot.text());
-  }
-
-  private Map<String, Object> document(Path file) {
-    return Map.of("uri", site.root().resolve(file).toAbsolutePath().normalize().toUri().toString());
-  }
-
-  private static int actionLine(AeEditor editor, int offset) {
-    return editor.area().getDocument().getDefaultRootElement().getElementIndex(offset);
-  }
-
-  private Map<String, Object> position(AeEditor editor, int offset) {
-    var root = editor.area().getDocument().getDefaultRootElement();
-    int line = root.getElementIndex(offset);
-    return Map.of("line", line, "character", offset - root.getElement(line).getStartOffset());
-  }
-
-  private Map<String, Object> positionParams(AeEditor editor, int offset) {
-    var params = new HashMap<String, Object>();
-    params.put("textDocument", document(editor.file()));
-    params.put("position", position(editor, offset));
-    return params;
-  }
-
-  private CompletableFuture<Object> askLanguage(String method, Map<String, Object> params) {
-    try {
-      return lsp.request(method, params);
-    } catch (RuntimeException error) {
-      return CompletableFuture.failedFuture(error);
+  private final class LanguageView implements EditorLanguageActions.View {
+    @Override
+    public EditorLanguageActions.Source source() {
+      var tab = current();
+      if (fileOperationBlocked() || tab == null || !tab.editor.isDesignFile()) return null;
+      return new EditorLanguageActions.Source(
+          tab.editor,
+          tab.buffer.editRevision(),
+          tab.buffer.caretRevision(),
+          navigation.generation(),
+          navigation.opening());
     }
-  }
 
-  private CompletableFuture<Object> hoverRequest(AeEditor editor, int offset) {
-    if (editor != selectedEditor()
-        || disposed
-        || isBusy()
-        || (actionContext != null && actionContext.unavailableReason("go.hover") != null))
-      return null;
-    return askLanguage(POSITIONAL_METHODS.get("go.hover"), positionParams(editor, offset));
-  }
+    @Override
+    public void showCompletions(AeEditor editor, LanguageServer.Completions completions) {
+      completionDisplay.accept(editor, completions);
+    }
 
-  private void request(
-      String actionId,
-      String method,
-      RequestSnapshot snapshot,
-      Map<String, Object> extra,
-      Consumer<Object> result) {
-    var params = new HashMap<String, Object>(extra);
-    var editor = snapshot.tab().editor;
-    params.put("textDocument", document(editor.file()));
-    if (!method.equals("textDocument/formatting") && !method.equals("textDocument/codeAction"))
-      params.put("position", position(editor, snapshot.caret()));
-    askLanguage(method, params)
-        .whenComplete((value, error) ->
-            SwingUtilities.invokeLater(() -> {
-              if (!current(snapshot)) return;
-              Runnable retry =
-                  () -> {
-                    if (current(snapshot)) request(actionId, method, snapshot, extra, result);
-                  };
-              var action = Actions.get(actionId).name().replace("…", "");
-              if (error != null)
-                showEditorProblem(
-                    this,
-                    action,
-                    "The engine couldn't complete this request.",
-                    null,
-                    error.toString(),
-                    actionId,
-                    retry);
-              else {
-                try {
-                  result.accept(value);
-                } catch (RuntimeException failure) {
-                  if (current(snapshot))
-                    showEditorProblem(
-                        this,
-                        action,
-                        "Studio couldn't read the engine's reply.",
-                        null,
-                        failure.toString(),
-                        actionId,
-                        retry);
-                }
-              }
-            }));
+    @Override
+    public LanguageLocation chooseLocation(String title, List<LanguageLocation> choices) {
+      return chooseLanguageLocation.apply(title, choices);
+    }
+
+    @Override
+    public void open(EditorLanguageActions.Jump jump) {
+      openLanguageLocation(jump);
+    }
+
+    @Override
+    public void status(String message) {
+      caretStatus.accept(message);
+    }
+
+    @Override
+    public void showProblem(EditorLanguageActions.Problem problem) {
+      showEditorProblem(
+          EditorPanel.this,
+          problem.title(),
+          problem.headline(),
+          null,
+          problem.details(),
+          problem.actionId(),
+          problem.retry());
+    }
   }
 
   void complete() {
-    var snapshot = requestSnapshot();
-    if (snapshot == null) return;
-    if (site.isDemo()) {
-      snapshot
-          .tab()
-          .editor
-          .showCompletions(
-              lsp.complete(snapshot.tab().editor.file(), snapshot.text(), snapshot.caret()));
-      return;
-    }
-    request(
-        "edit.complete",
-        "textDocument/completion",
-        snapshot,
-        Map.of(),
-        value -> {
-          Object items = value instanceof Map<?, ?> map ? map.get("items") : value;
-          var completions = new ArrayList<LanguageServer.Completion>();
-          if (items instanceof List<?> list)
-            for (var item : list) {
-              if (!(item instanceof Map<?, ?> map) || !(map.get("label") instanceof String label))
-                continue;
-              String insert = map.get("insertText") instanceof String text ? text : label;
-              String detail = map.get("detail") instanceof String text ? text : "";
-              String doc = map.get("documentation") instanceof String text ? text : "";
-              completions.add(new LanguageServer.Completion(insert, detail, doc, "Engine"));
-            }
-          completionDisplay.accept(
-              snapshot.tab().editor, new LanguageServer.Completions(completions, null));
-        });
+    language.complete();
+  }
+
+  private EditorLanguageActions.Menu clickedLanguageMenu() {
+    return actionSource == null ? null : actionSource.query;
   }
 
   void hover() {
-    var editor = selectedEditor();
-    if (editor == null || disposed || isBusy()) return;
-    if (actionSource == null) editor.showDocumentation(editor.area().getCaretPosition());
-    else editor.showDocumentation(actionSource.hoverReply, actionSource.point);
+    language.hover(clickedLanguageMenu());
   }
 
   void definition() {
-    navigate("go.definition", Map.of());
+    language.navigate(PositionalAction.DEFINITION, clickedLanguageMenu());
   }
 
   void references() {
-    navigate("go.references", REFERENCE_CONTEXT);
-  }
-
-  private void navigate(String id, Map<String, Object> extra) {
-    var snapshot = requestSnapshot();
-    if (snapshot == null) return;
-    if (actionSource != null) {
-      navigate(id, snapshot, actionSource.locations.getOrDefault(id, List.of()));
-      return;
-    }
-    request(
-        id,
-        POSITIONAL_METHODS.get(id),
-        snapshot,
-        extra,
-        value -> navigate(id, snapshot, languageLocations(value)));
-  }
-
-  private List<LanguageLocation> languageLocations(Object value) {
-    var locations =
-        value instanceof List<?> list ? list : value == null ? List.of() : List.of(value);
-    var destinations = new ArrayList<LanguageLocation>(locations.size());
-    Path root = site.root().toAbsolutePath().normalize();
-    for (var item : locations) {
-      if (!(item instanceof Map<?, ?> map) || !(map.get("uri") instanceof String uri)) continue;
-      var range = languageRange(map.get("range"));
-      if (range == null) continue;
-      try {
-        Path path = Path.of(java.net.URI.create(uri)).toAbsolutePath().normalize();
-        if (path.startsWith(root) && !path.equals(root))
-          destinations.add(new LanguageLocation(root.relativize(path), range));
-      } catch (RuntimeException ignored) {
-        // Malformed and non-file URIs cannot designate site documents.
-      }
-    }
-    return destinations;
-  }
-
-  private void navigate(String id, RequestSnapshot snapshot, List<LanguageLocation> destinations) {
-    if (destinations.isEmpty()) {
-      caretStatus.accept(
-          id.equals("go.references") ? "No references found here." : "No definition found here.");
-      return;
-    }
-    LanguageLocation selected =
-        destinations.size() == 1 && !id.equals("go.references")
-            ? destinations.getFirst()
-            : (LanguageLocation)
-                chooseLanguageLocation.apply(
-                    id.equals("go.references") ? "Find references" : "Go to definition",
-                    destinations.toArray());
-    if (selected == null || !current(snapshot)) return;
-    navigation.startLanguageJump();
-    openLocation(
-        new Location(
-            selected.file(),
-            selected.range().start().line() + 1,
-            selected.range().start().column() + 1),
-        true,
-        () -> {},
-        text ->
-            lsp.connectionGeneration() == snapshot.connectionGeneration()
-                && selected.range().fits(text),
-        result -> finishLanguageNavigation(id, snapshot, selected, result));
-  }
-
-  /// A failed destination may be retried only while the original request still applies.
-  private void finishLanguageNavigation(
-      String id, RequestSnapshot snapshot, LanguageLocation selected, DiagnosticNavigation result) {
-    navigation.finishLanguageJump();
-    if (disposed
-        || lsp.connectionGeneration() != snapshot.connectionGeneration()
-        || result == DiagnosticNavigation.OPENED) return;
-    showEditorProblem(
-        this,
-        id.equals("go.references") ? "Find references" : "Go to definition",
-        selected.label() + " is no longer available.",
-        null,
-        null,
-        id,
-        current(snapshot)
-            ? () -> {
-              if (current(snapshot))
-                navigate(id, id.equals("go.references") ? REFERENCE_CONTEXT : Map.of());
-            }
-            : null);
+    language.navigate(PositionalAction.REFERENCES, clickedLanguageMenu());
   }
 
   void formatDocument() {
-    var snapshot = requestSnapshot();
+    var snapshot = language.begin();
     if (snapshot == null) return;
-    request(
+    snapshot.request(
         "edit.format-document",
         "textDocument/formatting",
-        snapshot,
         Map.of("options", Map.of("tabSize", 2, "insertSpaces", true)),
         value -> {
-          if (!canEdit(snapshot.tab())) return;
+          if (!canEdit(current())) return;
           if (!(value instanceof List<?> edits)
               || edits.size() != 1
               || !(edits.get(0) instanceof Map<?, ?> edit)
               || !(edit.get("newText") instanceof String text)) return;
-          var range = languageRange(edit.get("range"));
+          var range = LanguageRange.read(edit.get("range"));
           if (range == null
               || !range.fits(snapshot.text())
-              || offset(snapshot.text(), range.start()) != 0
-              || offset(snapshot.text(), range.end()) != snapshot.text().length()) return;
-          replaceChangedMiddle(snapshot.tab().editor.area(), snapshot.text(), text);
+              || range.start().offsetIn(snapshot.text()) != 0
+              || range.end().offsetIn(snapshot.text()) != snapshot.text().length()) return;
+          replaceChangedMiddle(snapshot.editor().area(), snapshot.text(), text);
         });
   }
 
   void applyFindingFix(LanguageServer.Diagnostic diagnostic) {
-    var snapshot = requestSnapshot();
+    var snapshot = language.begin();
     if (snapshot == null
-        || !canEdit(snapshot.tab())
+        || !canEdit(current())
         || !lsp.diagnostics().contains(diagnostic)
         || !diagnostic.file().equals(currentFile().toString())
         || diagnostic.fixTitle().isBlank()) return;
     var versions = Map.copyOf(lsp.fileVersions());
-    request(
+    snapshot.request(
         "finding.fix",
         "textDocument/codeAction",
-        snapshot,
         Map.of("range", FindingFix.range(diagnostic), "context", Map.of("diagnostics", List.of())),
         reply -> {
           if (!versions.equals(lsp.fileVersions()) || !lsp.diagnostics().contains(diagnostic))
@@ -1100,7 +826,7 @@ final class EditorPanel extends ToolWindow {
               FindingFix.offered(
                   reply, diagnostic, site.root().toAbsolutePath().normalize(), versions);
           if (fix.isEmpty()) {
-            snapshot.tab().editor.openFindingAt(diagnostic.line());
+            snapshot.editor().openFindingAt(diagnostic.line());
             caretStatus.accept("The fix for this finding is no longer available.");
             return;
           }
@@ -1115,9 +841,9 @@ final class EditorPanel extends ToolWindow {
                       null,
                       refused.details(),
                       "finding.fix",
-                      current(snapshot) && lsp.diagnostics().contains(diagnostic)
+                      snapshot.current() && lsp.diagnostics().contains(diagnostic)
                           ? () -> {
-                            if (current(snapshot)) applyFindingFix(diagnostic);
+                            if (snapshot.current()) applyFindingFix(diagnostic);
                           }
                           : null);
                 else lsp.watchedFilesChanged();
@@ -1983,65 +1709,6 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
-  private record LanguagePosition(int line, int column) {}
-
-  private record LanguageRange(LanguagePosition start, LanguagePosition end) {
-    boolean fits(String text) {
-      int first = offset(text, start), last = offset(text, end);
-      return first >= 0 && last >= first;
-    }
-  }
-
-  private record LanguageLocation(Path file, LanguageRange range) {
-    String label() {
-      var start = range.start();
-      return file + ":" + (start.line() + 1) + ":" + (start.column() + 1);
-    }
-  }
-
-  private static LanguageRange languageRange(Object value) {
-    if (!(value instanceof Map<?, ?> range)) return null;
-    var start = languagePosition(range.get("start"));
-    var end = languagePosition(range.get("end"));
-    return start == null || end == null ? null : new LanguageRange(start, end);
-  }
-
-  private static LanguagePosition languagePosition(Object value) {
-    if (!(value instanceof Map<?, ?> map)) return null;
-    int line = exactCoordinate(map.get("line"));
-    int column = exactCoordinate(map.get("character"));
-    return line < 0 || column < 0 ? null : new LanguagePosition(line, column);
-  }
-
-  private static int exactCoordinate(Object value) {
-    if (!(value instanceof Number number)) return -1;
-    try {
-      int result = new java.math.BigDecimal(number.toString()).intValueExact();
-      return result >= 0 && result < Integer.MAX_VALUE ? result : -1;
-    } catch (NumberFormatException | ArithmeticException error) {
-      return -1;
-    }
-  }
-
-  private static int offset(String text, LanguagePosition position) {
-    int start = 0;
-    for (int i = 0; i < position.line(); i++) {
-      int next = text.indexOf('\n', start);
-      if (next < 0) return -1;
-      start = next + 1;
-    }
-    int end = text.indexOf('\n', start);
-    if (end < 0) end = text.length();
-    if (end > start && text.charAt(end - 1) == '\r') end--;
-    if (position.column() > end - start) return -1;
-    int result = start + position.column();
-    if (result > start
-        && result < end
-        && Character.isHighSurrogate(text.charAt(result - 1))
-        && Character.isLowSurrogate(text.charAt(result))) return -1;
-    return result;
-  }
-
   String elementRenameUnavailableReason() {
     if (disposed || isBusy() || drawingEdit != null || operations.pending())
       return "Wait for the current design edit to finish.";
@@ -2645,6 +2312,7 @@ final class EditorPanel extends ToolWindow {
     if (operations.formatLocked() || busy || disposed || navigation.loading(destination.file()))
       return;
     rememberCurrentPosition(current());
+    language.sourceChanged();
     navigation.advance();
     openLocation(destination, true, completed);
   }
@@ -2670,6 +2338,7 @@ final class EditorPanel extends ToolWindow {
       completed.accept(DiagnosticNavigation.UNAVAILABLE);
       return;
     }
+    language.sourceChanged();
     navigation.advance();
     openLocation(
         new Location(target.file(), target.line(), target.column()),
@@ -2690,7 +2359,7 @@ final class EditorPanel extends ToolWindow {
       return;
     }
     // A refused request also supersedes an earlier finding on its way back from disk.
-    navigation.finishLanguageJump();
+    language.sourceChanged();
     navigation.advance();
     if (target.isEmpty()) {
       completed.accept(DiagnosticNavigation.INVALID);
@@ -2703,8 +2372,25 @@ final class EditorPanel extends ToolWindow {
               () -> {},
               place::fits,
               completed,
-              current));
+              current,
+              true));
     }
+  }
+
+  private void openLanguageLocation(EditorLanguageActions.Jump jump) {
+    navigation.advance();
+    long generation = navigation.generation();
+    openLocation(
+        new LocationRequest(
+            jump.location().destination(),
+            true,
+            () -> {},
+            jump.location().range()::fits,
+            result -> {
+              if (result != DiagnosticNavigation.OPENED) jump.unavailable().run();
+            },
+            () -> navigation.generation() == generation && jump.current().getAsBoolean(),
+            false));
   }
 
   private void openLocation(Location destination, boolean record, Runnable completed) {
@@ -2718,9 +2404,14 @@ final class EditorPanel extends ToolWindow {
       Runnable completed,
       Predicate<String> diagnostic,
       Consumer<DiagnosticNavigation> diagnosticDone,
-      BooleanSupplier findingCurrent) {
-    boolean workspaceFinding() {
-      return findingCurrent != null;
+      BooleanSupplier originCurrent,
+      boolean workspaceFinding) {
+    boolean applies() {
+      return originCurrent == null || originCurrent.getAsBoolean();
+    }
+
+    boolean languageJump() {
+      return originCurrent != null && !workspaceFinding;
     }
   }
 
@@ -2731,7 +2422,8 @@ final class EditorPanel extends ToolWindow {
       Predicate<String> diagnostic,
       Consumer<DiagnosticNavigation> diagnosticDone) {
     openLocation(
-        new LocationRequest(destination, record, completed, diagnostic, diagnosticDone, null));
+        new LocationRequest(
+            destination, record, completed, diagnostic, diagnosticDone, null, false));
   }
 
   private void openLocation(LocationRequest request) {
@@ -2758,20 +2450,24 @@ final class EditorPanel extends ToolWindow {
 
   /// The tab change reports the caret, so it must see the destination before selection changes.
   private void openExistingLocation(int index, LocationRequest request) {
+    if (request.languageJump() && !request.applies()) return;
     var diagnostic = request.diagnostic();
-    if (diagnostic != null && !diagnostic.test(openTabs.get(index).editor.area().getText())) {
+    var tab = openTabs.get(index);
+    var area = tab.editor.area();
+    if (diagnostic != null && !diagnostic.test(area.getText())) {
       request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
       return;
     }
     if (diagnostic != null) rememberCurrentPosition(current());
     long generation = navigation.generation();
     pauseForSourceNavigation(generation);
+    if (request.languageJump() && !request.applies()) return;
     navigation.changeSelection(() -> {
-      var area = openTabs.get(index).editor.area();
       var destination = request.destination();
       positionCaret(area, destination.line(), destination.column());
       tabs.setSelectedIndex(index);
-      if (!request.workspaceFinding() && navigation.takesFocus(navigation.generation()))
+      if (focusLocation(
+          request, request.languageJump() ? generation : navigation.generation(), tab))
         FocusReturn.request(area);
     });
     if (request.recordHistory()) recordLocation(location(current()));
@@ -2786,8 +2482,7 @@ final class EditorPanel extends ToolWindow {
       EditorFileOperations.OpenResult result) {
     if (disposed) return;
     var disposition = navigation.finishLoading(pending);
-    if (disposition != EditorNavigation.Destination.ABANDON
-        && (!request.workspaceFinding() || request.findingCurrent().getAsBoolean()))
+    if (disposition != EditorNavigation.Destination.ABANDON && request.applies())
       applyLocationResult(
           request,
           pending.generation(),
@@ -2823,12 +2518,19 @@ final class EditorPanel extends ToolWindow {
     } else {
       if (diagnostic != null) rememberCurrentPosition(current());
       if (!superseded) pauseForSourceNavigation(generation);
+      if (request.languageJump() && !request.applies()) return;
       var tab = createLocationTab(destination, loaded, superseded);
-      mountLocationTab(
-          file, tab, superseded, !request.workspaceFinding() && navigation.takesFocus(generation));
+      mountLocationTab(file, tab, superseded, () -> focusLocation(request, generation, tab));
       if (request.recordHistory() && !superseded) recordLocation(location(current()));
       completeLocation(request, generation);
     }
+  }
+
+  private boolean focusLocation(LocationRequest request, long generation, Tab tab) {
+    return !request.workspaceFinding()
+        && navigation.takesFocus(generation)
+        && (!request.languageJump()
+            || !disposed && navigation.generation() == generation && current() == tab);
   }
 
   private void completeLocation(LocationRequest request, long generation) {
@@ -2868,14 +2570,27 @@ final class EditorPanel extends ToolWindow {
     return tab;
   }
 
-  /// Caret movement or a design edit invalidates a pending language-server jump.
+  /// Caret movement or a design edit supersedes replies for the old position or overlay.
   private void observeLocationTab(Tab tab, boolean design) {
+    if (design) {
+      tab.editor
+          .area()
+          .addMouseListener(
+              new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent event) {
+                  // Selecting the character already under the caret produces no caret event.
+                  if (current() == tab && SwingUtilities.isLeftMouseButton(event))
+                    language.sourceChanged();
+                }
+              });
+    }
     tab.editor
         .area()
         .addCaretListener(e -> {
           tab.buffer.caretMoved();
           if (current() != tab) return;
-          if (!navigation.changingSelection()) navigation.cancelLanguageJump();
+          if (!navigation.changingSelection()) language.sourceChanged();
           caretMoved();
         });
     tab.editor
@@ -2900,7 +2615,7 @@ final class EditorPanel extends ToolWindow {
                 refreshTab(tab);
                 if (design) {
                   editing.designEdited();
-                  navigation.cancelLanguageJump();
+                  language.sourceChanged();
                   lsp.changeDocument(tab.editor.file(), tab.buffer.text());
                 }
                 stateChanged.run();
@@ -2909,7 +2624,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// Keeps the tab model and Swing tabs in lockstep before exposing the new selection.
-  private void mountLocationTab(Path file, Tab tab, boolean superseded, boolean focus) {
+  private void mountLocationTab(Path file, Tab tab, boolean superseded, BooleanSupplier focus) {
     navigation.changeSelection(() -> {
       openTabs.add(tab);
       var path = fileName(file);
@@ -2917,7 +2632,7 @@ final class EditorPanel extends ToolWindow {
       tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
       if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
       refreshTab(tab);
-      if (!superseded && focus) FocusReturn.request(tab.editor.area());
+      if (!superseded && focus.getAsBoolean()) FocusReturn.request(tab.editor.area());
     });
   }
 
@@ -2967,6 +2682,7 @@ final class EditorPanel extends ToolWindow {
   private boolean navigateHistory(int direction) {
     if (direction < 0 ? !canGoBack() : !canGoForward()) return false;
     rememberCurrentPosition(current());
+    language.sourceChanged();
     var move = navigation.move(direction);
     openLocation(move.location(), false, () -> navigation.arrived(move));
     return true;
@@ -3117,6 +2833,7 @@ final class EditorPanel extends ToolWindow {
   void disposeNow() {
     if (disposed) return;
     disposed = true;
+    language.sourceChanged();
     OPEN_EDITORS.remove(this);
     search.disposeSearch();
     comparisonSearch.disposeSearch();
@@ -3370,6 +3087,7 @@ final class EditorPanel extends ToolWindow {
   /// Puts the caret at a 1-based line and column of the current file, clamped to the text, and
   /// focuses the editor. Does nothing when no file is open.
   void caret(int line, int column) {
+    language.sourceChanged();
     placeCaret(line, column, true);
   }
 

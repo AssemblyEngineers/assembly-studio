@@ -63,6 +63,43 @@ class EditorLanguageServerTest {
     assertTrue(server.saw("closeDocument", SITE, null), "closing the editor closes the overlay");
   }
 
+  @Test
+  void explicitNavigationSupersedesADefinitionEvenWhenTheCaretStaysInPlace() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var destination = Files.writeString(root.resolve("target.ae"), "target\n");
+    var server = new ManualLanguageReplies();
+    var operations = new SessionOperations();
+    var editor = StandaloneEditorFixture.open(root, SITE, operations, server.service());
+    try {
+      var panel = editor.panel();
+      var scenario = new LanguageScenario(panel, editor.source(), operations, server);
+      SwingUtilities.invokeAndWait(() -> editor.source().setCaretPosition(0));
+      var delayed = scenario.requestDefinitionLoad(location(destination, range(0, 1, 0, 2)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(panel.goToLine("1:1"));
+        delayed.run();
+        assertEquals(SITE, panel.currentFile(), "the older jump cannot select another tab");
+        assertEquals(0, editor.source().getCaretPosition());
+        assertFalse(panel.isBusy(), "the superseded read has finished");
+      });
+      var current = scenario.requestDefinitionLoad(location(destination, range(0, 1, 0, 2)));
+      SwingUtilities.invokeAndWait(() -> {
+        current.run();
+        assertEquals(Path.of("target.ae"), panel.currentFile());
+        assertEquals(1, panel.selectedEditor().area().getCaretPosition());
+        assertTrue(panel.goBack(), "the successful definition adds a history entry");
+        assertEquals(SITE, panel.currentFile());
+        panel.definition();
+        var waiting = server.takeRequest().reply();
+        assertTrue(panel.closeCurrent());
+        assertTrue(waiting.isCancelled(), "closing the source tab cancels its outstanding query");
+      });
+    } finally {
+      editor.close();
+    }
+  }
+
   private record LanguageScenario(
       EditorPanel panel,
       RSyntaxTextArea source,
@@ -183,7 +220,7 @@ class EditorLanguageServerTest {
       SwingUtilities.invokeAndWait(() -> {
         panel.languageLocationChoiceForTest(choices -> {
           server.restartConnection();
-          return choices[0];
+          return choices.getFirst();
         });
         panel.references();
       });
@@ -194,15 +231,15 @@ class EditorLanguageServerTest {
       var shown = new AtomicReference<Object>();
       SwingUtilities.invokeAndWait(() -> {
         panel.languageLocationChoiceForTest(choices -> {
-          assertEquals(1, choices.length);
-          var rendered = EditorPanel.languageLocationsList(choices);
+          assertEquals(1, choices.size());
+          var rendered = LanguageLocationPicker.locationsList(choices);
           var row =
               rendered
                   .getCellRenderer()
-                  .getListCellRendererComponent(rendered, choices[0], 0, false, false);
+                  .getListCellRendererComponent(rendered, choices.getFirst(), 0, false, false);
           assertEquals(
               "other.ae:1:1", ((JComponent) row).getAccessibleContext().getAccessibleName());
-          shown.set(choices[0]);
+          shown.set(choices.getFirst());
           return null;
         });
         panel.references();
@@ -332,6 +369,8 @@ class EditorLanguageServerTest {
                     }
                     case "connectionGeneration" -> generation;
                     case "request" -> {
+                      if (args.length == 3)
+                        assertEquals(generation, args[2], "request uses the captured connection");
                       var reply = new CompletableFuture<Object>();
                       pending.add(new Request((String) args[0], (Map<?, ?>) args[1], reply));
                       yield reply;

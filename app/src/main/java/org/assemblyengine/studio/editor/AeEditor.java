@@ -6,7 +6,9 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.JPopupMenu;
@@ -189,10 +191,25 @@ public final class AeEditor {
     documentation.requests(request);
   }
 
+  /// The guard is checked when the reply is about to be shown, on the event thread.
+  public record HoverRequest(CompletableFuture<Object> reply, BooleanSupplier current) {}
+
+  public void guardedHoverRequests(IntFunction<HoverRequest> request) {
+    documentation.guardedRequests(request);
+  }
+
   public void showDocumentation(int offset) {
+    showDocumentation(offset, null);
+  }
+
+  /// Uses the command's captured query while keeping the usual hover dismissal behavior.
+  public void showDocumentation(int offset, Supplier<HoverRequest> request) {
     try {
       var at = area.modelToView2D(offset);
-      if (at != null) documentation.ask(offset, new Point((int) at.getX(), (int) at.getMaxY()));
+      if (at == null) return;
+      var point = new Point((int) at.getX(), (int) at.getMaxY());
+      if (request == null) documentation.ask(offset, point);
+      else documentation.ask(point, request);
     } catch (BadLocationException impossible) {
       throw new IllegalStateException(impossible);
     }
