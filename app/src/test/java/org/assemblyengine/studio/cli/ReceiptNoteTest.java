@@ -23,10 +23,6 @@ class ReceiptNoteTest {
     assertEquals(
         List.of("--json", "receipt", "note", PLAN, "--by", "alice", "--render", RENDER),
         ReceiptNote.invocation(Path.of("/ae"), temp, PLAN, "alice", List.of(RENDER)).arguments());
-    for (String by : List.of("", "Alice", "-a", "a".repeat(65)))
-      assertThrows(
-          IllegalArgumentException.class,
-          () -> ReceiptNote.invocation(Path.of("/ae"), temp, PLAN, by, List.of(RENDER)));
     for (List<String> renders :
         List.of(
             List.<String>of(),
@@ -36,6 +32,26 @@ class ReceiptNoteTest {
       assertThrows(
           IllegalArgumentException.class,
           () -> ReceiptNote.invocation(Path.of("/ae"), temp, PLAN, "alice", renders));
+  }
+
+  @Test
+  void inspectorNamesMatchTheEngineInspectionRecordGrammar() {
+    for (String by : List.of("a", "fixture-review", "site_lead2", "a-" + "0".repeat(62))) {
+      assertTrue(ReceiptNote.isInspectorName(by), by);
+      assertEquals(
+          by,
+          ReceiptNote.invocation(Path.of("/ae"), temp, PLAN, by, List.of(RENDER))
+              .arguments()
+              .get(5));
+    }
+    for (String by :
+        List.of("", "Fixture review", "a b", " a", "a\n", "aé", "1a", "-a", "_a", "a".repeat(65))) {
+      assertFalse(ReceiptNote.isInspectorName(by), by);
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> ReceiptNote.invocation(Path.of("/ae"), temp, PLAN, by, List.of(RENDER)));
+    }
+    assertFalse(ReceiptNote.isInspectorName(null));
   }
 
   @Test

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -13,8 +14,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
@@ -29,15 +29,17 @@ import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ReceiptNote;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RenderReceiptPanelTest {
-  private static final String PLAN = "p-0123456789abcdef";
   @TempDir Path site;
 
   @org.junit.jupiter.api.BeforeEach
@@ -49,77 +51,82 @@ class RenderReceiptPanelTest {
     return new ReceiptNotePanel(site, () -> run, () -> {});
   }
 
-  @Test
-  void noteRequiresDistinctEligiblePathsAndTypedIdentity() throws Exception {
-    var calls = new AtomicInteger();
-    var invocation = new AtomicReference<Invocation>();
-    var entered = new CountDownLatch(1);
-    var panel = new AtomicReference<ReceiptNotePanel>();
-    String path = ".ae/plans/" + PLAN + "/renders/iso.change.png";
-    SwingUtilities.invokeAndWait(() -> {
-      panel.set(
-          new ReceiptNotePanel(
-              site,
-              () -> {
-                calls.incrementAndGet();
-                return new ReceiptNotePanel.Run() {
-                  public CommandReport run(Invocation value) {
-                    invocation.set(value);
-                    entered.countDown();
-                    return new CommandReport("finished", "", "");
-                  }
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void onlyAConfirmedReviewCanRememberTheName(boolean remember) throws Exception {
+    RealRenderFixture.install(site);
+    var store = new InspectorStore(site.resolve("settings/inspector.txt"));
+    store.save("previous-review");
+    var defaults =
+        new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).inspector(store).build();
+    var owner = new LocalCommandRuns();
+    var consumed = new AtomicReference<Invocation>();
+    var panel =
+        SwingTestSignals.onEdt(() -> {
+          var note =
+              notePanel(
+                  new ReceiptNotePanel.Run() {
+                    public CommandReport run(Invocation invocation) {
+                      consumed.set(invocation);
+                      return new CommandReport("Inspection saved.", "", "");
+                    }
 
-                  public void cancel() {}
-                };
-              },
-              () -> {}));
-      var p = panel.get();
-      setEngine(p, site.resolve("ae"));
-      field(p, "receiptNotePlan").setText(PLAN);
-      var renders = (JTextArea) find(p, "receiptNoteRenders");
-      renders.setText(path);
-      assertFalse(button(p, "receiptNoteRun").isEnabled());
-      field(p, "receiptNoteBy").setText("inspector");
-      renders.setText(path + "\n" + path);
-      assertFalse(button(p, "receiptNoteRun").isEnabled());
-      renders.setText(path.replace("iso", "Side"));
-      assertFalse(button(p, "receiptNoteRun").isEnabled());
-      renders.setText("\n" + path + "\n\n");
-      assertTrue(button(p, "receiptNoteRun").isEnabled());
-      assertEquals(0, calls.get());
-      button(p, "receiptNoteRun").doClick();
-    });
+                    public void cancel() {}
+                  });
+          LocalCommandPanel.withOwner(note, owner);
+          setEngine(note, site.resolve("ae"));
+          LocalCommandPanel.withDefaults(note, defaults);
+          return note;
+        });
     try {
-      assertTrue(entered.await(5, TimeUnit.SECONDS));
-      assertEquals(site.toAbsolutePath().normalize(), invocation.get().directory());
-      assertEquals(site.resolve("ae").toAbsolutePath().normalize(), invocation.get().executable());
-      assertEquals(
-          List.of("--json", "receipt", "note", PLAN, "--by", "inspector", "--render", path),
-          invocation.get().arguments());
+      SwingUtilities.invokeAndWait(() -> {
+        var by = field(panel, "receiptNoteBy");
+        assertEquals("previous-review", by.getText());
+        var record = button(panel, "receiptNoteRun");
+        assertTrue(available(panel).isSelectionEmpty());
+        assertFalse(record.isEnabled());
+        ((JCheckBox) find(panel, "receiptNoteRememberBy")).setSelected(remember);
+        by.setText("site_lead2");
+        available(panel).setSelectedIndex(1);
+        assertEquals("previous-review", store.read());
+        assertNull(consumed.get());
+        assertTrue(record.isEnabled());
+        record.doClick(0);
+      });
+      CommandRunTestSignals.awaitCompletion(owner.history(site, "receiptNote").getFirst());
+      String path = ".ae/plans/" + RealRenderFixture.PLAN + "/renders/top.change.png";
+      var expected =
+          ReceiptNote.invocation(
+                  site.resolve("ae"), site, RealRenderFixture.PLAN, "site_lead2", List.of(path))
+              .with(new Engine(site.resolve("ae")));
+      assertEquals(expected, consumed.get());
+      assertEquals(remember ? "site_lead2" : "previous-review", store.read());
     } finally {
-      SwingUtilities.invokeAndWait(() -> panel.get().close());
+      SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
   @Test
   void rollbackNoteAcceptsOnlyBeforeImagesAndNamesTheFlagFirst() throws Exception {
     var panel = new AtomicReference<ReceiptNotePanel>();
-    String before = ".ae/plans/" + PLAN + "/renders/side.before.png";
+    String plan = CommandFixture.PLAN_A;
+    String before = ".ae/plans/" + plan + "/renders/top.before.png";
+    String after = before.replace("before", "after");
+    var defaults = CommandFixture.recorded(site, Map.of(plan, List.of(after, before)));
     SwingUtilities.invokeAndWait(() -> {
       panel.set(notePanel(null));
       var p = panel.get();
       setEngine(p, site.resolve("ae"));
-      field(p, "receiptNotePlan").setText(PLAN);
+      LocalCommandPanel.withDefaults(p, defaults);
       field(p, "receiptNoteBy").setText("inspector");
-      var renders = (JTextArea) find(p, "receiptNoteRenders");
+      var available = available(p);
+      available.setSelectionInterval(0, 1);
       ((JCheckBox) find(p, "receiptNoteRollback")).doClick();
-      renders.setText(".ae/plans/" + PLAN + "/renders/side.after.png");
-      assertFalse(button(p, "receiptNoteRun").isEnabled());
-      renders.setText(before);
+      assertEquals(1, available.getModel().getSize());
+      assertEquals(List.of(before), selectedPaths(p));
       assertTrue(button(p, "receiptNoteRun").isEnabled());
       var expected =
-          org.assemblyengine.studio.cli.ReceiptNote.invocation(
-                  site.resolve("ae"), site, PLAN, "inspector", List.of(before), true)
+          ReceiptNote.invocation(site.resolve("ae"), site, plan, "inspector", List.of(before), true)
               .with(new Engine(site.resolve("ae").toAbsolutePath().normalize()));
       assertEquals(
           CommandConfirmation.commands(List.of(expected)),
@@ -132,14 +139,14 @@ class RenderReceiptPanelTest {
   }
 
   @Test
-  void defaultsListRendersOfTheSelectedPlanAndRemembersNothingTyped() throws Exception {
+  void defaultsSuggestOnlyValidNamesAndNeverSelectARender() throws Exception {
     var panel = new AtomicReference<ReceiptNotePanel>();
-    String selectedPlan = "p-aaaaaaaaaaaaaaaa";
+    String selectedPlan = CommandFixture.PLAN_A;
     String path = ".ae/plans/" + selectedPlan + "/renders/iso.change.png";
     var defaults =
         CommandFixture.recorded(
             site,
-            java.util.Map.of(
+            Map.of(
                 selectedPlan,
                 List.of(path, ".ae/plans/" + selectedPlan + "/renders/top.before.png")));
     SwingUtilities.invokeAndWait(() -> {
@@ -148,18 +155,72 @@ class RenderReceiptPanelTest {
       setEngine(p, site.resolve("ae"));
       LocalCommandPanel.withDefaults(p, defaults);
       assertEquals(selectedPlan, field(p, "receiptNotePlan").getText());
-      assertEquals(System.getProperty("user.name", ""), field(p, "receiptNoteBy").getText());
-      var available = (JList<?>) find(p, "receiptNoteAvailableRenders");
+      var account = System.getProperty("user.name", "");
+      assertEquals(
+          ReceiptNote.isInspectorName(account) ? account : "", field(p, "receiptNoteBy").getText());
+      var available = available(p);
       assertEquals(2, available.getModel().getSize());
       assertTrue(available.isSelectionEmpty());
-      assertEquals("", ((JTextArea) find(p, "receiptNoteRenders")).getText());
       assertFalse(button(p, "receiptNoteRun").isEnabled());
       field(p, "receiptNoteBy").setText("inspector");
       available.setSelectedIndex(0);
-      assertEquals(path, ((JTextArea) find(p, "receiptNoteRenders")).getText());
+      assertEquals(List.of(path), selectedPaths(p));
       assertTrue(button(p, "receiptNoteRun").isEnabled());
     });
     SwingUtilities.invokeAndWait(() -> panel.get().close());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void lateNameOrRememberChoiceCannotStartThePreviewedCommand(boolean changeName) throws Exception {
+    RealRenderFixture.install(site);
+    var store = new InspectorStore(site.resolve("settings/inspector.txt"));
+    var defaults =
+        new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).inspector(store).build();
+    var owner = new LocalCommandRuns();
+    var panel =
+        SwingTestSignals.onEdt(() -> {
+          var note =
+              new ReceiptNotePanel(
+                  site,
+                  () -> {
+                    throw new AssertionError(
+                        "The note adapter must not start with a stale preview.");
+                  },
+                  () -> {});
+          LocalCommandPanel.withOwner(note, owner);
+          setEngine(note, site.resolve("ae"));
+          LocalCommandPanel.withDefaults(note, defaults);
+          return note;
+        });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var by = field(panel, "receiptNoteBy");
+        by.setText("first-review");
+        var remember = (JCheckBox) find(panel, "receiptNoteRememberBy");
+        remember.setSelected(changeName);
+        available(panel).setSelectedIndex(0);
+        var record = button(panel, "receiptNoteRun");
+        assertTrue(record.isEnabled());
+        var edited = changeName ? by : remember;
+        // A control can deliver a final edit while confirmation disables the inputs.
+        edited.addPropertyChangeListener(
+            "enabled",
+            event -> {
+              if (edited.isEnabled()) return;
+              if (changeName) by.setText("later-review");
+              else remember.setSelected(true);
+            });
+        record.doClick(0);
+      });
+      var entry = owner.history(site, "receiptNote").getFirst();
+      CommandRunTestSignals.awaitCompletion(entry);
+      assertTrue(entry.resultText().contains("Review the command again."), entry.resultText());
+      assertFalse(entry.launched());
+      assertFalse(Files.exists(store.file()));
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
   }
 
   @Test
@@ -173,7 +234,9 @@ class RenderReceiptPanelTest {
   @Test
   void changingPixelsWithTheSameFileSizeAndTimeRequiresASecondLook() throws Exception {
     var images = RealRenderFixture.install(site);
-    var defaults = new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).build();
+    var store = new InspectorStore(site.resolve("settings/inspector.txt"));
+    var defaults =
+        new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).inspector(store).build();
     var calls = new AtomicInteger();
     var owner = new LocalCommandRuns();
     var panel =
@@ -192,7 +255,7 @@ class RenderReceiptPanelTest {
           LocalCommandPanel.withOwner(p, owner);
           LocalCommandPanel.withDefaults(p, defaults);
           field(p, "receiptNoteBy").setText("inspector");
-          ((JList<?>) find(p, "receiptNoteAvailableRenders")).setSelectionInterval(0, 1);
+          available(p).setSelectedIndex(0);
           return p;
         });
     try {
@@ -207,14 +270,15 @@ class RenderReceiptPanelTest {
       CommandRunTestSignals.awaitCompletion(noted);
       assertEquals(0, calls.get());
       assertFalse(noted.launched());
-      assertTrue(noted.resultText().contains("iso.change.png"), noted.resultText());
+      assertFalse(Files.exists(store.file()));
+      var problem =
+          "iso.change.png changed after you selected it. Look at it again, then select it.";
+      assertTrue(noted.resultText().contains(problem), noted.resultText());
       SwingTestSignals.awaitState(
           () ->
-              ((JTextArea) find(panel, "receiptNoteRenders")).getText().endsWith("top.change.png")
-                  && !((JTextArea) find(panel, "receiptNoteRenders"))
-                      .getText()
-                      .contains("iso.change.png"),
-          "only the unchanged render to remain selected");
+              available(panel).isSelectionEmpty()
+                  && problem.equals(button(panel, "receiptNoteRun").getToolTipText()),
+          "the changed render to be deselected with a prompt to look at it again");
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
@@ -242,7 +306,7 @@ class RenderReceiptPanelTest {
       LocalCommandPanel.withDefaults(p, defaults);
       field(p, "receiptNotePlan").setText(RealRenderFixture.PLAN);
       field(p, "receiptNoteBy").setText("inspector");
-      ((JList<?>) find(p, "receiptNoteAvailableRenders")).setSelectionInterval(0, 1);
+      available(p).setSelectionInterval(0, 1);
       assertTrue(button(p, "receiptNoteRun").isEnabled());
     });
     try {
@@ -251,12 +315,12 @@ class RenderReceiptPanelTest {
       SwingTestSignals.awaitState(
           () ->
               button(panel.get(), "receiptNoteRun").isEnabled()
-                  && ((JTextArea) find(panel.get(), "receiptNoteRenders")).getText().equals(iso),
+                  && selectedPaths(panel.get()).equals(List.of(iso)),
           "a fresh command with the one unchanged image, waiting for another review");
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
         assertEquals(0, starts.get());
-        var images = (JList<?>) find(p, "receiptNoteAvailableRenders");
+        var images = available(p);
         assertEquals(1, images.getSelectedValuesList().size());
         assertEquals(iso, ((SavedRender) images.getSelectedValue()).path());
         var preview = ((JTextArea) find(p, "receiptNotePreview")).getText();
@@ -288,7 +352,7 @@ class RenderReceiptPanelTest {
         var p = panel.get();
         StudioTheme.refreshTree(p);
         settle(p);
-        for (String name : List.of("Plan", "By", "AvailableRenders", "Run"))
+        for (String name : List.of("Plan", "By", "ByHint", "AvailableRenders", "Run"))
           assertInside(p, find(p, prefix + name));
         var boundary = (JTextArea) find(p, prefix + "Boundary");
         try {
@@ -317,18 +381,12 @@ class RenderReceiptPanelTest {
                 ".ae/plans/" + selectedPlan + "/renders/iso.change.png",
                 ".ae/plans/" + selectedPlan + "/renders/top.after.png");
         LocalCommandPanel.withDefaults(
-            p, CommandFixture.recorded(site, java.util.Map.of(selectedPlan, paths)));
+            p, CommandFixture.recorded(site, Map.of(selectedPlan, paths)));
         field(p, prefix + "By").setText("inspector");
-        var available = (JList<?>) find(p, prefix + "AvailableRenders");
+        var available = available(p);
         available.setSelectionInterval(0, 1);
         assertEquals(2, available.getModel().getSize());
-        assertEquals(
-            paths,
-            available.getSelectedValuesList().stream()
-                .map(SavedRender.class::cast)
-                .map(SavedRender::path)
-                .toList());
-        assertEquals(String.join("\n", paths), ((JTextArea) find(p, prefix + "Renders")).getText());
+        assertEquals(paths, selectedPaths(p));
         assertTrue(find(p, prefix + "Boundary").isVisible());
         assertTrue(button(p, prefix + "Run").isEnabled());
       });
@@ -388,6 +446,17 @@ class RenderReceiptPanelTest {
 
   private static JTextField field(Container root, String name) {
     return (JTextField) find(root, name);
+  }
+
+  private static JList<?> available(Container panel) {
+    return (JList<?>) find(panel, "receiptNoteAvailableRenders");
+  }
+
+  private static List<String> selectedPaths(Container panel) {
+    return available(panel).getSelectedValuesList().stream()
+        .map(SavedRender.class::cast)
+        .map(SavedRender::path)
+        .toList();
   }
 
   private static JButton button(Container root, String name) {

@@ -28,6 +28,7 @@ final class CommandFixture {
   private ServerChoices server;
   private Regions regions = new Regions(null, Map.of());
   private String archive = "";
+  private InspectorStore inspector = new InspectorStore(null);
 
   CommandFixture(Path site) {
     this.site = site;
@@ -127,6 +128,11 @@ final class CommandFixture {
     return this;
   }
 
+  CommandFixture inspector(InspectorStore store) {
+    inspector = store;
+    return this;
+  }
+
   CommandDefaults build() {
     return new CommandDefaults(
         site,
@@ -138,7 +144,7 @@ final class CommandFixture {
         server,
         regions,
         new CommandDefaults.LocalFiles(
-            AssetArchiveStore.NONE, archive, new InspectorStore(null), ""),
+            AssetArchiveStore.NONE, archive, inspector, inspector.read()),
         Map.of());
   }
 }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import org.assemblyengine.studio.cli.ReceiptNote;
 
 /// A user-chosen inspector name, independent of server names and operating-system accounts.
 record InspectorStore(Path file) {
@@ -12,7 +13,7 @@ record InspectorStore(Path file) {
     try {
       if (Files.size(file) > 256) return "";
       var name = Files.readString(file).strip();
-      return name.matches("[a-z][a-z0-9_-]{0,63}") ? name : "";
+      return ReceiptNote.isInspectorName(name) ? name : "";
     } catch (IOException unavailable) {
       return "";
     }
@@ -20,7 +21,7 @@ record InspectorStore(Path file) {
 
   void save(String name) throws IOException {
     if (file == null) return;
-    if (!name.matches("[a-z][a-z0-9_-]{0,63}"))
+    if (!ReceiptNote.isInspectorName(name))
       throw new IllegalArgumentException("Choose an inspector name.");
     Files.createDirectories(file.getParent());
     var temporary = Files.createTempFile(file.getParent(), "inspector", ".tmp");

@@ -5,13 +5,20 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 
 /** Runs a bounded receipt note command through the process adapter. */
 public final class ReceiptNote {
+  private static final Pattern INSPECTOR_NAME = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
   private static final String UNCERTAIN =
       "The local inspection record may have been partially changed. Inspect it before retrying.";
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+
+  /// Whether the Engine's inspection record accepts this exact value for `--by`.
+  public static boolean isInspectorName(String name) {
+    return name != null && INSPECTOR_NAME.matcher(name).matches();
+  }
 
   public static Invocation invocation(
       Path executable, Path site, String plan, String by, List<String> renders) {
@@ -127,8 +134,7 @@ public final class ReceiptNote {
   private static void validate(String plan, String by, List<String> renders, boolean rollback) {
     if (plan == null || !plan.matches("p-[0-9a-f]{16}"))
       throw new IllegalArgumentException("invalid plan ID.");
-    if (by == null || !by.matches("[a-z][a-z0-9_-]{0,63}"))
-      throw new IllegalArgumentException("invalid inspector name.");
+    if (!isInspectorName(by)) throw new IllegalArgumentException("invalid inspector name.");
     if (renders == null || renders.isEmpty())
       throw new IllegalArgumentException("at least one render is required.");
     var seen = new HashSet<String>();

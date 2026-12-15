@@ -20,7 +20,7 @@ final class CommandConfirmation {
                 .replace("fetchWorld", "Fetch world ")
                 .replace("applyDryRun", "Dry run apply ")
                 .replace("checkEvidence", "Check receipt ")
-                .replace("receiptNote", "Note inspected renders ")
+                .replace("receiptNote", ReceiptNotePanel.TITLE + " ")
                 .replace("formatCheck", "Check formatting ")
                 .replace("formatRewrite", "Format site ")
                 .replace("mutation", "")

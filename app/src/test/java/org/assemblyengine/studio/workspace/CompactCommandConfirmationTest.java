@@ -200,17 +200,33 @@ class CompactCommandConfirmationTest {
 
   private void captureReceiptNote(CommandDefaults defaults, Theme theme) {
     var note = prepared(new ReceiptNotePanel(defaults.site(), () -> {}), defaults);
-    assertEquals(System.getProperty("user.name", ""), field(note, "receiptNoteBy").getText());
-    assertTrue(((JComboBox<?>) named(note, "receiptNoteByPicker")).isEditable());
-    assertFalse(((JButton) named(note, "receiptNoteRun")).isEnabled());
+    var by = field(note, "receiptNoteBy");
+    var picker = (JComboBox<?>) named(note, "receiptNoteByPicker");
+    assertTrue(picker.isEditable());
+    var record = (JButton) named(note, "receiptNoteRun");
+    by.setText("Fixture review");
+    assertFalse(record.isEnabled());
+    assertEquals("Select at least one render you inspected.", record.getToolTipText());
+    var help = area(note, "receiptNoteByHint");
+    assertTrue(visible(help, note));
+    assertTrue(help.getText().contains("fixture-review"));
+    assertTrue(help.getText().contains("site_lead2"));
+    assertEquals(help.getText(), by.getAccessibleContext().getAccessibleDescription());
+    assertEquals(help.getText(), picker.getAccessibleContext().getAccessibleDescription());
     screenshot(note, "note", theme);
     assertSelectedPlanFits(note, "receiptNotePlanPicker", "Apply recorded locally");
     var inspected = (JList<?>) named(note, "receiptNoteAvailableRenders");
     assertEquals(2, inspected.getModel().getSize());
     assertTrue(inspected.isSelectionEmpty());
-    field(note, "receiptNoteBy").setText("inspector");
-    inspected.setSelectionInterval(0, 1);
-    assertTrue(((JButton) named(note, "receiptNoteRun")).isEnabled());
+    inspected.setSelectedIndex(1);
+    assertFalse(record.isEnabled());
+    assertEquals("Enter a valid name in By.", record.getToolTipText());
+    assertNull(named(note, "receiptNoteInputProblemDetailsOutput"));
+    screenshot(note, "note-invalid-name", theme);
+    by.setText("fixture-review");
+    assertTrue(record.isEnabled());
+    assertTrue(area(note, "receiptNotePreview").getText().contains("top.change.png"));
+    assertTrue(area(note, "receiptNoteArguments").getText().contains("fixture-review"));
     screenshot(note, "note-ready", theme);
     note.close();
   }

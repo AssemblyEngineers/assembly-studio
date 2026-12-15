@@ -302,7 +302,7 @@ public final class CommandBlock extends StudioPanel implements WidthAware {
             .replace("fetchWorld", "Fetch world ")
             .replace("applyDryRun", "Dry run apply ")
             .replace("checkEvidence", "Check receipt ")
-            .replace("receiptNote", "Note inspected renders ")
+            .replace("receiptNote", "Record inspected renders ")
             .replace("formatCheck", "Check formatting ")
             .replace("formatRewrite", "Format site ")
             .replace("mutation", "")

@@ -452,10 +452,13 @@ class CommandDefaultsTest {
   void inspectorNameIsKeptOnlyWhenTheUserSavedIt() throws IOException {
     var store = new InspectorStore(temp.resolve("config/inspector.txt"));
     assertEquals("", store.read());
-    store.save("fynn");
-    assertEquals("fynn", store.read());
-    assertThrows(IllegalArgumentException.class, () -> store.save("Fynn Atoo"));
-    assertEquals("fynn", store.read());
+    String name = "site_lead-" + "2".repeat(54);
+    store.save(name);
+    assertEquals(name, store.read());
+    assertThrows(IllegalArgumentException.class, () -> store.save("Fixture review"));
+    assertEquals(name, store.read());
+    Files.writeString(store.file(), "Fixture review\n");
+    assertEquals("", store.read());
     assertEquals("", new InspectorStore(null).read());
   }
 }

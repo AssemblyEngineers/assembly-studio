@@ -220,7 +220,7 @@ public final class LocalCommandRuns {
             invocations.size() == 1 ? "Render view" : "Render views";
         case "applyDryRun" -> "Apply dry run";
         case "checkEvidence" -> "Check receipt";
-        case "receiptNote" -> "Note inspected renders";
+        case "receiptNote" -> ReceiptNotePanel.TITLE;
         case "formatCheck" -> "Check formatting";
         case "formatRewrite" -> "Format site";
         default -> "Run command";
