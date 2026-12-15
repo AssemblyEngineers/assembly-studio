@@ -2,6 +2,7 @@ package org.assemblyengine.studio.contracts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,6 +28,7 @@ class SiteFolderIdentityTest {
     if (adopted) Files.createDirectory(folder);
     var made = SiteFile.make(folder, SiteFile.starter("harbor"), () -> {});
     try (var identity = made.identity()) {
+      if (OS.WINDOWS.isCurrentOs()) assertInstanceOf(WindowsDirectoryWatch.class, identity.key());
       assertEquals(!adopted, made.made());
       assertTrue(identity.matches(folder));
       Files.writeString(folder.resolve(SiteFile.NAME), "changed after creation");

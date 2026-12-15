@@ -11,3 +11,49 @@ permissions:
 jobs:
   java:
     uses: AssemblyEngineers/.github/.github/workflows/java-ci.yml@e264e926d8eb58827744b5e397c6ca5128ec138f
+  directory-identity:
+    name: Directory identity (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify native paths without Engine or terrain
+        shell: pwsh
+        run: |
+          $gradle = './gradlew'
+          $identity = 'org.assemblyengine.studio.contracts.SiteFolderIdentityTest'
+          $selectors = @('--tests', $identity)
+          $suites = @($identity)
+          if ($env:RUNNER_OS -eq 'Windows') {
+            $gradle = '.\gradlew.bat'
+            $snapshot = 'org.assemblyengine.studio.lsp.ElementSnapshotTest'
+            $selectors += '--tests', "${snapshot}.refusesNativeWindowsAliases"
+            $suites += $snapshot
+          }
+
+          # The absent setting allows skips but does not remove the terrain setup dependency.
+          & $gradle :app:test @selectors -x :app:prepareRealTerrainTiles '-PrealTerrain=absent' '-PtestForks=1' --max-workers=2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # A skipped JUnit test can still leave Gradle successful.
+          foreach ($suite in $suites) {
+            $report = [xml](Get-Content -Raw "app/build/test-results/test/TEST-$suite.xml")
+            $tests = [int]$report.testsuite.tests
+            $skipped = [int]$report.testsuite.skipped
+            if ($tests -eq 0 -or $skipped -ne 0) {
+              throw "Expected $suite to run without skips. Found $tests tests and $skipped skipped."
+            }
+            Write-Host "$suite ran $tests tests."
+          }
