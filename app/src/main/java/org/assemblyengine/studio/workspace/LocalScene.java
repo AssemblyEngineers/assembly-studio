@@ -697,13 +697,13 @@ final class LocalScene implements AutoCloseable {
   /// Selects the element at the camera's target, the keyboard's way to pick.
   void selectAtTarget() {
     if (closed || pane.pickDeclarationAtTarget()) return;
-    if (active != null) active.design.pickAtTarget();
+    if (active != null && pane.canPickSceneCells()) active.design.pickAtTarget();
     else if (pane.hasSceneDeclarationsToPick())
       pane.pickNote("No declaration at the camera target.");
   }
 
   String selectAtTargetUnavailable() {
-    return hasScene() || pane.hasSceneDeclarationsToPick()
+    return (hasScene() && pane.canPickSceneCells()) || pane.hasSceneDeclarationsToPick()
         ? null
         : "There are no design cells or outlines to select in the 3D view.";
   }

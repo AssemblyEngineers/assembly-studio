@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,6 +21,7 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
@@ -188,6 +190,88 @@ class FirstScenePresentationTest {
     } finally {
       SwingUtilities.invokeAndWait(view::close);
     }
+  }
+
+  @Test
+  void returningFromSideCanPickTheTowerAfterPublicationAndDuringReload() throws Exception {
+    var scene = new SwitchingScene(null);
+    var view = open(scene, Theme.DARK);
+    var clicked = new AtomicReference<Point>();
+    try {
+      View3dPaneTest.awaitFrame(view);
+      SwingUtilities.invokeAndWait(() -> {
+        beginWorld(view);
+        view.setMode(ViewMode.ELEVATION);
+        view.pointerCells(ray -> {
+          var meshes = scene.meshes();
+          return cancelled ->
+              Optional.ofNullable(WorldCellPick.pick(ray, null, meshes, cancelled))
+                  .flatMap(WorldCellPick.Hit::named)
+                  .map(hit -> new View3dPane.Pointed(hit.cell(), "tower", hit.exact()));
+        });
+        view.onScenePick((ray, keepSelection) ->
+            clicked.set(WorldCellPick.pick(ray, null, scene.meshes()).cell()));
+      });
+      whileNextRenderWaits(
+          view,
+          scene,
+          () -> {
+            view.moveTo(new Camera(8.5, 6.5, 8.5, 0, 0.5, 24));
+            view.setMode(ViewMode.SCENE);
+            View3dPaneTest.layoutAfresh(view);
+            pointAndClick(view);
+            assertTrue(view.pointedCell().isEmpty(), "the renderer has yet to publish the tower");
+            assertNull(
+                clicked.get(), "a restored pose cannot pick cells before the first publication");
+          });
+      awaitRenderer(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(view.hasCurrentSceneFrame());
+        pointAndClick(view);
+        assertTowerPicked(view, clicked.get());
+
+        view.showPreviewProgress(null);
+        beginWorld(view);
+        view.updating(true);
+        view.setMode(ViewMode.ELEVATION);
+        scene.use(new TestScene());
+        view.setMode(ViewMode.SCENE);
+        View3dPaneTest.layoutAfresh(view);
+        assertFalse(view.isOpeningShown(), "reload retains the established drawing");
+        clicked.set(null);
+        pointAndClick(view);
+        assertTowerPicked(view, clicked.get());
+        view.showPreviewProgress(null);
+        view.updating(false);
+      });
+      awaitRenderer(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(view.hasCurrentSceneFrame());
+        clicked.set(null);
+        pointAndClick(view);
+        assertTowerPicked(view, clicked.get());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  private static void assertTowerPicked(View3dPane view, Point clicked) {
+    var cell = view.pointedCell().orElseThrow();
+    assertEquals(6, cell.y());
+    assertEquals(cell, clicked);
+  }
+
+  private static void pointAndClick(View3dPane view) {
+    int x = view.getWidth() / 2;
+    int y = view.getHeight() / 2;
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false, MouseEvent.NOBUTTON));
+    view.restPointerForTest();
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
   }
 
   @ParameterizedTest

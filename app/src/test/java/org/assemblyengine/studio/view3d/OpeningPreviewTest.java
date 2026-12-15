@@ -47,8 +47,10 @@ class OpeningPreviewTest {
     opening.cameraPlaced(restored.pan(0.2, 0));
     opening.cameraPlaced(restored.pan(0.4, 0));
     assertEquals(builder, opening.placement());
+    assertFalse(opening.picksMeshes(), "a builder pose still waits for its first readback");
     assertEquals(Readback.DISCARD, opening.readback(automatic, false, true));
     assertEquals(Readback.FIRST, opening.readback(builder, false, true));
+    assertTrue(opening.picksMeshes());
   }
 
   @Test
@@ -63,6 +65,23 @@ class OpeningPreviewTest {
     assertFalse(opening.canStop());
     assertFalse(opening.presentation(false, false, false, false).preparing());
     assertEquals(Readback.DISCARD, opening.readback(opening.placement(), false, true));
+  }
+
+  @Test
+  void retryableOutcomeEndsTheProgressSurfaceAndRetryNeedsItsOwnFrame() {
+    begin();
+    framing.offer(initial);
+    opening.cameraPlaced(initial);
+    long interrupted = opening.placement();
+    opening.progress(new PreviewProgress("Loading failed", 0, 0, null, null, () -> {}), false);
+    assertFalse(opening.presentation(false, false, false, false).preparing());
+    assertFalse(opening.picksMeshes());
+    assertEquals(Readback.DISCARD, opening.readback(interrupted, false, true));
+
+    begin();
+    assertTrue(opening.presentation(false, false, false, false).preparing());
+    assertEquals(Readback.DISCARD, opening.readback(interrupted, false, true));
+    assertEquals(Readback.FIRST, opening.readback(opening.placement(), false, true));
   }
 
   private void begin() {

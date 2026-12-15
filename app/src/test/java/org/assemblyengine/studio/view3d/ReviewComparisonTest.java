@@ -5,8 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.swing.JButton;
@@ -100,6 +104,69 @@ class ReviewComparisonTest {
         comparison.close();
       }
     });
+  }
+
+  @Test
+  void sceneClaimsStayWithTheSingle3dViewAcrossModesAndComparison() throws Exception {
+    onEdt(() -> {
+      var pane = new View3dPane(WORLD, ignored -> {});
+      var picks = new ArrayList<Ray>();
+      pane.onPickClaim(picks::add);
+      try {
+        pane.setSize(800, 520);
+        View3dPaneTest.layoutAfresh(pane);
+        sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
+        sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
+        assertEquals(1, picks.size());
+
+        for (var mode :
+            List.of(ViewMode.PLAN, ViewMode.ELEVATION, ViewMode.PROFILE, ViewMode.RENDER)) {
+          pane.setMode(ViewMode.SCENE);
+          sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
+          pane.setMode(mode);
+          sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
+          assertEquals(1, picks.size(), mode.toString());
+          assertFalse(pane.canPickSceneCells(), mode.toString());
+        }
+
+        pane.setMode(ViewMode.SCENE);
+        sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
+        pane.compareReview(
+            review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
+        View3dPaneTest.layoutAfresh(pane);
+        sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
+        assertFalse(pane.canPickSceneCells());
+        for (var name : List.of("reviewBeforeCanvas", "reviewAfterCanvas")) {
+          var side = named(pane, name);
+          sceneMouse(side, MouseEvent.MOUSE_PRESSED);
+          sceneMouse(side, MouseEvent.MOUSE_RELEASED);
+        }
+        assertEquals(1, picks.size(), "the comparison sides own their mouse events");
+
+        pane.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
+        View3dPaneTest.layoutAfresh(pane);
+        sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
+        sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
+        assertEquals(2, picks.size());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static void sceneMouse(Component view, int type) {
+    int modifiers = type == MouseEvent.MOUSE_PRESSED ? InputEvent.BUTTON1_DOWN_MASK : 0;
+    view.dispatchEvent(
+        new MouseEvent(
+            view,
+            type,
+            0,
+            modifiers,
+            view.getWidth() / 2,
+            view.getHeight() / 2,
+            1,
+            false,
+            MouseEvent.BUTTON1));
   }
 
   /// A failed read leaves the current cells unknown and offers Retry. The comparison removes Retry

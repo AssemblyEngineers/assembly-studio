@@ -61,7 +61,13 @@ public final class SamplePreviewCapture {
     });
     var file = "pavilion-" + size.width + "x" + size.height + "-" + theme.id();
     awaitFrame(view);
-    write(directory.resolve(file + "-3d.png"), onEdt(() -> paint(workspace)));
+    write(
+        directory.resolve(file + "-3d.png"),
+        onEdt(() -> {
+          if (!framePublished(view))
+            throw new AssertionError("The 3D frame changed before capture");
+          return paint(workspace);
+        }));
     var top =
         onEdt(() -> {
           workspace.run("scene.mode-plan");
@@ -108,14 +114,13 @@ public final class SamplePreviewCapture {
   }
 
   private static void awaitFrame(View3dPane view) throws Exception {
-    await(
-        () ->
-            onEdt(() -> {
-              if (view.failure() != null) throw new AssertionError(view.failure());
-              return view.hasFrame() && !view.showsEmptyState();
-            }),
-        "the recorded 3D frame");
+    await(() -> onEdt(() -> framePublished(view)), "the published 3D frame");
     if (!view.awaitRest(5000)) throw new AssertionError("The sample render did not settle");
+  }
+
+  private static boolean framePublished(View3dPane view) {
+    if (view.failure() != null) throw new AssertionError(view.failure());
+    return view.hasCurrentSceneFrame();
   }
 
   /// Checks the pointer readout and picks the finished roof at the same screen position.
@@ -123,23 +128,40 @@ public final class SamplePreviewCapture {
     onEdt(() -> {
       workspace.run("scene.mode-3d");
       layout(workspace);
-      int width = view.getWidth(), height = view.getHeight();
-      var matrix = view.camera().viewProjection((double) width / height);
-      double x = 8.5, y = 10, z = 8;
-      double depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
-      double px = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;
-      double py = (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / depth;
-      int screenX = (int) ((1 + px) * width / 2), screenY = (int) ((1 - py) * height / 2);
-      view.dispatchEvent(
-          new MouseEvent(
-              view, MouseEvent.MOUSE_MOVED, 0, 0, screenX, screenY, 0, false, MouseEvent.NOBUTTON));
-      view.restPointerForTest();
-      var point = view.pointedCell().orElseThrow();
-      if (point.y() != 9 || !view.readoutText().contains("Design cell of ridge"))
-        throw new AssertionError("The roof pointer reached " + point + ": " + view.readoutText());
-      view.click(screenX, screenY);
+      // In a window the showing event starts the renderer. The packaged probe has no window.
+      view.startForTest();
       return null;
     });
+    awaitFrame(view);
+    await(
+        () ->
+            onEdt(() -> {
+              if (!framePublished(view)) return false;
+              pickRoofInFrame(view);
+              return true;
+            }),
+        "the published 3D frame for the roof pick");
+  }
+
+  private static void pickRoofInFrame(View3dPane view) {
+    int width = view.getWidth(), height = view.getHeight();
+    var matrix = view.camera().viewProjection((double) width / height);
+    double x = 8.5, y = 10, z = 8;
+    double depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+    double px = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;
+    double py = (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / depth;
+    int screenX = (int) ((1 + px) * width / 2), screenY = (int) ((1 - py) * height / 2);
+    if (!view.editBounds().contains(screenX, screenY))
+      throw new AssertionError("The roof is outside the drawing area");
+    view.dispatchEvent(
+        new MouseEvent(
+            view, MouseEvent.MOUSE_MOVED, 0, 0, screenX, screenY, 0, false, MouseEvent.NOBUTTON));
+    view.restPointerForTest();
+    var point = view.pointedCell();
+    if (point.filter(cell -> cell.y() == 9).isEmpty()
+        || !view.readoutText().contains("Design cell of ridge"))
+      throw new AssertionError("The roof pointer reached " + point + ": " + view.readoutText());
+    click(view, screenX, screenY);
   }
 
   /// The cross-section picks the authored inlay from the element cells.
@@ -149,24 +171,27 @@ public final class SamplePreviewCapture {
       var cell = new Point(10, 1, 8);
       var screen = slice.placementPixel(cell.x(), cell.y(), cell.z());
       int x = (int) screen[0], y = (int) screen[1];
-      slice.dispatchEvent(
-          new MouseEvent(
-              slice,
-              MouseEvent.MOUSE_PRESSED,
-              0,
-              InputEvent.BUTTON1_DOWN_MASK,
-              x,
-              y,
-              1,
-              false,
-              MouseEvent.BUTTON1));
-      slice.dispatchEvent(
-          new MouseEvent(
-              slice, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+      click(slice, x, y);
       if (!"east_inlay".equals(slice.selected()))
         throw new AssertionError("Side selected " + slice.selected());
       return null;
     });
+  }
+
+  private static void click(Container view, int x, int y) {
+    view.dispatchEvent(
+        new MouseEvent(
+            view,
+            MouseEvent.MOUSE_PRESSED,
+            0,
+            InputEvent.BUTTON1_DOWN_MASK,
+            x,
+            y,
+            1,
+            false,
+            MouseEvent.BUTTON1));
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
   }
 
   private static SchematicView side(WorkspaceView workspace, View3dPane view) {

@@ -135,7 +135,7 @@ final class RenderThread implements AutoCloseable {
   static final class Frame {
     private BufferedImage image;
     private boolean empty;
-    private long placement;
+    private Params params;
 
     /// The rendered pixels, valid until the frame is returned.
     BufferedImage image() {
@@ -147,8 +147,8 @@ final class RenderThread implements AutoCloseable {
       return empty;
     }
 
-    long placement() {
-      return placement;
+    Params params() {
+      return params;
     }
   }
 
@@ -204,20 +204,19 @@ final class RenderThread implements AutoCloseable {
   /// Replaces the camera, size or cut and asks for a frame if anything differs.
   void update(Params next) {
     Objects.requireNonNull(next);
-    if (next.equals(params)) return;
-    params = next;
-    wake(false);
+    synchronized (lock) {
+      if (next.equals(params)) return;
+      params = next;
+      dirty = true;
+      lock.notifyAll();
+    }
   }
 
   /// Tells the thread the source's meshes or atlas changed. Safe from any thread.
   void sceneChanged() {
-    wake(true);
-  }
-
-  private void wake(boolean scene) {
     synchronized (lock) {
       dirty = true;
-      sceneChanged |= scene;
+      sceneChanged = true;
       lock.notifyAll();
     }
   }
@@ -271,7 +270,8 @@ final class RenderThread implements AutoCloseable {
       context = GlContext.create();
       scene = new GlScene();
       frameBuffer = new FrameBuffer();
-      frameBuffer.resize(params.width(), params.height());
+      var initial = params;
+      frameBuffer.resize(initial.width(), initial.height());
       frameBuffer.bind();
       scene.warmUp();
       renderFrames(scene, frameBuffer);
@@ -299,22 +299,27 @@ final class RenderThread implements AutoCloseable {
     }
   }
 
-  private enum Turn {
+  private enum Work {
     STOP,
     READBACK,
     DRAW,
     SYNC_AND_DRAW
   }
 
+  private record Turn(Work work, Params draw) {
+    private static final Turn STOP = new Turn(Work.STOP, null);
+    private static final Turn READBACK = new Turn(Work.READBACK, null);
+  }
+
   private void renderFrames(GlScene scene, FrameBuffer frameBuffer) throws InterruptedException {
     while (true) {
-      switch (awaitTurn(frameBuffer)) {
+      var turn = awaitTurn(frameBuffer);
+      switch (turn.work()) {
         case STOP -> {
           return;
         }
         case READBACK -> deliver(frameBuffer);
-        case DRAW -> render(scene, frameBuffer, false);
-        case SYNC_AND_DRAW -> render(scene, frameBuffer, true);
+        case DRAW, SYNC_AND_DRAW -> render(scene, frameBuffer, turn);
       }
     }
   }
@@ -332,21 +337,23 @@ final class RenderThread implements AutoCloseable {
       }
       resting = false;
       if (!running) return Turn.STOP;
+      if (!dirty) return Turn.READBACK;
       // Consume both flags under the lock so a wake during rendering survives for the next turn.
-      Turn turn = !dirty ? Turn.READBACK : sceneChanged ? Turn.SYNC_AND_DRAW : Turn.DRAW;
+      // Capture the placement with the sync flag so a new placement cannot stamp an old draw.
+      var turn = new Turn(sceneChanged ? Work.SYNC_AND_DRAW : Work.DRAW, params);
       dirty = false;
       sceneChanged = false;
       return turn;
     }
   }
 
-  private void render(GlScene scene, FrameBuffer frameBuffer, boolean resync) {
+  private void render(GlScene scene, FrameBuffer frameBuffer, Turn turn) {
     var watcher = timing;
     if (watcher != null) watcher.starting();
     long started = System.nanoTime();
     scene.stats.reset();
     boolean more =
-        resync
+        turn.work() == Work.SYNC_AND_DRAW
             && scene.sync(
                 source.atlas(),
                 source.meshes(),
@@ -357,10 +364,10 @@ final class RenderThread implements AutoCloseable {
                 source.annotationMeshes(),
                 source.annotationsThroughTerrain());
     long synced = System.nanoTime();
-    draw(scene, frameBuffer, started);
+    draw(scene, frameBuffer, turn.draw(), started);
     turns++;
     // Draw between upload batches so a camera change never waits for every tile.
-    if (more) wake(true);
+    if (more) sceneChanged();
     if (watcher != null && timing == watcher) reportTiming(watcher, scene, started, synced);
   }
 
@@ -400,8 +407,7 @@ final class RenderThread implements AutoCloseable {
     }
   }
 
-  private void draw(GlScene scene, FrameBuffer frameBuffer, long started) {
-    Params p = params;
+  private void draw(GlScene scene, FrameBuffer frameBuffer, Params p, long started) {
     frameBuffer.resize(p.width(), p.height());
     frameBuffer.bind();
     glClearColor(p.red(), p.green(), p.blue(), 1f);
@@ -426,7 +432,7 @@ final class RenderThread implements AutoCloseable {
     drawNanos = System.nanoTime() - drawBegun;
 
     long readBegun = System.nanoTime();
-    frameBuffer.issue(scene.isEmpty(), started, p.placement());
+    frameBuffer.issue(scene.isEmpty(), started, p);
     readNanos = System.nanoTime() - readBegun;
     deliver(frameBuffer);
   }
@@ -447,7 +453,7 @@ final class RenderThread implements AutoCloseable {
     frameBuffer.copy(done, frame.image);
     readNanos += System.nanoTime() - copyBegun;
     frame.empty = done.empty();
-    frame.placement = done.placement();
+    frame.params = done.params();
     frames++;
     var watcher = timing;
     if (watcher != null) watcher.delivered(System.nanoTime() - done.started());

@@ -350,6 +350,12 @@ class RealDeclarationPickTest {
   }
 
   private static void pickAtTargetAndCheckCellPriority(WorkspaceView view, View3dPane pane) {
+    pane.moveTo(pane.camera().lookingAt(42.5, 65.5, 107.5));
+    assertNotNull(view.unavailableReason("scene.select-at-target"));
+    assertSelected(view, "ne", 11);
+    view.run("scene.select-at-target");
+    assertSelected(view, "ne", 11);
+
     pane.setMode(ViewMode.SCENE);
     layout(view);
     pane.moveTo(pane.camera().lookingAt(42.5, 65.5, 107.5));

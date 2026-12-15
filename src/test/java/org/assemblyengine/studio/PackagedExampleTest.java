@@ -371,6 +371,8 @@ class PackagedExampleTest {
         saveSource(workspace, source, edit);
         await(() -> Files.readString(file).equals(source + edit));
         await(() -> onEdt(() -> !workspace.loading()));
+        SamplePreviewCapture.pickRoof(workspace, view);
+        await(() -> onEdt(() -> "ridge".equals(view.sliceView().selected())));
         checkPlans(workspace);
         closeWorkspace(workspace);
         return source + edit;

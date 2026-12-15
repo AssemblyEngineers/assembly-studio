@@ -73,6 +73,26 @@ class SceneFramingTest {
   }
 
   @Test
+  void resetInSideKeepsTheRoughTerrainHomeProvisionalUntilItFitsIn3d() {
+    var ground = new Extent(0, 43, 0, 24, 43, 18);
+    framing.worldArrived(WORLD, GROUND, false, ground, null, view(ViewMode.ELEVATION));
+    assertEquals(WORLD, pose);
+    assertFalse(framing.readyToDraw());
+
+    framing.builderMoved();
+    assertTrue(framing.readyToDraw());
+    pose = framing.reset();
+    assertFalse(framing.readyToDraw());
+    framing.openingInterrupted(null, view(ViewMode.ELEVATION));
+    assertFalse(framing.readyToDraw());
+
+    framing.layout(() -> null, scene(), true);
+    assertTrue(framing.readyToDraw());
+    assertTrue(scene().fits(ground));
+    assertNotEquals(WORLD, pose);
+  }
+
+  @Test
   void theHeldSuggestionCanServeResetButItsDeadlineRespectsAMove() {
     framing.worldArrived(WORLD, GROUND, true, null, null, scene());
     framing.builderMoved();

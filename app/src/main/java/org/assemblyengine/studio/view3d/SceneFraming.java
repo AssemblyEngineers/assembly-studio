@@ -31,6 +31,7 @@ final class SceneFraming {
   private final Consumer<Camera> place;
   private Camera home;
   private boolean homeReady;
+  private boolean homeProvisional;
   private boolean resetPending;
   private boolean moved;
   private boolean framed;
@@ -91,7 +92,7 @@ final class SceneFraming {
     moved = false;
     resetPending = !homeReady;
     framed = homeReady;
-    provisionalPlacement = false;
+    provisionalPlacement = homeProvisional;
     return home;
   }
 
@@ -108,6 +109,7 @@ final class SceneFraming {
   private boolean recordHome(Camera pose, boolean placeAutomatically, boolean provisional) {
     home = pose;
     homeReady = true;
+    homeProvisional = provisional;
     if (moved || (!placeAutomatically && !resetPending)) return false;
     resetPending = false;
     framed = true;
@@ -131,6 +133,7 @@ final class SceneFraming {
       // Reset can use the suggestion while the opening waits for a single, better first view.
       home = suggestion;
       homeReady = true;
+      homeProvisional = false;
       heldSuggestion = suggestion;
       return true;
     } else if (ground == null || outlinesExpected) {
@@ -159,7 +162,7 @@ final class SceneFraming {
   /// finished checking. Show that scene without waiting for declarations that may never arrive.
   void openingInterrupted(Extent authored, View view) {
     finishWaitingForOutlines(authored, view);
-    if (!readyToDraw() && homeReady) offer(home);
+    if (!readyToDraw() && homeReady && !homeProvisional) offer(home);
   }
 
   void frameResidentDesign(List<TileMesh> meshes, View view) {

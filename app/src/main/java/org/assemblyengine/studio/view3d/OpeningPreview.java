@@ -65,6 +65,14 @@ final class OpeningPreview {
 
   boolean progress(PreviewProgress next, boolean hasMesh) {
     progress = next != null && next.stop() != null ? next : null;
+    // A retryable outcome ends the progress surface even when no mesh will arrive. A cleared
+    // notice can mean the source finished loading before its first readback is published.
+    if (next != null && next.retry() != null && progress == null) {
+      if (!finish()) return false;
+      // The outcome can replace the scene. Give any remaining drawing its own readback.
+      placement++;
+      return true;
+    }
     return progress != null && begin(hasMesh);
   }
 
@@ -139,7 +147,8 @@ final class OpeningPreview {
   }
 
   boolean picksMeshes() {
-    return !guarded() || builderPlaced;
+    // Moving the camera establishes a placement. The cells become pickable on publication.
+    return !guarded();
   }
 
   boolean showsPose(boolean engineStarting, boolean drawing) {

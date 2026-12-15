@@ -149,13 +149,16 @@ class ViewSelectionTest {
         var moves = new ArrayList<Camera>();
         pane.onCameraChange(moves::add);
         var distant = new Extent(500, 80, 0, 500, 89, 0);
+        var nearby = new Extent(0, 80, 0, 0, 85, 0);
         pane.elementsChecked(
-            new ElementDiscovery.Update(Map.of("post", distant), Set.of(), List.of("post"), true));
+            new ElementDiscovery.Update(
+                Map.of("beam", nearby, "post", distant), Set.of(), List.of("beam", "post"), true));
         assertEquals("The new element post is out of view", pane.newElementsNotice());
+        assertEquals(Set.of("beam", "post"), pane.newElementsForTest(), "no cells have been shown");
 
         pane.elementsChecked(new ElementDiscovery.Update(Map.of(), Set.of(), List.of(), false));
         assertNull(pane.newElementsNotice());
-        assertEquals(Set.of("post"), pane.newElementsForTest());
+        assertEquals(Set.of("beam", "post"), pane.newElementsForTest());
         pane.elementsChecked(
             new ElementDiscovery.Update(Map.of("post", distant), Set.of(), List.of(), true));
         assertEquals("The new element post is out of view", pane.newElementsNotice());

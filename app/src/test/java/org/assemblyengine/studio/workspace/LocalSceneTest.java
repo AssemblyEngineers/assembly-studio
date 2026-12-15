@@ -53,6 +53,7 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -1534,6 +1535,9 @@ class LocalSceneTest {
   /// from the tiles it already drew.
   @Test
   void pointingAtADrawnTileNamesACellOfIt() throws Exception {
+    // The fixture tile is at the origin. A close view requests it from that snapshot area.
+    snapshotHead = ORIGIN_HEAD;
+    channel.originOnly = true;
     context.set(selected(SNAPSHOT));
     start(Optional.of(ARCHIVE));
     await(() -> !made.getFirst().meshes().isEmpty());
@@ -1552,6 +1556,9 @@ class LocalSceneTest {
       layout(pane);
       // Looking down at the middle of that face, the middle of the view is over it.
       pane.moveTo(new Camera(face[0], face[1], face[2], 0.6, 0.8, 12));
+    });
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    SwingUtilities.invokeAndWait(() -> {
       movePointer(400, 260);
       assertTrue(pane.pointedCell().isEmpty(), "nothing is found before the pointer rests");
       pane.restPointerForTest();
@@ -1640,6 +1647,7 @@ class LocalSceneTest {
         pane.moveTo(new Camera(face[0], face[1], face[2], 0.6, 0.8, pixelsAtOneBlock / 0.55)));
     await(() -> !scene.drivePending() && streamer.idle() && streamer.meshes().size() == 1);
     assertFalse(streamer.allSkins());
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
     SwingUtilities.invokeAndWait(() -> {
       pointAt(400, 300);
       var text = pane.readoutText();
@@ -1653,6 +1661,7 @@ class LocalSceneTest {
         pane.moveTo(new Camera(face[0], face[1], face[2], 0.6, 0.8, pixelsAtOneBlock / 0.45)));
     await(() -> streamer.allSkins() && !scene.drivePending() && streamer.idle());
     await(() -> streamer.meshes().size() == 1);
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
     SwingUtilities.invokeAndWait(() -> {
       pointAt(400, 300);
       var text = pane.readoutText();
@@ -1668,12 +1677,16 @@ class LocalSceneTest {
     // Back over the size at which the near tiles are whole again, the level is named again.
     SwingUtilities.invokeAndWait(
         () -> pane.moveTo(new Camera(face[0], face[1], face[2], 0.6, 0.8, pixelsAtOneBlock / 0.7)));
-    await(() -> !streamer.allSkins() && !scene.drivePending() && streamer.idle());
     await(() ->
-        onEdt(() -> {
-          pointAt(400, 300);
-          return pane.pointedCell().equals(Optional.of(cell));
-        }));
+        !streamer.allSkins()
+            && !scene.drivePending()
+            && streamer.idle()
+            && streamer.meshes().size() == 1);
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      pointAt(400, 300);
+      assertEquals(Optional.of(cell), pane.pointedCell());
+    });
   }
 
   /// The demo's recorded scene and a local site's scene answer the pointer with one search, so the

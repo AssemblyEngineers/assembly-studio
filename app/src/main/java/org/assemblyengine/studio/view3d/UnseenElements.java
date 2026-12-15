@@ -79,23 +79,21 @@ final class UnseenElements {
     if (!scanScene) return publish(names, selectedTooSmall, awaitingSelection);
 
     boolean allTooSmall = selectedTooSmall;
+    boolean awaitingProjection = awaitingSelection;
     for (var iterator = cells.entrySet().iterator(); iterator.hasNext(); ) {
       var entry = iterator.next();
       if (entry.getValue() == null || entry.getKey().equals(selected)) continue;
       var sight = sceneSight.apply(entry.getValue());
       if (sight == Sight.UNKNOWN) {
-        // Until the scene can be measured, only a known result for the selection can be shown.
-        var known = selectedAway ? List.of(selected) : List.<String>of();
-        return publish(known, selectedTooSmall, true);
-      }
-      if (sight == Sight.IN) {
+        awaitingProjection = true;
+      } else if (sight == Sight.IN) {
         iterator.remove();
       } else {
         names.add(entry.getKey());
         allTooSmall &= sight == Sight.TOO_SMALL;
       }
     }
-    return publish(names, allTooSmall, awaitingSelection);
+    return publish(names, allTooSmall, awaitingProjection);
   }
 
   private Notice publish(List<String> names, boolean allTooSmall, boolean awaitingProjection) {

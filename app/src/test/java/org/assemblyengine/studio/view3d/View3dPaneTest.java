@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -2404,6 +2405,22 @@ public class View3dPaneTest {
     Assumptions.assumeTrue(
         pane.failure() == null, () -> "No OpenGL context in this JVM: " + pane.failure());
     assertTrue(pane.hasFrame(), "a frame arrived");
+  }
+
+  /// Starts an unmounted pane and waits for the requested scene to reach the event thread.
+  public static void awaitCurrentSceneFrame(View3dPane pane) throws Exception {
+    SwingUtilities.invokeAndWait(pane::startForTest);
+    long deadline = System.currentTimeMillis() + WAIT_MILLIS;
+    var current = new AtomicBoolean();
+    while (System.currentTimeMillis() < deadline) {
+      long remaining = Math.max(1, deadline - System.currentTimeMillis());
+      if (!pane.awaitRest(remaining)) break;
+      SwingUtilities.invokeAndWait(() -> current.set(pane.hasCurrentSceneFrame()));
+      if (current.get()) return;
+      // A settled renderer can still be waiting for the streamer's tiles at the new pose.
+      Thread.sleep(20);
+    }
+    fail("The current scene was not published: " + pane.readoutText() + " " + pane.failure());
   }
 
   /// Asserts the render thread comes to rest and then stays there, and returns how many turns it
