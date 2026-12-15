@@ -443,6 +443,13 @@ final class LinkedUndo extends RUndoManager {
     return -1;
   }
 
+  boolean hasTypingRedoAfter(Object key) {
+    return editToBeUndone() instanceof Step step
+        && step.link.key() == key
+        && editToBeRedone() instanceof Group group
+        && group.canRedo();
+  }
+
   boolean canRewindTyping(Object key, int count) {
     if (count < 0 || !canMoveTyping()) return false;
     int last = adjacentEdit(false);

@@ -2296,6 +2296,63 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void undoAndRedoKeepPreserveSourceRedoOfADeletedFile() throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    String gateAccepted = GATE + "# Accepted change\n";
+    keepAgentFiles(Map.of(file, accepted, "gate.ae", gateAccepted));
+    String gateDraft = appendDraft("gate.ae", "# Still applied\n");
+    String fileDraft = appendDraft(file, "# Already undone\n");
+    var editor = view.editorPanel();
+    var original = ui(editor::selectedEditor);
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(accepted, ui(editor::currentText));
+    assertFalse(ui(editor::currentDirty));
+
+    undoKeepWithTyping();
+    assertFalse(Files.exists(site.resolve(file)));
+    assertFalse(ui(() -> editor.selectPath(Path.of(file))));
+    assertEquals(GATE, read("gate.ae"));
+
+    run("edit.redo-workspace-edit");
+    until(() -> ui(() -> !view.proposals().isOpen() && !editor.writes().pending()));
+    assertOpenDraft("gate.ae", gateAccepted, gateDraft);
+    assertTrue(ui(() -> editor.selectPath(Path.of(file))));
+    assertEquals(accepted, ui(editor::currentText));
+    assertFalse(ui(editor::currentDirty));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertSame(original, ui(editor::selectedEditor));
+    assertOpenDraft(file, accepted, fileDraft);
+    assertEquals(accepted, read(file));
+  }
+
+  @Test
+  void retiringKeepRedoDropsTheRedoOnlyTabOfADeletedFile() throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    keepAgentFiles(Map.of(file, accepted, "gate.ae", GATE + "# Accepted change\n"));
+    appendDraft("gate.ae", "# Still applied\n");
+    appendDraft(file, "# Already undone\n");
+    var editor = view.editorPanel();
+    var original = ui(editor::selectedEditor);
+    pressSourceHistory("edit.undo", "Undo Typing");
+    undoKeepWithTyping();
+
+    appendDraft("gate.ae", "# New branch\n");
+    assertEquals("No design edit to redo.", reason("edit.redo-workspace-edit"));
+    assertFalse(ui(() -> editor.selectPath(Path.of(file))));
+    assertFalse(Files.exists(site.resolve(file)));
+
+    String replacement = "# Added outside Studio\n";
+    write(file, replacement);
+    openForDecision(file);
+    assertNotSame(original, ui(editor::selectedEditor));
+    assertEquals(replacement, ui(editor::currentText));
+    assertFalse(ui(editor::currentDirty));
+    assertNull(ui(() -> editor.selectedEditor().historyName(true)));
+  }
+
+  @Test
   void redoCanRetryAfterAnExternalCreationAtTheMissingDraftPath() throws Exception {
     String file = "plots/first.ae";
     String accepted = "# Added by the agent\n";

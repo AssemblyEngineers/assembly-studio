@@ -111,11 +111,16 @@ final class DesignHistory {
     }
   }
 
-  /// A deleted file has no source tab to open. Its redo step owns the original editor until the
-  /// checkpoint writes the file back or the draft has to return as unsaved text.
-  private record ParkedDraft(Step step, AeEditor editor, Typing typing, Runnable reopen) {
+  /// The step that deleted the file owns its editor until replay recreates the file or the step
+  /// retires. Native Redo alone keeps the editor alive but holds no unsaved text to recover.
+  private record ParkedDraft(
+      Step step, AeEditor editor, Typing typing, String baseline, Runnable reopen) {
+    boolean hasDraft() {
+      return typing != null;
+    }
+
     boolean readyToReopen() {
-      return editor.linkedEdit(true) == step && editor.area().getText().equals(typing.before());
+      return editor.linkedEdit(true) == step && editor.area().getText().equals(baseline);
     }
   }
 
@@ -207,10 +212,16 @@ final class DesignHistory {
     return activeReplay.drafts.containsKey(file);
   }
 
+  /// On successful deletion, the original editor is needed for bundled text or native Redo.
+  boolean shouldPark(AeEditor editor) {
+    return hasReplayDraft(editor.file()) || editor.hasTypingRedoAfterHistoryStep(activeReplay.step);
+  }
+
   void parkDeletedDraft(AeEditor editor, Runnable reopen) {
     var file = editor.file();
-    parkedDrafts.put(
-        file, new ParkedDraft(activeReplay.step, editor, activeReplay.drafts.get(file), reopen));
+    var draft = activeReplay.drafts.get(file);
+    var baseline = draft == null ? editor.area().getText() : draft.before();
+    parkedDrafts.put(file, new ParkedDraft(activeReplay.step, editor, draft, baseline, reopen));
   }
 
   Set<AeEditor> reopenReplayDrafts(Set<Path> files) {
@@ -223,15 +234,20 @@ final class DesignHistory {
     return reopened;
   }
 
-  /// Opening a later disk version retires the redo branch and returns the original draft to its
-  /// tab. The caller can then show the later version as a disk conflict on that same document.
+  /// Opening a later disk version retires the redo branch. A bundled draft returns to its tab,
+  /// where the caller can show the later version as a disk conflict on that same document.
   void recoverDraftForOpen(Path file) {
     if (parkedDrafts.containsKey(file)) invalidateRedo(List.of(file));
   }
 
-  private void recoverParkedDrafts(Step step) {
+  private void retireParkedDrafts(Step step) {
     for (var parked : List.copyOf(parkedDrafts.values())) {
       if (parked.step() != step) continue;
+      if (!parked.hasDraft()) {
+        parkedDrafts.remove(parked.editor().file());
+        parked.editor().dispose();
+        continue;
+      }
       reopen(parked);
       restoreDraft(parked.editor(), parked.typing().after());
     }
@@ -350,7 +366,7 @@ final class DesignHistory {
       iterator.remove();
       // A selective undo is itself an applied source step, even after a new branch makes
       // redo unavailable from the preview.
-      if (step.retainedInverse) recoverParkedDrafts(step);
+      if (step.retainedInverse) retireParkedDrafts(step);
       else forget(step);
     }
   }
@@ -366,7 +382,7 @@ final class DesignHistory {
         editor.forgetHistoryStep(new Inverse(step));
       }
     }
-    recoverParkedDrafts(step);
+    retireParkedDrafts(step);
     step.discarded.run();
   }
 

@@ -160,6 +160,12 @@ public final class AeEditor {
     return area.linkedUndo().typingAbove(step);
   }
 
+  /// Checks for native typing already on Redo immediately after this step. The step must be next on
+  /// Undo, as it is after workspace Undo rewinds applied typing but before it moves the link.
+  public boolean hasTypingRedoAfterHistoryStep(Object step) {
+    return area.linkedUndo().hasTypingRedoAfter(step);
+  }
+
   /// Returns true if exactly `count` native typing groups are applied above this workspace step and
   /// all can be undone in order. An empty tail requires the step to be next on Undo. Call on the
   /// event thread before rewinding the editors. The check leaves source and history intact, and

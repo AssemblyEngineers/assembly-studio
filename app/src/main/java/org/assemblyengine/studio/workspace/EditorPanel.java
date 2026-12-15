@@ -2322,7 +2322,9 @@ final class EditorPanel extends ToolWindow {
     var reopened = designHistory.reopenReplayDrafts(files.written().keySet());
     if (completed) {
       for (var tab : List.copyOf(openTabs)) {
-        if (approved.includes(tab) && deletesReplayDraft(files, tab)) parkReplayTab(tab);
+        if (approved.includes(tab)
+            && files.deleted().contains(tab.editor.file())
+            && designHistory.shouldPark(tab.editor)) parkReplayTab(tab);
       }
     } else designHistory.checkpointReplayStopped(files);
     // After a partial undo, the deleted file must stay open for immediate draft recovery.
