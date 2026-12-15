@@ -179,6 +179,7 @@ final class ProposalController implements AutoCloseable {
   static final String SOLVE_OUT_OF_DATE = "solve.out-of-date";
   static final String SET_CHANGED = "The design changed after these solves. Solve again.";
   static final String DESIGN_CHANGED = "The design changed after this solve. Solve again.";
+  private static final String SOLVE_UNAVAILABLE = "This solve is no longer available. Solve again.";
 
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
@@ -723,14 +724,10 @@ final class ProposalController implements AutoCloseable {
             single.offer().job().equals(results.lastJob())
                 ? null
                 : "Accept or discard the open job result first.";
-        case ACCEPT ->
-            designChangedAfterSolve(single)
-                ? DESIGN_CHANGED
-                : solves.needsRerun() || !results.owns(single)
-                    ? "This solve is no longer available. Solve again."
-                    : solveAcceptanceDeferred()
-                        ? EditorPanel.SOLVE_ADMISSION_WAIT
-                        : editor.solverAcceptanceReason();
+        case ACCEPT -> {
+          var facts = solveAcceptanceFacts(single);
+          yield singleAcceptReason(solves.admission(facts), facts.editorReason());
+        }
         default -> "Accept or discard the open job result first.";
       };
     boolean open = proposal.isOpen();
@@ -993,9 +990,15 @@ final class ProposalController implements AutoCloseable {
 
   /// Runs the command with this id, which [#unavailableReason] has said is available.
   void run(String id) {
+    var single = solves.single();
+    if (id.equals(ACCEPT) && single != null) {
+      var general = generalReason(id);
+      if (general == null) pressSolveAcceptance(single);
+      else status.message(general);
+      return;
+    }
     var why = unavailableReason(id);
     if (why != null) {
-      if (id.equals(ACCEPT) && deferSolveAcceptance(why)) return;
       status.message(why);
       return;
     }
@@ -1028,7 +1031,6 @@ final class ProposalController implements AutoCloseable {
   private void runStoreCommand(String id) {
     switch (id) {
       case REVIEW, PREVIEW_JOB -> showReviewTab(true);
-      case ACCEPT -> acceptSolve(solves.single(), editor.designEditGeneration());
       case REJECT -> declineStore();
       case CANCEL_ACCEPT -> {
         clearDeferredSolveAcceptance();
@@ -1501,18 +1503,51 @@ final class ProposalController implements AutoCloseable {
   }
 
   boolean deferSolveAcceptance(String reason) {
-    // A review set's Accept is pressed again once the design check ends; it is never queued.
+    // The action dispatcher reports the reason it saw. Admit the press against the live review.
     if (closed || solves.single() == null || !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason))
       return false;
-    if (!solveAcceptanceDeferred()) {
-      beginReviewDecision();
-      deferSolveAcceptance(editor.designEditGeneration());
-    }
+    run(ACCEPT);
     return true;
   }
 
-  private void deferSolveAcceptance(long designGeneration) {
-    var waiting = solves.defer(designGeneration);
+  private SolveReviews.AcceptanceFacts solveAcceptanceFacts(SolveReviews.Single review) {
+    return new SolveReviews.AcceptanceFacts(
+        editor.designEditGeneration(),
+        editor.openVersion(review.offer().design()),
+        results.owns(review),
+        editor.solverAcceptanceReason());
+  }
+
+  private static String singleAcceptReason(SolveReviews.Admission admission, String editorReason) {
+    return switch (admission) {
+      case READY -> null;
+      case WAIT_FOR_EDITOR -> editorReason;
+      case ALREADY_QUEUED -> EditorPanel.SOLVE_ADMISSION_WAIT;
+      case STALE_DESIGN -> DESIGN_CHANGED;
+      case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> SOLVE_UNAVAILABLE;
+    };
+  }
+
+  private void pressSolveAcceptance(SolveReviews.Single review) {
+    var facts = solveAcceptanceFacts(review);
+    var admission = solves.admission(facts);
+    switch (admission) {
+      case READY -> {
+        beginReviewDecision();
+        acceptSolve(review, facts.designGeneration());
+      }
+      case ALREADY_QUEUED -> {}
+      case WAIT_FOR_EDITOR -> {
+        if (EditorPanel.SOLVE_ADMISSION_WAIT.equals(facts.editorReason())) {
+          beginReviewDecision();
+          showDeferredSolveAcceptance(solves.defer(review, facts.designGeneration()));
+        } else status.message(facts.editorReason());
+      }
+      default -> status.message(singleAcceptReason(admission, facts.editorReason()));
+    }
+  }
+
+  private void showDeferredSolveAcceptance(SolveReviews.Deferred waiting) {
     clearSolveAcceptanceMessages();
     solveView.waiting(waiting);
     refreshActions();
@@ -1522,32 +1557,34 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void clearDeferredSolveAcceptance() {
-    var waiting = solves.pending();
-    solves.cancelDeferred();
+    var waiting = solves.cancelDeferred();
     if (waiting != null) solveView.endProgress(waiting.review());
   }
 
   private void resumeSolveAcceptance(SolveReviews.Deferred waiting) {
-    if (closed || editor.solverAcceptanceReason() != null || !solves.claim(waiting)) return;
+    if (closed) return;
     var review = waiting.review();
-    var refusal = solves.deferredRefusal(waiting, editor.designEditGeneration(), results::owns);
-    if (refusal != null) {
-      endReviewDecision();
-      solveView.endProgress(review);
-      solves.requireRerun(review);
-      previews.revokeData(review.offer().job(), review.origin(), "discarded");
-      if (closed || solves.single() != review) return;
-      var problem =
-          switch (refusal) {
-            case REPLACED -> "This solve was replaced or disconnected. Solve again.";
-            case DESIGN_CHANGED -> "This proposal is out of date: the design changed. Solve again.";
-          };
-      status.problem(REVIEW_PROBLEM, problem, null, null, null);
-      refreshActions();
-      links.changed();
-      return;
+    switch (solves.resume(waiting, solveAcceptanceFacts(review))) {
+      case READY -> acceptSolve(review, waiting.designGeneration());
+      case WAIT_FOR_EDITOR, ALREADY_QUEUED, REPLACED_PRESS -> {}
+      case REPLACED_REVIEW ->
+          refuseDeferredSolve(review, "This solve was replaced or disconnected. Solve again.");
+      case STALE_DESIGN ->
+          refuseDeferredSolve(
+              review, "This proposal is out of date: the design changed. Solve again.");
+      case STALE_REVIEW -> refuseDeferredSolve(review, SOLVE_UNAVAILABLE);
     }
-    acceptSolve(review, waiting.generation());
+  }
+
+  private void refuseDeferredSolve(SolveReviews.Single review, String problem) {
+    endReviewDecision();
+    solveView.endProgress(review);
+    solves.requireRerun(review);
+    previews.revokeData(review.offer().job(), review.origin(), "discarded");
+    if (closed || solves.single() != review) return;
+    status.problem(REVIEW_PROBLEM, problem, null, null, null);
+    refreshActions();
+    links.changed();
   }
 
   private void clearSolveAcceptanceMessages() {
@@ -1576,8 +1613,8 @@ final class ProposalController implements AutoCloseable {
     changingFiles = false;
     boolean admissionWait =
         problem.details() == null && EditorPanel.SOLVE_ADMISSION_WAIT.equals(problem.message());
-    if (review instanceof SolveReviews.Single && admissionWait) {
-      deferSolveAcceptance(designGeneration);
+    if (review instanceof SolveReviews.Single single && admissionWait) {
+      showDeferredSolveAcceptance(solves.defer(single, designGeneration));
       return;
     }
     endReviewDecision();
@@ -1896,12 +1933,6 @@ final class ProposalController implements AutoCloseable {
     scheduleWaitingJob();
   }
 
-  /// Whether the open solve's design file is no longer at the version the solve was made from, as
-  /// Accept checks first: an edit, a close or a reopen since, which no later step undoes.
-  private boolean designChangedAfterSolve(SolveReviews.Single review) {
-    return review.designChanged(editor.openVersion(review.offer().design()));
-  }
-
   /// A solve whose design changed after it can never be accepted, so Review says so as soon as it
   /// does, not once Accept is pressed. The result's preview ends, as a refused Accept ends it, so
   /// Solve can run again and its result takes this one's place.
@@ -1910,7 +1941,7 @@ final class ProposalController implements AutoCloseable {
     if (review == null
         || changingFiles
         || solveAcceptanceDeferred()
-        || !designChangedAfterSolve(review)) return;
+        || !review.designChanged(editor.openVersion(review.offer().design()))) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
     if (solves.needsRerun()) return;
     solves.requireRerun(review);

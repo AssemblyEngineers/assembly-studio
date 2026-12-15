@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -12,6 +13,8 @@ import java.util.Optional;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.workspace.SolveReviews.AcceptanceFacts;
+import org.assemblyengine.studio.workspace.SolveReviews.Admission;
 import org.junit.jupiter.api.Test;
 
 class SolveReviewsTest {
@@ -20,37 +23,60 @@ class SolveReviewsTest {
     var reviews = new SolveReviews();
     var review = single();
     reviews.show(review);
-    var cancelled = reviews.defer(7);
-    reviews.cancelDeferred();
-    var waiting = reviews.defer(7);
+    var ready = new AcceptanceFacts(7, null, true, null);
+    var checking = new AcceptanceFacts(7, null, true, "Waiting");
 
+    assertEquals(Admission.READY, reviews.admission(ready));
+    assertEquals(Admission.WAIT_FOR_EDITOR, reviews.admission(checking));
+    var cancelled = reviews.defer(review, 7);
+    assertEquals(Admission.WAIT_FOR_EDITOR, reviews.resume(cancelled, checking));
+    assertSame(cancelled, reviews.cancelDeferred());
+    var waiting = reviews.defer(review, 7);
+
+    assertSame(waiting, reviews.defer(review, 7));
     assertEquals(cancelled, waiting);
-    assertFalse(reviews.claim(cancelled));
-    assertTrue(reviews.claim(waiting));
-    assertFalse(reviews.claim(waiting));
-    assertNull(reviews.deferredRefusal(waiting, 7, candidate -> candidate == review));
+    assertEquals(Admission.ALREADY_QUEUED, reviews.admission(ready));
+    assertEquals(Admission.REPLACED_PRESS, reviews.resume(cancelled, ready));
+    assertEquals(Admission.READY, reviews.resume(waiting, ready));
+    assertEquals(Admission.REPLACED_PRESS, reviews.resume(waiting, ready));
   }
 
   @Test
-  void aDeferredPressIsBoundToReviewIdentityOwnerAndDesignGeneration() {
+  void aDeferredPressDoesNotFollowAReplacementReviewOrJob() {
     var reviews = new SolveReviews();
     var current = single();
     reviews.show(current);
-    var waiting = reviews.defer(7);
 
+    var waiting = reviews.defer(current, 7);
     assertEquals(
-        SolveReviews.Refusal.DESIGN_CHANGED, reviews.deferredRefusal(waiting, 8, owner -> true));
-    assertEquals(
-        SolveReviews.Refusal.REPLACED, reviews.deferredRefusal(waiting, 7, owner -> false));
+        Admission.REPLACED_REVIEW,
+        reviews.resume(waiting, new AcceptanceFacts(7, null, false, null)));
     assertFalse(reviews.canCommit(current, owner -> false));
 
+    var nextPress = reviews.defer(current, 7);
     var replacement = single();
     assertEquals(current, replacement);
     reviews.show(replacement);
-    assertEquals(SolveReviews.Refusal.REPLACED, reviews.deferredRefusal(waiting, 7, owner -> true));
+    var ready = new AcceptanceFacts(7, null, true, null);
+    assertEquals(Admission.REPLACED_REVIEW, reviews.resume(nextPress, ready));
+    assertEquals(Admission.READY, reviews.admission(ready));
     assertFalse(reviews.canCommit(current, owner -> true));
     reviews.requireRerun(current);
     assertTrue(reviews.canCommit(replacement, owner -> true));
+  }
+
+  @Test
+  void bothPathsCheckTheDocumentVersionAndTheQueuedPressAlsoChecksItsEditGeneration() {
+    var reviews = new SolveReviews();
+    var review = single();
+    reviews.show(review);
+
+    var opened = new AcceptanceFacts(7, 1L, true, null);
+    assertEquals(Admission.STALE_DESIGN, reviews.admission(opened));
+    assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(review, 7), opened));
+
+    var edited = new AcceptanceFacts(8, null, true, null);
+    assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(review, 7), edited));
   }
 
   @Test

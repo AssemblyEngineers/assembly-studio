@@ -1616,6 +1616,63 @@ class JobResultWorkspaceTest {
     assertNotNull(reason("proposal.accept"));
   }
 
+  @Test
+  void openingTheSolvedDesignDuringTheWaitMakesTheQueuedAcceptOutOfDate() throws Exception {
+    connectSolveStateEngine(site.resolve(JobSite.DATA).toUri().toString());
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
+    preview(JobSite.DONE);
+    var editor = view.editorPanel();
+    var file = Path.of(JobSite.BINDING.path());
+    var generation = ui(editor::designEditGeneration);
+    assertNull(ui(() -> editor.openVersion(file)));
+    var saving = new AtomicBoolean();
+    var check = ui(operations::begin);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var accept = queueSolveAccept();
+        accept.addPropertyChangeListener(
+            "text",
+            event -> {
+              if ("Saving".equals(event.getNewValue())) saving.set(true);
+            });
+        editor.open(file);
+      });
+      until(
+          "publish the opened design file version",
+          () -> ui(() -> editor.openVersion(file) != null));
+      assertEquals(generation, ui(editor::designEditGeneration));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        check.workerExited();
+        check.published();
+      });
+    }
+
+    until("finish the queued press", this::settled);
+    assertFalse(saving.get(), "the stale press must finish before Studio shows saving progress");
+    awaitStatus("This proposal is out of date: the design changed. Solve again.");
+    assertUnacceptedSolve();
+    assertEquals(ProposalController.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+  }
+
+  @Test
+  void aQueuedAcceptDoesNotFollowTheJobOntoAnotherConnection() throws Exception {
+    preview(JobSite.DONE);
+    var replacement = new AtomicReference<JobPreviews.Origin>();
+    whileDesignCheckRuns(() -> {
+      queueSolveAccept();
+      ((LanguageServerSession) model.lsp()).disconnect();
+      view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING);
+      replacement.set(currentOrigin());
+    });
+
+    awaitStatus("This solve was replaced or disconnected. Solve again.");
+    assertUnacceptedSolve();
+    assertNotNull(replacement.get());
+    assertSame(replacement.get(), ui(this::currentOrigin));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void theCancelButtonAndReviewEscapeCancelOnlyTheQueuedAccept(boolean escape) throws Exception {

@@ -132,6 +132,22 @@ class SolveSetWorkspaceTest {
     assertEquals(before, files(), "a review writes nothing");
     assertTrue(statusText().contains("3 solves are ready for review."), statusText());
 
+    SwingUtilities.invokeAndWait(() -> {
+      var check = operations.begin();
+      try {
+        assertEquals(
+            EditorPanel.SOLVE_ADMISSION_WAIT, view.unavailableReason(ProposalController.ACCEPT));
+        view.run(ProposalController.ACCEPT);
+        assertFalse(view.proposals().solveAcceptanceDeferred());
+      } finally {
+        check.workerExited();
+        check.published();
+      }
+    });
+    until("finish the design check", this::settled);
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(before, files(), "the set waits for a second press");
+
     runWhenAvailable("proposal.accept");
     until("show Solve accepted", () -> statusText().contains("Solve accepted."));
     until("settle", this::settled);

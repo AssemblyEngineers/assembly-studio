@@ -65,12 +65,20 @@ final class SolveReviews {
     record Wait(String reason) implements Block {}
   }
 
-  record Deferred(Single review, long generation) {}
+  record AcceptanceFacts(
+      long designGeneration, Long openVersion, boolean ownsJob, String editorReason) {}
 
-  enum Refusal {
-    REPLACED,
-    DESIGN_CHANGED
+  enum Admission {
+    READY,
+    WAIT_FOR_EDITOR,
+    ALREADY_QUEUED,
+    STALE_DESIGN,
+    STALE_REVIEW,
+    REPLACED_PRESS,
+    REPLACED_REVIEW
   }
+
+  record Deferred(Single review, long designGeneration) {}
 
   private record Active(Offer offer, boolean stale) {}
 
@@ -144,30 +152,46 @@ final class SolveReviews {
     return deferred != null;
   }
 
+  Admission admission(AcceptanceFacts facts) {
+    return admit(single(), facts.designGeneration(), facts);
+  }
+
+  private Admission admit(Single review, long pressedGeneration, AcceptanceFacts facts) {
+    if (review == null || review != single()) return Admission.REPLACED_REVIEW;
+    // Opening or closing a design can change its version without advancing the edit generation.
+    if (pressedGeneration != facts.designGeneration() || review.designChanged(facts.openVersion()))
+      return Admission.STALE_DESIGN;
+    if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;
+    if (needsRerun()) return Admission.STALE_REVIEW;
+    if (deferred != null) return Admission.ALREADY_QUEUED;
+    return facts.editorReason() == null ? Admission.READY : Admission.WAIT_FOR_EDITOR;
+  }
+
   /// Waiting is available only for one solve. The press belongs to that exact review and edit
   /// generation even if an equivalent job or document version appears later.
-  Deferred defer(long designGeneration) {
-    deferred = new Deferred(Objects.requireNonNull(single()), designGeneration);
+  Deferred defer(Single review, long designGeneration) {
+    if (deferred == null) deferred = new Deferred(review, designGeneration);
     return deferred;
   }
 
-  void cancelDeferred() {
+  Deferred cancelDeferred() {
+    var waiting = deferred;
     deferred = null;
+    return waiting;
   }
 
   Deferred pending() {
     return deferred;
   }
 
-  /// A scheduled resume belongs to the press that queued it, even after Cancel and a new press.
-  boolean claim(Deferred waiting) {
-    if (waiting == null || deferred != waiting) return false;
+  /// Keep the exact press until the editor is ready. A scheduled resume can outlive Cancel and must
+  /// leave a later press alone even if both were made against the same review and generation.
+  Admission resume(Deferred waiting, AcceptanceFacts facts) {
+    if (waiting == null || deferred != waiting) return Admission.REPLACED_PRESS;
+    if (facts.editorReason() != null) return Admission.WAIT_FOR_EDITOR;
     cancelDeferred();
-    return true;
-  }
-
-  Refusal deferredRefusal(Deferred waiting, long designGeneration, Predicate<Single> owns) {
-    if (waiting.review() != single() || !owns.test(waiting.review())) return Refusal.REPLACED;
-    return waiting.generation() == designGeneration ? null : Refusal.DESIGN_CHANGED;
+    // Report loss of the job first when both ownership and the design changed during the wait.
+    if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;
+    return admit(waiting.review(), waiting.designGeneration(), facts);
   }
 }
