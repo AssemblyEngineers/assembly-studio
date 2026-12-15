@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -43,6 +44,8 @@ final class SiteArtifactReads implements AutoCloseable {
       return new PlanDisplay(plan, modified, record);
     }
   }
+
+  record ReceiptDisplay(ReceiptInspection.Result receipt, String rollbackStoreProblem) {}
 
   private final DemoSite site;
   private final LocalCommandRuns local;
@@ -148,9 +151,19 @@ final class SiteArtifactReads implements AutoCloseable {
     details.start(() -> PlanDisplay.read(site.root(), id), publish, failed);
   }
 
-  void receipt(String id, Consumer<ReceiptInspection.Result> publish, Consumer<Throwable> failed) {
+  void receipt(String id, Consumer<ReceiptDisplay> publish, Consumer<Throwable> failed) {
     readingPlan = false;
-    details.start(() -> ReceiptInspection.inspect(site.root(), id), publish, failed);
+    details.start(() -> readReceipt(id), publish, failed);
+  }
+
+  private ReceiptDisplay readReceipt(String id) {
+    var result = ReceiptInspection.inspect(site.root(), id);
+    var receipt = result.receipt();
+    var problem =
+        !site.isDemo() && receipt != null && ReceiptEligibility.rollbackReason(receipt) == null
+            ? ReceiptStoreInspection.inspect(site.root()).rollbackStoreProblem()
+            : null;
+    return new ReceiptDisplay(result, problem);
   }
 
   void clearDetails() {

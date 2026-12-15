@@ -29,6 +29,8 @@ import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationEvidence;
@@ -678,7 +680,7 @@ final class MutationPanel extends DialogScaffold {
   private void updateArtifactChoices() {
     if (defaults == null || !canChooseDefaults()) return;
     boolean apply = mode == MutationReview.Mode.APPLY;
-    var options = apply ? defaults.plans() : defaults.receipts().forRollback();
+    var options = apply ? defaults.plans() : defaults.receipts().forRollback(artifact.getText());
     var picker = CommandPickers.identities(artifact, options, defaults);
     if (!pickers.contains(picker)) pickers.add(picker);
   }
@@ -842,7 +844,7 @@ final class MutationPanel extends DialogScaffold {
     try {
       var part = check.changed(frozen);
       if (part == null) return null;
-      return part == MutationReview.Part.SITE ? SITE_CHANGED : OUTSIDE_CHANGED;
+      return part == MutationReview.Part.SITE ? siteChangeReason(frozen) : OUTSIDE_CHANGED;
     } catch (MutationReview.ReviewException ex) {
       return ex.reason() == MutationReview.Failure.LINK
               || ex.reason() == MutationReview.Failure.LIMIT
@@ -851,6 +853,14 @@ final class MutationPanel extends DialogScaffold {
     } catch (RuntimeException ex) {
       return unreadable(frozen);
     }
+  }
+
+  private static String siteChangeReason(MutationReview frozen) {
+    if (frozen.mode() == MutationReview.Mode.APPLY) return SITE_CHANGED;
+    var selected = ReceiptInspection.inspect(frozen.site(), frozen.artifact());
+    if (selected.receipt() == null) return ReceiptEligibility.readReason(selected);
+    var problem = ReceiptStoreInspection.inspect(frozen.site()).rollbackStoreProblem();
+    return problem == null ? SITE_CHANGED : problem;
   }
 
   private void finishCheck(MutationReview frozen, long checkedGeneration, String reason) {
@@ -986,6 +996,8 @@ final class MutationPanel extends DialogScaffold {
 
   private String reviewReason(Engine engine, Activity activity) {
     if (worker != null) return "Preparing the review…";
+    var storeProblem = rollbackStoreProblem();
+    if (storeProblem != null) return storeProblem;
     if (engine == null) return WorkspaceEngine.NO_ENGINE;
     if (serverInputs.blocked()) return "Resolve the server setup shown above.";
     if (activity != Activity.IDLE)
@@ -1077,7 +1089,10 @@ final class MutationPanel extends DialogScaffold {
       next.setText(APPLY_A_PLAN);
     }
     boolean missingInput =
-        inputFields.isVisible() && !serverInputs.blocked() && (missingPlans || noReceipts());
+        inputFields.isVisible()
+            && !serverInputs.blocked()
+            && rollbackStoreProblem() == null
+            && (missingPlans || noReceipts());
     next.setVisible(canSuggestNextStep() && (inspect || missingInput));
   }
 
@@ -1144,7 +1159,14 @@ final class MutationPanel extends DialogScaffold {
   private boolean noReceipts() {
     return mode != MutationReview.Mode.APPLY
         && defaults != null
+        && rollbackStoreProblem() == null
         && defaults.receipts().rollbackIds().isEmpty();
+  }
+
+  private String rollbackStoreProblem() {
+    return mode == MutationReview.Mode.APPLY || defaults == null
+        ? null
+        : defaults.receipts().rollbackStoreProblem();
   }
 
   private boolean noPlans() {
@@ -1157,7 +1179,8 @@ final class MutationPanel extends DialogScaffold {
     // With no plan or receipt to choose, the line beside the buttons says so, next to the button
     // for the step before. Saying it under the empty field as well would be the same sentence
     // twice.
-    var reason = noPlans() || noReceipts() ? null : artifactProblem();
+    var reason =
+        noPlans() || noReceipts() || rollbackStoreProblem() != null ? null : artifactProblem();
     LocalCommandPanel.inputHint(
         artifactHint, artifact, reason, reason != null && !artifact.getText().isBlank());
   }
@@ -1412,8 +1435,10 @@ final class MutationPanel extends DialogScaffold {
           case INVALID_CONFIGURATION ->
               "Server configuration is invalid or unavailable for this operation.";
           case INVALID_ARTIFACT ->
-              "The selected plan or receipt could not be read. Choose another file and review the"
-                  + " command again.";
+              mode == MutationReview.Mode.APPLY
+                  ? "The selected plan or receipt could not be read. Choose another file and review the"
+                      + " command again."
+                  : failure.getMessage();
           case LATER_STAGE ->
               "A later stage is still applied. Choose its receipt or roll back all completed"
                   + " stages.";

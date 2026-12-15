@@ -96,6 +96,16 @@ public final class ReceiptStoreInspection {
       return reason;
     }
 
+    /// Why the store cannot support rollback, or null for a recorded store. This says nothing about
+    /// the selected receipt, pending work, or the scope of a particular command.
+    public String rollbackStoreProblem() {
+      return switch (status) {
+        case RECORDED -> null;
+        case ABSENT -> "The receipt store is missing.";
+        default -> "Roll back is unavailable. " + reason + ".";
+      };
+    }
+
     public List<Receipt> receipts() {
       return receipts;
     }

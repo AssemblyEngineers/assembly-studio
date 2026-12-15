@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,8 +35,14 @@ class ReceiptStoreInspectionTest {
 
   @Test
   void absentAndValidStoresAreDistinct() throws Exception {
-    assertEquals(
-        ReceiptStoreInspection.Status.ABSENT, ReceiptStoreInspection.inspect(temp).status());
+    var absent = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.ABSENT, absent.status());
+    assertEquals("The receipt store is missing.", absent.rollbackStoreProblem());
+    Files.createDirectory(temp.resolve("receipts"));
+    var empty = ReceiptStoreInspection.inspect(temp);
+    assertEquals(ReceiptStoreInspection.Status.RECORDED, empty.status(), empty.reason());
+    assertTrue(empty.rollbackCandidates().isEmpty());
+    assertNull(empty.rollbackStoreProblem());
     copy("rolled-back");
     var result = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.RECORDED, result.status(), result.reason());

@@ -3222,7 +3222,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     artifactReads.receipt(
         id,
         result -> {
-          receiptSummary.showReceipt(metadata, result);
+          receiptSummary.showReceipt(metadata, result.receipt(), result.rollbackStoreProblem());
           status.clearProblem("read-receipt");
           receiptSummary.recordDate(
               ArtifactDate.label(artifactDates, metadata.id(), metadata.modified()));

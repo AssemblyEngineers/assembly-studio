@@ -347,35 +347,56 @@ public final class MutationReview {
 
   private static Artifacts inspectArtifacts(Mode mode, Path site, String artifact)
       throws ReviewException {
-    MutationArtifactInspection.Plan planMetadata = null;
-    MutationArtifactInspection.Receipt receiptMetadata = null;
-    if (mode == Mode.APPLY) {
-      var inspection = MutationArtifactInspection.plan(site, artifact);
-      if (!inspection.available() || inspection.metadata().blocking())
-        throw new ReviewException(Failure.INVALID_ARTIFACT);
-      planMetadata = inspection.metadata();
-    } else {
-      var inspection = MutationArtifactInspection.receipt(site, artifact);
-      if (!inspection.available()) throw new ReviewException(Failure.INVALID_ARTIFACT);
-      receiptMetadata = inspection.metadata();
-      if (mode == Mode.ROLLBACK
-          ? receiptMetadata.rejectsIndividualRollback()
-          : receiptMetadata.rejectsStagedRollback())
-        throw new ReviewException(Failure.INVALID_ARTIFACT);
-    }
+    boolean applying = mode == Mode.APPLY;
+    var planMetadata = applying ? inspectApplyPlan(site, artifact) : null;
+    var receiptMetadata = applying ? null : inspectRollbackReceipt(mode, site, artifact);
     var store = ReceiptStoreInspection.inspect(site);
-    if (store.status() != ReceiptStoreInspection.Status.ABSENT
-        && store.status() != ReceiptStoreInspection.Status.RECORDED)
+    var storeProblem = applying ? null : store.rollbackStoreProblem();
+    if (storeProblem != null) throw new ReviewException(Failure.INVALID_ARTIFACT, storeProblem);
+    if (applying && store.acceptedReceipts().isEmpty())
       throw new ReviewException(Failure.INVALID_ARTIFACT);
     // Engine may settle older work before the requested operation. That scope needs its own review.
     if (store.pendingIndex() || !store.reconciliation().isEmpty())
       throw new ReviewException(Failure.RECONCILIATION_REQUIRED);
-    validateRollbackAgainstStore(mode, artifact, receiptMetadata, store);
+    if (!applying) validateRollbackAgainstStore(mode, artifact, receiptMetadata, store);
     var index = OwnershipIndexInspection.inspect(site, store.acceptedReceipts().orElseThrow());
     if (index.status() != OwnershipIndexInspection.Status.ABSENT
-        && index.status() != OwnershipIndexInspection.Status.RECORDED)
-      throw new ReviewException(Failure.INVALID_ARTIFACT);
+        && index.status() != OwnershipIndexInspection.Status.RECORDED) {
+      if (applying) throw new ReviewException(Failure.INVALID_ARTIFACT);
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT,
+          "Studio couldn’t validate the ownership index. " + index.reason() + ".");
+    }
     return new Artifacts(planMetadata, receiptMetadata, store, index);
+  }
+
+  private static MutationArtifactInspection.Plan inspectApplyPlan(Path site, String artifact)
+      throws ReviewException {
+    var inspection = MutationArtifactInspection.plan(site, artifact);
+    if (!inspection.available() || inspection.metadata().blocking())
+      throw new ReviewException(Failure.INVALID_ARTIFACT);
+    return inspection.metadata();
+  }
+
+  /// A failure reading this receipt takes precedence over a failure in its store.
+  private static MutationArtifactInspection.Receipt inspectRollbackReceipt(
+      Mode mode, Path site, String artifact) throws ReviewException {
+    var inspection = MutationArtifactInspection.receipt(site, artifact);
+    if (!inspection.available())
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT,
+          "Studio couldn’t use the selected receipt. " + inspection.refusal() + ".");
+    var receipt = inspection.metadata();
+    if (receipt.liveReviewPresent())
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT, "This receipt includes a live review file.");
+    if (mode == Mode.ROLLBACK && receipt.rejectsIndividualRollback())
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT, "Only a completed Apply can be rolled back.");
+    if (mode == Mode.ROLLBACK_STAGED && receipt.rejectsStagedRollback())
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT, "Choose an Apply receipt that records a stage.");
+    return receipt;
   }
 
   private static void validateRollbackAgainstStore(
@@ -387,7 +408,8 @@ public final class MutationReview {
     if (mode == Mode.ROLLBACK
         && store.receipts().stream()
             .anyMatch(r -> artifact.equals(r.rollsBack()) && !r.state().equals("failed")))
-      throw new ReviewException(Failure.INVALID_ARTIFACT);
+      throw new ReviewException(
+          Failure.INVALID_ARTIFACT, "A rollback receipt already refers to this Apply.");
     if (mode == Mode.ROLLBACK && RollbackScope.hasLaterStage(receiptMetadata, store))
       throw new ReviewException(Failure.LATER_STAGE);
     if (mode == Mode.ROLLBACK_STAGED) {
@@ -395,7 +417,8 @@ public final class MutationReview {
       if (store.stagedCandidates(receiptMetadata.planId()).stream()
           .anyMatch(candidate ->
               candidate.server().equals(originalServer) && candidate.liveReviewPresent()))
-        throw new ReviewException(Failure.INVALID_ARTIFACT);
+        throw new ReviewException(
+            Failure.INVALID_ARTIFACT, "A completed stage has a live review file.");
     }
   }
 

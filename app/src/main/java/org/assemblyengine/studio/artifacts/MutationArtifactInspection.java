@@ -113,7 +113,7 @@ public final class MutationArtifactInspection {
   public static Result<Receipt> receipt(Path site, String id) {
     var inspected = ReceiptInspection.inspect(site, id);
     if (inspected.status() != ReceiptInspection.Status.UNVERIFIED)
-      return refused("Receipt inspection failed");
+      return refused(inspected.reason());
     Path dir = site.toAbsolutePath().normalize().resolve("receipts").resolve(id);
     try {
       Map<?, ?> receipt = object(read(dir.resolve("receipt.json")));

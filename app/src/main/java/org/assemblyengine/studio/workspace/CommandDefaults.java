@@ -157,7 +157,12 @@ record CommandDefaults(
         Choices.from(registries, acceptedRegistry, rememberedRegistry),
         Choices.from(plans),
         planDetails,
-        ReceiptChoices.read(site, receipts, rollbackReceipts, forms.contains(CommandForm.CHECK)),
+        ReceiptChoices.read(
+            site,
+            receipts,
+            rollbackReceipts,
+            forms.contains(CommandForm.CHECK),
+            receiptStore == null ? null : receiptStore.rollbackStoreProblem()),
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(site, preferences),

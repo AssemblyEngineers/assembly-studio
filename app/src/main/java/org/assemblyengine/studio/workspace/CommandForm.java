@@ -94,7 +94,9 @@ enum CommandForm {
               : "This receipt belongs to another site.";
       return new Selection(available, reason);
     }
-    var missing = missing(target.id(), available);
+    // Discovery can fail because of another receipt. Only a direct read can say whether the
+    // explicitly selected receipt is missing or unreadable in that case.
+    var missing = this == ROLLBACK ? null : missing(target.id(), available);
     if (missing != null) return new Selection(available, missing);
     return readsPlanTarget() ? readPlan(target, available) : readReceipt(target, available);
   }
@@ -124,6 +126,8 @@ enum CommandForm {
     if (relationships != null) {
       var reason = ReceiptEligibility.rollbackReason(result.receipt());
       if (reason != null) return new Selection(available, reason);
+      var storeProblem = relationships.rollbackStoreProblem();
+      if (storeProblem != null) return new Selection(available, storeProblem);
       if (!relationships.rollbackCandidates().contains(target.id()))
         return new Selection(available, ROLLBACK_UNAVAILABLE);
     }

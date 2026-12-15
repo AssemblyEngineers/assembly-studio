@@ -252,7 +252,9 @@ class ArtifactDispatchTest {
       assertTrue(choices.planDetails().renders().isEmpty());
       SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
       awaitState(
-          () -> view.statusBar().message().startsWith("This receipt cannot be rolled back."),
+          () ->
+              "Roll back is unavailable. Malformed receipt store."
+                  .equals(view.statusBar().message()),
           "the receipt store's rollback refusal");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

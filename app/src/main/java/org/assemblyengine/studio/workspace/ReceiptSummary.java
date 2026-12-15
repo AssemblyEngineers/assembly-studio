@@ -66,6 +66,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   private ReceiptActions receiptActions;
   private String receiptReason = READING;
   private String rollbackReason;
+  private String rollbackStoreProblem;
   private String checkReason;
   private final Prose actionReason =
       named("receiptActionReason", Prose.small("", "text-secondary"));
@@ -141,6 +142,14 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   }
 
   void showReceipt(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
+    showReceipt(metadata, result, null);
+  }
+
+  void showReceipt(
+      SiteArtifacts.Receipt metadata,
+      ReceiptInspection.Result result,
+      String rollbackStoreProblem) {
+    this.rollbackStoreProblem = rollbackStoreProblem;
     present(metadata, result);
   }
 
@@ -284,11 +293,12 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
       setAvailable(check, receiptReason);
     } else {
       rollbackExplanation = receiptActions.rollbackRefusal();
+      if (rollbackExplanation == null) rollbackExplanation = rollbackStoreProblem;
       var checkRefusal = receiptActions.checkRefusal();
       setAvailable(rollback, rollbackExplanation == null ? rollbackReason : rollbackExplanation);
       setAvailable(check, checkRefusal == null ? checkReason : checkRefusal);
     }
-    // Keep the receipt's own Roll back restriction visible. Transient blockers use the tooltip.
+    // A receipt can still show its recorded facts when its store cannot support Roll back.
     String explanation = rollbackExplanation == null ? "" : rollbackExplanation;
     actionReason.setText(explanation);
     actionReason.getAccessibleContext().setAccessibleName(explanation);

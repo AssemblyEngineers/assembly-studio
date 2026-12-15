@@ -20,12 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,6 +38,7 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
@@ -58,6 +61,7 @@ import org.junit.jupiter.api.io.TempDir;
 class StagedOperationTest {
   private static final String ALL_STAGES =
       "Roll back all completed stages of the plan, last stage first";
+  private static final String RECEIPT_GAP = "Roll back is unavailable. Receipt sequence has a gap.";
   @TempDir Path temporary;
   private StagedOperationFixture fixture;
 
@@ -229,20 +233,42 @@ class StagedOperationTest {
       assertTrue(fixture.arguments().isEmpty());
 
       // Distinguish an invalid receipt sequence from a readable store missing one plan stage.
-      Files.move(
-          fixture.site.resolve("receipts").resolve(SECOND), fixture.root.resolve("missing-stage"));
+      var missing = fixture.site.resolve("receipts").resolve(SECOND);
+      Files.move(missing, fixture.root.resolve("missing-stage"));
       assertEquals(
           "Receipt sequence has a gap", ReceiptStoreInspection.inspect(fixture.site).reason());
       assertNotNull(ReceiptInspection.inspect(fixture.site, THIRD).receipt());
-      changeScopeInput(panel, true);
-      SwingUtilities.invokeAndWait(() -> panel.button("mutationReview").doClick(0));
-      awaitState(() -> panel.button("mutationReview").isEnabled(), "an unreadable-store refusal");
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(text(panel, "mutationSummary").getText().isBlank());
-        assertFalse(panel.button("mutationSubmit").isEnabled());
-      });
+      assertRollbackRefusal(
+          panel,
+          RECEIPT_GAP,
+          () -> {
+            panel.siteFilesMayHaveChanged(List.of(missing));
+            var submit = panel.button("mutationSubmit");
+            assertFalse(submit.isEnabled());
+            submit.doClick(0);
+          });
+      assertRollbackRefusal(
+          panel,
+          RECEIPT_GAP,
+          () -> {
+            stagedRollback(panel).doClick(0);
+            assertTrue(stagedRollback(panel).isSelected());
+            panel.button("mutationReview").doClick(0);
+          });
+      assertReceiptAndStoreRefusals(panel);
+      var state = SiteState.empty().withServers(fixture.config, SERVER, null);
+      assertRollbackPickerRefusal(panel, state, RECEIPT_GAP);
+      var unexpected = Files.createDirectory(fixture.site.resolve("receipts/unexpected"));
+      try {
+        assertRollbackPickerRefusal(
+            panel, state, "Roll back is unavailable. Invalid receipt entry.");
+      } finally {
+        Files.delete(unexpected);
+      }
 
       fixture.replaceMiddleWithAnotherPlansReceipt(other);
+      var recorded = rollbackChoices(state);
+      SwingUtilities.invokeAndWait(() -> panel.refreshDefaults(recorded));
       review(panel);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
@@ -258,6 +284,89 @@ class StagedOperationTest {
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  private CommandDefaults rollbackChoices(SiteState state) throws Exception {
+    return CommandDefaults.load(fixture.site, null, null, state, Set.of(CommandForm.ROLLBACK));
+  }
+
+  private void assertRollbackPickerRefusal(MutationPanel panel, SiteState state, String reason)
+      throws Exception {
+    var choices = rollbackChoices(state);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.refreshDefaults(choices);
+      assertEquals(THIRD, picker(panel, "mutationArtifactPicker").getSelectedItem());
+      assertTrue(stagedRollback(panel).isSelected());
+      assertFalse(panel.button("mutationReview").isEnabled());
+      assertEquals(reason, panel.button("mutationReview").getToolTipText());
+    });
+  }
+
+  private void assertRollbackRefusal(MutationPanel panel, String reason, Runnable action)
+      throws Exception {
+    var summary = onEdt(() -> text(panel, "mutationSummary"));
+    SwingUtilities.invokeAndWait(action);
+    awaitState(() -> summary.isVisible() && reason.equals(summary.getText()), reason);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(THIRD, picker(panel, "mutationArtifactPicker").getSelectedItem());
+      assertFalse(acknowledge(panel).isSelected());
+      assertFalse(acknowledge(panel).isEnabled());
+      var submit = panel.button("mutationSubmit");
+      assertFalse(submit.isEnabled());
+      assertFalse(submit.isVisible());
+      submit.doClick(0);
+    });
+    assertTrue(fixture.arguments().isEmpty());
+  }
+
+  private void assertReceiptAndStoreRefusals(MutationPanel panel) throws Exception {
+    var view = workspace(new MutationRuns());
+    try {
+      awaitLoaded(view);
+      assertReceiptEntryRefusal(view, RECEIPT_GAP, true);
+      var summary = onEdt(() -> named(view.planPane(), ReceiptSummary.class, card -> true));
+      ReviewScreenshotTest.shootEveryTheme("receipt-store-gap", summary, new Dimension(320, 330));
+      var record = fixture.site.resolve("receipts").resolve(THIRD).resolve("receipt.json");
+      var saved = Files.move(record, fixture.root.resolve("saved-receipt"));
+      try {
+        assertReceiptEntryRefusal(view, "The receipt file is missing.", false);
+        Files.createDirectory(record);
+        assertEquals(
+            ReceiptInspection.Status.UNREADABLE,
+            ReceiptInspection.inspect(fixture.site, THIRD).status());
+        assertReceiptEntryRefusal(view, "Studio couldn’t read this receipt.", false);
+        assertRollbackRefusal(
+            panel,
+            "Studio couldn’t use the selected receipt. Receipt is not a regular file.",
+            () -> panel.button("mutationReview").doClick(0));
+      } finally {
+        Files.deleteIfExists(record);
+        Files.move(saved, record);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertReceiptEntryRefusal(WorkspaceView view, String reason, boolean readable)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.openReceipt(THIRD));
+    var rollback = onEdt(() -> button(view.planPane(), "receiptRollback"));
+    awaitState(() -> reason.equals(rollback.getToolTipText()), "the receipt's Roll back refusal");
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(rollback.isEnabled());
+      assertEquals(
+          reason,
+          text(view.planPane(), readable ? "receiptActionReason" : "receiptNote").getText());
+      assertEquals(readable, button(view.planPane(), "receiptCheck").isEnabled());
+      if (readable)
+        assertTrue(
+            named(view.planPane(), JLabel.class, label -> "receiptCells".equals(label.getName()))
+                .getText()
+                .contains("7 writes"));
+      MenuBars.dispatch(view, "server.rollback");
+    });
+    awaitState(() -> reason.equals(view.statusBar().message()), "the Roll back command refusal");
   }
 
   @Test
