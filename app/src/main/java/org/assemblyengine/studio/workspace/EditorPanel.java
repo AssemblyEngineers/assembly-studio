@@ -67,7 +67,6 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
-import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -194,230 +193,43 @@ final class EditorPanel extends ToolWindow {
         if (java.awt.GraphicsEnvironment.isHeadless()) sheet.dismiss();
         else sheet.show(this, "Undo design edit");
       };
-  private final JPanel editorCards = new StudioPanel(new java.awt.CardLayout());
   private final JPanel authoring = new StudioPanel(new BorderLayout());
-  private final JPanel comparisonCard = new StudioPanel(new BorderLayout());
-  private final JPanel comparisonTools = new StudioPanel(new BorderLayout());
-  private final javax.swing.JButton comparisonFind = Buttons.quiet("Find", Buttons.Height.COMPACT);
-  private final javax.swing.JButton comparisonSource =
-      Buttons.quiet("Open source", Buttons.Height.COMPACT);
-  private final javax.swing.JButton comparisonChat = Buttons.quiet("Chat", Buttons.Height.COMPACT);
-  private final JLabel comparisonVersions = Ui.small("From disk to your draft", "text-secondary");
-  private final javax.swing.JButton comparisonBack =
-      Buttons.quiet("Back to editor", Buttons.Height.COMPACT);
-  private final javax.swing.JButton comparisonPause =
-      Buttons.quiet(
-          org.assemblyengine.studio.ui.Icons.get("close"),
-          "Pause comparison",
-          Buttons.Height.COMPACT);
-  private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea comparisonText;
-  private final EditorSearch comparisonSearch =
-      new EditorSearch(() -> comparisonText, this::closeComparisonSearch);
-  private JComponent comparison;
-  private Runnable pauseComparison = () -> {};
-  private Runnable leaveFindingComparison;
-  private DiskComparison diskComparison;
-  private boolean hasComparisonConversation;
-  private long comparisonRevision;
-
-  private record DiskComparison(
-      ReloadGuard draft, EditorBuffer.DiskConflict observation, String diskText) {
-    DiskComparison atObservation(EditorBuffer.DiskConflict latest) {
-      if (latest == observation) return this;
-      // Save can see a new version before the watcher. Once the watcher catches up, only that
-      // observation belongs to this comparison, even if a later observation has the same text.
-      boolean awaitingObservation = observation == null || !observation.text().equals(diskText);
-      return awaitingObservation && latest != null && latest.text().equals(diskText)
-          ? new DiskComparison(draft, latest, diskText)
-          : null;
-    }
-  }
+  private final EditorComparison comparison = new EditorComparison(this, authoring);
 
   void reviewDiff(JComponent next) {
-    if (leaveFindingComparison != null) {
-      if (next == null) return;
-      leaveFindingComparison.run();
-    }
-    if (diskComparison != null) {
-      if (next == null) return;
-      diskComparison = null;
-      resetComparisonSearch();
-    }
-    showComparison(next);
+    comparison.reviewDiff(next);
   }
 
-  /// Comparisons share the editor's comparison card. A finding can claim only the source card, and
-  /// its close cannot clear a comparison now belonging to Review.
   boolean showFindingComparison(JComponent owner, Runnable leave) {
-    if (comparing()) return false;
-    leaveFindingComparison = leave;
-    showComparison(owner);
-    return true;
+    return comparison.showFinding(owner, leave);
   }
 
   void closeFindingComparison(JComponent owner) {
-    if (leaveFindingComparison == null || comparison != owner) return;
-    leaveFindingComparison = null;
-    showComparison(null);
-  }
-
-  private void leaveComparison() {
-    if (diskComparison != null) closeDiskComparison(true);
-    else if (leaveFindingComparison != null) leaveFindingComparison.run();
-    else pauseComparison.run();
-  }
-
-  private void showComparison(JComponent next) {
-    if (comparison == next) return;
-    long revision = ++comparisonRevision;
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    boolean replacingFocusedDiff =
-        next != null
-            && comparison != null
-            && focus != null
-            && SwingUtilities.isDescendingFrom(focus, comparison);
-    if (comparison != null) comparisonCard.remove(comparison);
-    comparison = next;
-    boolean finding = leaveFindingComparison != null;
-    boolean hidingSearch = !finding && updateComparisonTools(next);
-    comparisonTools.setVisible(!finding);
-    showComparisonControls();
-    if (next != null) comparisonCard.add(next, BorderLayout.CENTER);
-    ((java.awt.CardLayout) editorCards.getLayout())
-        .show(editorCards, next == null ? "authoring" : "comparison");
-    editorCards.revalidate();
-    editorCards.repaint();
-    if (next == null) returnToSource(revision);
-    else caretPosition.accept("");
-    if (replacingFocusedDiff
-        || hidingSearch
-            && focus != null
-            && SwingUtilities.isDescendingFrom(focus, comparisonSearch)) focusText();
-  }
-
-  private boolean updateComparisonTools(JComponent next) {
-    comparisonText = textInComparison(next);
-    comparisonFind.setEnabled(comparisonText != null);
-    boolean hidingSearch = next != null && comparisonText == null && comparisonSearch.isVisible();
-    if (hidingSearch) comparisonSearch.setVisible(false);
-    comparisonSearch.documentChanged();
-    return hidingSearch;
-  }
-
-  /// CardLayout can expose the source before its resized viewport has been laid out. The queued
-  /// reveal belongs to this return and caret, even if another comparison opens first.
-  private void returnToSource(long revision) {
-    publishCaretPosition();
-    var tab = current();
-    if (tab == null) return;
-    var location = sourceRevision();
-    SwingUtilities.invokeLater(() -> {
-      if (!sourceReturnCurrent(revision, location)) return;
-      var window = SwingUtilities.getWindowAncestor(this);
-      if (window != null) window.validate();
-      if (sourceReturnCurrent(revision, location)
-          && (window == null || tab.editor.area().isShowing())) revealDiagnosticCaret();
-    });
-  }
-
-  private boolean sourceReturnCurrent(long revision, SourceRevision location) {
-    return !disposed && revision == comparisonRevision && location.equals(sourceRevision());
-  }
-
-  private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea textInComparison(Component part) {
-    if (part instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area) return area;
-    if (part instanceof Container container)
-      for (var child : container.getComponents()) {
-        var area = textInComparison(child);
-        if (area != null) return area;
-      }
-    return null;
+    comparison.closeFinding(owner);
   }
 
   void comparisonActions(ActionContext actions, Runnable openSource, Runnable pause) {
-    pauseComparison = pause;
-    comparisonFind.putClientProperty("studio.actionId", "edit.find");
-    comparisonSource.setName("openComparisonSource");
-    comparisonSearch.setName("comparisonSearch");
-    comparisonFind.addActionListener(e -> showFind());
-    comparisonSource.addActionListener(e -> openSource.run());
-    comparisonChat.putClientProperty("studio.actionId", ProposalController.RETURN_TO_CHAT);
-    comparisonChat.getAccessibleContext().setAccessibleName("Return to conversation");
-    comparisonChat.addActionListener(e -> actions.run(ProposalController.RETURN_TO_CHAT));
-    comparisonPause.setName("pauseComparison");
-    comparisonPause.addActionListener(e -> pause.run());
-    comparisonBack.addActionListener(e -> closeDiskComparison(true));
-    var row =
-        Ui.row(
-            StudioTheme.px("space-4"),
-            comparisonFind,
-            comparisonSource,
-            comparisonChat,
-            comparisonVersions,
-            Box.createHorizontalGlue(),
-            comparisonBack,
-            comparisonPause);
-    comparisonTools.add(Ui.column(0, PaneContent.bar(row), comparisonSearch));
-    showComparisonControls();
-    comparisonCard
-        .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-        .put(KeyStroke.getKeyStroke("ESCAPE"), "pauseComparison");
-    comparisonCard
-        .getActionMap()
-        .put(
-            "pauseComparison",
-            new javax.swing.AbstractAction() {
-              @Override
-              public void actionPerformed(ActionEvent event) {
-                if (leaveFindingComparison != null) actions.run(FindingFixPresenter.CLOSE);
-                else if (comparisonSearch.isVisible()) closeComparisonSearch();
-                else leaveComparison();
-              }
-            });
+    comparison.bindReviewActions(actions, openSource, pause);
   }
 
   void comparisonAvailability(String source, String chat, boolean hasConversation) {
-    comparisonSource.setEnabled(source == null);
-    comparisonSource.setToolTipText(source);
-    comparisonSource.getAccessibleContext().setAccessibleDescription(source);
-    hasComparisonConversation = hasConversation;
-    showComparisonControls();
-    comparisonChat.setEnabled(chat == null);
-    comparisonChat.setToolTipText(chat == null ? "Return to conversation" : chat);
-    comparisonChat.getAccessibleContext().setAccessibleDescription(chat);
-  }
-
-  private void showComparisonControls() {
-    boolean disk = diskComparison != null;
-    comparisonSource.setVisible(!disk);
-    comparisonChat.setVisible(!disk && hasComparisonConversation);
-    comparisonPause.setVisible(!disk);
-    comparisonBack.setVisible(disk);
-    comparisonVersions.setVisible(disk);
+    comparison.reviewAvailability(source, chat, hasConversation);
   }
 
   void resetComparisonSearch() {
-    comparisonSearch.setVisible(false);
-    comparisonSearch.setQuery("");
+    comparison.resetReviewSearch();
   }
 
   boolean comparing() {
-    return comparison != null;
+    return comparison.comparing();
   }
 
   OptionalInt comparisonAfterLine(String path) {
-    if (comparisonText == null) return OptionalInt.empty();
-    var diff = (DiffView) SwingUtilities.getAncestorOfClass(DiffView.class, comparisonText);
-    return diff == null ? OptionalInt.empty() : diff.afterLine(path);
+    return comparison.reviewAfterLine(path);
   }
 
   boolean comparisonHasFocus(Component focus) {
-    return comparing() && focus != null && SwingUtilities.isDescendingFrom(focus, comparisonCard);
-  }
-
-  private void closeComparisonSearch() {
-    comparisonSearch.setVisible(false);
-    focusText();
+    return comparison.hasFocus(focus);
   }
 
   void paneOptions(javax.swing.JComponent options) {
@@ -502,7 +314,7 @@ final class EditorPanel extends ToolWindow {
       } else {
         selectedTab = current();
       }
-      checkDiskComparison();
+      comparison.refreshDisk();
       search.documentChanged();
       caretMoved();
       selectedFileChanged.accept(currentFile());
@@ -523,10 +335,7 @@ final class EditorPanel extends ToolWindow {
     content.add(tabs, "files");
     contentCards.show(content, "empty");
     authoring.add(content, BorderLayout.CENTER);
-    editorCards.add(authoring, "authoring");
-    comparisonCard.add(comparisonTools, BorderLayout.NORTH);
-    editorCards.add(comparisonCard, "comparison");
-    body().add(editorCards, BorderLayout.CENTER);
+    body().add(comparison.view(), BorderLayout.CENTER);
     OPEN_EDITORS.add(this);
   }
 
@@ -2691,8 +2500,12 @@ final class EditorPanel extends ToolWindow {
 
   /// Whether the selected tab has edits and its file changed on disk since, which its banner says.
   boolean currentChangedOnDisk() {
+    return diskObservation() != null;
+  }
+
+  EditorBuffer.DiskConflict diskObservation() {
     var tab = current();
-    return tab != null && tab.buffer.diskChange() != null;
+    return tab == null ? null : tab.buffer.conflict();
   }
 
   String diskComparisonReason() {
@@ -2703,10 +2516,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   void compareObservedDisk() {
+    if (diskComparisonReason() != null) return;
     var tab = current();
     var observation = tab.buffer.conflict();
     showDiskComparison(
-        new DiskComparison(
+        new EditorComparison.DiskSnapshot(
             tab.buffer.guardReload(selectionGeneration()), observation, observation.text()));
   }
 
@@ -2717,13 +2531,13 @@ final class EditorPanel extends ToolWindow {
       caretStatus.accept("Close the current comparison first.");
       return;
     }
-    long revision = ++comparisonRevision;
-    var observation = current().buffer.conflict();
+    long revision = comparison.beginDiskRead();
+    var observation = diskObservation();
     fileOperations.readConflict(
         draft.document(),
         conflict,
         read -> {
-          if (!isCurrentDraft(draft) || revision != comparisonRevision || isBusy()) return;
+          if (!isCurrentDraft(draft) || !comparison.isCurrent(revision) || isBusy()) return;
           if (read.error() != null) {
             caretStatus.accept(
                 read.error() instanceof java.nio.file.NoSuchFileException
@@ -2732,8 +2546,9 @@ final class EditorPanel extends ToolWindow {
           } else if (read.changedOnDisk()) {
             comparisonDiskChanged();
           } else {
-            var captured = new DiskComparison(draft, observation, read.staged().text());
-            var matching = captured.atObservation(current().buffer.conflict());
+            var captured =
+                new EditorComparison.DiskSnapshot(draft, observation, read.staged().text());
+            var matching = captured.atObservation(diskObservation());
             if (matching == null) comparisonDiskChanged();
             else showDiskComparison(matching);
           }
@@ -2752,38 +2567,8 @@ final class EditorPanel extends ToolWindow {
         && draft.appliesTo(tab == null ? null : tab.buffer, selectionGeneration());
   }
 
-  private void showDiskComparison(DiskComparison opened) {
-    diskComparison = opened;
-    resetComparisonSearch();
-    showComparison(new DiffView(fileName(currentFile()), opened.diskText(), currentText()));
-    long revision = comparisonRevision;
-    SwingUtilities.invokeLater(() -> {
-      if (revision == comparisonRevision && diskComparison != null && comparisonText != null)
-        FocusReturn.request(comparisonText);
-    });
-    stateChanged.run();
-  }
-
-  private void checkDiskComparison() {
-    if (diskComparison == null) return;
-    if (isCurrentDraft(diskComparison.draft())) {
-      var matching = diskComparison.atObservation(current().buffer.conflict());
-      if (matching != null) {
-        diskComparison = matching;
-        return;
-      }
-    }
-    closeDiskComparison(
-        comparisonHasFocus(KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner()));
-  }
-
-  private void closeDiskComparison(boolean returnFocus) {
-    if (diskComparison == null) return;
-    diskComparison = null;
-    resetComparisonSearch();
-    showComparison(null);
-    if (returnFocus && current() != null) FocusReturn.request(current().editor.area());
-    if (!disposed) stateChanged.run();
+  private void showDiskComparison(EditorComparison.DiskSnapshot opened) {
+    comparison.showDisk(fileName(currentFile()), currentText(), opened);
   }
 
   /// Keeps the selected tab's edits over the file's new text. Saving still asks before replacing
@@ -2954,7 +2739,7 @@ final class EditorPanel extends ToolWindow {
     if (destination == null) return null;
     if (comparing() && attempt.intent().takesFocus()) {
       long selection = navigation.selectionRevision();
-      leaveComparison();
+      comparison.leave();
       if (selection != navigation.selectionRevision()) {
         refuseOpen(attempt.request(), Outcome.SUPERSEDED);
         return null;
@@ -3485,7 +3270,7 @@ final class EditorPanel extends ToolWindow {
 
   boolean closeCurrent() {
     if (comparing()) {
-      leaveComparison();
+      comparison.leave();
       return true;
     }
     Tab tab = current();
@@ -3536,7 +3321,7 @@ final class EditorPanel extends ToolWindow {
     language.sourceChanged();
     OPEN_EDITORS.remove(this);
     search.disposeSearch();
-    comparisonSearch.disposeSearch();
+    comparison.dispose();
     openTabs.forEach(tab -> {
       tab.elementView.clear();
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
@@ -3566,14 +3351,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Gives the current file's text keyboard focus, as a window opening on the editor does.
   void focusText() {
-    if (comparison != null) {
-      if (leaveFindingComparison != null) DockHost.focusIn(comparison);
-      else if (comparisonText != null) comparisonText.requestFocusInWindow();
-      else if (comparisonChat.isVisible() && comparisonChat.isEnabled())
-        comparisonChat.requestFocusInWindow();
-      else comparisonPause.requestFocusInWindow();
-      return;
-    }
+    if (comparison.focus()) return;
     var tab = current();
     if (tab != null) {
       tab.editor.area().requestFocusInWindow();
@@ -3593,24 +3371,22 @@ final class EditorPanel extends ToolWindow {
   }
 
   boolean canSearch() {
-    return comparison == null ? canEdit(current()) : comparisonText != null;
+    return comparing() ? comparison.canSearch() : canEdit(current());
   }
 
   void showFind() {
-    if (canSearch()) {
-      if (comparison == null) search.showFind();
-      else comparisonSearch.showFind();
-    }
+    if (comparing()) comparison.showFind();
+    else if (canEdit(current())) search.showFind();
   }
 
   void showReplace() {
-    if (comparison != null) {
+    if (comparing()) {
       if (actionContext != null) actionContext.status("Open the working file to replace text.");
     } else if (canSearch()) search.showReplace();
   }
 
   private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea searchArea() {
-    return comparison == null && canEdit(current()) ? current().editor.area() : null;
+    return canEdit(current()) ? current().editor.area() : null;
   }
 
   private void closeSearch() {
@@ -3623,7 +3399,7 @@ final class EditorPanel extends ToolWindow {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     if (focus instanceof JTextComponent text && SwingUtilities.isDescendingFrom(text, this))
       return text;
-    if (comparison != null) return comparisonText;
+    if (comparing()) return comparison.text();
     var editor = selectedEditor();
     return editor == null ? null : editor.area();
   }
@@ -3728,10 +3504,7 @@ final class EditorPanel extends ToolWindow {
 
   boolean nextTab() {
     if (!canNextTab()) return false;
-    if (comparing() && (diskComparison == null || tabs.getTabCount() == 1)) {
-      leaveComparison();
-      return true;
-    }
+    if (comparison.leaveBeforeNextTab(tabs.getTabCount())) return true;
     tabs.setSelectedIndex((tabs.getSelectedIndex() + 1) % tabs.getTabCount());
     return true;
   }
@@ -3964,13 +3737,18 @@ final class EditorPanel extends ToolWindow {
                 .anyMatch(d ->
                     org.assemblyengine.studio.lsp.SolveStanding.designError(d)
                         && d.file().equals(tab.editor.file().toString())));
-    if (current() == tab) checkDiskComparison();
+    if (current() == tab) comparison.refreshDisk();
   }
 
   /// Coordinates have a separate status slot from editor outcomes and refusals.
   void reportCaretPositionTo(Consumer<String> position) {
     caretPosition = position;
     publishCaretPosition();
+  }
+
+  void comparisonCaretVisibilityChanged() {
+    if (comparing()) caretPosition.accept("");
+    else publishCaretPosition();
   }
 
   private void publishCaretPosition() {
