@@ -187,11 +187,7 @@ class CellsInspectorEditingTest {
             surface.view().setSize(960, 640);
             return showWorkspace(surface.view());
           });
-      try {
-        verifyBlockChoiceUndo(surface, window);
-      } finally {
-        edt(window::dispose);
-      }
+      verifyBlockChoiceUndo(surface, window);
     } finally {
       surface.close();
     }

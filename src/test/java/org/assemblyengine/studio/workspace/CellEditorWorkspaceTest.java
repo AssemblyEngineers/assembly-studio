@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -300,14 +301,37 @@ class CellEditorWorkspaceTest {
     try {
       surface.inspect(BLOCKS, direction.element);
       var window = onEdt(() -> showWorkspace(surface.view()));
-      try {
-        verifyFindingKeys(surface, window, direction, draft);
-      } finally {
-        edt(window::dispose);
-      }
+      verifyFindingKeys(surface, window, direction, draft);
     } finally {
       surface.close();
     }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void closesTheWorkspaceBeforeRemovingItsFramePeer() throws Exception {
+    var window = onEdt(JFrame::new);
+    var surface = open(DemoSite.open(DEMO), Theme.DARK);
+    var view = surface.view();
+    var reasonWhenPeerRemoved = new AtomicReference<String>();
+    try {
+      edt(() -> {
+        window.setContentPane(view);
+        view.addHierarchyListener(event -> {
+          if ((event.getChangeFlags() & HierarchyEvent.DISPLAYABILITY_CHANGED) != 0
+              && !view.isDisplayable()) {
+            reasonWhenPeerRemoved.set(view.unavailableReason(CHOOSE));
+          }
+        });
+        window.pack();
+        assertTrue(view.isDisplayable());
+        assertFalse(window.isShowing());
+      });
+    } finally {
+      surface.close();
+    }
+    assertEquals("This site is closed.", reasonWhenPeerRemoved.get());
+    edt(() -> assertFalse(window.isDisplayable()));
   }
 
   private enum FindingDirection {
@@ -329,9 +353,10 @@ class CellEditorWorkspaceTest {
 
   static JFrame showWorkspace(WorkspaceView view) {
     var window = new JFrame("Cells inspector");
+    // Give Surface.close access to the frame before setup can create its peer.
+    window.setContentPane(view);
     window.setJMenuBar(MenuBars.build(view));
     window.setSize(view.getSize());
-    window.setContentPane(view);
     window.setLocationRelativeTo(null);
     window.setVisible(true);
     window.toFront();
@@ -768,7 +793,7 @@ class CellEditorWorkspaceTest {
     }
 
     void close() throws Exception {
-      edt(view::dispose);
+      edt(() -> StudioDeskTest.closeWorkspace(view, SwingUtilities.getWindowAncestor(view)));
       WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites())
           .completion()
           .get(5, TimeUnit.SECONDS);

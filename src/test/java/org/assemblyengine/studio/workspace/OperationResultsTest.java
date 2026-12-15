@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
+import java.awt.GraphicsEnvironment;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +22,7 @@ import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
@@ -102,15 +104,11 @@ class OperationResultsTest {
   void opensExactSavedArtifactsAndExplainsMissingFiles() throws Exception {
     installReceipt(ORIGINAL);
     installReceipt(REVERSAL);
+    var host = onEdt(() -> GraphicsEnvironment.isHeadless() ? new JPanel() : new JFrame());
     var view = workspace(Theme.DARK);
-    var host = onEdt(JPanel::new);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        // The links require a displayable owner. A hidden parent keeps it off screen.
-        host.setVisible(false);
-        host.add(view);
-        host.addNotify();
-        assertFalse(view.isShowing());
+        mountResultsOwner(host, view);
         show(view, compared(rollback()));
         show(view, new State(apply(), Phase.DEFERRED, null, List.of(), "Verification is pending."));
       });
@@ -139,10 +137,27 @@ class OperationResultsTest {
         try {
           view.dispose();
         } finally {
-          host.removeNotify();
+          if (host instanceof JFrame frame) frame.dispose();
+          else if (host.isDisplayable()) host.removeNotify();
         }
       });
     }
+  }
+
+  private static void mountResultsOwner(Container host, WorkspaceView view) {
+    // A packed frame makes the owner displayable through Swing while keeping it off screen.
+    if (host instanceof JFrame frame) {
+      frame.setContentPane(view);
+      frame.pack();
+      assertSame(frame, SwingUtilities.getWindowAncestor(view));
+    } else {
+      // The headless fixture needs displayability for the links and cannot create a Window.
+      host.setVisible(false);
+      host.add(view);
+      host.addNotify();
+    }
+    assertTrue(view.isDisplayable());
+    assertFalse(view.isShowing());
   }
 
   private void installReceipt(String id) throws Exception {
