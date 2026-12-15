@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -21,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.json.Json;
@@ -43,7 +42,6 @@ import org.junit.jupiter.api.io.TempDir;
 /// `radius` reads as the list the design holds, an edit is printed by the engine, and the solve's
 /// stops for a list of the wrong length and for a negative entry land on the field.
 class RealIntegersInspectorTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SPINE =
       """
 
@@ -60,20 +58,9 @@ class RealIntegersInspectorTest {
 
   @Test
   void aRidgesCornerRadiiReadEditAndStopAsTheEngineSays() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to read a ridge's radius");
-    var site = temporary.resolve("site");
-    copy(fixture, site);
-    site = site.toRealPath();
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var site = fixture.site();
+    var ae = fixture.engine();
     var grade = site.resolve("grade.ae");
     Files.writeString(
         grade, Files.readString(grade).replace("fits = [berm]", "fits = [berm, spine]") + SPINE);
@@ -271,18 +258,6 @@ class RealIntegersInspectorTest {
           .findFirst()
           .orElseThrow()
           .substring(0, 8);
-    }
-  }
-
-  private static void copy(Path from, Path to) throws Exception {
-    try (Stream<Path> walk = Files.walk(from)) {
-      for (var source : (Iterable<Path>) walk::iterator) {
-        var relative = from.relativize(source);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = to.resolve(relative.toString());
-        if (Files.isDirectory(source)) Files.createDirectories(target);
-        else Files.copy(source, target);
-      }
     }
   }
 }

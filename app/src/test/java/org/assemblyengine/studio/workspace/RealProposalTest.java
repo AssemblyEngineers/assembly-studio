@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -35,28 +36,18 @@ class RealProposalTest {
   private static final Path RUNTIME = TestEngine.earthworksRuntime();
   private static final Path AE = RUNTIME.resolve("ae");
   private static final Path SITE = ROOT.resolve("fixtures/test-extension/site");
-  private static final Path EARTHWORKS =
-      Path.of(
-          System.getenv()
-              .getOrDefault(
-                  "AE_EARTHWORKS_FIXTURE",
-                  ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
 
   @TempDir Path temp;
 
   private static String copyInput(Path site, String directory) throws Exception {
-    var source = EARTHWORKS.resolve(".ae").resolve(directory);
+    var source = EarthworksSite.source().resolve(".ae").resolve(directory);
     assertTrue(
         Files.isDirectory(source),
         "Build the Earthworks fixture with ./gradlew build fixtureSite: " + source);
-    try (var files = Files.list(source)) {
-      var inputs =
-          files.filter(p -> p.getFileName().toString().matches("[0-9a-f]{64}\\.json")).toList();
-      assertEquals(1, inputs.size(), "Expected one " + directory + " input");
-      var target = Files.createDirectories(site.resolve(".ae").resolve(directory));
-      Files.copy(inputs.getFirst(), target.resolve(inputs.getFirst().getFileName()));
-      return inputs.getFirst().getFileName().toString().substring(0, 64);
-    }
+    var input = EarthworksSite.inputFile(source);
+    var target = Files.createDirectories(site.resolve(".ae").resolve(directory));
+    Files.copy(input, target.resolve(input.getFileName()));
+    return input.getFileName().toString().substring(0, 64);
   }
 
   @Test

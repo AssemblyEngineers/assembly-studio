@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -26,14 +25,12 @@ import java.util.stream.Stream;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.ManualEngineTimer;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -44,7 +41,6 @@ import org.junit.jupiter.api.io.TempDir;
 /// on a [ManualEngineTimer], so the test reaches ninety seconds without waiting for them. The proxy
 /// writes its own PID followed by the engine PID to `r8-engine-pids` in the site.
 class SlowEngineWorkspaceTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final Dimension COMPACT = new Dimension(960, 640);
   @TempDir Path temporary;
@@ -53,20 +49,10 @@ class SlowEngineWorkspaceTest {
 
   @Test
   void aNinetySecondStartNeedsNoActionAndCanBeStopped() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var engine = slowProxy(ae);
+    var fixture = EarthworksSite.copyTo(temporary.resolve("waiting/site"));
+    var engine = slowProxy(fixture.engine());
     var clock = new ManualEngineTimer();
-    var workspace = open(fixture, engine, "waiting", clock);
+    var workspace = open(fixture, engine, clock);
     var settings =
         edt(() -> {
           var panel =
@@ -81,8 +67,9 @@ class SlowEngineWorkspaceTest {
     Workspace stop = null;
     Workspace acknowledge = null;
     try {
-      stop = open(fixture, engine, "stop", clock);
-      acknowledge = open(fixture, engine, "keep-waiting", clock);
+      stop = open(EarthworksSite.copyTo(temporary.resolve("stop/site")), engine, clock);
+      acknowledge =
+          open(EarthworksSite.copyTo(temporary.resolve("keep-waiting/site")), engine, clock);
       for (var each : List.of(workspace, stop, acknowledge)) await(each.session()::connected, 45);
       long generation = verifySlowStart(workspace.session(), settings, clock);
       verifyWaitingWorkspace(workspace);
@@ -304,28 +291,13 @@ class SlowEngineWorkspaceTest {
         .toList();
   }
 
-  private Workspace open(Path fixture, Path engine, String name, ManualEngineTimer clock)
+  private Workspace open(EarthworksSite fixture, Path engine, ManualEngineTimer clock)
       throws Exception {
-    var base = temporary.resolve(name);
-    var site = base.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var state = base.resolve("state");
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
+    var site = fixture.site();
     var model = DemoSite.openLocal(site, clock.timers());
-    var prefs = new StudioPreferences(state.resolve("preferences.properties"));
-    prefs.setSiteTrust(model.root(), true);
-    prefs.setEnginePath(engine);
+    var prefs =
+        EarthworksSite.preferences(
+            site.resolveSibling("state"), site, fixture.studioModuleDigest(), engine);
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);

@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -34,11 +33,10 @@ import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -62,8 +60,6 @@ class LiveCameraTest {
   /// A yaw that turns a camera placed far out at positive X and Z away from the site at the origin.
   /// Facing the site, a far camera can still show it as a speck in a corner of a tall preview.
   private static final double AWAY_FROM_SITE = 2 + Math.PI;
-
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
 
   /// World points in Area 1 and the pad, used as the fixed marks in every view.
   private static final double[][] MARKS = {{5.5, -60, 5.5}, {9.5, -58, 9.5}, {6.5, -62, 8.5}};
@@ -161,35 +157,9 @@ class LiveCameraTest {
   private record Fixture(Path site, StudioPreferences preferences) {}
 
   private Fixture fixture() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site.toRealPath(), true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var site = fixture.site();
+    var preferences = fixture.preferences(temporary.resolve("state"));
     return new Fixture(site, preferences);
   }
 

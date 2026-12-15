@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -33,16 +32,14 @@ import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
@@ -60,7 +57,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 class FieldSourceRealTest {
   private static final int FIXTURE_TIMEOUT_SECONDS = 60;
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SECOND_AREA =
       "    { box = { min = [10, -60, 11] max = [11, -48, 12] } }\n  ]\n";
   private static final String CUT_SLOPE = "  cut_slope = 1/2\n";
@@ -121,30 +117,12 @@ class FieldSourceRealTest {
   }
 
   private Earthwork open(Theme theme, UnaryOperator<String> design) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var site = temporary.resolve("site");
-    copyEarthworkSite(fixture, site);
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var site = fixture.site();
     var grade = site.resolve("grade.ae");
     Files.writeString(grade, design.apply(Files.readString(grade)));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
     var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var preferences = fixture.preferences(temporary.resolve("state"));
     var window = new Focus();
     // The workspace watches Escape through the focus manager it is built under.
     var view =
@@ -196,18 +174,6 @@ class FieldSourceRealTest {
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
     return new Earthwork(site, view, window);
-  }
-
-  private static void copyEarthworkSite(Path fixture, Path site) throws Exception {
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
   }
 
   private static String selector(List<Path> entries) {

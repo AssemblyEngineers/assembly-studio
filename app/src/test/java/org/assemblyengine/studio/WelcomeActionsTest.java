@@ -365,12 +365,7 @@ final class WelcomeActionsTest {
   @Test
   void reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow() throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
+    var fixture = EarthworksSite.source();
     var runtime = TestEngine.earthworksRuntime();
     assertTrue(Files.isRegularFile(fixture.resolve("ae.lock")), "Build the Earthworks fixture");
     assertTrue(Files.isExecutable(runtime.resolve("ae")), "Build the pinned Earthworks runtime");

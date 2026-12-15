@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -27,15 +26,13 @@ import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -736,39 +733,12 @@ class AnnotationsPanelTest {
   }
 
   private Path openEarthworks(Theme theme) throws Exception {
-    var project = Path.of(System.getProperty("studio.root"));
-    var ae = TestEngine.earthworksRuntime().resolve("ae").toAbsolutePath().normalize();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    project.resolve("../assembly-earthworks/build/fixture").toString()));
-    assumeTrue(Files.isExecutable(ae), "Install the pinned Engine runtime at " + ae);
-    assumeTrue(
-        Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture: " + fixture);
-    Path site = Files.createDirectory(root.resolve("site"));
-    try (var paths = Files.walk(fixture)) {
-      for (var source : paths.toList()) {
-        var relative = fixture.relativize(source);
-        if (relative.startsWith(".ae/jobs")
-            || relative.startsWith(".ae/plans")
-            || relative.startsWith(".ae/studio")) continue;
-        var destination = site.resolve(relative);
-        if (Files.isDirectory(source)) Files.createDirectories(destination);
-        else Files.copy(source, destination);
-      }
-    }
-    var state = Files.createDirectory(root.resolve("state"));
-    var consent = Files.createDirectory(state.resolve("extension-consent"));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    String fingerprint = (String) pins.get("earthworks");
-    Files.writeString(consent.resolve(fingerprint.substring(7) + ".decision"), "allowed\n");
+        EarthworksSite.copyTo(
+            root.resolve("site"), EarthworksSite.Contents.SAVED_WITHOUT_STUDIO_STATE);
+    var site = fixture.site();
     var model = DemoSite.openLocal(site);
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var preferences = fixture.preferences(root.resolve("state"));
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       view = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);

@@ -12,7 +12,6 @@ import java.awt.Dialog;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -21,10 +20,9 @@ import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.StartupFocusBridge;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -62,36 +60,10 @@ class StartupDrawingKeysTest {
   }
 
   private StudioPreferences restoredPreferences() throws Exception {
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var engine = TestEngine.earthworksRuntime().resolve("ae");
-    assertTrue(
-        Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Earthworks fixture must include its lock");
-    assertTrue(Files.isExecutable(engine), "The Earthworks Engine runtime is required");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    site = site.toRealPath();
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, true);
-    preferences.setEnginePath(engine.toAbsolutePath());
+    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
+    var site = fixture.site();
+    var state = temporary.resolve("state");
+    var preferences = fixture.preferences(state);
     preferences.rememberOpenSites(List.of(new StudioPreferences.RecentSite(site, null, false)));
     preferences.flushWrites().get(5, TimeUnit.SECONDS);
     return StudioPreferences.deferred(state.resolve("preferences.properties"));

@@ -26,6 +26,7 @@ import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JTabbedPane;
 import javax.swing.event.MenuEvent;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
@@ -211,20 +212,14 @@ class ExtensionContributionsTest {
 
   @Test
   void catalogueIncludesRealTestAndEarthworksModules() throws Exception {
-    var component =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_COMPONENT",
-                    TestEngine.projectRoot()
-                        .resolve("../assembly-earthworks/build/libs/earthworks.jar")
-                        .toString()));
-    assumeTrue(Files.isRegularFile(component), "Earthworks component is not installed");
-    auditCatalogue(component);
+    var component = EarthworksSite.component();
+    assumeTrue(component.isPresent(), "Earthworks component is not installed");
+    auditCatalogue(component.orElseThrow());
   }
 
-  private void auditCatalogue(Path component) throws Exception {
-    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, component);
+  private void auditCatalogue(EarthworksSite.Component component) throws Exception {
+    var opened =
+        ExtensionUiFixture.open(temporary, Theme.DARK, component == null ? null : component.jar());
     var view = opened.view();
     try {
       ExtensionUiFixture.edt(() -> {
@@ -233,7 +228,10 @@ class ExtensionContributionsTest {
         assertTrue(names.contains("fixture.test"), names.toString());
         assertTrue(view.siteActions().has("extension.fixture.test.action.greet"));
         if (component != null) {
-          assertTrue(names.contains("earthworks"), names.toString());
+          var earthworks =
+              modules.stream().filter(module -> module.name().equals("earthworks")).findFirst();
+          assertTrue(earthworks.isPresent(), names.toString());
+          assertEquals("sha256:" + component.sha256(), earthworks.orElseThrow().fingerprint());
           assertTrue(view.siteActions().has("extension.earthworks.action.solve"));
         }
         var paneAction =

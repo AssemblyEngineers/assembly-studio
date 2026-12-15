@@ -5,11 +5,12 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -33,15 +34,17 @@ import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -57,9 +60,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 /// catch the address dropping in the installed app.
 class LiveSelectionTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String OUTSIDE_PAD_LEVEL =
       "Level -58 can't be reached. Reachable levels: -62 to -60.";
+  private static final String WAIT_FOR_LEVEL_CHECK = "Wait for the level check to finish.";
   private static final Jobs.Subject PAD_LEVEL =
       new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
   private static final LevelRange PAD_LEVEL_RANGE = new LevelRange(-62, -60);
@@ -93,7 +96,7 @@ class LiveSelectionTest {
   }
 
   private record Earthwork(
-      Path root, WorkspaceView view, LanguageServerSession engine, Focus window) {
+      EarthworksSite fixture, WorkspaceView view, LanguageServerSession engine, Focus window) {
     void close() throws Exception {
       try {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -109,38 +112,12 @@ class LiveSelectionTest {
 
   private Earthwork open(Theme theme, java.util.function.UnaryOperator<String> fixtureEdit)
       throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var site = fixture.site();
     var design = site.resolve("grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
     var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var preferences = fixture.preferences(temporary.resolve("state"));
     var view =
         edt(() -> {
           StudioTheme.install(theme);
@@ -178,7 +155,7 @@ class LiveSelectionTest {
       view.setSize(WINDOW);
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
-    return new Earthwork(site, view, engine, window);
+    return new Earthwork(fixture, view, engine, window);
   }
 
   private static String selector(List<Path> entries) {
@@ -367,7 +344,7 @@ class LiveSelectionTest {
       StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
       assertTrue(
           new StudioPreferences(temporary.resolve("state/preferences.properties"))
-              .sourceSoftWrap(live.root().toRealPath()));
+              .sourceSoftWrap(live.fixture().site()));
       ReviewScreenshotTest.shootEveryTheme("r9-source-soft-wrap", view, WINDOW);
     } finally {
       live.close();
@@ -578,6 +555,9 @@ class LiveSelectionTest {
     var live = open(Theme.DARK);
     var view = live.view();
     try {
+      assertEquals(
+          "sha256:" + live.fixture().studioModuleDigest(),
+          edt(() -> earthworksModule(view).fingerprint()));
       var area = new ShapeId("areas", 0, "box");
       var pad = new ShapeId("pads", 0, "level");
       // A pad on the edge of the area at a level above the ground the area can reach.
@@ -653,6 +633,9 @@ class LiveSelectionTest {
     var live = open(Theme.DARK);
     var view = live.view();
     try {
+      // The new footprint gets its own check. Give that check a ready survey before drawing.
+      await(() -> edt(() -> hasPadSurvey(view)), () -> "The existing pad's survey did not load");
+      var original = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       SwingUtilities.invokeAndWait(() -> {
         view.view3dPane().setMode(ViewMode.PLAN);
         click(view, named(view.elementInspector(), "add-pads"));
@@ -668,25 +651,12 @@ class LiveSelectionTest {
           clickAt(slice, (int) pixel[0], (int) pixel[1]);
         }
       });
-      await(
-          () ->
-              edt(() -> {
-                var slice = view.view3dPane().sliceView();
-                var pixel = slice.placementPixel(9, -56, 9);
-                var surface = slice.levelCell((int) pixel[0], (int) pixel[1], null);
-                return surface != null && surface.y() == -61;
-              }),
-          () -> "Top did not load the fixture's ground surface");
-      SwingUtilities.invokeAndWait(() -> {
-        var slice = view.view3dPane().sliceView();
-        var pixel = slice.placementPixel(9, -56, 9);
-        clickAt(slice, (int) pixel[0], (int) pixel[1]);
-        var finish = (JButton) named(view.view3dPane(), "drawingFinish");
-        assertEquals("Add pad at level -61", finish.getText());
-        assertFalse(view.view3dPane().readoutText().contains("Only loaded ground can be picked"));
-      });
+      pickCheckedTopPadLevel(view);
       ReviewScreenshotTest.shootEveryTheme("select-pad-drawn-in-top", view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> view.run("tools.commit"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(original, ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
+        view.run("tools.commit");
+      });
       await(
           () ->
               edt(() ->
@@ -699,11 +669,17 @@ class LiveSelectionTest {
       var design = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       var boxes =
           java.util.regex.Pattern.compile(
-                  "min = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]\\s*max = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]")
+                  "min = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]\\s*"
+                      + "max = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]\\s*}\\s*level = (-?\\d+)")
               .matcher(design.substring(design.indexOf("pads")));
       var found = new ArrayList<String>();
-      while (boxes.find()) found.add(boxes.group(2) + " to " + boxes.group(5));
+      var levels = new ArrayList<String>();
+      while (boxes.find()) {
+        found.add(boxes.group(2) + " to " + boxes.group(5));
+        levels.add(boxes.group(7));
+      }
       assertEquals(List.of("-64 to -56", "-64 to -56"), found, design);
+      assertEquals(List.of("-60", "-61"), levels, design);
       var added = new ShapeId("pads", 1, "box");
       await(
           () -> added.equals(edt(() -> view.elementInspector().currentAddress())),
@@ -715,6 +691,54 @@ class LiveSelectionTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void pickCheckedTopPadLevel(WorkspaceView view) throws Exception {
+    var session = view.toolsForTest().session();
+    await(
+        () ->
+            edt(() -> {
+              var slice = view.view3dPane().sliceView();
+              var pixel = slice.placementPixel(9, -56, 9);
+              var surface = slice.levelCell((int) pixel[0], (int) pixel[1], null);
+              return surface != null && surface.y() == -61;
+            }),
+        () -> "Top did not load the fixture's ground surface");
+    SwingUtilities.invokeAndWait(() -> {
+      var slice = view.view3dPane().sliceView();
+      var pixel = slice.placementPixel(9, -56, 9);
+      assertNotNull(session.footprintLevel().reach(), "Earthworks did not offer a footprint check");
+      assertNull(session.levelPick(), "Ground under the footprint is only a suggestion");
+      clickAt(slice, (int) pixel[0], (int) pixel[1]);
+      assertEquals(new Point(9, -61, 9), session.levelPick());
+      if (WAIT_FOR_LEVEL_CHECK.equals(view.unavailableReason("tools.commit"))) {
+        var finish = (JButton) named(view.view3dPane(), "drawingFinish");
+        assertFalse(finish.isEnabled());
+        assertEquals("Add pad", finish.getText());
+      }
+    });
+    // Reach is checked asynchronously. The commit action can also become ready after a timeout,
+    // so the displayed level must be backed by a checked range.
+    await(
+        () ->
+            edt(() ->
+                session.levelPickCheckTimedOut()
+                    || (session.levelRange().isPresent()
+                        && !WAIT_FOR_LEVEL_CHECK.equals(view.unavailableReason("tools.commit")))),
+        () ->
+            "The pad level did not become ready: "
+                + edt(() -> view.unavailableReason("tools.commit")));
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(
+          session.levelPickCheckTimedOut(), "Earthworks did not check the footprint in time");
+      var range = assertInstanceOf(LevelRange.class, session.levelRange().orElseThrow());
+      assertTrue(range.lowest() <= -61 && range.highest() >= -61, range.toString());
+      assertNull(view.unavailableReason("tools.commit"));
+      var finish = (JButton) named(view.view3dPane(), "drawingFinish");
+      assertTrue(finish.isEnabled());
+      assertEquals("Add pad at level -61", finish.getText());
+      assertFalse(view.view3dPane().readoutText().contains("Only loaded ground can be picked"));
+    });
   }
 
   @org.junit.jupiter.api.Test
@@ -1019,26 +1043,30 @@ class LiveSelectionTest {
                         theme, phases[run % phases.length])));
   }
 
-  private static org.assemblyengine.studio.extensions.ModuleContext earthworksContext(
-      WorkspaceView view) {
+  private static ModuleContext earthworksContext(WorkspaceView view) {
+    return earthworksModule(view).context();
+  }
+
+  private static ExtensionSession.LoadedModule earthworksModule(WorkspaceView view) {
     return view.extensionSession().loadedModules().stream()
         .filter(module -> module.name().equals("earthworks"))
         .findFirst()
-        .orElseThrow()
-        .context();
+        .orElseThrow();
   }
 
   private static void awaitReachablePadLevels(WorkspaceView view) throws Exception {
     // The draw and layout sweep checks every row against a range the survey has published.
     await(
         () ->
-            edt(() ->
-                view.unavailableReason("inspector.pickLevel") == null
-                    && earthworksContext(view)
-                        .levelRange(PAD_LEVEL, Optional.empty())
-                        .filter(PAD_LEVEL_RANGE::equals)
-                        .isPresent()),
+            edt(() -> view.unavailableReason("inspector.pickLevel") == null && hasPadSurvey(view)),
         () -> "Earthworks did not supply " + PAD_LEVEL_RANGE + " for " + PAD_LEVEL);
+  }
+
+  private static boolean hasPadSurvey(WorkspaceView view) {
+    return earthworksContext(view)
+        .levelRange(PAD_LEVEL, Optional.empty())
+        .filter(PAD_LEVEL_RANGE::equals)
+        .isPresent();
   }
 
   private static boolean reachablePadLevel(int y) {

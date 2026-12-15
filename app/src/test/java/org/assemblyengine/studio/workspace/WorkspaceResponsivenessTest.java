@@ -26,16 +26,14 @@ import jdk.jfr.Event;
 import jdk.jfr.Name;
 import jdk.jfr.StackTrace;
 import jdk.jfr.Timespan;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.EdtBenchmark;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.MemberValue;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -83,21 +81,11 @@ class WorkspaceResponsivenessTest {
   private record BenchmarkWorkspace(Path site, WorkspaceView view, LanguageServerSession engine) {}
 
   private BenchmarkWorkspace openWorkspace(Meter meter) throws Exception {
-    var root = Path.of(System.getProperty("studio.root", "."));
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        path("AE_EARTHWORKS_FIXTURE", root.resolve("../assembly-earthworks/build/fixture"));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assertTrue(Files.isExecutable(ae), ae.toString());
-    var site = copySite(fixture);
-    var state = temporary.resolve("studio");
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
+    var site = fixture.site();
+    for (int i = 0; i < 2_000; i++)
+      Files.writeString(site.resolve("survey-" + i + ".txt"), "Survey note\n");
+    var preferences = fixture.preferences(temporary.resolve("studio"));
     var model = DemoSite.openLocal(site);
     var engine = (LanguageServerSession) model.lsp();
     try {
@@ -365,22 +353,6 @@ class WorkspaceResponsivenessTest {
     meter.stop();
   }
 
-  private Path copySite(Path source) throws Exception {
-    var site = temporary.resolve("site");
-    try (var paths = Files.walk(source)) {
-      for (var path : paths.toList()) {
-        var relative = source.relativize(path);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
-    for (int i = 0; i < 2_000; i++)
-      Files.writeString(site.resolve("survey-" + i + ".txt"), "Survey note\n");
-    return site.toRealPath();
-  }
-
   private static JTree tree(Component component) {
     if (component instanceof JTree found) return found;
     if (component instanceof Container container)
@@ -447,10 +419,6 @@ class WorkspaceResponsivenessTest {
             1,
             false,
             type == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1));
-  }
-
-  private static Path path(String variable, Path fallback) {
-    return Path.of(System.getenv().getOrDefault(variable, fallback.toString()));
   }
 
   private static String selector(Path directory) throws Exception {

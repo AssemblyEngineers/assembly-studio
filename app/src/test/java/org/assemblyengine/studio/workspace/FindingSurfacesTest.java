@@ -8,12 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,15 +26,13 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.TileStreamer;
@@ -125,29 +121,11 @@ class FindingSurfacesTest {
 
   @Test
   void aMissingEarthworkBraceUsesTheEnginesExactMessageAcrossSurfaces() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to read the real finding");
-    var site = root.toRealPath().resolve("site");
-    copyEarthworksDesign(fixture, site);
+    var fixture = EarthworksSite.copyTo(root.resolve("site"));
+    var site = fixture.site();
     var model = DemoSite.openLocal(site);
     var engine = (LanguageServerSession) model.lsp();
-    var state = Files.createDirectories(root.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, true);
-    preferences.setEnginePath(ae);
+    var preferences = fixture.preferences(root.resolve("state"));
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
@@ -202,19 +180,6 @@ class FindingSurfacesTest {
       assertSyntaxCopy(view, closingMessage, closingMessage, "grade.ae:" + (diagnostic.line() + 1));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
-    }
-  }
-
-  /// Copies the design and its inputs without carrying over jobs or plans from the fixture.
-  private static void copyEarthworksDesign(Path fixture, Path site) throws IOException {
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
     }
   }
 

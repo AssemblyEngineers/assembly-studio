@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Dimension;
@@ -16,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.AccessibleTreeProbe;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.EngineChoice;
@@ -24,11 +23,9 @@ import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -42,7 +39,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// nothing in it. The walk covers the whole workspace, the Settings window and the welcome window
 /// in their ordinary states, and fails on every text a hidden component would still speak.
 class AccessibilityTreeTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final Dimension WINDOW = new Dimension(1440, 900);
   @TempDir Path temporary;
 
@@ -61,39 +57,10 @@ class AccessibilityTreeTest {
 
   @Test
   void theWorkspaceOfARealEngineSaysNothingFromAHiddenComponent() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to walk a real workspace");
-    var site = temporary.resolve("earthworks");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var state = Files.createDirectories(temporary.resolve("earthworks-state"));
-    Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        state
-            .resolve("extension-consent")
-            .resolve(((String) pins.get("earthworks")).substring(7) + ".decision"),
-        "allowed\n");
+    var fixture = EarthworksSite.copyTo(temporary.resolve("earthworks"));
+    var site = fixture.site();
     var model = DemoSite.openLocal(site);
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var preferences = fixture.preferences(temporary.resolve("earthworks-state"));
     var engine = (LanguageServerSession) model.lsp();
     var view =
         edt(() -> {

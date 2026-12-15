@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.LinkSite;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
@@ -40,7 +40,6 @@ import org.junit.jupiter.api.io.TempDir;
 /// the set, and a second run finds nothing. Cancel solve and closing the workspace stop a running
 /// solve with its worker, and the status bar follows the run's events while it runs.
 class RealSolveOutOfDateWorkspaceTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SOLVE = "solve.out-of-date";
   private static final String ACCEPT = "proposal.accept";
   private static final String UPPER =
@@ -61,23 +60,9 @@ class RealSolveOutOfDateWorkspaceTest {
   // the second run is not empty.
   @Test
   void anEditedEarthworksSiteIsSolvedAcceptedAndASecondRunChangesNothing() throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture = path("AE_EARTHWORKS_FIXTURE", "../assembly-earthworks/build/fixture");
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    site = site.toRealPath();
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var site = fixture.site();
+    var ae = fixture.engine();
     // An earthwork with no solved file lowers to nothing and is never out of date, so upper is
     // added and solved first, as the builder would have done. Each earthwork's solve depends on
     // the others in the site, so grade is solved again for upper before upper can be solved.
@@ -339,10 +324,6 @@ class RealSolveOutOfDateWorkspaceTest {
               }
             });
     assertTrue(Files.isRegularFile(site.resolve("data/solved/" + element + ".solved")));
-  }
-
-  private static Path path(String variable, String fallback) {
-    return Path.of(System.getenv().getOrDefault(variable, ROOT.resolve(fallback).toString()));
   }
 
   private static Map<String, String> files(Path site) throws Exception {

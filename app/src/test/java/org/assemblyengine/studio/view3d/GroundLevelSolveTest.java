@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.Point;
@@ -31,17 +32,6 @@ import org.junit.jupiter.api.io.TempDir;
 /// pad level as the Y of the top solid cell; a terrain face lies on the plane above that cell.
 class GroundLevelSolveTest {
   private static final Path RUNTIME = TestEngine.runtime();
-  private static final Path FIXTURE =
-      Path.of(
-          System.getenv()
-              .getOrDefault(
-                  "AE_TEST_EARTHWORKS_FIXTURE",
-                  System.getenv()
-                      .getOrDefault(
-                          "AE_EARTHWORKS_FIXTURE",
-                          TestEngine.projectRoot()
-                              .resolve("../assembly-earthworks/build/fixture")
-                              .toString())));
   private static final Pattern SUMMARY = Pattern.compile("cut (\\d+), fill (\\d+)");
 
   @TempDir Path temporary;
@@ -138,10 +128,14 @@ class GroundLevelSolveTest {
   @Test
   void aPadAtTheGroundDefaultSolvesWithNoCutAndNoFill() throws Exception {
     var ae = RUNTIME.resolve("ae");
+    var testFixture = System.getenv("AE_TEST_EARTHWORKS_FIXTURE");
+    var fixture = testFixture == null ? EarthworksSite.source() : Path.of(testFixture);
+    if (testFixture != null)
+      assertTrue(Files.isDirectory(fixture), "AE_TEST_EARTHWORKS_FIXTURE must be a directory");
     assumeTrue(Files.isExecutable(ae), "integration runtime absent at " + ae);
-    assumeTrue(Files.isDirectory(FIXTURE), "earthworks fixture absent at " + FIXTURE);
+    assumeTrue(Files.isDirectory(fixture), "earthworks fixture absent at " + fixture);
     var site = temporary.resolve("site");
-    copy(FIXTURE, site);
+    copy(fixture, site);
     String ground = groundDefault();
     var done = solve(ae, site, ground);
     assertEquals("done", done.outcome(), done.output());
