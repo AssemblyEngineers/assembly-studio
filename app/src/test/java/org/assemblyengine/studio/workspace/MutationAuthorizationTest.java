@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -29,6 +30,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -294,6 +296,58 @@ class MutationAuthorizationTest {
     SwingTestSignals.awaitState(
         () -> button("mutationDryRun").isEnabled() && button("mutationSubmit").isEnabled(),
         "both actions to return after the owner releases the site and the files are checked");
+  }
+
+  @Test
+  void onlyOwnershipOfTheReviewedSiteInterruptsAnAcknowledgedReview() throws Exception {
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var other = Files.createDirectories(directory.toRealPath().resolve("other/site"));
+    var opened = DemoSite.openLocal(site);
+    var commands = new LocalCommandRuns(runs.ownership());
+    var view =
+        SwingTestSignals.onEdt(() -> {
+          var workspace =
+              new WorkspaceView(opened, path -> {}, theme -> {}, null, null, runs, commands);
+          workspace.stopWatchingSiteForTest();
+          open(MutationReview::capture);
+          workspace.mutationFormForTest(panel);
+          button("mutationReview").doClick();
+          return workspace;
+        });
+    try {
+      awaitReview();
+      SwingUtilities.invokeAndWait(() -> assertAcknowledgementFollowsSiteOwner(other));
+      SwingTestSignals.awaitState(
+          () -> button("mutationSubmit").isEnabled(), "the acknowledged review after release");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(acknowledgement().isSelected());
+        assertNoSubmission();
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private void assertAcknowledgementFollowsSiteOwner(Path other) {
+    acknowledgement().doClick();
+    var write = button("mutationSubmit");
+    assertTrue(write.isEnabled());
+    var unrelated = runs.ownership().acquire(other);
+    assertNotNull(unrelated);
+    try {
+      assertTrue(acknowledgement().isEnabled());
+      assertTrue(write.isEnabled());
+      var reviewed = runs.ownership().acquire(site);
+      assertNotNull(reviewed);
+      try {
+        assertTrue(acknowledgement().isSelected());
+        assertFalse(write.isEnabled());
+      } finally {
+        reviewed.release();
+      }
+    } finally {
+      unrelated.release();
+    }
   }
 
   @Test

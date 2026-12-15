@@ -2,7 +2,9 @@ package org.assemblyengine.studio.cli;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -15,7 +17,8 @@ public final class SiteCommandOwnership {
 
   private final Resolver resolver;
   private final Map<Path, Lease> leases = new HashMap<>();
-  private final java.util.List<Runnable> listeners = new java.util.ArrayList<>();
+  private final List<Runnable> listeners = new ArrayList<>();
+  private final SiteListeners<Runnable> siteListeners = new SiteListeners<>();
   private int pending;
   private boolean quitting;
 
@@ -51,7 +54,7 @@ public final class SiteCommandOwnership {
       lease = new Lease(path);
       leases.put(path, lease);
     }
-    notifyListeners();
+    notifyListeners(path);
     return lease;
   }
 
@@ -84,7 +87,7 @@ public final class SiteCommandOwnership {
         finished = true;
         removed = leases.remove(lease.path, lease);
       }
-      if (removed) notifyListeners();
+      if (removed) notifyListeners(lease.path);
     }
 
     /** Returns an unlaunched transfer to its reservation when submission fails. */
@@ -96,7 +99,7 @@ public final class SiteCommandOwnership {
         lease.claimed = false;
         if (lease.releaseRequested) removed = leases.remove(lease.path, lease);
       }
-      if (removed) notifyListeners();
+      if (removed) notifyListeners(lease.path);
     }
   }
 
@@ -108,10 +111,15 @@ public final class SiteCommandOwnership {
     listeners.remove(listener);
   }
 
-  private void notifyListeners() {
-    java.util.List<Runnable> callbacks;
+  /// Observes lease changes for an already resolved site. Registration does no disk work.
+  public Runnable onChange(Path canonicalSite, Runnable listener) {
+    return siteListeners.add(canonicalSite, listener);
+  }
+
+  private void notifyListeners(Path canonicalSite) {
+    List<Runnable> callbacks;
     synchronized (this) {
-      callbacks = java.util.List.copyOf(listeners);
+      callbacks = List.copyOf(listeners);
     }
     for (var callback : callbacks) {
       try {
@@ -120,6 +128,7 @@ public final class SiteCommandOwnership {
         // An observer cannot prevent ownership changes.
       }
     }
+    siteListeners.publish(canonicalSite, Runnable::run);
   }
 
   public synchronized boolean blocked(Path path) {
@@ -151,7 +160,7 @@ public final class SiteCommandOwnership {
         releaseRequested = true;
         removed = !claimed && leases.remove(path, this);
       }
-      if (removed) notifyListeners();
+      if (removed) notifyListeners(path);
     }
   }
 }

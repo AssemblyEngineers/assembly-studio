@@ -111,6 +111,17 @@ public final class MutationRuns {
       return Optional.ofNullable(finalObservation);
     }
 
+    /// A launched command can leave pending or partial receipts even when its outcome is unknown.
+    public boolean savedFilesMayHaveChanged() {
+      var observation = finalObservation;
+      if (observation == null) return false;
+      return observation.unexpectedFailure()
+          || (observation.process() != null
+              && observation.process().lifecycle().launch() == ProcessRunner.Launch.LAUNCHED)
+          || (evidence != null
+              && (!evidence.newReceipts().isEmpty() || !evidence.changedReceipts().isEmpty()));
+    }
+
     /// Completes once the review has been checked again and the command is about to start. A run
     /// refused before that, or cancelled before it could start, never completes it normally, so
     /// what depends on a run having been let through, such as remembering its server, does not
@@ -258,13 +269,7 @@ public final class MutationRuns {
       }
       // Listeners may submit another run or touch Swing. Never invoke them under the owner lock.
       completion.complete(observation);
-      for (var listener : completionListeners) {
-        try {
-          listener.run();
-        } catch (RuntimeException ignored) {
-          // A view observer cannot change a completed command's outcome or ownership.
-        }
-      }
+      notifyCompletion(this);
     }
   }
 
@@ -272,6 +277,7 @@ public final class MutationRuns {
   private final Map<Path, Run> active = new ConcurrentHashMap<>();
   private final List<Run> history = new ArrayList<>();
   private final CopyOnWriteArrayList<Runnable> completionListeners = new CopyOnWriteArrayList<>();
+  private final SiteListeners<Consumer<Run>> siteListeners = new SiteListeners<>();
   private final SiteCommandOwnership ownership;
   private final Supplier<Command> commands;
   private final Duration timeout;
@@ -375,6 +381,23 @@ public final class MutationRuns {
   public Runnable onCompletion(Runnable listener) {
     completionListeners.add(Objects.requireNonNull(listener));
     return () -> completionListeners.remove(listener);
+  }
+
+  /** Observes completed commands for a workspace's already resolved site. */
+  public Runnable onCompletion(Path canonicalSite, Consumer<Run> listener) {
+    return siteListeners.add(canonicalSite, listener);
+  }
+
+  private void notifyCompletion(Run run) {
+    var site = run.canonicalSite == null ? run.review.site() : run.canonicalSite;
+    siteListeners.publish(site, listener -> listener.accept(run));
+    for (var callback : completionListeners) {
+      try {
+        callback.run();
+      } catch (RuntimeException ignored) {
+        // Keep legacy observers independent of the workspace and of one another.
+      }
+    }
   }
 
   private void trimHistory() {

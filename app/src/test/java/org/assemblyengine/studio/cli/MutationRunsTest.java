@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,9 +80,24 @@ class MutationRunsTest {
               }
               return MutationEvidence.unavailable();
             });
+    var scoped = new LinkedBlockingQueue<MutationRuns.Run>();
+    var foreign = new AtomicInteger();
+    var legacy = new CountDownLatch(1);
+    var unrelated = Files.createDirectories(temp.toRealPath().resolve("other/site"));
+    var stopScoped =
+        runs.onCompletion(
+            review.site(),
+            completed -> {
+              assertTrue(completed.completion().toCompletableFuture().isDone());
+              assertFalse(runs.active(review.site()));
+              scoped.add(completed);
+            });
+    var stopForeign = runs.onCompletion(unrelated, completed -> foreign.incrementAndGet());
+    var stopLegacy = runs.onCompletion(legacy::countDown);
     var run = runs.submit(review);
     try {
       assertTrue(entered.await(5, TimeUnit.SECONDS));
+      assertNull(scoped.poll(), "Evidence is still being collected");
       Path alias = Files.createSymbolicLink(temp.resolve("site-alias"), review.site());
       assertEquals(java.util.List.of(run), runs.historyForCanonical(owner.resolve(alias)));
       var invoked = new AtomicBoolean();
@@ -93,11 +109,18 @@ class MutationRunsTest {
       int beforeRelease = notified.get();
       release.countDown();
       run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      assertSame(run, scoped.poll(5, TimeUnit.SECONDS));
+      assertTrue(run.savedFilesMayHaveChanged());
+      assertTrue(legacy.await(5, TimeUnit.SECONDS));
+      assertEquals(0, foreign.get());
       assertTrue(notified.get() > beforeRelease);
       LocalCommandTestBridge.submit(local, alias, () -> invoked.set(true)).get(5, TimeUnit.SECONDS);
       assertTrue(invoked.get());
     } finally {
       release.countDown();
+      stopScoped.run();
+      stopForeign.run();
+      stopLegacy.run();
     }
   }
 
@@ -291,6 +314,7 @@ class MutationRunsTest {
     var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
     assertEquals(MutationReview.Failure.CHANGED, result.reviewFailure());
     assertNull(result.process());
+    assertFalse(run.savedFilesMayHaveChanged());
     assertEquals(0, created.get());
     assertTrue(run.evidence().isPresent());
     assertFalse(runs.active());

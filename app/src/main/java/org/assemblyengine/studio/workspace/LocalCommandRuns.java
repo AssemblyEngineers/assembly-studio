@@ -3,10 +3,13 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -19,6 +22,7 @@ import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.cli.SiteListeners;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.settings.SiteState;
 
@@ -30,6 +34,13 @@ public final class LocalCommandRuns {
     RenderBatch.Result run(Entry progress);
 
     void cancel();
+  }
+
+  /// A possible write carries both a history change and a request to read the saved files.
+  enum HistoryChange {
+    ACTIVITY,
+    RESULTS,
+    POSSIBLE_WRITE
   }
 
   record TaskProgress(String title, String detail, long completed, long total, String unit) {
@@ -74,6 +85,7 @@ public final class LocalCommandRuns {
 
   private final List<Entry> entries = new ArrayList<>();
   private final List<Runnable> historyListeners = new ArrayList<>();
+  private final SiteListeners<Consumer<HistoryChange>> siteListeners = new SiteListeners<>();
   private final Runnable ownershipChanged = this::notifyHistoryListeners;
   private boolean quitting;
   private long nextId;
@@ -102,9 +114,9 @@ public final class LocalCommandRuns {
     private boolean launched;
     private boolean reconciliationBlocked;
     private boolean reconciling;
+    private volatile Path canonicalSite;
     private SiteCommandOwnership.Lease reservedLease;
     private SiteCommandOwnership.Claim reservedClaim;
-    private Path reservedCanonical;
     private java.util.function.Function<
             CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
         reconciliation;
@@ -176,7 +188,7 @@ public final class LocalCommandRuns {
         }
         backgrounded = true;
       }
-      notifyHistoryListeners();
+      activityChanged();
       return true;
     }
 
@@ -428,7 +440,7 @@ public final class LocalCommandRuns {
         callbacks = List.copyOf(listeners);
       }
       notifyListeners(callbacks);
-      if (backgrounded()) notifyHistoryListeners();
+      if (backgrounded()) activityChanged();
       if (current != null) Thread.startVirtualThread(current::cancel);
       if (currentBatch != null) currentBatch.cancel();
     }
@@ -443,10 +455,31 @@ public final class LocalCommandRuns {
       }
     }
 
+    private void activityChanged() {
+      // A workspace submits from its resolved root and can detach immediately, even while
+      // the worker is still checking that location. An alias joins that history on resolution.
+      notifySiteHistory(historySite(), HistoryChange.ACTIVITY);
+      notifyHistoryListeners();
+    }
+
+    private Path historySite() {
+      // Once resolved, history belongs to that site even if the submitted alias is retargeted.
+      var resolved = canonicalSite;
+      return resolved == null ? invocation.directory() : resolved;
+    }
+
+    private boolean belongsTo(Path site) {
+      return site.equals(historySite());
+    }
+
+    private boolean matchesSubmittedOrResolvedSite(Path site) {
+      return belongsTo(site) || invocation.directory().equals(site);
+    }
+
     private void execute(int timeoutMillis) {
       java.util.concurrent.ScheduledExecutorService timer = null;
       java.util.concurrent.ScheduledFuture<?> alarm = null;
-      notifyHistoryListeners();
+      activityChanged();
       CommandReport value = null;
       RenderBatch.Result batchValue = null;
       SiteCommandOwnership.Lease lease = null;
@@ -458,13 +491,16 @@ public final class LocalCommandRuns {
         alarm = timer.schedule(() -> cancel(true), timeoutMillis, TimeUnit.MILLISECONDS);
         Path canonical = ownership.resolve(invocation.directory());
         if (reservedLease == null) {
+          canonicalSite = canonical;
+          if (!canonical.equals(invocation.directory()))
+            notifySiteHistory(canonical, HistoryChange.ACTIVITY);
           lease = ownership.acquire(canonical);
           ownership.end();
           pending = false;
           if (lease == null)
             throw new IOException("Another command is using this site. Wait for it to finish.");
-        } else if (!canonical.equals(reservedCanonical)
-            || !ownership.owns(reservedLease, reservedCanonical)) {
+        } else if (!canonical.equals(canonicalSite)
+            || !ownership.owns(reservedLease, canonicalSite)) {
           throw new IOException("Formatting can no longer start. Review the command again.");
         }
         prepareLaunch(canonical);
@@ -540,7 +576,7 @@ public final class LocalCommandRuns {
         if (cancellation) return false;
         launched = true;
       }
-      notifyHistoryListeners();
+      activityChanged();
       return true;
     }
 
@@ -557,7 +593,7 @@ public final class LocalCommandRuns {
     private DesignFingerprint.Prepared preparePlan(Path site) {
       try {
         var previous =
-            history(invocation.directory(), operation).reversed().stream()
+            historyForCanonical(site, operation).reversed().stream()
                 .filter(entry -> entry.id < id)
                 .map(Entry::planConfirmation)
                 .filter(Objects::nonNull)
@@ -708,14 +744,55 @@ public final class LocalCommandRuns {
         running = false;
         callbacks = List.copyOf(listeners);
       }
+      Set<Path> evicted;
       List<Runnable> historyCallbacks;
       synchronized (LocalCommandRuns.this) {
-        trim();
+        evicted = trim();
         historyCallbacks = List.copyOf(historyListeners);
       }
       notifyListeners(callbacks);
+      var site = historySite();
+      var change =
+          savedFilesMayHaveChanged(value, batchValue)
+              ? HistoryChange.POSSIBLE_WRITE
+              : HistoryChange.RESULTS;
+      notifySiteHistory(site, change);
+      for (var affected : evicted) {
+        if (!affected.equals(site)) notifySiteHistory(affected, HistoryChange.RESULTS);
+      }
       notifyListeners(historyCallbacks);
     }
+
+    private boolean savedFilesMayHaveChanged(CommandReport value, RenderBatch.Result batchValue) {
+      return switch (operation) {
+        case "planGeneration",
+            "renderGeneration",
+            "renderAll",
+            "fetchWorld",
+            "fetchRegistry",
+            "receiptNote",
+            "formatRewrite" ->
+            reportsPossibleWrite(value)
+                || (batchValue != null
+                    && batchValue.children().stream()
+                        .anyMatch(child ->
+                            child.status() == RenderBatch.Status.RENDERED
+                                || reportsPossibleWrite(child.report())));
+        default -> false;
+      };
+    }
+  }
+
+  private static boolean reportsPossibleWrite(CommandReport report) {
+    if (report == null) return false;
+    // An observed result can establish a saved artifact. Otherwise a process that got started
+    // can leave partial files even if Studio could not collect a successful result.
+    return switch (report.observation()) {
+      case CommandReport.Stopped ignored -> false;
+      case CommandReport.Fetch fetch when fetch.stored() -> true;
+      case CommandReport.Plan plan when plan.result() instanceof PlanEvents.Finished -> true;
+      case null, default -> report.lifecycle().launch() == ProcessRunner.Launch.LAUNCHED;
+    };
   }
 
   synchronized Entry submit(
@@ -739,7 +816,7 @@ public final class LocalCommandRuns {
     return submitEntry(new Entry(operation, invocation, command, preflight), timeoutMillis);
   }
 
-  synchronized Entry submitReserved(
+  Entry submitReserved(
       String operation,
       Invocation invocation,
       LocalCommandPanel.Run command,
@@ -754,17 +831,22 @@ public final class LocalCommandRuns {
     Objects.requireNonNull(command);
     Objects.requireNonNull(canonical);
     Objects.requireNonNull(reconciliation);
-    if (!ownership.owns(lease, canonical))
-      throw new IllegalArgumentException("The reservation must own this site.");
-    var entry = new Entry(operation, invocation, () -> command, null);
-    entry.reservedCanonical = canonical;
-    entry.reservedLease = lease;
-    entry.reconciliation = reconciliation;
-    entry.reservedClaim = ownership.claim(lease, canonical);
+    SiteCommandOwnership.Claim claim = null;
     try {
-      return submitEntry(entry, timeoutMillis);
+      synchronized (this) {
+        if (!ownership.owns(lease, canonical))
+          throw new IllegalArgumentException("The reservation must own this site.");
+        var entry = new Entry(operation, invocation, () -> command, null);
+        entry.canonicalSite = canonical;
+        entry.reservedLease = lease;
+        entry.reconciliation = reconciliation;
+        claim = ownership.claim(lease, canonical);
+        entry.reservedClaim = claim;
+        return submitEntry(entry, timeoutMillis);
+      }
     } catch (RuntimeException | Error failure) {
-      entry.reservedClaim.restore();
+      // Restoring a reservation whose caller has released it can publish a lease change.
+      if (claim != null) claim.restore();
       throw failure;
     }
   }
@@ -834,26 +916,45 @@ public final class LocalCommandRuns {
     }
   }
 
+  private void notifySiteHistory(Path canonicalSite, HistoryChange change) {
+    siteListeners.publish(canonicalSite, listener -> listener.accept(change));
+  }
+
+  /// Observes history for a workspace's resolved root, without resolving it on the event thread.
+  Runnable onHistoryChange(Path canonicalSite, Consumer<HistoryChange> listener) {
+    return siteListeners.add(canonicalSite, listener);
+  }
+
   synchronized List<Entry> history(Path site, String operation) {
-    Path normalized = site.toAbsolutePath().normalize();
+    // Dialog history can reopen the command under the path spelling shown in its preview.
+    return history(site.toAbsolutePath().normalize(), operation, true);
+  }
+
+  synchronized List<Entry> historyForCanonical(Path site, String operation) {
+    return history(site, operation, false);
+  }
+
+  private List<Entry> history(Path site, String operation, boolean includeSubmittedPath) {
     return entries.stream()
         .filter(e ->
             e.operation.equals(operation)
-                && e.invocation.directory().toAbsolutePath().normalize().equals(normalized))
+                && (includeSubmittedPath
+                    ? e.matchesSubmittedOrResolvedSite(site)
+                    : e.belongsTo(site)))
         .toList();
   }
 
   synchronized List<Entry> backgroundRuns(Path site) {
     Path normalized = site.toAbsolutePath().normalize();
     return entries.reversed().stream()
-        .filter(e -> e.invocation.directory().equals(normalized) && e.backgrounded())
+        .filter(e -> e.matchesSubmittedOrResolvedSite(normalized) && e.backgrounded())
         .toList();
   }
 
   synchronized Entry backgroundTask(Path normalizedSite) {
     for (int i = entries.size() - 1; i >= 0; i--) {
       var entry = entries.get(i);
-      if (entry.invocation.directory().equals(normalizedSite)
+      if (entry.matchesSubmittedOrResolvedSite(normalizedSite)
           && entry.backgrounded()
           && entry.running()) return entry;
     }
@@ -871,7 +972,7 @@ public final class LocalCommandRuns {
   }
 
   synchronized int historyListenerCount() {
-    return historyListeners.size();
+    return historyListeners.size() + siteListeners.size();
   }
 
   public synchronized boolean prepareQuit() {
@@ -889,14 +990,14 @@ public final class LocalCommandRuns {
     return entries.stream().anyMatch(Entry::releaseBlocked);
   }
 
-  private boolean trim() {
-    boolean evicted = false;
+  private Set<Path> trim() {
+    Set<Path> evicted = new HashSet<>();
     while (entries.stream().filter(e -> !e.releaseBlocked()).count() > historyLimit
         || entries.stream().filter(e -> !e.releaseBlocked()).mapToLong(Entry::retainedText).sum()
             > textLimit) {
       var oldest = entries.stream().filter(e -> !e.releaseBlocked()).findFirst().orElseThrow();
       entries.remove(oldest);
-      evicted = true;
+      evicted.add(oldest.historySite());
     }
     return evicted;
   }

@@ -243,9 +243,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> followedFetches = new HashSet<>();
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
-  private Runnable unsubscribeMutations = () -> {};
+  private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
-  private final Runnable localHistoryChanged = this::commandsChanged;
 
   private final View3dPane view3d;
   private final HandleLayer handles;
@@ -1207,12 +1206,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void watchWorkspaceInputs() {
-    // Opening the site already chose from what earlier fetches stored.
-    for (var entry : localCommandRuns.history(site.root(), "fetchWorld"))
-      if (!entry.running()) followedFetches.add(entry.id);
-    localCommandRuns.subscribeHistory(localHistoryChanged);
-    runPane.refreshLocalRuns(localCommandRuns.backgroundRuns(site.root()));
-    unsubscribeMutations = mutationRuns.onCompletion(this::commandsChanged);
+    unsubscribeCommandRuns = watchCommandRuns();
     unsubscribeOperations =
         operations.onAvailabilityChanged(() -> {
           if (disposed) return;
@@ -1225,6 +1219,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::siteFilesChanged,
         this::artifactWatchFailed);
     refreshArtifacts();
+  }
+
+  private Runnable watchCommandRuns() {
+    // Local sites open with a resolved root. Registration needs no filesystem access here.
+    var root = site.root();
+    // Earlier fetches are available to the startup selection. Reconcile after subscribing so a
+    // fetch that finishes during registration still reaches the running workspace.
+    for (var entry : localCommandRuns.historyForCanonical(root, "fetchWorld"))
+      if (!entry.running()) followedFetches.add(entry.id);
+    var stopLocal = localCommandRuns.onHistoryChange(root, this::localCommandsChanged);
+    var stopMutation = mutationRuns.onCompletion(root, this::mutationCompleted);
+    var stopOwnership = mutationRuns.ownership().onChange(root, this::commandOwnershipChanged);
+    refreshLocalRunViews();
+    refreshLocalRunResults();
+    return () -> {
+      stopOwnership.run();
+      stopMutation.run();
+      stopLocal.run();
+    };
   }
 
   Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
@@ -2745,33 +2758,63 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : null;
   }
 
-  private void commandsChanged() {
+  private void localCommandsChanged(LocalCommandRuns.HistoryChange change) {
     if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(this::commandsChanged);
+      SwingUtilities.invokeLater(() -> localCommandsChanged(change));
       return;
     }
     if (disposed) return;
-    if (!mutationRuns.active(site.root())) status.clearProblem("close-world");
-    findings.refresh();
+    refreshLocalRunViews();
+    if (change != LocalCommandRuns.HistoryChange.ACTIVITY) refreshLocalRunResults();
+    if (change == LocalCommandRuns.HistoryChange.POSSIBLE_WRITE)
+      files.commandFinished(this::refreshArtifacts);
+  }
+
+  private void refreshLocalRunViews() {
     refreshTasks();
     runPane.refreshLocalRuns(localCommandRuns.backgroundRuns(site.root()));
     planPane
         .renders()
         .activeRun(
-            localCommandRuns.history(site.root(), "renderAll").stream()
+            localCommandRuns.historyForCanonical(site.root(), "renderAll").stream()
                 .filter(LocalCommandRuns.Entry::running)
                 .findFirst()
                 .orElse(null));
-    for (var entry : localCommandRuns.history(site.root(), "fetchWorld")) {
+  }
+
+  private void refreshLocalRunResults() {
+    findings.refresh();
+    for (var entry : localCommandRuns.historyForCanonical(site.root(), "fetchWorld")) {
       if (entry.running() || !followedFetches.add(entry.id)) continue;
       if (startup != null && entry.batchReport() != null) startup.fetched(entry.batchReport());
     }
     rememberFinishedPlans();
-    files.commandFinished(this::refreshArtifacts);
+  }
+
+  private void mutationCompleted(MutationRuns.Run run) {
+    if (!SwingUtilities.isEventDispatchThread()) {
+      SwingUtilities.invokeLater(() -> mutationCompleted(run));
+      return;
+    }
+    if (disposed) return;
+    commandOwnershipChanged();
+    if (run.savedFilesMayHaveChanged()) files.commandFinished(this::refreshArtifacts);
+  }
+
+  private void commandOwnershipChanged() {
+    if (!SwingUtilities.isEventDispatchThread()) {
+      SwingUtilities.invokeLater(this::commandOwnershipChanged);
+      return;
+    }
+    if (disposed) return;
+    if (!mutationRuns.active(site.root())) status.clearProblem("close-world");
+    var form = commandForms.mutation();
+    // The review's admission follows ownership even when no catalog refresh is due.
+    if (form != null) form.siteFilesMayHaveChanged(List.of());
   }
 
   private void rememberFinishedPlans() {
-    for (var entry : localCommandRuns.history(site.root(), "planGeneration"))
+    for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
       if (!entry.running()) confirmations.finished(entry.id, entry.planConfirmation());
     savePlanConfirmation();
   }
@@ -5285,9 +5328,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void stopArtifactUpdates() {
     files.close();
     artifactReads.close();
-    unsubscribeMutations.run();
+    unsubscribeCommandRuns.run();
     unsubscribeOperations.run();
-    localCommandRuns.unsubscribeHistory(localHistoryChanged);
     planPane.close();
   }
 
