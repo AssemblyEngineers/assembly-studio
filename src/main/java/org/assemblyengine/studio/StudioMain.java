@@ -1,5 +1,6 @@
 package org.assemblyengine.studio;
 
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -47,7 +48,7 @@ public final class StudioMain {
     System.setProperty("apple.awt.application.appearance", "system");
     StudioDiagnostics.start();
 
-    var root = Path.of("").toAbsolutePath();
+    var root = applicationRoot();
     var preferences =
         StudioPreferences.deferred(
             Path.of(
@@ -65,6 +66,20 @@ public final class StudioMain {
       StudioDiagnostics.observeEdt();
       SwingUtilities.invokeLater(() -> open(launch, root, preferences));
     });
+  }
+
+  /// The distribution places the main JAR under lib and its example beside lib. The shell's working
+  /// directory still determines the meaning of paths passed explicitly on the command line.
+  static Path applicationRoot() {
+    try {
+      var location =
+          Path.of(StudioMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+      if (location.getFileName().toString().endsWith(".jar"))
+        return location.getParent().getParent();
+      return Path.of("").toAbsolutePath();
+    } catch (URISyntaxException invalidLocation) {
+      throw new IllegalStateException("Studio could not locate its installation.", invalidLocation);
+    }
   }
 
   /// @throws IllegalArgumentException if an argument is not one of the options above, or an option

@@ -53,6 +53,7 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -71,6 +72,7 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// Opens local files, starts a site from a server, or returns to a recent site.
 public final class WelcomePanel extends StudioPanel {
+  public static final String OPEN_EXAMPLE = "file.open-example";
   private static final String OPEN_SITE = "file.open-site";
   private static final String OPEN_PLAN = "file.open-plan";
   private static final String START_FROM_SERVER = "file.start-from-server";
@@ -85,6 +87,8 @@ public final class WelcomePanel extends StudioPanel {
   private static final int COLLAPSE_MISSING = 2;
   private static final ThreadPoolExecutor RECENT_READERS = recentReaders();
   private static final String SERVER_DESCRIPTION = "Fetch a region into a new site folder.";
+  private static final String EXAMPLE_DESCRIPTION =
+      "Browse design files, the preview and Inspector offline with recorded data. No engine needed. Saved edits last until you quit.";
   private static final int SPACE_4 = StudioTheme.px("space-4");
   private static final int SPACE_8 = StudioTheme.px("space-8");
   private static final int SPACE_12 = StudioTheme.px("space-12");
@@ -182,13 +186,14 @@ public final class WelcomePanel extends StudioPanel {
             "warning",
             "warning-text",
             "No engine found",
-            "Choose an Assembly Engine folder or an ae executable to check designs, show the preview and fetch a world snapshot.",
+            "Choose an Assembly Engine folder or an ae executable to check designs, preview a local site and fetch a world snapshot.",
             chooseEngine,
             0);
     StudioTheme.bg(engineBanner, "warning-bg");
     engineBanner.setBorder(Ui.pad(SPACE_12, SPACE_12, SPACE_12, SPACE_12));
     engineSlot.setOpaque(false);
     engineSlot.setAlignmentX(LEFT_ALIGNMENT);
+    configureStartRoutes();
 
     add(brandPanel(), BorderLayout.WEST);
     StudioTheme.bg(content, "surface-panel");
@@ -242,17 +247,42 @@ public final class WelcomePanel extends StudioPanel {
     heading.add(filter);
   }
 
-  private void addStartRoutes() {
-    append(routes);
+  private void configureStartRoutes() {
     StudioTheme.bg(routes, "surface-editor");
     routes.setBorder(Ui.pad(SPACE_24, SPACE_24, SPACE_24, SPACE_24));
     routes.add(routeRows);
+    actions.siteActions().actions().stream()
+        .filter(action -> action.id().equals(OPEN_EXAMPLE))
+        .findFirst()
+        .ifPresent(action -> routes.add(exampleRoute(action), BorderLayout.SOUTH));
+  }
+
+  private void addStartRoutes() {
+    append(routes);
     append(Box.createVerticalStrut(SPACE_16));
     append(
         Ui.row(
             SPACE_8,
             openPlan(true),
             Ui.small("Inspect a saved plan without opening a site.", "text-secondary")));
+  }
+
+  private RouteLine exampleRoute(StudioAction action) {
+    var button = command(Buttons.secondary(action.name()), OPEN_EXAMPLE, "openExample");
+    shortcut(button, action);
+    button.getAccessibleContext().setAccessibleDescription(EXAMPLE_DESCRIPTION);
+    var route =
+        new RouteLine(
+            "site",
+            "text-primary",
+            "Explore a sample site",
+            EXAMPLE_DESCRIPTION,
+            button,
+            2 * SPACE_24);
+    route.setBorder(
+        BorderFactory.createCompoundBorder(
+            Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0), Ui.pad(SPACE_12, 0, 0, 0)));
+    return route;
   }
 
   private void waitForRecents() {
@@ -426,7 +456,8 @@ public final class WelcomePanel extends StudioPanel {
               2 * SPACE_24);
       remote.setBorder(
           BorderFactory.createCompoundBorder(
-              Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0), Ui.pad(SPACE_12, 0, 0, 0)));
+              Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0),
+              Ui.pad(SPACE_12, 0, actions.siteActions().has(OPEN_EXAMPLE) ? SPACE_12 : 0, 0)));
       local.setBorder(Ui.pad(0, 0, SPACE_12, 0));
       routeRows.add(local);
       routeRows.add(remote);
@@ -548,7 +579,11 @@ public final class WelcomePanel extends StudioPanel {
   }
 
   private static void shortcut(JButton button, String id) {
-    var key = Actions.get(id).keyText();
+    shortcut(button, Actions.get(id));
+  }
+
+  private static void shortcut(JButton button, StudioAction action) {
+    var key = action.keyText();
     if (key.isEmpty()) return;
     var text = button.getText();
     button.setText(text + "  " + key);

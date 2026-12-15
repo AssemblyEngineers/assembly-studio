@@ -34,6 +34,26 @@ application {
         )
 }
 
+// Share the exact public file inventory with the example opener. In particular, the optional
+// game artwork and any files beside a developer's copy of the site stay out of all distributions.
+val exampleFiles = file("app/src/main/resources/org/assemblyengine/studio/example-files.txt")
+    .readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+distributions.main {
+    contents {
+        from("demo") {
+            into("demo")
+            include(exampleFiles)
+            includeEmptyDirs = false
+            val source = projectDir.canonicalFile.resolve("demo")
+            eachFile {
+                check(file.canonicalFile == source.resolve(relativeSourcePath.pathString)) {
+                    "The example file must not be a symbolic link: ${relativeSourcePath.pathString}"
+                }
+            }
+        }
+    }
+}
+
 // Prints the Java home of the toolchain the app is built for, so ./studio can launch with it
 // whatever Java the shell's PATH has.
 tasks.register("studioJavaHome") {
@@ -46,6 +66,8 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("-Xlint:all,-serial", "-Xdoclint:all/private,-missing", "-Werror"))
 }
 
+val studioDistribution = tasks.distZip.flatMap { it.archiveFile }
+
 tasks.test {
     doNotTrackState("Desktop tests use the current desktop session and mutable Engine fixtures and runtimes.")
     useJUnitPlatform()
@@ -55,6 +77,8 @@ tasks.test {
         "--enable-native-access=ALL-UNNAMED",
     )
     outputs.dir("app/build/screenshots/workspace")
+    inputs.file(studioDistribution)
+    systemProperty("studio.test.distribution", studioDistribution.get().asFile.absolutePath)
     systemProperty("java.awt.headless", !providers.gradleProperty("studioDisplay").isPresent)
 }
 

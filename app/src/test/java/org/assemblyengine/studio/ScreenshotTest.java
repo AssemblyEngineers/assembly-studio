@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -46,6 +47,7 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.forms.EarthworkFixture;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -641,6 +643,43 @@ class ScreenshotTest {
       @Override
       public void status(String text) {}
     };
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void welcomeExample(Theme theme) throws Exception {
+    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
+    for (var size : List.of(MINIMUM, new Dimension(WIDTH, HEIGHT))) {
+      shoot(
+          "welcome-example-" + size.width,
+          theme,
+          ignored -> {
+            var actions =
+                new Screens(ROOT, preferences)
+                .new WelcomeActions(null, site -> {}, moved -> Optional.empty());
+            var panel = new WelcomePanel(List.of(), actions);
+            panel.refreshActions(true);
+            return panel;
+          },
+          0,
+          ScreenshotTest::assertExampleFits,
+          size);
+    }
+  }
+
+  private static void assertExampleFits(JComponent screen) {
+    for (var name :
+        List.of("openSiteFolder", "startFromServer", "openPlanDirectory", "openExample")) {
+      var button = named(screen, name);
+      assertNotNull(button, name);
+      var bounds = SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), screen);
+      assertTrue(new Rectangle(screen.getSize()).contains(bounds), name + " fits in Welcome");
+      assertEquals(
+          button,
+          SwingUtilities.getDeepestComponentAt(
+              screen, (int) bounds.getCenterX(), (int) bounds.getCenterY()),
+          name + " remains exposed");
+    }
   }
 
   @ParameterizedTest

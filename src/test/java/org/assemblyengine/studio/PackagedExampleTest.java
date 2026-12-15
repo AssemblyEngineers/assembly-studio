@@ -1,0 +1,387 @@
+package org.assemblyengine.studio;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Window;
+import java.awt.event.KeyEvent;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import java.util.zip.ZipFile;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JMenuItem;
+import javax.swing.JRootPane;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.KeyBindings;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.demo.DemoScene;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.StudioDesk;
+import org.assemblyengine.studio.workspace.WorkspaceFrame;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class PackagedExampleTest {
+  private static final String EXAMPLE = "file.open-example";
+  private static final Path DESIGN = Path.of("plots/east.ae");
+
+  @TempDir Path temporary;
+
+  @Test
+  void standaloneWelcomeOpensTheExampleAndKeepsPackagedFilesIntact() throws Exception {
+    var installed = unpack();
+    var before = files(installed.resolve("demo"));
+    assertEquals(
+        Set.copyOf(ExampleSite.inventory().stream().map(Path::of).toList()), before.keySet());
+    runFromElsewhere(installed, "available");
+    assertEquals(before, files(installed.resolve("demo")));
+    var recording = installed.resolve("demo/serve/inspector.jsonl");
+    Files.delete(recording);
+    runFromElsewhere(installed, "missing");
+    before.remove(Path.of("serve/inspector.jsonl"));
+    assertEquals(before, files(installed.resolve("demo")));
+  }
+
+  private Path unpack() throws IOException {
+    var root = Files.createDirectory(temporary.resolve("distribution"));
+    try (var archive = new ZipFile(System.getProperty("studio.test.distribution"))) {
+      for (var entry : archive.stream().filter(entry -> !entry.isDirectory()).toList()) {
+        var path = root.resolve(entry.getName()).normalize();
+        assertTrue(path.startsWith(root));
+        Files.createDirectories(path.getParent());
+        try (var bytes = archive.getInputStream(entry)) {
+          Files.copy(bytes, path);
+        }
+      }
+    }
+    return root.resolve("assembly-studio");
+  }
+
+  private void runFromElsewhere(Path installed, String state) throws Exception {
+    var launch = Files.createDirectory(temporary.resolve(state));
+    var cwd = Files.createDirectory(launch.resolve("working directory"));
+    var home = Files.createDirectory(launch.resolve("home"));
+    var scratch = Files.createDirectory(launch.resolve("scratch"));
+    var log = launch.resolve("studio.log");
+    var testClasses =
+        Path.of(Probe.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    var builder =
+        new ProcessBuilder(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Djava.awt.headless=true",
+            "-Duser.home=" + home,
+            "-Djava.io.tmpdir=" + scratch,
+            "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+            "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+            "--enable-native-access=ALL-UNNAMED",
+            "-cp",
+            installed.resolve("lib/*") + File.pathSeparator + testClasses,
+            Probe.class.getName(),
+            installed.toString(),
+            state);
+    var process =
+        builder
+            .directory(cwd.toFile())
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start();
+    if (!process.waitFor(40, TimeUnit.SECONDS)) {
+      process.destroyForcibly().waitFor();
+      throw new AssertionError("Studio did not exit.\n" + Files.readString(log));
+    }
+    assertEquals(0, process.exitValue(), Files.readString(log));
+    try (var files = Files.list(scratch)) {
+      assertTrue(
+          files.noneMatch(
+              file -> file.getFileName().toString().startsWith("assembly-studio-example-")),
+          "Studio removes its working copy after exit");
+    }
+  }
+
+  private record FileIdentity(FileTime modified, String sha256) {}
+
+  private static Map<Path, FileIdentity> files(Path directory) throws Exception {
+    var sha256 = MessageDigest.getInstance("SHA-256");
+    var fingerprints = new HashMap<Path, FileIdentity>();
+    try (var files = Files.walk(directory)) {
+      for (var file : files.filter(Files::isRegularFile).toList()) {
+        var digest = HexFormat.of().formatHex(sha256.digest(Files.readAllBytes(file)));
+        fingerprints.put(
+            directory.relativize(file), new FileIdentity(Files.getLastModifiedTime(file), digest));
+      }
+    }
+    return fingerprints;
+  }
+
+  /// Runs with only the shipped application and dependencies on the application classpath.
+  public static final class Probe {
+    private Probe() {}
+
+    public static void main(String[] args) throws Exception {
+      verify(Path.of(args[0]), args[1].equals("missing"));
+      require(Window.getWindows().length == 0, "Exploring must not show a native prompt");
+    }
+
+    private static void verify(Path installed, boolean missing) throws Exception {
+      var root = StudioMain.applicationRoot();
+      require(Files.isSameFile(installed, root), "Studio found the wrong installation");
+      var preferences =
+          StudioPreferences.deferred(
+              Path.of(
+                  System.getProperty("user.home"),
+                  ".config",
+                  "assembly-studio",
+                  "preferences.properties"));
+      var screens = new Screens(root, preferences);
+      var chosen = new ArrayList<Screens.SiteSelection>();
+      Screens.launchSavedSites(
+              preferences,
+              () -> registerExample(screens, chosen),
+              site -> {
+                throw new AssertionError("First launch unexpectedly restored a site");
+              })
+          .get(10, TimeUnit.SECONDS);
+      require(
+          chosen.size() == 3 && chosen.stream().distinct().count() == 1,
+          "The button, menu and shortcut should choose the same example");
+      var selection = chosen.getFirst();
+      checkNamedSitePreferences(screens, selection.path(), preferences);
+      var windowPreferences = screens.workspacePreferences(selection);
+      if (missing) {
+        checkMissingExample(screens, selection);
+      } else {
+        var site = screens.readSite(selection);
+        require(site.isDemo(), "The example must use the recorded language server");
+        require(!site.root().startsWith(root), "The example must have a separate working copy");
+        checkTerrain(site);
+        var savedText = inspectAndSave(site, windowPreferences);
+        checkReopenedExample(
+            screens.readSite(selection), site.root(), savedText, windowPreferences);
+      }
+      require(
+          preferences.recentSites().isEmpty() && preferences.startupSites().isEmpty(),
+          "The example must leave site history empty");
+      WorkspaceFrame.closeWrites(preferences.flushWrites()).completion().get(5, TimeUnit.SECONDS);
+      require(Files.notExists(preferences.directory()), "Exploring must not write user settings");
+      require(ChildProcesses.shared().running().isEmpty(), "The example must not start an Engine");
+    }
+
+    private static void registerExample(Screens screens, List<Screens.SiteSelection> chosen) {
+      StudioTheme.install(Theme.DARK);
+      StudioDesk.install();
+      var context = screens.new WelcomeActions(null, chosen::add, ignored -> Optional.empty());
+      var panel = context.createPanel();
+      require(panel.selectedRecent() == null, "First launch must start with empty recent sites");
+      var button =
+          (JButton)
+              find(
+                  panel,
+                  component ->
+                      component instanceof JButton item
+                          && EXAMPLE.equals(item.getClientProperty("studio.actionId")));
+      require(
+          button != null && button.isEnabled(), "Welcome must offer the example without an engine");
+      require(
+          "Open sample".equals(button.getAccessibleContext().getAccessibleName()),
+          "The example button needs an accessible name");
+      button.doClick();
+      var file = MenuBars.build(context).getMenu(0);
+      var item =
+          Arrays.stream(file.getMenuComponents())
+              .filter(part ->
+                  part instanceof JMenuItem menu
+                      && EXAMPLE.equals(menu.getClientProperty("studio.actionId")))
+              .map(JMenuItem.class::cast)
+              .findFirst()
+              .orElseThrow();
+      item.doClick();
+      var key = item.getAccelerator();
+      require(key != null, "The File menu needs a key equivalent");
+      var window = new JRootPane();
+      window.setContentPane(panel);
+      KeyBindings.install(window, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, context);
+      require(
+          SwingUtilities.processKeyBindings(
+              new KeyEvent(
+                  button,
+                  KeyEvent.KEY_PRESSED,
+                  0,
+                  key.getModifiers(),
+                  key.getKeyCode(),
+                  KeyEvent.CHAR_UNDEFINED)),
+          "Welcome must route the example shortcut");
+    }
+
+    private static void checkNamedSitePreferences(
+        Screens screens, Path folder, StudioPreferences preferences) {
+      for (boolean recorded : List.of(false, true)) {
+        var selection = new Screens.SiteSelection(folder, recorded, null);
+        require(
+            screens.workspacePreferences(selection) == preferences,
+            "Named sites must keep their own preferences");
+      }
+    }
+
+    private static void checkMissingExample(Screens screens, Screens.SiteSelection selected) {
+      try {
+        screens.readSite(selected);
+      } catch (IOException missing) {
+        require(
+            missing.getMessage().contains("serve/inspector.jsonl"),
+            "The missing recording must be identified");
+        return;
+      }
+      throw new AssertionError("An incomplete example opened");
+    }
+
+    private static void checkTerrain(DemoSite site) throws Exception {
+      var recorded = DemoScene.open(site.root());
+      try {
+        recorded.loaded().get(10, TimeUnit.SECONDS);
+        require(recorded.meshes().size() == 4, "The four recorded terrain tiles must load");
+      } finally {
+        recorded.close();
+      }
+    }
+
+    private static String inspectAndSave(DemoSite site, StudioPreferences preferences)
+        throws Exception {
+      var file = site.root().resolve(DESIGN);
+      var source = Files.readString(file);
+      var edit = "\n// Example edit\n";
+      var workspace = openWorkspace(site, preferences);
+      try {
+        await(() -> onEdt(() -> !workspace.loading()));
+        onEdt(() -> {
+          require(
+              find(workspace, View3dPane.class::isInstance) != null, "The preview must be present");
+          workspace.run("view.inspector");
+          require(
+              find(
+                      workspace,
+                      component -> component.getClass().getSimpleName().equals("ElementInspector"))
+                  != null,
+              "The Inspector must open");
+          var editor = sourceEditor(workspace, source);
+          require(editor != null, "The recorded design file must open in the editor");
+          editor.setCaretPosition(source.length());
+          editor.replaceSelection(edit);
+          workspace.run("file.save");
+          return null;
+        });
+        await(() -> Files.readString(file).equals(source + edit));
+        await(() -> onEdt(() -> !workspace.loading()));
+        closeWorkspace(workspace);
+        return source + edit;
+      } finally {
+        dispose(workspace);
+      }
+    }
+
+    private static void checkReopenedExample(
+        DemoSite reopened, Path firstRoot, String savedText, StudioPreferences preferences)
+        throws Exception {
+      require(reopened.root().equals(firstRoot), "Welcome should reopen the same working copy");
+      var workspace = openWorkspace(reopened, preferences);
+      try {
+        await(() -> onEdt(() -> !workspace.loading()));
+        require(
+            onEdt(() -> sourceEditor(workspace, savedText) != null),
+            "The reopened workspace must show the saved text");
+        closeWorkspace(workspace);
+      } finally {
+        dispose(workspace);
+      }
+    }
+
+    private static WorkspaceView openWorkspace(DemoSite site, StudioPreferences preferences)
+        throws Exception {
+      return onEdt(
+          () -> new WorkspaceView(site, path -> {}, StudioTheme::switchTo, () -> {}, preferences));
+    }
+
+    private static void closeWorkspace(WorkspaceView workspace) throws Exception {
+      var closed = new CompletableFuture<Void>();
+      onEdt(() -> {
+        workspace.requestClose(
+            () -> closed.complete(null),
+            () ->
+                closed.completeExceptionally(
+                    new AssertionError("Closing the saved sample was blocked")));
+        return null;
+      });
+      closed.get(5, TimeUnit.SECONDS);
+    }
+
+    private static void dispose(WorkspaceView workspace) throws Exception {
+      onEdt(() -> {
+        workspace.dispose();
+        return null;
+      });
+    }
+
+    private static JTextComponent sourceEditor(WorkspaceView workspace, String source) {
+      return (JTextComponent)
+          find(
+              workspace,
+              component ->
+                  component instanceof JTextComponent text && text.getText().equals(source));
+    }
+
+    private static Component find(Component root, Predicate<Component> matches) {
+      if (matches.test(root)) return root;
+      if (root instanceof Container parent) {
+        for (var child : parent.getComponents()) {
+          var found = find(child, matches);
+          if (found != null) return found;
+        }
+      }
+      return null;
+    }
+
+    private static <T> T onEdt(Callable<T> operation) throws Exception {
+      var result = new FutureTask<>(operation);
+      SwingUtilities.invokeAndWait(result);
+      return result.get();
+    }
+
+    private static void await(Callable<Boolean> complete) throws Exception {
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!complete.call()) {
+        require(System.nanoTime() < deadline, "The workspace did not finish the operation");
+        Thread.sleep(20);
+      }
+    }
+
+    private static void require(boolean condition, String message) {
+      if (!condition) throw new AssertionError(message);
+    }
+  }
+}

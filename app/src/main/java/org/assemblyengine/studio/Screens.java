@@ -7,6 +7,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -32,6 +33,7 @@ import org.assemblyengine.studio.actions.HelpDialogs;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -70,6 +72,7 @@ public final class Screens {
   private static final int WELCOME_MINIMUM_HEIGHT = 640;
 
   private final Path root;
+  private final ExampleSite example;
   private final StudioPreferences preferences;
   private final QuitCoordinator quit;
   private final org.assemblyengine.studio.cli.SiteCommandOwnership ownership =
@@ -80,8 +83,7 @@ public final class Screens {
   private final Runnable exit;
   private final Runnable hardExit;
   private final java.util.Set<SiteOpening> opening = new java.util.LinkedHashSet<>();
-  private final java.util.Map<WorkspaceFrame, RecentSite> openSites =
-      new java.util.LinkedHashMap<>();
+  private final java.util.Map<WorkspaceFrame, OpenSite> openSites = new java.util.LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
   private boolean starting;
   private StartupActivation startupActivation;
@@ -91,11 +93,12 @@ public final class Screens {
   private PreferenceWrite latestRecentWrite;
   private PreferenceWrite latestThemeWrite;
 
-  /// @param root the repository root, which holds the `demo` folder the screens read
+  /// @param root the source directory containing the screen previews' `demo` folder
   public Screens(Path root) {
     this(root, null);
   }
 
+  /// @param root the application or source directory containing the supplied `demo` folder
   public Screens(Path root, StudioPreferences preferences) {
     this(root, preferences, () -> System.exit(0), Screens::haltProcess);
   }
@@ -144,6 +147,7 @@ public final class Screens {
       Runnable hardExit,
       ReopenAfterQuit reopenAfterQuit) {
     this.root = root;
+    example = new ExampleSite(root);
     this.preferences = preferences;
     this.exit = exit;
     this.hardExit = hardExit;
@@ -314,6 +318,8 @@ public final class Screens {
         openSites.entrySet().stream()
             .filter(entry -> entry.getKey().isDisplayable())
             .map(java.util.Map.Entry::getValue)
+            .filter(site -> !site.example())
+            .map(OpenSite::recent)
             .distinct()
             .toList();
     quit.requestQuit(
@@ -515,6 +521,7 @@ public final class Screens {
             if (!reopenAfterQuit.quitting())
               WorkspaceFrame.closeWrites(pendingPreferences()).keepAliveForWindowClose();
             actions.engine.cancelDiscovery();
+            actions.siteActions().close();
           }
         });
     frame.setSize(WELCOME_WIDTH, WELCOME_HEIGHT);
@@ -529,9 +536,57 @@ public final class Screens {
     openWorkspace(new SiteSelection(site, false, null), previous);
   }
 
-  record SiteSelection(Path path, boolean demo, Path previousLocation) {}
+  enum SiteMode {
+    LOCAL,
+    DEMO,
+    EXAMPLE
+  }
+
+  record SiteSelection(Path path, SiteMode mode, Path previousLocation) {
+    SiteSelection(Path path, boolean demo, Path previousLocation) {
+      this(path, demo ? SiteMode.DEMO : SiteMode.LOCAL, previousLocation);
+    }
+
+    boolean demo() {
+      return mode != SiteMode.LOCAL;
+    }
+
+    boolean example() {
+      return mode == SiteMode.EXAMPLE;
+    }
+  }
+
+  private record OpenSite(Path path, SiteMode mode) {
+    boolean example() {
+      return mode == SiteMode.EXAMPLE;
+    }
+
+    boolean matches(Path requested, SiteSelection selection) {
+      // The example's public location and its working copy identify the same session window.
+      if (example() || selection.example()) return example() && selection.example();
+      return path.equals(requested);
+    }
+
+    RecentSite recent() {
+      return new RecentSite(path, null, mode == SiteMode.DEMO);
+    }
+  }
 
   private record OpenedSite(DemoSite site, SiteMemory.Prepared memory) {}
+
+  DemoSite readSite(SiteSelection selection) throws IOException {
+    return switch (selection.mode()) {
+      case EXAMPLE -> example.open();
+      case DEMO -> DemoSite.open(selection.path());
+      case LOCAL -> DemoSite.openLocal(selection.path());
+    };
+  }
+
+  /// Layouts are keyed by site folder. A sample window has no persistent site preferences because
+  /// its folder expires with this session. The theme action still uses Studio's preferences.
+  StudioPreferences workspacePreferences(SiteSelection selection) {
+    return selection.example() ? null : preferences;
+  }
 
   private void openWorkspace(SiteSelection selection, JFrame previous) {
     if (reopenAfterQuit.quitting()) return;
@@ -557,10 +612,10 @@ public final class Screens {
     for (var entry : openSites.entrySet()) {
       var frame = entry.getKey();
       var open = entry.getValue();
-      if (!frame.isDisplayable() || !open.path().equals(root)) continue;
+      if (!frame.isDisplayable() || !open.matches(root, selection)) continue;
       if (previous != null && previous == welcomeFrame) previous.dispose();
       raise(frame);
-      rememberSite(open.path(), open.demo(), selection.previousLocation(), frame);
+      rememberSite(open, selection.previousLocation(), frame);
       return true;
     }
     return false;
@@ -580,7 +635,10 @@ public final class Screens {
       this.selection = selection;
       this.previous = previous;
       startup = starting && previous == null ? startupActivation : null;
-      loading = openingPanel(selection.path());
+      loading =
+          selection.example()
+              ? openingPanel("Studio is opening the example.", null)
+              : openingPanel(selection.path());
       worker =
           new SiteOpenTask<>(
               operation, this::readSite, this::isWaiting, this::siteRead, this::readFailed);
@@ -620,9 +678,8 @@ public final class Screens {
       SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
     }
 
-    private OpenedSite readSite() {
-      var site = selection.path();
-      var opened = selection.demo() ? DemoSite.open(site) : DemoSite.openLocal(site);
+    private OpenedSite readSite() throws IOException {
+      var opened = Screens.this.readSite(selection);
       var memory =
           preferences == null || opened.isDemo()
               ? null
@@ -666,25 +723,33 @@ public final class Screens {
               Screens.this::saveTheme,
               quit,
               Screens.this::requestQuit,
-              preferences,
+              workspacePreferences(selection),
               mutationRuns,
               localCommandRuns,
               operations,
               opened.memory(),
               Screens.this::pendingPreferences);
-      trackWorkspaceWindow(frame, site);
+      var open = new OpenSite(site.root(), selection.mode());
+      trackWorkspaceWindow(frame, open);
       frame.place(previous);
       frame.setVisible(true);
       if (startup != null) startup.opened();
       raise(frame);
       SwingUtilities.invokeLater(() -> focusWorkspace(frame));
       StudioDiagnostics.windowPipeline(frame.getGraphicsConfiguration());
-      rememberSite(site.root(), site.isDemo(), selection.previousLocation(), frame);
+      rememberSite(open, selection.previousLocation(), frame);
     }
 
     private void readFailed(Throwable failure) {
       StudioDiagnostics.record("site open failed type=" + failure.getClass().getSimpleName());
       loading.dismiss();
+      if (selection.example()
+          && previous != null
+          && previous.getContentPane() instanceof WelcomePanel panel) {
+        panel.showFeedback(
+            "Studio couldn't open the example. You can still open a site or plan folder.");
+        return;
+      }
       boolean timedOut = failure instanceof TimeoutException;
       ProblemDetails.show(
           previous,
@@ -707,10 +772,10 @@ public final class Screens {
     }
   }
 
-  private void trackWorkspaceWindow(WorkspaceFrame frame, DemoSite site) {
-    var path = site.root();
+  private void trackWorkspaceWindow(WorkspaceFrame frame, OpenSite site) {
+    var path = site.path();
     frame.getRootPane().putClientProperty(WORKSPACE_SITE, path);
-    openSites.put(frame, new RecentSite(path, null, site.isDemo()));
+    openSites.put(frame, site);
     frame.addWindowListener(
         new WindowAdapter() {
           @Override
@@ -732,14 +797,19 @@ public final class Screens {
 
   /// The window shown while Studio reads a site. Cancel abandons the scan without waiting.
   static DialogScaffold openingPanel(Path site) {
+    return openingPanel(
+        "Studio is opening this site.", site.toAbsolutePath().normalize().toString());
+  }
+
+  private static DialogScaffold openingPanel(String heading, String location) {
     var scaffold =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading("Studio is opening this site.")
-            .intro(site.toAbsolutePath().normalize().toString())
-            .body(
-                Prose.small(
-                    "Cancel to close this window without opening the site.", "text-secondary"))
-            .closeLabel("Cancel");
+            .heading(heading);
+    if (location != null) scaffold.intro(location);
+    scaffold
+        .body(
+            Prose.small("Cancel to close this window without opening the site.", "text-secondary"))
+        .closeLabel("Cancel");
     scaffold.closeButton().setToolTipText("Cancel opening this site.");
     return scaffold;
   }
@@ -752,11 +822,13 @@ public final class Screens {
     openWorkspace(site, null);
   }
 
-  private void rememberSite(Path path, boolean demo, Path previousLocation, JFrame owner) {
-    if (preferences == null) return;
+  private void rememberSite(OpenSite site, Path previousLocation, JFrame owner) {
+    if (preferences == null || site.example()) return;
     var openedAt = Instant.now();
     PreferenceWrite write =
-        () -> preferences.recordSuccessfulOpen(path, openedAt, demo, previousLocation);
+        () ->
+            preferences.recordSuccessfulOpen(
+                site.path(), openedAt, site.mode() == SiteMode.DEMO, previousLocation);
     latestRecentWrite = write;
     persist(owner, write, () -> write == latestRecentWrite);
   }
@@ -803,6 +875,7 @@ public final class Screens {
     private final Consumer<SiteSelection> open;
     private final WorkspaceEngine engine;
     private final Function<Path, Optional<Path>> browseSite;
+    private final SiteActions actions = new SiteActions();
     private WelcomePanel panel;
 
     private WelcomeActions(JFrame frame, Consumer<SiteSelection> open) {
@@ -816,6 +889,15 @@ public final class Screens {
       this.browseSite = browseSite;
       engine = WorkspaceEngine.forWindow(preferences, frame, this::status);
       engine.bindSettings(() -> run("engine.settings"));
+      // A window-local registration limits the example's shortcut to Welcome.
+      actions.register(
+          SiteActions.SiteAction.of(
+                  WelcomePanel.OPEN_EXAMPLE,
+                  "Open sample",
+                  () ->
+                      open.accept(new SiteSelection(example.sourceSite(), SiteMode.EXAMPLE, null)))
+              .withKeys("shift meta E", "shift ctrl E")
+              .inMenu("File"));
     }
 
     WelcomePanel createPanel() {
@@ -857,6 +939,11 @@ public final class Screens {
     }
 
     @Override
+    public SiteActions siteActions() {
+      return actions;
+    }
+
+    @Override
     public boolean isActionSelected(String id) {
       return id.equals("app.reopen-sites")
           && (preferences == null || preferences.reopenSitesAtStartup());
@@ -866,6 +953,10 @@ public final class Screens {
     public void run(String id) {
       if (unavailableReason(id) != null) return;
       status(null);
+      if (actions.has(id)) {
+        actions.run(id);
+        return;
+      }
       switch (id) {
         case "window.close",
             "window.minimize",
@@ -952,6 +1043,7 @@ public final class Screens {
 
     @Override
     public String unavailableReason(String id) {
+      if (actions.has(id)) return actions.unavailableReason(id);
       Actions.get(id);
       return switch (id) {
         case "window.close",

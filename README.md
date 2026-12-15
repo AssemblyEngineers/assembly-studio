@@ -4,14 +4,18 @@ Assembly Studio is a Java 25 desktop app for Assembly Engine sites. Edit `.ae` d
 
 ## Run Studio
 
-From the repository root, launch the bundled demo or open a local site that contains a `site.ae` file.
+From the repository root, run `./launch` and choose **Open sample** in Welcome. Browse the
+design files, preview and Inspector locally with recorded data. Saved edits live in a temporary
+copy until you quit. You can also open a local site that contains a `site.ae` file.
 
 ```sh
-./launch --demo-site demo/sites/neotrains-east
+./launch
 ./launch --site /path/to/site
 ```
 
-The Gradle wrapper builds the app and uses a Java 25 toolchain. The read-only demo uses recorded data. The packaged 3D preview currently includes native libraries for macOS on Apple silicon.
+The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay recorded data for a named
+site folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
+includes native libraries for macOS on Apple silicon.
 
 For live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/site` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
 
