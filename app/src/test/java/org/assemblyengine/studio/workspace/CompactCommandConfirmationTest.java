@@ -13,18 +13,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.formdev.flatlaf.ui.FlatComboBoxUI;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
-import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
+import javax.swing.CellRendererPane;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -33,7 +35,6 @@ import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
@@ -47,6 +48,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Dates;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -294,7 +296,7 @@ class CompactCommandConfirmationTest {
   }
 
   @Test
-  void confirmedPlanWithoutAnApplyReceiptFitsTheRenderCommandAtBothWidths() throws Exception {
+  void confirmedPlanWithoutAnApplyReceiptFitsTheRenderCommandAsItResizes() throws Exception {
     var site = copyPlanInputs();
     var version = PlanInspection.inspect(site, PLAN).version();
     var state =
@@ -320,62 +322,115 @@ class CompactCommandConfirmationTest {
 
   private static void capturePlanWithoutApply(RenderAllPanel render, Theme theme) {
     screenshot(render, "render-without-apply", theme);
-    var text = assertSelectedPlanFits(render, "renderAllPlanPicker", "No local Apply receipt");
-    assertTrue(text.contains("Confirmed "), text);
-    render.setSize(320, render.getHeight());
-    layout(render);
-    var compact = assertSelectedPlanFits(render, "renderAllPlanPicker", "No local Apply receipt");
-    assertFalse(compact.contains("Confirmed "), compact);
     var picker = (JComboBox<?>) named(render, "renderAllPlanPicker");
-    assertTrue(picker.getToolTipText().contains("Confirmed "));
-    assertPopupShowsDate(picker);
-  }
+    var probe = new PaintedPlanValue();
+    picker.setUI(probe);
+    var summary = PLAN + " · No local Apply receipt";
+    var date = "Confirmed " + Dates.format(SAVED.plusSeconds(60));
+    var datedSummary = summary + " · " + date;
 
-  private static <E> void assertPopupShowsDate(JComboBox<E> picker) {
-    var option =
-        (JLabel)
-            picker
-                .getRenderer()
-                .getListCellRendererComponent(new JList<E>(), picker.getItemAt(0), 0, false, false);
-    assertTrue(option.getText().contains("Confirmed "));
+    // Render opens at the scaffold's minimum width. The date fits there with some platform fonts.
+    int minimumWidth = render.getMinimumSize().width;
+    assertEquals(minimumWidth, render.getWidth());
+    var minimum = probe.paintValue();
+    assertEquals(
+        minimum.fits(datedSummary) ? datedSummary : summary, minimum.text(), minimum::toString);
+
+    resize(render, StudioTheme.px("dialog-width-wide"));
+    assertEquals(datedSummary, probe.paintValue().text());
+
+    // Keep the space the layout reserves and give the label exactly one summary's worth of room.
+    int compactWidth = minimumWidth - minimum.availableWidth() + minimum.widthOf(summary);
+    resize(render, compactWidth);
+    var compact = probe.paintValue();
+    assertFalse(compact.fits(datedSummary), compact::toString);
+    assertEquals(summary, compact.text());
+    assertEquals(PLAN, picker.getSelectedItem());
+    assertEquals(PLAN, field(render, "renderAllPlan").getText());
+    assertTrue(picker.getToolTipText().contains("Plan " + PLAN + "<br>" + date));
+    var option = probe.selectedPopupRow();
+    assertEquals("<html>" + summary + "<br>" + date + "</html>", option.getText());
     assertTrue(option.getPreferredSize().width <= picker.getWidth(), option.getText());
   }
 
-  private static String assertSelectedPlanFits(Container form, String name, String state) {
+  private static void resize(JComponent panel, int width) {
+    panel.setSize(width, panel.getHeight());
+    layout(panel);
+  }
+
+  private static void assertSelectedPlanFits(Container form, String name, String state) {
     var picker = (JComboBox<?>) named(form, name);
     var probe = new PaintedPlanValue();
     picker.setUI(probe);
-    picker.doLayout();
-    var image =
-        new BufferedImage(picker.getWidth(), picker.getHeight(), BufferedImage.TYPE_INT_ARGB);
-    var graphics = image.createGraphics();
-    try {
-      picker.paint(graphics);
-    } finally {
-      graphics.dispose();
-    }
+    var value = probe.paintValue();
     assertEquals(PLAN, picker.getSelectedItem());
-    assertTrue(probe.text.startsWith(PLAN + " · " + state), probe.text);
-    assertTrue(probe.textWidth <= probe.availableWidth, probe.text);
+    assertTrue(value.text().startsWith(PLAN + " · " + state), value.text());
     assertTrue(picker.getToolTipText().contains(PLAN));
-    return probe.text;
   }
 
-  /// Observe the same value rectangle Swing used to paint, including the space reserved for the
-  /// arrow and the look and feel's cell padding.
+  private record PlanValue(String text, FontMetrics metrics, int availableWidth) {
+    int widthOf(String candidate) {
+      return metrics.stringWidth(candidate);
+    }
+
+    boolean fits(String candidate) {
+      return widthOf(candidate) <= availableWidth;
+    }
+  }
+
+  /// The delegate reserves the arrow before painting and installs its padding on the renderer only
+  /// for the duration of the paint.
   private static final class PaintedPlanValue extends FlatComboBoxUI {
-    private String text;
-    private int textWidth;
-    private int availableWidth;
+    private PlanValue value;
 
     @Override
-    public void paintCurrentValue(Graphics graphics, Rectangle bounds, boolean hasFocus) {
-      super.paintCurrentValue(graphics, bounds, hasFocus);
-      var label = (JLabel) currentValuePane.getComponent(0);
-      text = label.getText();
-      textWidth = label.getFontMetrics(label.getFont()).stringWidth(text);
-      var padding = UIManager.getInsets("ComboBox.padding");
-      availableWidth = bounds.width - padding.left - padding.right;
+    protected void installComponents() {
+      currentValuePane =
+          new CellRendererPane() {
+            @Override
+            public void paintComponent(
+                Graphics graphics,
+                Component component,
+                Container parent,
+                int x,
+                int y,
+                int width,
+                int height,
+                boolean validate) {
+              super.paintComponent(graphics, component, parent, x, y, width, height, validate);
+              var label = (JLabel) component;
+              var insets = label.getInsets();
+              value =
+                  new PlanValue(
+                      label.getText(),
+                      label.getFontMetrics(label.getFont()),
+                      width - insets.left - insets.right);
+              assertTrue(label.getPreferredSize().width <= width, value::toString);
+            }
+          };
+      super.installComponents();
+    }
+
+    private PlanValue paintValue() {
+      value = null;
+      comboBox.doLayout();
+      var image =
+          new BufferedImage(comboBox.getWidth(), comboBox.getHeight(), BufferedImage.TYPE_INT_ARGB);
+      var graphics = image.createGraphics();
+      try {
+        comboBox.paint(graphics);
+      } finally {
+        graphics.dispose();
+      }
+      return Objects.requireNonNull(value, "The combo box must paint its selected value");
+    }
+
+    private JLabel selectedPopupRow() {
+      return (JLabel)
+          listBox
+              .getCellRenderer()
+              .getListCellRendererComponent(
+                  listBox, comboBox.getSelectedItem(), comboBox.getSelectedIndex(), true, false);
     }
   }
 
