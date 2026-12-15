@@ -244,6 +244,26 @@ final class CommandPickers {
       String extension,
       Supplier<Journey.Browser> browser,
       Consumer<Path> selected) {
+    return fileChoice(
+        field,
+        title,
+        result,
+        extension,
+        browser,
+        path -> {
+          field.setText(path.toString());
+          selected.accept(path);
+        });
+  }
+
+  /// Delivers an approved path to a form that checks it before changing the reviewed input.
+  static JButton fileChoice(
+      JTextField field,
+      String title,
+      String result,
+      String extension,
+      Supplier<Journey.Browser> browser,
+      Consumer<Path> selected) {
     if (!(field.getClientProperty(CHOOSE) instanceof JButton button)) {
       throw new IllegalStateException("A file field must be built with CommandPickers.fileField.");
     }
@@ -254,9 +274,7 @@ final class CommandPickers {
             .file(button, title, result, chooserFolder(field.getText()), extension)
             .ifPresent(path -> {
               // A modal chooser can return after the form has locked its inputs.
-              if (!button.isEnabled()) return;
-              field.setText(path.toString());
-              selected.accept(path);
+              if (button.isEnabled()) selected.accept(path);
             }));
     button.setVisible(true);
     DialogScaffold.refit(button);

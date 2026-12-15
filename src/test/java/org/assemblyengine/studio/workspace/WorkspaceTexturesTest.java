@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -10,9 +11,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,11 +29,54 @@ class WorkspaceTexturesTest {
   private Path archive(String name, String game) throws Exception {
     var file = temp.resolve(name);
     try (var zip = new ZipOutputStream(Files.newOutputStream(file))) {
-      zip.putNextEntry(new ZipEntry("assembly-assets.json"));
-      zip.write(("{\"game\":\"" + game + "\"}").getBytes(StandardCharsets.UTF_8));
+      zip.putNextEntry(new ZipEntry(game == null ? "pack.mcmeta" : "assembly-assets.json"));
+      var json = game == null ? "{\"pack\":{}}" : "{\"game\":\"" + game + "\"}";
+      zip.write(json.getBytes(StandardCharsets.UTF_8));
       zip.closeEntry();
     }
     return file;
+  }
+
+  @Test
+  void theHostSharesMatchingArchivesAndKeepsUntaggedArchivesLocalToRender() throws Exception {
+    var right = archive("matching.zip", "1.20.1");
+    var wrong = archive("wrong version.zip", "1.21.1");
+    var untagged = archive("render pack.zip", null);
+    var invalid = Files.writeString(temp.resolve("invalid.zip"), "not a zip");
+    var registry = Files.createDirectories(temp.resolve("site/.ae/registry"));
+    var file =
+        Files.writeString(registry.resolve("a".repeat(64) + ".json"), "{\"game\":\"1.20.1\"}");
+    var target = WorkspaceTextures.Target.of(file);
+    var store = new AssetArchiveStore(temp.resolve("settings/site.txt"));
+    var assets = SceneAssets.standaloneRender(target.site(), store);
+    try {
+      SwingUtilities.invokeAndWait(() ->
+          assets.checkGameWith(() ->
+              new SceneAssets.GameCheck(() -> WorkspaceTextures.readGame(target), () -> true)));
+      var missing = choose(assets, untagged, Surface.PREVIEW);
+      assertEquals(Eligibility.REFUSED, missing.eligibility());
+      assertTrue(missing.message().contains("game version"));
+      assertFalse(Files.exists(store.file()));
+
+      assertEquals(Eligibility.SHARED, choose(assets, right, Surface.RENDER).eligibility());
+      assertEquals(Optional.of(right), store.read());
+      var mismatch = choose(assets, wrong, Surface.RENDER);
+      assertEquals(Eligibility.REFUSED, mismatch.eligibility());
+      assertTrue(mismatch.message().contains("1.21.1"));
+      assertEquals(Eligibility.REFUSED, choose(assets, wrong, Surface.PREVIEW).eligibility());
+      assertEquals(Eligibility.REFUSED, choose(assets, invalid, Surface.RENDER).eligibility());
+      assertEquals(Eligibility.RENDER_ONLY, choose(assets, untagged, Surface.RENDER).eligibility());
+      SwingUtilities.invokeAndWait(() -> assertEquals(Optional.of(right), assets.selected()));
+      assertEquals(Optional.of(right), store.read());
+    } finally {
+      SwingUtilities.invokeAndWait(assets::close);
+    }
+  }
+
+  private static Decision choose(SceneAssets assets, Path path, Surface surface) throws Exception {
+    var approved = new CompletableFuture<Decision>();
+    SwingUtilities.invokeAndWait(() -> assets.pick(path, surface, null, approved::complete));
+    return approved.get(5, TimeUnit.SECONDS);
   }
 
   @Test

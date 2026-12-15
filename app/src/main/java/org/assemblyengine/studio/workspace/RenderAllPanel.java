@@ -34,6 +34,10 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 
 final class RenderAllPanel extends LocalCommandPanel {
   private static final Pattern PLAN_ID = Pattern.compile("p-[0-9a-f]{16}");
@@ -41,7 +45,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   // Each saved view contributes one command to a batch.
   private static final int MAX_SAVED_VIEWS = 64;
 
-  private record PreparedViews(PlanInspection.Manifest manifest, String version) {
+  private record PreparedViews(PlanInspection.Manifest manifest, String version, String game) {
     boolean matches(PlanInspection.Result current) {
       return current != null
           && manifest.equals(current.manifest())
@@ -49,13 +53,22 @@ final class RenderAllPanel extends LocalCommandPanel {
     }
   }
 
+  private record ReviewedArchive(String argument, Checked archive) {}
+
   private JTextField plan, assets;
   private JComboBox<String> image;
   private JComboBox<String> view;
-  private boolean archivePickerInstalled;
   private Journey.Browser archiveBrowser = Journey.CHOOSERS;
+  private SceneAssets archiveChoices;
+  private boolean standaloneArchives;
+  private Runnable unsubscribeArchives = () -> {};
+  private Runnable cancelArchiveCheck = () -> {};
+  private boolean checkingArchive;
+  private Decision archiveDecision;
+  private ReviewedArchive reviewedArchive;
+  private SceneAssets.WriteProblem shownArchiveProblem;
+  private StudioPanel archiveSaveNotice;
   private boolean autoLoad;
-  private CommandDefaults defaults;
   private JButton load;
   private Prose discovery;
   private Prose archiveHint, outputFiles;
@@ -70,13 +83,12 @@ final class RenderAllPanel extends LocalCommandPanel {
       Path site,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
-      CommandForm.Selection selection) {
+      CommandForm.Selection selection,
+      SceneAssets siteArchives) {
+    var panel = new RenderAllPanel(site, () -> {});
+    if (siteArchives != null) panel.shareArchiveChoice(siteArchives);
     return showDialog(
-        parent,
-        "Render",
-        withEngine(
-            withOwner(withSelection(new RenderAllPanel(site, () -> {}), selection), owner),
-            engines));
+        parent, "Render", withEngine(withOwner(withSelection(panel, selection), owner), engines));
   }
 
   RenderAllPanel(Path site, Runnable closeDialog) {
@@ -132,6 +144,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     form.field(archiveLabel, CommandPickers.fileField(assets, archiveLabel), "");
     archiveHint = form.hintAt(1, 0);
     archiveHint.setName("renderAllArchiveHint");
+    archiveSaveNotice = new StudioPanel(new BorderLayout());
+    archiveSaveNotice.setOpaque(false);
+    archiveSaveNotice.setVisible(false);
+    form.full(archiveSaveNotice);
     view = new JComboBox<>(new String[] {ALL_VIEWS});
     view.setName("renderAllView");
     registerInput(view);
@@ -173,6 +189,11 @@ final class RenderAllPanel extends LocalCommandPanel {
   }
 
   private void invalidateViews() {
+    if (checkingArchive) {
+      cancelArchiveCheck.run();
+      checkingArchive = false;
+      archiveDecision = Decision.refuse("The selected plan changed. Choose the archive again.");
+    }
     generation++;
     prepared = null;
     discovery.setText("Load views from the saved plan.");
@@ -204,16 +225,21 @@ final class RenderAllPanel extends LocalCommandPanel {
         });
   }
 
-  private PlanInspection.Result inspectViews(String selected) {
+  private PreparedViews inspectViews(String selected) {
     try {
-      return inspect.apply(site(), selected);
+      var result = inspect.apply(site(), selected);
+      if (result == null || result.manifest() == null) return null;
+      var manifest = result.manifest();
+      var game = PlanInspection.registryGame(site(), manifest).orElse(null);
+      var provenance = manifest.provenance();
+      if (game == null && provenance != null && provenance.registry() != null) return null;
+      return new PreparedViews(manifest, result.version(), game);
     } catch (RuntimeException failure) {
-      return new PlanInspection.Result(
-          PlanInspection.Status.UNREADABLE, "Could not inspect saved views.", null);
+      return null;
     }
   }
 
-  private void publishViews(long request, CommandTarget selected, PlanInspection.Result result) {
+  private void publishViews(long request, CommandTarget selected, PreparedViews result) {
     if (disposed) return;
     // A changed selection can start a new read only after the previous one releases the loader.
     load.setEnabled(true);
@@ -246,10 +272,10 @@ final class RenderAllPanel extends LocalCommandPanel {
         : "Views unavailable. Inspect the plan before retrying.";
   }
 
-  private void showViewChoices(PlanInspection.Result result) {
+  private void showViewChoices(PreparedViews result) {
     var manifest = result.manifest();
     // Picker events need the reviewed manifest before publication, without retaining its cells.
-    prepared = new PreparedViews(manifest, result.version());
+    prepared = result;
     var selectedView = view.getSelectedItem();
     var choices = new ArrayList<String>();
     choices.add(ALL_VIEWS);
@@ -266,6 +292,17 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   @Override
   protected String inputProblem() {
+    var problem = archiveInputProblem();
+    if (problem != null) return problem;
+    if (plan.getText().isBlank()) return "Choose a saved plan.";
+    return prepared == null ? "Load views from the selected saved plan." : null;
+  }
+
+  private String archiveInputProblem() {
+    if (checkingArchive) {
+      inputHint(archiveHint, assets, "Checking the selected asset archive…", false);
+      return "Wait for the archive check to finish.";
+    }
     boolean missing = assets.getText().isBlank();
     boolean invalid = false;
     if (!missing) {
@@ -275,17 +312,34 @@ final class RenderAllPanel extends LocalCommandPanel {
         invalid = true;
       }
     }
-    inputHint(
-        archiveHint,
-        assets,
-        missing
-            ? "Choose the game's asset archive (.zip) to use its textures in the render."
-                + " The 3D view works without it."
-            : invalid ? "Choose a valid path to the asset archive." : null,
-        invalid);
-    if (missing || invalid) return "Choose an asset archive before rendering.";
-    if (plan.getText().isBlank()) return "Choose a saved plan.";
-    return prepared == null ? "Load views from the selected saved plan." : null;
+    var archive = reviewedArchive(assets.getText());
+    var mismatch = ArchiveSelection.planGameProblem(archive, planGame());
+    String hint = mismatch == null ? archiveHint(missing, invalid) : mismatch;
+    boolean refused =
+        archiveDecision != null && archiveDecision.eligibility() == Eligibility.REFUSED;
+    inputHint(archiveHint, assets, hint, invalid || mismatch != null || (refused && missing));
+    if (mismatch != null) return "Choose an archive for the saved plan's game version.";
+    return missing || invalid ? "Choose an asset archive before rendering." : null;
+  }
+
+  private String planGame() {
+    return prepared == null ? null : prepared.game();
+  }
+
+  private String archiveHint(boolean missing, boolean invalid) {
+    if (invalid) return "Choose a valid path to the asset archive.";
+    if (archiveDecision != null && archiveDecision.message() != null) {
+      if (archiveDecision.eligibility() == Eligibility.RENDER_ONLY)
+        return archiveDecision.message() + " This choice applies only to this render form.";
+      return archiveDecision.message();
+    }
+    var archive = reviewedArchive(assets.getText());
+    if (archive != null && archive.game() == null && planGame() != null)
+      return "This asset archive does not report a game version.";
+    return missing
+        ? "Choose the game's asset archive (.zip) to use its textures in the render."
+            + " The 3D view works without it."
+        : null;
   }
 
   @Override
@@ -327,13 +381,17 @@ final class RenderAllPanel extends LocalCommandPanel {
   @Override
   protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
     var selection = prepared;
+    var archive = reviewedArchive(frozen.getFirst().arguments().get(4));
     return submitBatch(
         frozen,
         batches.apply(frozen),
-        () ->
-            selection.matches(inspect.apply(site(), selection.manifest().planId()))
-                ? null
-                : "The saved plan changed or could not be inspected. Load views and review commands again.");
+        () -> {
+          if (!selection.matches(inspect.apply(site(), selection.manifest().planId())))
+            return "The saved plan changed or could not be inspected. Load views and review commands again.";
+          if (archive != null && !archive.stillAvailable())
+            return "The asset archive changed or could not be read. Choose it and review the commands again.";
+          return null;
+        });
   }
 
   @Override
@@ -409,6 +467,9 @@ final class RenderAllPanel extends LocalCommandPanel {
   void close() {
     disposed = true;
     generation++;
+    cancelArchiveCheck.run();
+    unsubscribeArchives.run();
+    if (standaloneArchives) archiveChoices.close();
     super.close();
   }
 
@@ -418,28 +479,91 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
-    this.defaults = defaults;
     targetPicker(plan, defaults.plans());
-    if (assets.getText().isBlank()) assets.setText(defaults.files().archive());
-    if (!archivePickerInstalled) {
-      archivePickerInstalled = true;
+    if (archiveChoices == null) {
+      standaloneArchives = true;
+      shareArchiveChoice(SceneAssets.standaloneRender(site(), defaults.files().archives()));
+    }
+    if (standaloneArchives && !checkingArchive && assets.getText().isBlank())
+      assets.setText(defaults.files().archive());
+    if (!autoLoad) {
       autoLoad = true;
       registerInput(
-          CommandPickers.file(
+          CommandPickers.fileChoice(
               assets,
               "Choose asset archive",
               "Use asset archive",
               "zip",
               () -> archiveBrowser,
-              path -> {
-                try {
-                  this.defaults.files().archives().save(path);
-                } catch (java.io.IOException failure) {
-                  showInputProblem(
-                      "Studio could not save this asset archive choice.", failure.toString());
-                }
-              }));
+              this::chooseArchive));
     }
     if (prepared == null && hasPlanId(plan.getText())) loadViews();
+  }
+
+  void shareArchiveChoice(SceneAssets choices) {
+    archiveChoices = choices;
+    unsubscribeArchives = choices.onRenderArchiveChange(this::archiveChoiceChanged);
+    archiveChoiceChanged();
+  }
+
+  private void archiveChoiceChanged() {
+    if (disposed) return;
+    showArchiveWriteProblem(archiveChoices.archiveWriteProblem());
+    // The archive already shown in the form is a review input. Only its own chooser can
+    // replace it, even if another surface changes or clears the site's choice.
+    if (!checkingArchive && assets.getText().isBlank()) {
+      archiveChoices
+          .renderArchive()
+          .ifPresent(archive -> {
+            archiveDecision = null;
+            reviewArchive(archive.path(), archive);
+          });
+    }
+  }
+
+  private void chooseArchive(Path path) {
+    if (disposed) return;
+    cancelArchiveCheck.run();
+    checkingArchive = true;
+    archiveDecision = null;
+    selectionChanged();
+    cancelArchiveCheck =
+        archiveChoices.pick(
+            path,
+            Surface.RENDER,
+            planGame(),
+            decision -> {
+              if (disposed) return;
+              checkingArchive = false;
+              archiveDecision = decision;
+              if (decision.eligibility() != Eligibility.REFUSED)
+                reviewArchive(path, decision.archive());
+              selectionChanged();
+            });
+  }
+
+  private Checked reviewedArchive(String argument) {
+    return reviewedArchive != null && reviewedArchive.argument().equals(argument)
+        ? reviewedArchive.archive()
+        : null;
+  }
+
+  private void reviewArchive(Path path, Checked archive) {
+    reviewedArchive = new ReviewedArchive(path.toString(), archive);
+    assets.setText(reviewedArchive.argument());
+  }
+
+  private void showArchiveWriteProblem(SceneAssets.WriteProblem problem) {
+    if (shownArchiveProblem == problem) return;
+    shownArchiveProblem = problem;
+    archiveSaveNotice.removeAll();
+    archiveSaveNotice.setVisible(problem != null);
+    if (problem != null) {
+      var retry = Buttons.secondary("Retry save");
+      retry.setName("renderAllRetryArchiveSave");
+      retry.addActionListener(event -> problem.retry().run());
+      archiveSaveNotice.add(Banner.inline(Banner.Kind.WARN, problem.message(), null, retry));
+    }
+    fit();
   }
 }

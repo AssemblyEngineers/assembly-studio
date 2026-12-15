@@ -149,9 +149,12 @@ public final class RenderGeneration {
     validateArchivePath(assets);
   }
 
-  private static void validateArchivePath(String assets) {
-    // The engine resolves a relative path against the site and takes an absolute one as it is, so a
-    // chosen archive outside the site needs no copy.
+  /// Checks the Render command's archive argument before a form can share the choice.
+  ///
+  /// @throws IllegalArgumentException if the argument fails the Render command's path rules
+  public static void validateArchivePath(String assets) {
+    // The command adapter uses portable path spelling. The engine resolves a relative path against
+    // the site and takes an absolute one as it is.
     if (assets == null
         || assets.isBlank()
         || assets.indexOf('\0') >= 0

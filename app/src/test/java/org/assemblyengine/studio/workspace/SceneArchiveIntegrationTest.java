@@ -1,21 +1,28 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitEnabled;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.IOException;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
+import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
@@ -36,13 +43,14 @@ class SceneArchiveIntegrationTest {
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
   private static final String ASSETS =
       "sha256:5bfeac6b3091e878888dc76a9d6ba78ac96998845f80141e872b24f561524db5";
+  private static final String PLAN = "p-49bcd844612d72ac";
   private static final int STONE_RGBA = 0x7D7D7DFF;
   private static final Path RESOURCES = TestEngine.projectRoot().resolve("app/src/test/resources");
 
   @TempDir Path temp;
 
   @Test
-  void choosingTexturesAfterOpeningWithoutThemFeedsThePreviewAndRenderDefault() throws Exception {
+  void previewAndRenderShareChoicesWithoutRetargetingAnOpenReview() throws Exception {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "The pinned Engine is required");
     var root = syntheticSite();
@@ -50,6 +58,7 @@ class SceneArchiveIntegrationTest {
         Files.copy(
             RESOURCES.resolve("org/assemblyengine/studio/view3d/scene-tiles/assets.zip"),
             temp.resolve("Synthetic textures.zip"));
+    var replacement = Files.copy(archive, temp.resolve("Builder's second textures.zip"));
     var preferences = new StudioPreferences(temp.resolve("preferences/studio.properties"));
     preferences.setSiteTrust(root, true);
     preferences.setEnginePath(engine);
@@ -66,8 +75,20 @@ class SceneArchiveIntegrationTest {
       session
           .setContext(Change.select(SNAPSHOT), Change.select(BLOCK_LIST))
           .get(30, TimeUnit.SECONDS);
-      var untextured = awaitWorld(view, false);
+      verifyHandoff(view, root, preferences, archive, replacement);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void verifyHandoff(
+      WorkspaceView view, Path root, StudioPreferences preferences, Path archive, Path replacement)
+      throws Exception {
+    var untextured = awaitWorld(view, false);
+    var panel = edt(() -> renderForm(view, root, replacement));
+    try {
       SwingUtilities.invokeAndWait(() -> {
+        assertFalse(button(panel, "renderAllRun").isEnabled());
         assertTrue(view.localScene().offeringAssets());
         view.localScene().chooseWith(() -> Optional.of(archive));
         view.run("scene.choose-assets");
@@ -75,19 +96,77 @@ class SceneArchiveIntegrationTest {
       var textured = awaitWorld(view, true);
       assertTrue(untextured.isClosed());
       assertStoneInAtlas(textured);
+      awaitEnabled(edt(() -> button(panel, "renderAllRun")));
+      assertReviewedArchive(panel, archive);
+
+      SwingUtilities.invokeAndWait(() -> view.run("scene.clear-assets"));
+      var cleared = awaitWorld(view, false);
+      assertTrue(textured.isClosed());
+      assertReviewedArchive(panel, archive);
+      assertEquals("", CommandDefaults.LocalFiles.read(root, preferences).archive());
+      SwingUtilities.invokeAndWait(() -> button(panel, "renderAllAssetsChoose").doClick(0));
+
+      var updated = awaitWorld(view, true);
+      assertTrue(cleared.isClosed());
+      assertStoneInAtlas(updated);
+      assertReviewedArchive(panel, replacement);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(Optional.of(archive), view.localScene().selectedArchive());
+        assertEquals(Optional.of(replacement), view.localScene().selectedArchive());
         assertFalse(view.localScene().offeringAssets());
       });
       assertEquals(
-          archive.toString(), CommandDefaults.LocalFiles.read(root, preferences).archive());
-      SwingUtilities.invokeAndWait(() -> view.run("scene.clear-assets"));
-      awaitWorld(view, false);
-      assertTrue(textured.isClosed());
-      assertEquals("", CommandDefaults.LocalFiles.read(root, preferences).archive());
+          replacement.toString(), CommandDefaults.LocalFiles.read(root, preferences).archive());
+      assertFalse(Files.exists(root.resolve("asset-archives")));
     } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
+      SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  private static RenderAllPanel renderForm(WorkspaceView view, Path root, Path replacement) {
+    var manifest = new PlanInspection.Manifest(PLAN, false, 1, null, List.of("iso", "top"));
+    var panel =
+        new RenderAllPanel(
+            root,
+            () -> {},
+            (site, plan) ->
+                new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "Test plan", manifest),
+            commands -> fail("Changing the archive must not start a render"));
+    panel.shareArchiveChoice(view.localScene().archiveChoices());
+    LocalCommandPanel.withEngine(panel, view.engines());
+    LocalCommandPanel.withDefaults(
+        panel, new CommandFixture(root).plans(List.of(PLAN), PLAN).build());
+    panel.archiveBrowser(
+        new Journey.Browser() {
+          public Optional<Path> folder(Component parent, String title, String result, Path start) {
+            return fail("Render chooses an archive file");
+          }
+
+          public Optional<Path> file(
+              Component parent, String title, String result, Path start, String extension) {
+            return Optional.of(replacement);
+          }
+        });
+    return panel;
+  }
+
+  private static void assertReviewedArchive(RenderAllPanel panel, Path archive) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(button(panel, "renderAllRun").isEnabled());
+      assertEquals(
+          List.of(archive.toString(), archive.toString()),
+          panel.invocations().stream().map(invocation -> invocation.arguments().get(4)).toList());
+    });
+  }
+
+  private static JButton button(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JButton button && name.equals(button.getName())) return button;
+      if (child instanceof Container nested) {
+        var found = button(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static void assertStoneInAtlas(TileStreamer streamer) {

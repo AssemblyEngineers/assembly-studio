@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
@@ -27,6 +26,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.ArchiveSelection.BlockListGame;
 
 /// Per-window texture setup. All archive reads and builds run away from the event thread.
 final class WorkspaceTextures {
@@ -34,7 +34,6 @@ final class WorkspaceTextures {
   private final WorkspaceView owner;
   private final LocalScene scene;
   private final Runnable stopArchiveListener;
-  private final Supplier<Optional<Path>> chooser = this::choose;
   private boolean disposed;
   private long generation;
   private JDialog dialog;
@@ -50,7 +49,10 @@ final class WorkspaceTextures {
             SiteAction.of(BUILD, "Build textures…", this::build)
                 .inMenu("View")
                 .availableWhen(this::unavailable));
-    if (scene != null && owner.workspacePreferences() != null) scene.chooseWith(chooser);
+    if (scene != null && owner.workspacePreferences() != null) {
+      scene.chooseWith(this::choose);
+      scene.checkArchiveGameWith(this::gameCheck, owner::status);
+    }
   }
 
   private String unavailable() {
@@ -86,11 +88,7 @@ final class WorkspaceTextures {
   record Registry(String game, String digest) {}
 
   private record BuildRequest(
-      Target target,
-      Engine engine,
-      Registry registry,
-      Optional<Path> previousArchive,
-      long ticket) {}
+      Target target, Engine engine, Registry registry, long archiveRevision, long ticket) {}
 
   static Registry registry(Target target) {
     try {
@@ -127,6 +125,20 @@ final class WorkspaceTextures {
     return null;
   }
 
+  private SceneAssets.GameCheck gameCheck() {
+    var target = Target.of(owner.blockListFile());
+    return new SceneAssets.GameCheck(
+        () -> readGame(target),
+        () -> !disposed && Objects.equals(target, Target.of(owner.blockListFile())));
+  }
+
+  static BlockListGame readGame(Target target) {
+    if (target == null) return new BlockListGame(null, false);
+    var expected = registry(target);
+    return new BlockListGame(
+        expected == null ? null : expected.game(), !Objects.equals(expected, registry(target)));
+  }
+
   private Optional<Path> choose() {
     if (disposed || scene == null) return Optional.empty();
     var target = Target.of(owner.blockListFile());
@@ -135,35 +147,14 @@ final class WorkspaceTextures {
           "Choose a block list before choosing textures. The 3D view can use plain colors.");
       return Optional.empty();
     }
-    var before = scene.selectedArchive();
     var picked =
         FilePickers.file(owner, "Choose asset archive", "Use asset archive", target.site(), "zip");
-    picked.ifPresent(path -> validateAndSelect(target, before, path));
-    return Optional.empty();
-  }
-
-  private void validateAndSelect(Target target, Optional<Path> before, Path path) {
-    long ticket = ++generation;
-    owner.status("Checking the asset archive…");
-    CompletableFuture.supplyAsync(
-            () -> {
-              var expected = registry(target);
-              var problem = archiveProblem(path, expected == null ? null : expected.game());
-              if (!Objects.equals(expected, registry(target)))
-                return "The block list changed. Choose the archive again.";
-              return problem;
-            })
-        .whenCompleteAsync(
-            (problem, failure) -> {
-              if (!current(ticket, target) || !before.equals(scene.selectedArchive())) return;
-              if (failure != null || problem != null) {
-                owner.status(
-                    failure == null ? problem : "Studio couldn't check the asset archive.");
-                return;
-              }
-              select(path);
-            },
-            SwingUtilities::invokeLater);
+    if (disposed || picked.isEmpty()) return Optional.empty();
+    if (!target.equals(Target.of(owner.blockListFile()))) {
+      owner.status("The block list changed. Choose the archive again.");
+      return Optional.empty();
+    }
+    return picked;
   }
 
   private boolean current(long ticket, Target target) {
@@ -175,15 +166,6 @@ final class WorkspaceTextures {
 
   private boolean current(long ticket, Target target, Engine engine) {
     return current(ticket, target) && engine.equals(owner.engines().current().orElse(null));
-  }
-
-  private void select(Path path) {
-    scene.chooseWith(() -> Optional.of(path));
-    try {
-      scene.chooseArchive();
-    } finally {
-      if (!disposed) scene.chooseWith(chooser);
-    }
   }
 
   private void build() {
@@ -201,7 +183,7 @@ final class WorkspaceTextures {
       return;
     }
     var engine = owner.engines().current().orElseThrow();
-    var before = scene.selectedArchive();
+    long archiveRevision = scene.archiveChoices().revision();
     long ticket = ++generation;
     owner.status("Reading the block list…");
     CompletableFuture.supplyAsync(() -> registry(target))
@@ -213,7 +195,8 @@ final class WorkspaceTextures {
                     "Studio couldn't read the game version from the block list. Choose a readable block list and try again.");
                 return;
               }
-              var review = new BuildDialog(new BuildRequest(target, engine, state, before, ticket));
+              var review =
+                  new BuildDialog(new BuildRequest(target, engine, state, archiveRevision, ticket));
               dialog = review.form.show(owner, "Build textures");
             },
             SwingUtilities::invokeLater);
@@ -371,11 +354,11 @@ final class WorkspaceTextures {
       if (disposed) return;
       boolean unchanged =
           current(request.ticket(), request.target(), request.engine())
-              && request.previousArchive().equals(scene.selectedArchive());
+              && request.archiveRevision() == scene.archiveChoices().revision();
       String resultText = problem;
       if (problem == null) {
         if (unchanged) {
-          select(output);
+          scene.chooseArchive(output);
           resultText = "Textures are ready for the preview and renders.";
         } else
           resultText =

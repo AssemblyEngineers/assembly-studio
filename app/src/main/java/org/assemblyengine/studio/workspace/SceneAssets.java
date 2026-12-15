@@ -1,8 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
-import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -11,13 +12,19 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.zip.ZipFile;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.serve.SceneClient;
-import org.assemblyengine.studio.serve.SceneTile;
+import org.assemblyengine.studio.workspace.ArchiveSelection.BlockListGame;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 
 /// Owns one site's archive choice on the event thread. A choice can be recorded before it can enter
 /// a scene. Only the current check can publish a validated path, even if a superseded filesystem
@@ -45,17 +52,18 @@ final class SceneAssets implements AutoCloseable {
 
   private record Borrowed(String registry) implements Choice {}
 
-  /// The scene retains this instance for the lifetime of its atlas. Choosing a replacement at the
-  /// same path still creates a new atlas.
-  record Validated(Path path) {}
+  /// Captures the desktop's block list on the event thread. Inspection uses that list on a worker.
+  /// Publication also checks that the desktop still accepts the same list.
+  record GameCheck(Supplier<BlockListGame> read, BooleanSupplier current) {}
 
   private sealed interface State permits Check, Resolved {
     Choice choice();
   }
 
+  private record Check(Choice choice, Read<Resolved> read) implements State {}
+
   private record Resolved(
-      Choice choice, Validated archive, String problem, boolean savedHintDismissed)
-      implements State {
+      Choice choice, Checked archive, String problem, boolean savedHintDismissed) implements State {
     static Resolved empty(Choice choice) {
       return new Resolved(choice, null, null, false);
     }
@@ -82,7 +90,12 @@ final class SceneAssets implements AutoCloseable {
   private final Runnable changed;
   private final BiConsumer<Setting, WriteProblem> writeProblem;
   private final EnumMap<Setting, Write> writes = new EnumMap<>(Setting.class);
+  private final List<Runnable> renderListeners = new ArrayList<>();
   private State state = Resolved.empty(Default.AUTOMATIC);
+  private Supplier<GameCheck> gameCheck;
+  private Read<Decision> pendingPick;
+  private WriteProblem archiveWriteProblem;
+  private long revision;
   private boolean hintDismissed;
   private boolean closed;
 
@@ -103,6 +116,18 @@ final class SceneAssets implements AutoCloseable {
       BiConsumer<Setting, WriteProblem> writeProblem,
       ThreadPoolExecutor reads,
       int checkMillis) {
+    this(site, store, games, changed, writeProblem, reads, checkMillis, true);
+  }
+
+  private SceneAssets(
+      Path site,
+      AssetArchiveStore store,
+      GameAssets games,
+      Runnable changed,
+      BiConsumer<Setting, WriteProblem> writeProblem,
+      ThreadPoolExecutor reads,
+      int checkMillis,
+      boolean restore) {
     this.site = site;
     this.store = store;
     this.games = games;
@@ -110,15 +135,54 @@ final class SceneAssets implements AutoCloseable {
     this.writeProblem = writeProblem;
     this.reads = reads;
     this.checkMillis = checkMillis;
-    if (store.file() != null) check(Default.RESTORE, this::readSaved);
+    if (restore && store.file() != null) check(Default.RESTORE, this::readSaved);
+  }
+
+  static SceneAssets standaloneRender(Path site, AssetArchiveStore store) {
+    return new SceneAssets(
+        site,
+        store,
+        GameAssets.in(null),
+        () -> {},
+        (setting, problem) -> {},
+        READS,
+        CHECK_MILLIS,
+        false);
+  }
+
+  void checkGameWith(Supplier<GameCheck> check) {
+    gameCheck = check;
+  }
+
+  long revision() {
+    return revision;
+  }
+
+  Runnable onRenderArchiveChange(Runnable listener) {
+    renderListeners.add(listener);
+    return () -> renderListeners.remove(listener);
+  }
+
+  /// Render may start from a checked site choice. A borrowed archive follows the preview's accepted
+  /// block list, which need not be the one used by the saved plan.
+  Optional<Checked> renderArchive() {
+    if (!(state.choice() instanceof Picked)) return Optional.empty();
+    var archive = validated();
+    if (archive == null || !ArchiveSelection.usableRenderPath(archive.path()))
+      return Optional.empty();
+    return Optional.of(archive);
+  }
+
+  WriteProblem archiveWriteProblem() {
+    return archiveWriteProblem;
   }
 
   Optional<Path> selected() {
     if (state.choice() instanceof Picked picked) return Optional.of(picked.path());
-    return Optional.ofNullable(validated()).map(Validated::path);
+    return Optional.ofNullable(validated()).map(Checked::path);
   }
 
-  Validated validated() {
+  Checked validated() {
     return state instanceof Resolved resolved ? resolved.archive() : null;
   }
 
@@ -149,26 +213,83 @@ final class SceneAssets implements AutoCloseable {
 
   CompletableFuture<Void> choose(Path path) {
     if (closed) return CompletableFuture.completedFuture(null);
-    var picked = new Picked(path.toAbsolutePath().normalize());
-    var saved =
-        save(
-            new Write(
-                Setting.ARCHIVE,
-                () -> store.save(picked.path()),
-                "Studio could not save the asset archive for this site."));
+    nextChoice();
+    var picked = new Picked(site.resolve(path).toAbsolutePath().normalize());
     check(picked, () -> validate(picked, false));
-    return saved;
+    return savePicked(picked);
+  }
+
+  /// The returned cancellation retires a pending check. Once shared, the queued write belongs to
+  /// the site and survives closure of the originating form.
+  Runnable pick(Path path, Surface surface, String planGame, Consumer<Decision> report) {
+    if (closed) return () -> {};
+    nextChoice();
+    if (surface == Surface.RENDER && !ArchiveSelection.usableRenderPath(path)) {
+      report.accept(Decision.refuse("Choose a valid path to the asset archive."));
+      return () -> {};
+    }
+    var file = site.resolve(path).toAbsolutePath().normalize();
+    var rules = gameCheck == null ? null : gameCheck.get();
+    var request =
+        new Read<Decision>(
+            () ->
+                ArchiveSelection.inspect(
+                    file, surface, planGame, rules == null ? null : rules.read()),
+            approval -> finishPick(surface, rules, approval, report),
+            Decision::refuse);
+    pendingPick = request;
+    request.start();
+    return () -> {
+      if (pendingPick == request) {
+        pendingPick = null;
+        request.cancel();
+      }
+    };
+  }
+
+  private void finishPick(
+      Surface surface, GameCheck rules, Decision approval, Consumer<Decision> report) {
+    pendingPick = null;
+    if (closed) return;
+    if (approval.eligibility() != Eligibility.REFUSED
+        && rules != null
+        && !rules.current().getAsBoolean())
+      approval = Decision.refuse("The block list changed. Choose the archive again.");
+    if (approval.eligibility() == Eligibility.SHARED) {
+      cancelCheck();
+      var picked = new Picked(approval.archive().path());
+      state = new Resolved(picked, approval.archive(), null, false);
+      savePicked(picked);
+      publish();
+    } else if (surface == Surface.PREVIEW) {
+      approval = Decision.refuse(approval.message());
+    }
+    report.accept(approval);
+  }
+
+  private CompletableFuture<Void> savePicked(Picked picked) {
+    return save(
+        new Write(
+            Setting.ARCHIVE,
+            () -> store.save(picked.path()),
+            "Studio could not save the asset archive for this site."));
+  }
+
+  private void nextChoice() {
+    revision++;
+    if (pendingPick != null) pendingPick.fail("The site archive choice changed. Choose again.");
   }
 
   void clear() {
     if (closed) return;
+    nextChoice();
     reset(Default.REMOVED);
     save(
         new Write(
             Setting.ARCHIVE,
             store::clear,
             "Studio could not remove the saved asset archive for this site."));
-    changed.run();
+    publish();
   }
 
   boolean hintDismissed() {
@@ -220,39 +341,35 @@ final class SceneAssets implements AutoCloseable {
     var archive =
         GameAssets.registryGame(site, choice.registry())
             .flatMap(games::known)
-            .filter(SceneAssets::readableZip)
-            .map(path -> new Validated(path.toAbsolutePath().normalize()))
+            .map(path -> previewArchive(path.toAbsolutePath().normalize()))
             .orElse(null);
     return new Resolved(choice, archive, null, false);
   }
 
   private static Resolved validate(Picked choice, boolean dismissed) {
     var path = choice.path();
-    if (readableZip(path)) return new Resolved(choice, new Validated(path), null, dismissed);
+    var archive = previewArchive(path);
+    if (archive != null) return new Resolved(choice, archive, null, dismissed);
     return new Resolved(
         choice, null, "This file is not a readable asset archive: " + path, dismissed);
   }
 
-  private static boolean readableZip(Path path) {
-    try {
-      SceneTile.requireRegularFile(path);
-      try (var zip = new ZipFile(path.toFile())) {
-        return zip.size() > 0;
-      }
-    } catch (IOException | RuntimeException unreadable) {
-      return false;
-    }
+  /// Restore recognizes an existing explicit setting, including older archives without metadata.
+  /// The desktop's current block list constrains new choices rather than restoring preferences.
+  private static Checked previewArchive(Path path) {
+    var result = ArchiveSelection.inspect(path, Surface.PREVIEW, null, null);
+    return result.eligibility() == Eligibility.SHARED ? result.archive() : null;
   }
 
   private CompletableFuture<Void> save(Write write) {
     writes.put(write.setting(), write);
-    writeProblem.accept(write.setting(), null);
+    reportWriteProblem(write.setting(), null);
     var saved = store.queueWrite(write.action());
     saved.whenComplete((ignored, failure) -> {
       if (failure != null)
         SwingUtilities.invokeLater(() -> {
           if (current(write)) {
-            writeProblem.accept(
+            reportWriteProblem(
                 write.setting(),
                 new WriteProblem(
                     write.message(),
@@ -267,29 +384,40 @@ final class SceneAssets implements AutoCloseable {
     return saved;
   }
 
+  private void reportWriteProblem(Setting setting, WriteProblem problem) {
+    writeProblem.accept(setting, problem);
+    if (setting == Setting.ARCHIVE && archiveWriteProblem != problem) {
+      archiveWriteProblem = problem;
+      notifyRender();
+    }
+  }
+
   private boolean current(Write write) {
     return !closed && writes.get(write.setting()) == write;
   }
 
   private void check(Choice choice, Supplier<Resolved> read) {
     cancelCheck();
-    var request = new Check(choice, read);
+    var request =
+        new Check(
+            choice, new Read<>(read, this::finish, problem -> Resolved.failed(choice, problem)));
     state = request;
-    try {
-      reads.execute(request.task);
-      request.deadline.start();
-    } catch (RejectedExecutionException refused) {
-      SwingUtilities.invokeLater(
-          () -> finish(request, Resolved.failed(choice, refused.toString())));
-    }
+    request.read().start();
   }
 
-  private void finish(Check request, Resolved result) {
-    if (closed || state != request) return;
-    request.deadline.stop();
+  private void finish(Resolved result) {
     state = result;
     hintDismissed |= result.savedHintDismissed();
+    publish();
+  }
+
+  private void publish() {
     changed.run();
+    notifyRender();
+  }
+
+  private void notifyRender() {
+    List.copyOf(renderListeners).forEach(Runnable::run);
   }
 
   private void reset(Choice choice) {
@@ -298,7 +426,7 @@ final class SceneAssets implements AutoCloseable {
   }
 
   private void cancelCheck() {
-    if (state instanceof Check request) request.cancel();
+    if (state instanceof Check pending) pending.read().cancel();
   }
 
   @Override
@@ -306,39 +434,43 @@ final class SceneAssets implements AutoCloseable {
     if (closed) return;
     closed = true;
     cancelCheck();
+    if (pendingPick != null) pendingPick.cancel();
     writes.clear();
+    renderListeners.clear();
   }
 
-  private final class Check implements State {
-    private final Choice choice;
+  /// Cancellation retires the delivery even if the worker already posted an event or the filesystem
+  /// operation cannot be interrupted.
+  private final class Read<T> {
     private final Timer deadline;
     private final FutureTask<Void> task;
+    private final Consumer<T> publish;
+    private final Function<String, T> failureResult;
+    private boolean retired;
 
-    Check(Choice choice, Supplier<Resolved> read) {
-      this.choice = choice;
-      deadline =
-          new Timer(
-              checkMillis,
-              event -> {
-                if (state != this || closed) return;
-                cancel();
-                finish(this, Resolved.failed(choice, "The archive check timed out."));
-              });
+    Read(Supplier<T> read, Consumer<T> publish, Function<String, T> failureResult) {
+      this.publish = publish;
+      this.failureResult = failureResult;
+      deadline = new Timer(checkMillis, event -> fail("The archive check timed out."));
       deadline.setRepeats(false);
       task = new FutureTask<>(() -> read(read), null);
     }
 
-    @Override
-    public Choice choice() {
-      return choice;
+    private void start() {
+      try {
+        reads.execute(task);
+        deadline.start();
+      } catch (RejectedExecutionException refused) {
+        SwingUtilities.invokeLater(() -> fail("Studio could not start the archive check."));
+      }
     }
 
-    private void read(Supplier<Resolved> read) {
+    private void read(Supplier<T> read) {
       try {
         var result = read.get();
-        SwingUtilities.invokeLater(() -> finish(this, result));
+        SwingUtilities.invokeLater(() -> complete(result));
       } catch (Throwable failure) {
-        SwingUtilities.invokeLater(() -> finish(this, Resolved.failed(choice, failure.toString())));
+        SwingUtilities.invokeLater(() -> fail(failure.toString()));
         if (failure instanceof Error fatal) {
           var thread = Thread.currentThread();
           thread.getUncaughtExceptionHandler().uncaughtException(thread, fatal);
@@ -346,7 +478,21 @@ final class SceneAssets implements AutoCloseable {
       }
     }
 
+    private void complete(T result) {
+      if (retired) return;
+      retired = true;
+      deadline.stop();
+      publish.accept(result);
+    }
+
+    private void fail(String problem) {
+      if (retired) return;
+      cancel();
+      publish.accept(failureResult.apply(problem));
+    }
+
     private void cancel() {
+      retired = true;
       deadline.stop();
       if (reads.remove(task)) task.cancel(false);
       else if (!task.isDone()) SceneClient.interruptRead(task);

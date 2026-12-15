@@ -147,6 +147,30 @@ public final class PlanInspection {
 
   private PlanInspection() {}
 
+  /// Reads the game version from the block list the inspected plan names, even when a different
+  /// block list is active in the site. A replacement file cannot supply the version.
+  public static Optional<String> registryGame(Path site, Manifest manifest) {
+    var provenance = manifest.provenance();
+    if (provenance == null
+        || provenance.registry() == null
+        || !manifest.planId().matches("p-[0-9a-f]{16}")) return Optional.empty();
+    var file = site.resolve(".ae/plans").resolve(manifest.planId()).resolve("registry.json");
+    try {
+      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
+      var text = ArtifactJson.read(file);
+      if (!provenance
+          .registry()
+          .equals(ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8))))
+        return Optional.empty();
+      if (ArtifactJson.parse(text) instanceof Map<?, ?> registry
+          && registry.get("game") instanceof String game
+          && !game.isBlank()) return Optional.of(game);
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return Optional.empty();
+    }
+    return Optional.empty();
+  }
+
   public static Discovery discover(Path site) {
     Path current = site.toAbsolutePath().normalize();
     try {

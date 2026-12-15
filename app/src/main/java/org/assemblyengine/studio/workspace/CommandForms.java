@@ -59,7 +59,10 @@ final class CommandForms implements AutoCloseable {
     var accepted = site.lsp().context().orElse(null);
     var memory = workspace.siteMemory();
     var state = memory == null ? null : memory.state();
-    return () -> CommandDefaults.load(site.root(), preferences, accepted, state, forms);
+    // A workspace's live archive choice can change while these artifact reads are waiting.
+    boolean readArchive = workspace.localScene() == null && forms.contains(CommandForm.RENDER);
+    return () ->
+        CommandDefaults.load(site.root(), preferences, accepted, state, forms, readArchive);
   }
 
   private void failed(Throwable failure, Runnable retry) {
@@ -137,7 +140,16 @@ final class CommandForms implements AutoCloseable {
     var defaults = selection.choices();
     var dialog =
         switch (form) {
-          case RENDER -> RenderAllPanel.show(workspace, root, runs, engines, selection);
+          case RENDER -> {
+            var scene = workspace.localScene();
+            yield RenderAllPanel.show(
+                workspace,
+                root,
+                runs,
+                engines,
+                selection,
+                scene == null ? null : scene.archiveChoices());
+          }
           case NOTE -> ReceiptNotePanel.show(workspace, root, runs, engines, selection);
           case CHECK -> CheckEvidencePanel.show(workspace, root, runs, engines, selection);
           case DRY_RUN ->

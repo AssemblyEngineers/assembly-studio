@@ -2,12 +2,15 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -15,9 +18,14 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -127,8 +135,181 @@ class SceneAssetsTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(owners.getFirst().selected().isEmpty());
       assertEquals(Optional.of(known), owners.getLast().selected());
+      assertTrue(owners.getLast().renderArchive().isEmpty());
     });
     assertFalse(Files.exists(secondStore.file()));
+
+    var result = new AtomicReference<Decision>();
+    SwingUtilities.invokeAndWait(() -> {
+      owners.getLast().pick(known, Surface.RENDER, null, result::set);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(Eligibility.SHARED, result.get().eligibility());
+      assertEquals(Optional.of(known), owners.getLast().renderArchive().map(Checked::path));
+    });
+    assertEquals(Optional.of(known), secondStore.read());
+  }
+
+  @Test
+  void aRenderChoiceCanFinishWhileAQueuedPreviewSaveWaitsAndClearIsStillLast() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var preview = archive("1.20.1");
+    var render = archive("1.21.1");
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    SwingUtilities.invokeAndWait(() -> open(site, store, GameAssets.in(null)));
+    var release = new CountDownLatch(1);
+    var blocked = store.queueWrite(() -> awaitRelease(release));
+    var accepted = new AtomicReference<Decision>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var owner = owners.getFirst();
+        owner.choose(preview);
+        owner.pick(render, Surface.RENDER, null, accepted::set);
+        workerBarrier();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(Eligibility.SHARED, accepted.get().eligibility());
+        var owner = owners.getFirst();
+        assertEquals(Optional.of(render), owner.renderArchive().map(Checked::path));
+        assertFalse(blocked.isDone());
+        owner.clear();
+      });
+      assertFalse(Files.exists(store.file()));
+    } finally {
+      release.countDown();
+    }
+    AssetArchiveStore.flushWrites().get(5, TimeUnit.SECONDS);
+    assertTrue(store.removed());
+  }
+
+  @Test
+  void clearingDiscardsARenderCheckEvenAfterTheWorkerHasPostedApproval() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = archive("1.20.1");
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    var result = new AtomicReference<Decision>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(site, store, GameAssets.in(null));
+      owner.pick(archive, Surface.RENDER, null, result::set);
+      workerBarrier();
+      owner.clear();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(Eligibility.REFUSED, result.get().eligibility());
+      assertTrue(owners.getFirst().selected().isEmpty());
+    });
+    assertTrue(store.removed());
+  }
+
+  @Test
+  void previewChecksNativePathsIndependentlyOfRenderArguments() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = archive("1.20.1");
+    var nativeArchive =
+        java.io.File.separatorChar == '\\'
+            ? archive
+            : Files.copy(archive, temp.resolve("Textures\\Blocks.zip"));
+    var accepted = new AtomicReference<Decision>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(site, AssetArchiveStore.NONE, GameAssets.in(null));
+      owner.pick(nativeArchive, Surface.PREVIEW, null, accepted::set);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = owners.getFirst();
+      assertEquals(Eligibility.SHARED, accepted.get().eligibility());
+      assertEquals(Optional.of(nativeArchive), owner.selected());
+      assertTrue(owner.renderArchive().isEmpty());
+      owner.pick(nativeArchive, Surface.RENDER, null, accepted::set);
+      assertEquals(Eligibility.REFUSED, accepted.get().eligibility());
+      assertEquals(Optional.of(nativeArchive), owner.selected());
+    });
+  }
+
+  @Test
+  void closingTheOriginBeforeApprovalDiscardsThePendingChoice() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = archive("1.20.1");
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    var result = new AtomicReference<Decision>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(site, store, GameAssets.in(null));
+      var cancel = owner.pick(archive, Surface.RENDER, null, result::set);
+      workerBarrier();
+      cancel.run();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(result.get());
+      assertTrue(owners.getFirst().selected().isEmpty());
+    });
+    assertFalse(Files.exists(store.file()));
+  }
+
+  @Test
+  void restoresALegacyRelativeUntaggedChoiceWithoutWritingOrApplyingNewPickRules()
+      throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = site.resolve("legacy.zip");
+    try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+      zip.putNextEntry(new ZipEntry("pack.mcmeta"));
+      zip.write("{}".getBytes(StandardCharsets.UTF_8));
+    }
+    var store = new AssetArchiveStore(temp.resolve("choice.txt"));
+    Files.writeString(store.file(), "legacy.zip\n");
+    var savedAt = Files.getLastModifiedTime(store.file());
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(site, store, GameAssets.in(null));
+      owner.checkGameWith(() -> {
+        throw new AssertionError("Restoring a preference is not a new choice");
+      });
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = owners.getFirst();
+      assertEquals(Optional.of(archive), owner.selected());
+      assertNull(owner.renderArchive().orElseThrow().game());
+    });
+    assertEquals(savedAt, Files.getLastModifiedTime(store.file()));
+    assertEquals("legacy.zip\n", Files.readString(store.file()));
+  }
+
+  @Test
+  void rechoosingAFileAtTheSamePathValidatesTheReplacement() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = archive("1.20.1");
+    var replacement = archive("1.21.1");
+    var result = new AtomicReference<Decision>();
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(site, AssetArchiveStore.NONE, GameAssets.in(null));
+      owner.pick(archive, Surface.RENDER, null, result::set);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(Eligibility.SHARED, result.get().eligibility()));
+    var prior = result.get().archive();
+    assertTrue(prior.stillAvailable());
+    Files.move(replacement, archive, StandardCopyOption.REPLACE_EXISTING);
+    assertFalse(prior.stillAvailable());
+    SwingUtilities.invokeAndWait(() -> {
+      owners.getFirst().pick(archive, Surface.RENDER, null, result::set);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var updated = owners.getFirst().validated();
+      assertNotSame(prior, updated);
+      assertEquals(archive, updated.path());
+      assertEquals("1.21.1", updated.game());
+    });
+  }
+
+  private static void awaitRelease(CountDownLatch release) throws IOException {
+    try {
+      if (!release.await(10, TimeUnit.SECONDS)) throw new IOException("Save was not released");
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IOException(interrupted);
+    }
   }
 
   @Test

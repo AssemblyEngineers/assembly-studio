@@ -12,9 +12,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,6 +37,7 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -67,6 +70,10 @@ class RenderDefaultsTest {
   }
 
   private RenderAllPanel preparedPanel(CommandDefaults defaults) {
+    return preparedPanel(defaults, null);
+  }
+
+  private RenderAllPanel preparedPanel(CommandDefaults defaults, SceneAssets shared) {
     var panel =
         new RenderAllPanel(
             site,
@@ -75,6 +82,7 @@ class RenderDefaultsTest {
             commands -> {
               throw new AssertionError("nothing may run");
             });
+    if (shared != null) panel.shareArchiveChoice(shared);
     LocalCommandPanel.withEngine(
         panel, WorkspaceEngine.fixed(new Engine(site.resolve("ae").toAbsolutePath().normalize())));
     LocalCommandPanel.withDefaults(panel, defaults);
@@ -178,19 +186,160 @@ class RenderDefaultsTest {
         assertFalse(run.isEnabled());
         assertTrue(choose.isVisible() && choose.isEnabled());
         choose.doClick(0);
+      });
+      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> {
         assertArchiveCommand(panel, first);
         panel.refreshDefaults(later);
+        var choose = (JButton) find(panel, "renderAllAssetsChoose");
         choose.doClick(0);
         assertArchiveCommand(panel, first);
         choose.doClick(0);
-        assertArchiveCommand(panel, second);
       });
+      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> assertArchiveCommand(panel, second));
       assertEquals(Optional.of(second), initial.files().archives().read());
       assertEquals(3, folders.size());
       assertNull(folders.getFirst());
       assertEquals(List.of(first.getParent(), first.getParent()), folders.subList(1, 3));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
+  void aFailedSiteSaveLeavesTheReviewedCommandRunnableAndCanBeRetried() throws Exception {
+    var archive = archive("Chosen pack");
+    var blocked = Files.writeString(machine.resolve("blocked-settings"), "not a directory");
+    var store = new AssetArchiveStore(blocked.resolve("site.txt"));
+    var choices = new ArrayDeque<>(List.of(Optional.of(archive)));
+    var owners =
+        SwingTestSignals.onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var assets =
+              new SceneAssets(site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
+          var panel = preparedPanel(defaults(null), assets);
+          panel.archiveBrowser(archiveChooser(choices, new ArrayList<>()));
+          ((JButton) find(panel, "renderAllAssetsChoose")).doClick(0);
+          return new ArchiveForm(assets, panel);
+        });
+    var panel = owners.panel();
+    try {
+      await(() ->
+          find(panel, "renderAllRetryArchiveSave") != null
+              && ((JButton) find(panel, "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> assertArchiveCommand(panel, archive));
+      assertTrue(store.read().isEmpty());
+
+      Files.delete(blocked);
+      SwingUtilities.invokeAndWait(
+          () -> ((JButton) find(panel, "renderAllRetryArchiveSave")).doClick(0));
+      assertEquals(Optional.of(archive), store.read());
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(find(panel, "renderAllRetryArchiveSave"));
+        assertArchiveCommand(panel, archive);
+      });
+      assertTrue(choices.isEmpty());
+    } finally {
+      SwingUtilities.invokeAndWait(owners::close);
+    }
+  }
+
+  @Test
+  void changingToAnOlderPlanRetainsTheReviewedPathAndAllowsAnExplicitCompatibleArchive()
+      throws Exception {
+    var oldPlan = "p-bbbbbbbbbbbbbbbb";
+    var current = planForGame(PLAN, "1.20.1");
+    var older = planForGame(oldPlan, "1.19");
+    var currentArchive = archive("Current pack", "1.20.1");
+    var oldArchive = archive("Older pack", "1.19");
+    var store = new AssetArchiveStore(machine.resolve("asset-archives/site.txt"));
+    store.save(currentArchive);
+    var owners =
+        SwingTestSignals.onEdt(() -> {
+          var assets =
+              new SceneAssets(site, store, GameAssets.in(null), () -> {}, (setting, problem) -> {});
+          assets.checkGameWith(() ->
+              new SceneAssets.GameCheck(
+                  () -> new ArchiveSelection.BlockListGame("1.20.1", false), () -> true));
+          var panel =
+              new RenderAllPanel(
+                  site,
+                  () -> {},
+                  (root, id) -> id.equals(PLAN) ? current : older,
+                  commands -> fail("Changing the reviewed plan must not run a command"));
+          panel.shareArchiveChoice(assets);
+          LocalCommandPanel.withEngine(
+              panel, WorkspaceEngine.fixed(new Engine(site.resolve("ae"))));
+          LocalCommandPanel.withDefaults(panel, defaults(null));
+          panel.archiveBrowser(
+              archiveChooser(
+                  new ArrayDeque<>(List.of(Optional.of(oldArchive))), new ArrayList<>()));
+          return new ArchiveForm(assets, panel);
+        });
+    var panel = owners.panel();
+    try {
+      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> {
+        assertArchiveCommand(panel, currentArchive);
+        ((JComboBox<?>) find(panel, "renderAllPlanPicker")).setSelectedItem(oldPlan);
+      });
+      await(() ->
+          ((Prose) find(panel, "renderAllArchiveHint")).getText().contains("saved plan uses 1.19"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(((JButton) find(panel, "renderAllRun")).isEnabled());
+        assertEquals(
+            currentArchive.toString(),
+            ((JLabel) find(panel, "renderAllAssetsDisplay")).getToolTipText());
+        ((JButton) find(panel, "renderAllAssetsChoose")).doClick(0);
+      });
+      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> {
+        var reviewed = panel.invocations().getFirst().arguments();
+        assertEquals(oldPlan, reviewed.get(2));
+        assertEquals(oldArchive.toString(), reviewed.get(4));
+        var hint = ((Prose) find(panel, "renderAllArchiveHint")).getText();
+        assertTrue(hint.contains("only to this render form"), hint);
+        assertEquals(Optional.of(currentArchive), owners.assets().selected());
+        ((JComboBox<?>) find(panel, "renderAllPlanPicker")).setSelectedItem(PLAN);
+      });
+      await(() ->
+          ((Prose) find(panel, "renderAllArchiveHint"))
+              .getText()
+              .contains("saved plan uses 1.20.1"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(((JButton) find(panel, "renderAllRun")).isEnabled());
+        assertEquals(
+            oldArchive.toString(),
+            ((JLabel) find(panel, "renderAllAssetsDisplay")).getToolTipText());
+      });
+      assertEquals(Optional.of(currentArchive), store.read());
+    } finally {
+      SwingUtilities.invokeAndWait(owners::close);
+    }
+  }
+
+  private PlanInspection.Result planForGame(String id, String game) throws Exception {
+    var path =
+        Files.createDirectories(site.resolve(".ae/plans").resolve(id)).resolve("registry.json");
+    var bytes = ("{\"game\":\"" + game + "\"}").getBytes(StandardCharsets.UTF_8);
+    Files.write(path, bytes);
+    var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    return new PlanInspection.Result(
+        PlanInspection.Status.UNVERIFIED,
+        "test plan",
+        new PlanInspection.Manifest(
+            id,
+            false,
+            1,
+            new PlanInspection.Provenance(null, null, null, "sha256:" + digest),
+            VIEWS));
+  }
+
+  private record ArchiveForm(SceneAssets assets, RenderAllPanel panel) {
+    void close() {
+      panel.close();
+      assets.close();
     }
   }
 
@@ -206,6 +355,10 @@ class RenderDefaultsTest {
   }
 
   private Path archive(String folder) throws IOException {
+    return archive(folder, null);
+  }
+
+  private Path archive(String folder, String game) throws IOException {
     var archive = Files.createDirectory(machine.resolve(folder)).resolve("Builder's textures.zip");
     try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
       zip.putNextEntry(new ZipEntry("pack.mcmeta"));
@@ -213,6 +366,11 @@ class RenderDefaultsTest {
           "{\"pack\":{\"description\":\"Synthetic test pack\",\"pack_format\":15}}"
               .getBytes(StandardCharsets.UTF_8));
       zip.closeEntry();
+      if (game != null) {
+        zip.putNextEntry(new ZipEntry("assembly-assets.json"));
+        zip.write(("{\"game\":\"" + game + "\"}").getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
+      }
     }
     return archive;
   }

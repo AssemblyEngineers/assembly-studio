@@ -77,12 +77,19 @@ record CommandDefaults(
   record LocalFiles(
       AssetArchiveStore archives, String archive, InspectorStore inspector, String inspectorName) {
     static LocalFiles read(Path site, StudioPreferences preferences) {
+      return read(site, preferences, true);
+    }
+
+    private static LocalFiles read(Path site, StudioPreferences preferences, boolean readArchive) {
       var store = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
       var inspector =
           new InspectorStore(
               preferences == null ? null : preferences.directory().resolve("inspector.txt"));
       return new LocalFiles(
-          store, store.read().map(Path::toString).orElse(""), inspector, inspector.read());
+          store,
+          readArchive ? store.read().map(Path::toString).orElse("") : "",
+          inspector,
+          inspector.read());
     }
   }
 
@@ -121,6 +128,17 @@ record CommandDefaults(
       LanguageContext accepted,
       SiteState state,
       Set<CommandForm> forms)
+      throws IOException {
+    return load(site, preferences, accepted, state, forms, true);
+  }
+
+  static CommandDefaults load(
+      Path site,
+      StudioPreferences preferences,
+      LanguageContext accepted,
+      SiteState state,
+      Set<CommandForm> forms,
+      boolean readArchive)
       throws IOException {
     site = site.toAbsolutePath().normalize();
     state = state == null ? SiteState.empty() : state;
@@ -176,7 +194,7 @@ record CommandDefaults(
             receiptStore == null ? null : receiptStore.rollbackStoreProblem()),
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
-        LocalFiles.read(site, preferences),
+        LocalFiles.read(site, preferences, readArchive),
         labels(site, stored, receipts));
   }
 

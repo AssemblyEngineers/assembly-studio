@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Optional;
+import java.util.zip.ZipFile;
 import org.assemblyengine.studio.json.Json;
 
 /// The asset archive Studio knows for a game version, so a second site on the same version does not
@@ -52,7 +53,15 @@ record GameAssets(Path directory) {
   /// The game version an asset archive says it was built for, or empty when it says none or cannot
   /// be read.
   static Optional<String> archiveGame(Path archive) {
-    try (var zip = new java.util.zip.ZipFile(archive.toFile())) {
+    try (var zip = new ZipFile(archive.toFile())) {
+      return archiveGame(zip);
+    } catch (IOException | RuntimeException unreadable) {
+      return Optional.empty();
+    }
+  }
+
+  static Optional<String> archiveGame(ZipFile zip) {
+    try {
       var entry = zip.getEntry(ARCHIVE_RECORD);
       if (entry == null || entry.getSize() > 64 * 1024) return Optional.empty();
       try (var in = zip.getInputStream(entry)) {

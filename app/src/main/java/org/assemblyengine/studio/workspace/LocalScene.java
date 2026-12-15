@@ -42,6 +42,8 @@ import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
+import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 
 /// Draws a local site's world in the 3D view from the tiles `ae serve` builds.
 ///
@@ -116,13 +118,9 @@ final class LocalScene implements AutoCloseable {
       return new Gate(Kind.READY, "", "", snapshot.get(), archive);
     }
 
-    Gate withArchive(SceneAssets.Validated validated) {
+    Gate withArchive(Checked validated) {
       return new Gate(
-          kind,
-          title,
-          text,
-          snapshot,
-          Optional.ofNullable(validated).map(SceneAssets.Validated::path));
+          kind, title, text, snapshot, Optional.ofNullable(validated).map(Checked::path));
     }
   }
 
@@ -223,6 +221,7 @@ final class LocalScene implements AutoCloseable {
   // The detail of the note that part of the view is not drawn, as it is on show, or null.
   private String shownLeftOut;
   private Supplier<Optional<Path>> chooser = this::askForArchive;
+  private Consumer<String> archiveChoiceFeedback;
   private BooleanSupplier trusted = () -> true;
   private Runnable trustSite = () -> {};
   private Runnable chooseEngine = () -> {};
@@ -270,7 +269,7 @@ final class LocalScene implements AutoCloseable {
   private static final class Active {
     final TileStreamer streamer;
     final String snapshot;
-    final SceneAssets.Validated archive;
+    final Checked archive;
     Optional<SnapshotExtent> extent = Optional.empty();
     FutureTask<Void> extentRead;
     boolean extentKnown;
@@ -284,7 +283,7 @@ final class LocalScene implements AutoCloseable {
     String failure;
     Throwable designFailure;
 
-    Active(TileStreamer streamer, String snapshot, SceneAssets.Validated archive) {
+    Active(TileStreamer streamer, String snapshot, Checked archive) {
       this.streamer = streamer;
       this.snapshot = snapshot;
       this.archive = archive;
@@ -584,6 +583,15 @@ final class LocalScene implements AutoCloseable {
     return assets.selected();
   }
 
+  SceneAssets archiveChoices() {
+    return assets;
+  }
+
+  void checkArchiveGameWith(Supplier<SceneAssets.GameCheck> check, Consumer<String> report) {
+    assets.checkGameWith(check);
+    archiveChoiceFeedback = report;
+  }
+
   Runnable onArchiveChange(Runnable listener) {
     archiveListeners.add(listener);
     return () -> archiveListeners.remove(listener);
@@ -763,7 +771,22 @@ final class LocalScene implements AutoCloseable {
     if (closed) return CompletableFuture.completedFuture(null);
     var chosen = chooser.get();
     if (closed || chosen.isEmpty()) return CompletableFuture.completedFuture(null);
-    var saved = assets.choose(chosen.get());
+    if (archiveChoiceFeedback == null) return chooseArchive(chosen.get());
+    archiveChoiceFeedback.accept("Checking the asset archive…");
+    assets.pick(
+        chosen.get(),
+        Surface.PREVIEW,
+        null,
+        approval ->
+            archiveChoiceFeedback.accept(
+                approval.message() == null ? "Asset archive selected." : approval.message()));
+    return CompletableFuture.completedFuture(null);
+  }
+
+  /// Accepts a path already checked by the desktop texture builder, or chosen in a host that does
+  /// not supply a game check.
+  CompletableFuture<Void> chooseArchive(Path path) {
+    var saved = assets.choose(path);
     reconcile();
     return saved;
   }
@@ -886,7 +909,7 @@ final class LocalScene implements AutoCloseable {
     startScene(gate.withArchive(validated), pending, validated);
   }
 
-  private void startScene(Gate gate, boolean pending, SceneAssets.Validated validated) {
+  private void startScene(Gate gate, boolean pending, Checked validated) {
     end();
     pane.updating(pending);
     pane.notice(null);
