@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -23,7 +24,7 @@ class PlanOutOfDateTest {
     var both = PlanOutOfDate.of(true, "Older world snapshot", OLDER, "Older snapshot");
     assertEquals(PlanDesignMatch.CHANGED.note() + " " + OLDER, both.sentence());
     assertEquals("Design differs · Older world snapshot", both.brief());
-    assertEquals(PlanList.OUT_OF_DATE, both.row());
+    assertEquals("Design differs", both.row());
 
     // One reason alone is said alone.
     var snapshot = PlanOutOfDate.of(false, "Older world snapshot", OLDER, "Older snapshot");
@@ -46,23 +47,20 @@ class PlanOutOfDateTest {
     assertEquals("Design match not checked", PlanDesignMatch.UNKNOWN.issue().row());
   }
 
-  /// The row's chip says "Out of date" and its tooltip and accessible name give the same sentence
-  /// as the render, where before it said only that the snapshot differed.
+  /// The row's chip says "Design differs" and its tooltip and accessible name give the same
+  /// sentence as the render, where before it said only that the snapshot differed.
   @Test
   void theRowGivesTheSameSentenceAsTheRender() throws Exception {
-    var both = PlanOutOfDate.of(true, "Older world snapshot", OLDER, "Older snapshot");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var list = new PlanList();
-      list.outOfDate(id -> PLAN.equals(id) ? both : null);
-      list.showRecords(
+      var catalog =
           new SiteArtifacts.Snapshot(
               List.of(
                   new SiteArtifacts.Plan(PLAN, Instant.parse("2026-12-10T20:36:00Z"), false, true)),
-              List.of()),
-          java.util.Map.of(),
-          null,
-          PLAN);
+              List.of());
+      list.showRecords(catalog, Map.of(), PLAN);
+      list.showFreshness(withOlderSnapshot(catalog, PLAN, PlanDesignMatch.CHANGED), false);
       var owner = (JList<?>) find(list);
       @SuppressWarnings("unchecked")
       var rows = (JList<Object>) owner;
@@ -70,8 +68,24 @@ class PlanOutOfDateTest {
           rows.getCellRenderer()
               .getListCellRendererComponent(rows, rows.getModel().getElementAt(0), 0, false, false);
       String name = row.getAccessibleContext().getAccessibleName();
-      assertTrue(name.endsWith(", " + PlanList.OUT_OF_DATE + ". " + both.sentence()), name);
+      assertTrue(
+          name.endsWith(", Design differs. " + PlanDesignMatch.CHANGED.note() + " " + OLDER), name);
     });
+  }
+
+  static PlanFreshness withOlderSnapshot(
+      SiteArtifacts.Snapshot catalog, String plan, PlanDesignMatch design) {
+    var before = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH.plusSeconds(60));
+    var after = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.EPOCH.plusSeconds(120));
+    var facts =
+        new CommandFlow.Facts(
+            List.of(before, after),
+            false,
+            plan,
+            false,
+            new CommandFlow.Inputs(before.digest(), null),
+            Map.of(plan, design));
+    return new PlanFreshness(facts, catalog, null, new CommandFlow.Inputs(after.digest(), null));
   }
 
   private static java.awt.Component find(java.awt.Container root) {

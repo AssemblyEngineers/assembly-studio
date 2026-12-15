@@ -86,7 +86,7 @@ class PlanPaneTest {
           .get(10, TimeUnit.SECONDS);
       edt(() -> {
         // A command can finish and its cells can be read before the catalogue publishes it.
-        pane.records.showRecords(catalogue, java.util.Map.of(), id, id);
+        showComparedPlan(pane, catalogue, id, PlanDesignMatch.CONFIRMED);
         var rows = (JList<?>) find(pane, "planRecords");
         var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         assertTrue(row.getAccessibleName().contains("Has block changes"));
@@ -112,8 +112,8 @@ class PlanPaneTest {
           assertTrue(displayed.add(cell.getText()), "Each block ID must look different");
         }
         var newer = new SiteArtifacts.Plan(id, Instant.now().plusSeconds(1), false, true);
-        pane.records.showRecords(
-            new SiteArtifacts.Snapshot(List.of(newer), List.of()), java.util.Map.of(), id, id);
+        showComparedPlan(
+            pane, new SiteArtifacts.Snapshot(List.of(newer), List.of()), id, PlanDesignMatch.DATES);
         var rows = (JList<?>) find(pane, "planRecords");
         var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         assertTrue(row.getAccessibleName().contains("Cells not read"));
@@ -497,12 +497,22 @@ class PlanPaneTest {
   }
 
   private static void showListedPlan(PlanPane pane) {
-    pane.records.showRecords(
+    showComparedPlan(
+        pane,
         new SiteArtifacts.Snapshot(
             List.of(new SiteArtifacts.Plan(PLAN, PLAN_MODIFIED, false, true)), List.of()),
-        Map.of(),
         PLAN,
-        PLAN);
+        PlanDesignMatch.DATES);
+  }
+
+  private static void showComparedPlan(
+      PlanPane pane, SiteArtifacts.Snapshot catalog, String id, PlanDesignMatch match) {
+    var facts =
+        new CommandFlow.Facts(
+            List.of(), false, id, false, CommandFlow.Inputs.UNKNOWN, Map.of(id, match));
+    pane.records.showRecords(catalog, Map.of(), id);
+    pane.records.showFreshness(
+        new PlanFreshness(facts, catalog, null, CommandFlow.Inputs.UNKNOWN), false);
   }
 
   private static void assertIsometricThumbnailOpensSavedRender(
@@ -566,7 +576,6 @@ class PlanPaneTest {
                           PLAN, Instant.parse("2026-11-17T12:00:00Z"), false, true)),
                   List.of()),
               java.util.Map.of(),
-              PLAN,
               PLAN);
           assertFalse(planRecordDescription(panel).contains("Ready to apply"));
           return panel;
@@ -1040,14 +1049,12 @@ class PlanPaneTest {
                   new SiteArtifacts.Plan(PLAN, Instant.parse("2026-12-09T02:51:00Z"), false, true)),
               List.of());
       edt(() -> {
-        pane.records.showRecords(catalogue, java.util.Map.of(), null, PLAN);
+        pane.records.showRecords(catalogue, Map.of(), PLAN);
         var rows = (JList<?>) find(pane, "planRecords");
         var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         assertTrue(row.getAccessibleName().contains("Design match not checked"));
-        pane.records.outOfDate(id ->
-            id.equals(PLAN)
-                ? PlanOutOfDate.of(false, "World snapshot changed", sentence, "Older snapshot")
-                : null);
+        pane.records.showFreshness(
+            PlanOutOfDateTest.withOlderSnapshot(catalogue, PLAN, PlanDesignMatch.DATES), false);
         assertTrue(row.getAccessibleName().endsWith(". " + sentence), row.getAccessibleName());
         assertFalse(row.getAccessibleName().contains("Design match"));
         return null;
@@ -1096,7 +1103,9 @@ class PlanPaneTest {
         });
       }
       edt(() -> {
-        pane.records.outOfDate(id -> null);
+        pane.records.showFreshness(
+            new PlanFreshness(CommandFlow.Facts.EMPTY, catalogue, null, CommandFlow.Inputs.UNKNOWN),
+            false);
         var rows = (JList<?>) find(pane, "planRecords");
         var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         assertTrue(row.getAccessibleName().contains("Design match not checked"));
@@ -1137,7 +1146,7 @@ class PlanPaneTest {
         capture(pane, width, 420, "plan-rolled-back-" + theme.id());
         SwingUtilities.invokeAndWait(() -> assertReapplyOffer(pane, again));
       }
-      assertOutOfDateTakesPriority(pane, theme, sentence);
+      assertDesignDifferenceTakesPriority(pane, catalogue, seen, theme, sentence);
 
       var applied = catalogueWithRollback(new SiteArtifacts.Plan(PLAN, when, true, true));
       assertNull(PlanHistory.rollbackOf(applied, PLAN));
@@ -1166,7 +1175,7 @@ class PlanPaneTest {
       SiteArtifacts.Snapshot catalogue,
       Map<String, ArtifactDate> seen,
       String sentence) {
-    pane.records.showRecords(catalogue, seen, null, PLAN);
+    pane.records.showRecords(catalogue, seen, PLAN);
     pane.records.applicable(id -> false);
     var owner = (JList<?>) find(pane, "planRecords");
     assertEquals(PlanList.ROLLED_BACK, planChip(owner).getText());
@@ -1183,12 +1192,11 @@ class PlanPaneTest {
             catalogue.receipts(),
             catalogue.server()),
         seen,
-        null,
         PLAN);
     assertEquals(PlanList.ROLLED_BACK, planChip(owner).getText());
     name = planRowName(owner);
     assertFalse(name.contains("reapply") || name.contains("applied again"), name);
-    pane.records.showRecords(catalogue, seen, null, PLAN);
+    pane.records.showRecords(catalogue, seen, PLAN);
   }
 
   private static void showPlanThatCanBeReapplied(PlanPane pane, String sentence) throws Exception {
@@ -1231,20 +1239,35 @@ class PlanPaneTest {
     assertTrue(((JButton) find(pane, "applyPlan")).isEnabled());
   }
 
-  private static void assertOutOfDateTakesPriority(PlanPane pane, Theme theme, String sentence)
+  private static void assertDesignDifferenceTakesPriority(
+      PlanPane pane,
+      SiteArtifacts.Snapshot catalogue,
+      Map<String, ArtifactDate> seen,
+      Theme theme,
+      String sentence)
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      pane.records.outOfDate(id -> id.equals(PLAN) ? PlanOutOfDate.DESIGN : null);
+      var facts =
+          new CommandFlow.Facts(
+              List.of(),
+              false,
+              PLAN,
+              false,
+              CommandFlow.Inputs.UNKNOWN,
+              Map.of(PLAN, PlanDesignMatch.CHANGED));
+      pane.records.showRecords(catalogue, seen, PLAN);
+      pane.records.showFreshness(
+          new PlanFreshness(facts, catalogue, null, CommandFlow.Inputs.UNKNOWN), false);
       pane.updateMetadata(
           new PlanPane.Metadata("File modified", PlanPane.ApplyReceipt.ROLLED_BACK, "", sentence));
     });
     capture(pane, 320, 420, "plan-rolled-back-out-of-date-" + theme.id());
     SwingUtilities.invokeAndWait(() -> {
       var owner = (JList<?>) find(pane, "planRecords");
-      assertEquals(PlanList.OUT_OF_DATE, planChip(owner).getText());
+      assertEquals("Design differs", planChip(owner).getText());
       var name = planRowName(owner);
       assertTrue(
-          name.endsWith(", Out of date. " + PlanOutOfDate.DESIGN.sentence() + " " + sentence),
+          name.endsWith(", Design differs. " + PlanOutOfDate.DESIGN.sentence() + " " + sentence),
           name);
       assertEquals(sentence, ((JTextArea) find(pane, "selectedPlanRolledBack")).getText());
     });
@@ -1304,7 +1327,7 @@ class PlanPaneTest {
                   new SiteArtifacts.Plan("p-929367e3bbbbbbbb", when.plusSeconds(60), false, false)),
               List.of());
       edt(() -> {
-        pane.records.showRecords(catalogue, java.util.Map.of(), null, null);
+        pane.records.showRecords(catalogue, Map.of(), null);
         return null;
       });
       for (int width : new int[] {215, 320}) {
@@ -1361,7 +1384,7 @@ class PlanPaneTest {
     try {
       var when = Instant.parse("2026-12-09T02:51:00Z");
       var catalogue = catalogueWithRollback(new SiteArtifacts.Plan(PLAN, when, true, true));
-      SwingUtilities.invokeAndWait(() -> pane.records.showRecords(catalogue, Map.of(), PLAN, PLAN));
+      SwingUtilities.invokeAndWait(() -> pane.records.showRecords(catalogue, Map.of(), PLAN));
       for (int width : new int[] {215, 320}) {
         capture(pane, width, 380, "plan-receipt-kinds-" + theme.id());
         SwingUtilities.invokeAndWait(() -> {

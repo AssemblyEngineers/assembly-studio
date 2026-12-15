@@ -8,8 +8,7 @@ record PlanOutOfDate(String row, String brief, String sentence, boolean design, 
   static final String DESIGN_UNCHECKED = "Design match not checked";
   static final String CHECKING_DESIGN = "Checking design";
 
-  static final PlanOutOfDate DESIGN =
-      new PlanOutOfDate(OUT_OF_DATE, "Design differs", PlanDesignMatch.CHANGED.note(), true, false);
+  static final PlanOutOfDate DESIGN = design("Design differs", PlanDesignMatch.CHANGED.note());
   static final PlanOutOfDate UNSAVED = design("Unsaved design", "The design has unsaved changes.");
 
   static PlanOutOfDate design(String label, String reason) {

@@ -342,7 +342,8 @@ class PlanFreshnessWorkspaceTest {
       String summary = ((JTextArea) named(view.planPane(), "selectedPlanSnapshotLine")).getText();
       assertTrue(summary.contains(SOLVE_STEP), summary);
       assertTrue(summary.contains("Apply opens a review for this saved plan."), summary);
-      assertTrue(rowName((JList<?>) named(view.planPane(), "planRecords")).contains("Out of date"));
+      assertTrue(
+          rowName((JList<?>) named(view.planPane(), "planRecords")).contains("Design differs"));
       screenshot(view, theme, "undo");
       return null;
     });

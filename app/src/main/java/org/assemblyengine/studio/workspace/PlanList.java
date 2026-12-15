@@ -9,8 +9,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.function.Consumer;
+import javax.accessibility.AccessibleContext;
 import javax.swing.DefaultListModel;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -41,7 +42,8 @@ final class PlanList extends StudioPanel {
       String kind,
       String server,
       boolean applied,
-      boolean unblocked) {
+      boolean unblocked,
+      String version) {
     String description() {
       return (receipt ? "Receipt " : "Plan ")
           + id
@@ -100,7 +102,14 @@ final class PlanList extends StudioPanel {
     return rolledBack(rollback, dates) + (applicable ? " " + APPLY_AGAIN : "");
   }
 
-  private record CellEvidence(Instant modified, CellState state) {}
+  private record CellEvidence(Instant modified, String version, CellState state) {}
+
+  /// The row may still be on display when a catalog publishes a same-ID replacement.
+  private record Comparison(Instant modified, String version, PlanOutOfDate issue) {
+    boolean describes(Row row) {
+      return Objects.equals(modified, row.modified()) && Objects.equals(version, row.version());
+    }
+  }
 
   private final Map<String, CellEvidence> inspected = new HashMap<>();
 
@@ -118,23 +127,23 @@ final class PlanList extends StudioPanel {
           int index = locationToIndex(event.getPoint());
           if (index < 0 || !getCellBounds(index, index).contains(event.getPoint())) return null;
           var row = model.get(index);
-          if (!row.receipt()) return row.description() + statusInFull(row);
+          if (!row.receipt()) return planDescription(row);
           String recorded = kindRecorded(row.kind());
           return row.description() + (recorded == null ? "" : ". " + recorded);
         }
       };
   private java.util.function.Function<String, World> world = id -> World.UNKNOWN;
-  private java.util.function.Function<String, PlanOutOfDate> outOfDate = id -> null;
   private java.util.function.Predicate<String> applicable = id -> false;
   private Consumer<String> selectPlan;
   private Consumer<String> selectReceipt;
   private boolean refreshing;
   private SiteArtifacts.Snapshot shown;
-  private String shownCurrent;
   static final String OUT_OF_DATE = PlanOutOfDate.OUT_OF_DATE;
 
-  // A row can be measured, painted and read by accessibility many times within one refresh.
-  private final Map<String, Optional<PlanOutOfDate>> comparisons = new HashMap<>();
+  // A comparison with no issue is itself evidence. Demo rows have no comparison to look up.
+  private Map<String, Comparison> comparisons = Map.of();
+  private PlanFreshness freshness;
+  private boolean dirty;
   static final String APPLIED = "Applied";
 
   // The word each status chip shortens to in a pane too narrow for it whole, in place of a chip
@@ -208,23 +217,32 @@ final class PlanList extends StudioPanel {
 
   /// Where the list learns whether the world still holds a plan whose cells were all in place.
   void world(java.util.function.Function<String, World> world) {
-    this.world = java.util.Objects.requireNonNull(world);
+    this.world = Objects.requireNonNull(world);
     list.repaint();
   }
 
-  /// Where the list learns why each plan is out of date, or null when it is not: the same rule the
-  /// summary and the render follow ([PlanOutOfDate]). It takes priority over every other word of a
-  /// plan not applied, as a plan rolled back and made again said "Rolled back" after an edit.
-  void outOfDate(java.util.function.Function<String, PlanOutOfDate> outOfDate) {
-    this.outOfDate = java.util.Objects.requireNonNull(outOfDate);
-    refreshStatus();
+  /// Resolve comparisons on publication so measurement, paint, hover and accessibility only look up
+  /// a result. Selection and cell reads cannot change what was learned about the design.
+  void showFreshness(PlanFreshness next, boolean dirty) {
+    if (next.equals(freshness) && this.dirty == dirty) return;
+    freshness = next;
+    this.dirty = dirty;
+    var updated = new HashMap<String, Comparison>();
+    if (next.facts().newestPlan() != null)
+      for (var plan : next.catalog().plans())
+        updated.put(
+            plan.id(),
+            new Comparison(plan.modified(), version(plan), next.compareSavedPlan(plan, dirty)));
+    if (updated.equals(comparisons)) return;
+    comparisons = Map.copyOf(updated);
+    rowsChanged();
   }
 
   /// Where the list learns whether Apply would open for a plan now, by the rule the Plan pane's
   /// Apply and the toolbar's follow. A rolled back plan says it can be applied again only then: it
   /// said so beside a disabled Apply while Studio was still looking for the engine.
   void applicable(java.util.function.Predicate<String> applicable) {
-    this.applicable = java.util.Objects.requireNonNull(applicable);
+    this.applicable = Objects.requireNonNull(applicable);
     list.repaint();
   }
 
@@ -234,16 +252,10 @@ final class PlanList extends StudioPanel {
   }
 
   void showRecords(
-      SiteArtifacts.Snapshot catalog,
-      Map<String, ArtifactDate> dates,
-      String current,
-      String selected) {
-    if (shown == catalog && dates == shownDates && java.util.Objects.equals(current, shownCurrent))
-      return;
-    comparisons.clear();
+      SiteArtifacts.Snapshot catalog, Map<String, ArtifactDate> dates, String selected) {
+    if (catalog.equals(shown) && dates.equals(shownDates)) return;
     shownDates = dates;
     shown = catalog;
-    shownCurrent = current;
     refreshing = true;
     try {
       model.clear();
@@ -278,7 +290,8 @@ final class PlanList extends StudioPanel {
                 "",
                 "",
                 plan.applied(),
-                plan.clearOfBlockingFindings()));
+                plan.clearOfBlockingFindings(),
+                version(plan)));
         var children = nested.remove(plan.id());
         if (children != null) children.forEach(this::receipt);
       }
@@ -305,7 +318,8 @@ final class PlanList extends StudioPanel {
             r.kind(),
             r.server(),
             false,
-            true));
+            true,
+            null));
   }
 
   private static Instant time(Map<String, ArtifactDate> dates, String id, Instant modified) {
@@ -313,7 +327,11 @@ final class PlanList extends StudioPanel {
     return date == null ? modified : date.time();
   }
 
-  void recordCells(String id, CellState state, Instant modified) {
+  private static String version(SiteArtifacts.Plan plan) {
+    return plan.designInputs() == null ? null : plan.designInputs().manifestFingerprint();
+  }
+
+  void recordCells(String id, CellState state, Instant modified, String version) {
     if (modified == null) {
       for (int i = 0; i < model.size(); i++) {
         var row = model.get(i);
@@ -324,22 +342,26 @@ final class PlanList extends StudioPanel {
       }
     }
     if (modified != null) {
-      inspected.put(id, new CellEvidence(modified, state));
-      list.repaint();
+      var evidence = new CellEvidence(modified, version, state);
+      if (!evidence.equals(inspected.put(id, evidence))) rowsChanged();
     }
   }
 
   /// A plan's status as its tooltip and its accessible name give it: the chip's words, or the
   /// sentence a short chip stands for.
-  private String statusInFull(Row row) {
-    String status = planStatus(row);
+  private String planDescription(Row row) {
+    var comparison = comparison(row);
+    var issue = comparison == null ? null : comparison.issue();
+    return row.description() + statusInFull(row, planStatus(row, issue, comparison != null), issue);
+  }
+
+  private String statusInFull(Row row, String status, PlanOutOfDate issue) {
     var rollback = rollbacks.get(row.id());
-    var late = late(row.id());
-    if (late != null && status.equals(late.row()))
-      // A sentence follows a full stop, and a status of a few words a comma. "Out of date" is said
-      // as words, since it says nothing of the reason the sentence gives.
-      return (status.equals(OUT_OF_DATE) ? ", " + OUT_OF_DATE + ". " : ". ")
-          + late.sentence()
+    if (issue != null && !row.applied())
+      return (status.equals(OUT_OF_DATE) || status.equals(PlanOutOfDate.DESIGN.row())
+              ? ", " + status + ". "
+              : ". ")
+          + issue.sentence()
           + (rollback == null ? "" : " " + rolledBack(rollback, shownDates));
     if (status.equals(ROLLED_BACK_AGAIN)) return ". " + rolledBack(rollback, shownDates, true);
     if (status.equals(ROLLED_BACK)) return ". " + rolledBack(rollback, shownDates);
@@ -353,30 +375,31 @@ final class PlanList extends StudioPanel {
     return ", " + status;
   }
 
-  private PlanOutOfDate late(String id) {
-    return comparisons
-        .computeIfAbsent(id, key -> Optional.ofNullable(outOfDate.apply(key)))
-        .orElse(null);
+  private Comparison comparison(Row row) {
+    var comparison = comparisons.get(row.id());
+    return comparison != null && comparison.describes(row) ? comparison : null;
   }
 
   /// Recorded actions and stale inputs take precedence over the plan's cell evidence.
-  private String planStatus(Row row) {
+  private String planStatus(Row row, PlanOutOfDate issue, boolean compared) {
     if (row.applied()) return CommandDefaults.APPLY_RECORDED;
-    var late = late(row.id());
-    if (late != null) return late.row();
+    if (issue != null) return issue.row();
     if (rollbacks.containsKey(row.id()))
       return applicable.test(row.id()) && row.unblocked() ? ROLLED_BACK_AGAIN : ROLLED_BACK;
     if (!row.unblocked()) return "Plan needs attention";
-    return cellStatus(row);
+    return cellStatus(row, compared);
   }
 
-  /// Cell evidence belongs to one version of the plan files, identified by their modified time.
-  private String cellStatus(Row row) {
+  /// A replacement can preserve the manifest date while changing the files it names.
+  private String cellStatus(Row row, boolean compared) {
     var evidence = inspected.get(row.id());
-    boolean known = evidence != null && evidence.modified().equals(row.modified());
+    boolean known =
+        evidence != null
+            && evidence.modified().equals(row.modified())
+            && Objects.equals(evidence.version(), row.version());
     if (known && evidence.state() == CellState.EMPTY) return "No cells";
     if (known && evidence.state() == CellState.IN_WORLD) return snapshotStatus(row.id());
-    if (!row.id().equals(shownCurrent)) return PlanOutOfDate.DESIGN_UNCHECKED;
+    if (!compared) return PlanOutOfDate.DESIGN_UNCHECKED;
     if (!known) return "Cells not read";
     return switch (evidence.state()) {
       case NO_BLOCK_CHANGES -> "No block changes";
@@ -398,8 +421,13 @@ final class PlanList extends StudioPanel {
 
   /// Repaints the rows' words, which follow what the world holds as well as what the list holds.
   void refreshStatus() {
-    comparisons.clear();
     list.repaint();
+  }
+
+  private void rowsChanged() {
+    refreshStatus();
+    list.getAccessibleContext()
+        .firePropertyChange(AccessibleContext.ACCESSIBLE_VISIBLE_DATA_PROPERTY, null, null);
   }
 
   void highlight(String id) {
@@ -453,24 +481,32 @@ final class PlanList extends StudioPanel {
     id.setFont(StudioTheme.font("code-small"));
     cell.add(date, BorderLayout.WEST);
     cell.add(id, BorderLayout.CENTER);
+    var comparison = row.receipt() ? null : comparison(row);
+    var issue = comparison == null ? null : comparison.issue();
+    var status = row.receipt() ? row.receiptDetail() : planStatus(row, issue, comparison != null);
     JLabel detail =
-        row.receipt()
-            ? Ui.small(row.receiptDetail(), "text-secondary")
-            : new Chip(planStatus(row), Chip.Kind.PLAIN);
+        row.receipt() ? Ui.small(status, "text-secondary") : new Chip(status, Chip.Kind.PLAIN);
     cell.add(detail, BorderLayout.EAST);
-    fitRow(cell, owner.getWidth(), row, date, detail, hasDate);
+    fitRow(cell, owner.getWidth(), row, date, detail, hasDate, issue);
     cell.getAccessibleContext()
         .setAccessibleName(
-            row.description() + (row.receipt() ? ", " + row.server() : statusInFull(row)));
+            row.description()
+                + (row.receipt() ? ", " + row.server() : statusInFull(row, status, issue)));
     return cell;
   }
 
   /// Shortens the date and plan marker before clipping the label, keeping the full accessible text.
   private void fitRow(
-      StudioPanel cell, int width, Row row, JLabel date, JLabel detail, boolean hasDate) {
+      StudioPanel cell,
+      int width,
+      Row row,
+      JLabel date,
+      JLabel detail,
+      boolean hasDate,
+      PlanOutOfDate issue) {
     if (width <= 0) return;
     if (hasDate && cell.getPreferredSize().width > width) date.setText(Dates.day(row.time()));
-    if (!row.receipt()) shortenPlanMarker(cell, width, row.id(), detail);
+    if (!row.receipt()) shortenPlanMarker(cell, width, issue, detail);
     int overflow = cell.getPreferredSize().width - width;
     if (overflow > 0) {
       var size = detail.getPreferredSize();
@@ -479,11 +515,10 @@ final class PlanList extends StudioPanel {
   }
 
   /// Prefer a shorter accurate marker when the full explanation will only fit in the tooltip.
-  private void shortenPlanMarker(StudioPanel cell, int width, String id, JLabel detail) {
-    var late = late(id);
-    if (late != null
-        && detail.getText().equals(late.row())
-        && !late.design()
+  private void shortenPlanMarker(StudioPanel cell, int width, PlanOutOfDate issue, JLabel detail) {
+    if (issue != null
+        && detail.getText().equals(issue.row())
+        && !issue.design()
         && cell.getPreferredSize().width > width) detail.setText(OUT_OF_DATE);
     if (detail.getText().equals(CommandDefaults.APPLY_RECORDED)
         && cell.getPreferredSize().width > width) detail.setText(APPLIED);

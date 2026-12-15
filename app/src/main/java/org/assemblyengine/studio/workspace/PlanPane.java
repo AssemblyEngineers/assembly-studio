@@ -401,7 +401,7 @@ public final class PlanPane extends StudioPanel {
     exactText(title, CommandDefaults.shortId(id), id);
     var evidence = inspected(id, result);
     contents.put(id, new PlanContents(evidence, result.version()));
-    records.recordCells(id, evidence.cells(), modified);
+    records.recordCells(id, evidence.cells(), modified, result.version());
     summary.setText(evidence.summary());
     summary.getAccessibleContext().setAccessibleName(evidence.summary());
     summary.setVisible(result.manifest() != null);

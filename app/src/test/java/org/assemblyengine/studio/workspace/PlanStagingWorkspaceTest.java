@@ -12,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -31,9 +33,14 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.accessibility.AccessibleContext;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -74,6 +81,266 @@ class PlanStagingWorkspaceTest {
   private static final Path ONE_BOX = FIXTURES.resolve("one-box");
   private static final Path TEMPLATE = ONE_BOX.resolve(".ae/plans/p-49bcd844612d72ac");
   @TempDir Path temporary;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void reviewingThePreviousStageKeepsItsConfirmedDesign(Theme theme) throws Exception {
+    var site = Site.create(temporary);
+    var initial = site.open(theme);
+    try {
+      site.createTwoLimits(initial);
+      site.reopenChoice(initial, WIDER, LIMIT);
+    } finally {
+      SwingUtilities.invokeAndWait(initial::dispose);
+    }
+    var view = site.open(theme);
+    try {
+      site.awaitCurrent(view, LIMIT);
+      String previous = site.id(LIMIT);
+      assertEquals(previous, onEdt(view::selectedPlanId));
+      site.reopenChoice(view, LIMIT, WIDER);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(stagingOffered(view));
+        selectAdjacentRow(view, previous);
+      });
+      awaitState(
+          () -> previous.equals(view.planPane().selectedPlanId()),
+          "the previous stage to open from the list");
+      onEdt(() -> {
+        var disclosure = (AbstractButton) named(view.planPane(), "planDetailsDisclosure");
+        disclosure.doClick(0);
+        var design = (JTextArea) named(view.planPane(), "selectedPlanDesign");
+        assertEquals(PlanDesignMatch.CONFIRMED.note(), design.getText());
+        assertEquals("", view.applyPlanNotice(view.commandTarget(CommandForm.APPLY, previous)));
+        assertEquals(site.id(WIDER), view.currentDesignPlan().id());
+        assertFalse(stagingOffered(view));
+        assertFalse(named(view.planPane(), "selectedPlanAgain").getParent().isVisible());
+        screenshot(view.planPane(), "plan-staging-previous-" + theme.id(), 350, 650);
+        assertEquals(rowIndex(view, previous), planRows(view).getSelectedIndex());
+        assertRow(view, previous, ", Has block changes");
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void lateDesignEvidenceUpdatesTheNonpreferredRowWithoutMovingSelection() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      String previous = site.id(LIMIT);
+      String preferred = site.id(WIDER);
+      var delivery = new LinkedBlockingQueue<Runnable>();
+      var selectionEvents = new AtomicInteger();
+      var visibleDataEvents = new AtomicInteger();
+      SwingUtilities.invokeAndWait(() -> {
+        view.catalogDeliveryForTest(delivery::add);
+        planRows(view).addListSelectionListener(event -> selectionEvents.incrementAndGet());
+        planRows(view)
+            .getAccessibleContext()
+            .addPropertyChangeListener(event -> {
+              if (AccessibleContext.ACCESSIBLE_VISIBLE_DATA_PROPERTY.equals(
+                  event.getPropertyName())) visibleDataEvents.incrementAndGet();
+            });
+        view.dockHost().showPane("site");
+      });
+      var input = site.root().resolve(DATA.getFirst());
+      var original = Files.readAllBytes(input);
+      Files.writeString(input, "{\"ground\":1}");
+      var changed = publishAfterInputWrite(view, delivery);
+      onEdt(() -> {
+        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
+        int events = visibleDataEvents.get();
+        changed.run();
+        assertRow(view, previous, ", Design differs. " + PlanDesignMatch.CHANGED.note());
+        assertFalse(stagingOffered(view));
+        assertTrue(visibleDataEvents.get() > events);
+        return null;
+      });
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      var superseded = nextCatalog(delivery);
+      Files.write(input, original);
+      var restored = publishAfterInputWrite(view, delivery);
+      onEdt(() -> {
+        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
+        superseded.run();
+        assertRow(view, previous, ". " + PlanDesignMatch.CHECKING.note());
+        restored.run();
+        assertRow(view, previous, ", Has block changes");
+        assertTrue(stagingOffered(view));
+        assertEquals(preferred, view.selectedPlanId());
+        assertEquals(rowIndex(view, preferred), planRows(view).getSelectedIndex());
+        assertEquals(0, selectionEvents.get());
+        assertEquals("site", view.dockHost().selectedTaskPane());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aReplacementWithTheSameIdAndDateNeedsItsOwnCellRead() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      String previous = site.id(LIMIT);
+      String preferred = site.id(WIDER);
+      var manifest = site.planFile(LIMIT, "manifest.json");
+      var original = Files.readString(manifest);
+      var originalPlan = PlanInspection.inspect(site.root(), previous);
+      var build = originalPlan.manifest().provenance().engineBuild();
+      var replacement = original.replace(build, "sha256:" + "d".repeat(64));
+      assertNotEquals(original, replacement);
+      var date = FileTime.from(Instant.now().plusSeconds(120));
+      Files.setLastModifiedTime(manifest, date);
+      var delivery = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(delivery::add));
+      rescan(view, delivery);
+      openPlanRow(view, previous);
+      openPlanRow(view, preferred);
+      var scope = onEdt(() -> view.siteMemory().state().planned());
+      onEdt(() -> {
+        assertRow(view, previous, ", Has block changes");
+        view.dockHost().showPane("site");
+        return null;
+      });
+      Files.writeString(manifest, replacement);
+      Files.setLastModifiedTime(manifest, date);
+      var replacementVersion = PlanInspection.inspect(site.root(), previous).version();
+      assertNotNull(replacementVersion);
+      assertNotEquals(originalPlan.version(), replacementVersion);
+      rescan(view, delivery);
+      onEdt(() -> {
+        assertEquals(PlanDesignMatch.DATES, view.planFreshness().facts().design(previous));
+        assertRow(view, previous, ", Cells not read");
+        assertEquals(preferred, view.selectedPlanId());
+        assertEquals("site", view.dockHost().selectedTaskPane());
+        assertEquals(scope, view.siteMemory().state().planned());
+        return null;
+      });
+      openPlanRow(view, previous);
+      assertEquals(replacementVersion, onEdt(() -> displayedVersion(view, previous)));
+      assertEquals(PlanDesignMatch.DATES.note(), onEdt(() -> displayedDesign(view)));
+      Files.writeString(manifest, original);
+      Files.setLastModifiedTime(manifest, date);
+      assertCatalogPublishesBeforeInspection(view, delivery, previous, replacementVersion);
+      awaitState(
+          () ->
+              originalPlan.version().equals(displayedVersion(view, previous))
+                  && PlanDesignMatch.CONFIRMED.note().equals(displayedDesign(view)),
+          "the restored manifest to be inspected and display its confirmed design");
+      onEdt(() -> {
+        assertRow(view, previous, ", Has block changes");
+        assertEquals("", view.applyPlanNotice(view.commandTarget(CommandForm.APPLY, previous)));
+        assertTrue(displayedDate(view).startsWith("Confirmed "), displayedDate(view));
+        assertEquals(scope, view.siteMemory().state().planned());
+        assertEquals(rowIndex(view, previous), planRows(view).getSelectedIndex());
+        assertEquals("site", view.dockHost().selectedTaskPane());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertCatalogPublishesBeforeInspection(
+      WorkspaceView view, LinkedBlockingQueue<Runnable> delivery, String id, String oldVersion)
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::refreshArtifacts);
+    var restored = nextCatalog(delivery);
+    SwingUtilities.invokeAndWait(() -> {
+      restored.run();
+      assertEquals(PlanDesignMatch.CONFIRMED, view.planFreshness().facts().design(id));
+      assertEquals(oldVersion, displayedVersion(view, id));
+      assertEquals(PlanDesignMatch.UNKNOWN.note(), displayedDesign(view));
+      assertTrue(displayedDate(view).startsWith("File modified "), displayedDate(view));
+      var summary = (JTextArea) named(view.planPane(), "selectedPlanSnapshotLine");
+      assertTrue(summary.getText().startsWith(PlanDesignMatch.UNKNOWN.note()), summary::getText);
+      assertFalse(named(view.planPane(), "selectedPlanAgain").getParent().isVisible());
+      assertFalse(stagingOffered(view));
+      assertRow(view, id, ", Cells not read");
+    });
+  }
+
+  private static String displayedVersion(WorkspaceView view, String id) {
+    return view.commandTarget(CommandForm.APPLY, id).version();
+  }
+
+  private static String displayedDesign(WorkspaceView view) {
+    return ((JTextArea) named(view.planPane(), "selectedPlanDesign")).getText();
+  }
+
+  private static String displayedDate(WorkspaceView view) {
+    return ((JLabel) named(view.planPane(), "selectedPlanDate")).getText();
+  }
+
+  private static Runnable publishAfterInputWrite(
+      WorkspaceView view, LinkedBlockingQueue<Runnable> delivery) throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        view.reviewedSiteChanged(new SiteDiskChange.Written(List.of(Path.of(DATA.getFirst())))));
+    return nextCatalog(delivery);
+  }
+
+  private static void rescan(WorkspaceView view, LinkedBlockingQueue<Runnable> delivery)
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::refreshArtifacts);
+    SwingUtilities.invokeAndWait(nextCatalog(delivery));
+  }
+
+  private static Runnable nextCatalog(LinkedBlockingQueue<Runnable> delivery)
+      throws InterruptedException {
+    var result = delivery.poll(10, TimeUnit.SECONDS);
+    assertNotNull(result, "A completed catalog should be waiting to publish.");
+    return result;
+  }
+
+  private static void openPlanRow(WorkspaceView view, String id) throws Exception {
+    SwingUtilities.invokeAndWait(() -> planRows(view).setSelectedIndex(rowIndex(view, id)));
+    awaitState(() -> id.equals(view.planPane().selectedPlanId()), "the selected plan " + id);
+  }
+
+  private static boolean stagingOffered(WorkspaceView view) {
+    return named(view.planPane(), "selectedPlanChangeStageLimit").getParent().isVisible();
+  }
+
+  private static void selectAdjacentRow(WorkspaceView view, String id) {
+    var list = planRows(view);
+    int distance = rowIndex(view, id) - list.getSelectedIndex();
+    assertEquals(1, Math.abs(distance), "The two confirmed stages should be adjacent.");
+    String action = distance > 0 ? "selectNextRow" : "selectPreviousRow";
+    list.getActionMap()
+        .get(action)
+        .actionPerformed(new ActionEvent(list, ActionEvent.ACTION_PERFORMED, action));
+  }
+
+  private static JList<?> planRows(WorkspaceView view) {
+    return (JList<?>) named(view.planPane(), "planRecords");
+  }
+
+  private static int rowIndex(WorkspaceView view, String id) {
+    var model = planRows(view).getModel();
+    for (int i = 0; i < model.getSize(); i++)
+      if (model.getElementAt(i) instanceof PlanList.Row row && row.id().equals(id)) return i;
+    throw new AssertionError("No row for " + id);
+  }
+
+  private static void assertRow(WorkspaceView view, String id, String expectedStatus) {
+    var list = planRows(view);
+    int index = rowIndex(view, id);
+    list.setSize(350, list.getPreferredSize().height);
+    var child = list.getAccessibleContext().getAccessibleChild(index);
+    var name = child.getAccessibleContext().getAccessibleName();
+    assertTrue(name.endsWith(expectedStatus), name);
+    var cell = list.getCellBounds(index, index);
+    var hover =
+        new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0, cell.x + 1, cell.y + 1, 0, false);
+    assertEquals(name, list.getToolTipText(hover));
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)

@@ -774,11 +774,16 @@ class PlanSnapshotLineTest {
   }
 
   @Test
-  void aPlanRowNamesNewerFilesWhenOnlyTheirDatesAreKnown() throws Exception {
+  void restoredDesignBytesStillCountAsNewerFilesWhenOnlyDatesAreKnown() throws Exception {
     Path site = copyOneBoxSite();
+    var design = site.resolve("floor.ae");
+    var bytes = Files.readAllBytes(design);
+    Files.writeString(design, "Temporary design text");
+    Files.write(design, bytes);
+    var afterCopy = Instant.now().plus(1, ChronoUnit.HOURS);
     Files.setLastModifiedTime(
-        site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
-        FileTime.from(Instant.now().minus(1, ChronoUnit.HOURS)));
+        site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"), FileTime.from(afterCopy));
+    Files.setLastModifiedTime(design, FileTime.from(afterCopy.plus(1, ChronoUnit.MINUTES)));
     var view =
         open(
             site,
@@ -789,7 +794,10 @@ class PlanSnapshotLineTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitRow(view, ". " + PlanDesignMatch.NEWER_FILES.note());
-      SwingUtilities.invokeAndWait(() -> assertEquals("Newer files", rowChip(view)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(PlanDesignMatch.NEWER_FILES, view.planFreshness().facts().design(PLAN));
+        assertEquals("Newer files", rowChip(view));
+      });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

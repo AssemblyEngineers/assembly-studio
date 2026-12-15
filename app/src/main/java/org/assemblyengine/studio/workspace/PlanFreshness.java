@@ -34,10 +34,31 @@ record PlanFreshness(
     return null;
   }
 
+  String planVersion(String id) {
+    var saved = plan(id);
+    var inputs = saved == null ? null : saved.designInputs();
+    return inputs == null ? null : inputs.manifestFingerprint();
+  }
+
+  /// An inspection that could not open the plan displays no manifest facts. The catalog can still
+  /// compare the saved design inputs in that case, independently of the cell read.
+  boolean matchesDisplayedVersion(String id, String version) {
+    return version == null || version.equals(planVersion(id));
+  }
+
+  PlanDesignMatch inspectedDesign(String id, String version) {
+    return matchesDisplayedVersion(id, version) ? facts.design(id) : PlanDesignMatch.UNKNOWN;
+  }
+
   PlanOutOfDate compare(String id, boolean dirty) {
     if (id == null || facts.newestPlan() == null) return null;
     var saved = plan(id);
-    if (saved == null) return null;
+    return saved == null ? null : compareSavedPlan(saved, dirty);
+  }
+
+  /// Compares a plan from this catalog without looking it up again.
+  PlanOutOfDate compareSavedPlan(SiteArtifacts.Plan saved, boolean dirty) {
+    var id = saved.id();
     var made =
         id.equals(facts.newestPlan())
             ? facts.planInputs()
@@ -160,9 +181,11 @@ record PlanFreshness(
   SnapshotSummary snapshotSummary(PlanProvenance displayed, boolean dirty) {
     var made = displayed.lastMadeFrom(confirmed);
     boolean changed = made.differFrom(used);
-    var issue = designIssue(displayed.id(), dirty);
+    boolean sameVersion = matchesDisplayedVersion(displayed.id(), displayed.manifestFingerprint());
+    var issue =
+        sameVersion || dirty ? designIssue(displayed.id(), dirty) : PlanDesignMatch.UNKNOWN.issue();
     var current = changed || issue != null ? currentPlan(dirty) : null;
-    boolean offerCurrent = current != null && !current.equals(displayed.id());
+    boolean offerCurrent = sameVersion && current != null && !current.equals(displayed.id());
     String text =
         (issue == null ? "" : issue.sentence() + " ")
             + SnapshotAge.planLine(
@@ -175,7 +198,9 @@ record PlanFreshness(
                 offerCurrent ? CommandDefaults.shortId(current) : null);
     return new SnapshotSummary(
         text.stripTrailing(),
-        offerCurrent ? "go.newest-plan" : changed || issue != null ? CommandFlow.PLAN : null);
+        offerCurrent
+            ? "go.newest-plan"
+            : sameVersion && (changed || issue != null) ? CommandFlow.PLAN : null);
   }
 
   record SnapshotSummary(String text, String action) {
@@ -198,5 +223,11 @@ record PlanFreshness(
   String designNote(String id, boolean dirty) {
     if (dirty) return PlanOutOfDate.UNSAVED.sentence();
     return facts.design(id).note();
+  }
+
+  /// The catalog can arrive before a replacement inspection. Its comparison belongs to the
+  /// replacement, even if the displayed plan has the same ID.
+  String inspectedDesignNote(String id, String version, boolean dirty) {
+    return dirty ? PlanOutOfDate.UNSAVED.sentence() : inspectedDesign(id, version).note();
   }
 }
