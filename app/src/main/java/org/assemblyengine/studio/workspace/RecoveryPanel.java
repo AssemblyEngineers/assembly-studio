@@ -77,7 +77,7 @@ final class RecoveryPanel extends DialogScaffold {
             .field(
                 "Saved uncertain commands",
                 scroll(savedCommands),
-                "Past observations for this folder location. The current world state is unknown."
+                "Studio matches saved commands by folder path. The current world state is unknown."
                     + " Studio keeps up to "
                     + MutationRuns.recoveryLimit()
                     + " uncertain commands across all sites. Large records can reduce that number."

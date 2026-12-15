@@ -214,7 +214,7 @@ final class MutationRecoveryStore {
     for (var value : records) {
       var record = decodeRecord(object(value));
       if (!invocations.add(record.invocationId()))
-        throw new IllegalArgumentException("Duplicate saved invocation");
+        throw new IllegalArgumentException("Duplicate saved command ID");
       decoded.add(record);
     }
     return List.copyOf(decoded);
@@ -238,9 +238,10 @@ final class MutationRecoveryStore {
     keys(record, RECORD_FIELDS, Set.of());
     var invocation = string(record, "invocation");
     var id = UUID.fromString(invocation);
-    if (!id.toString().equals(invocation)) throw new IllegalArgumentException("Invalid invocation");
+    if (!id.toString().equals(invocation))
+      throw new IllegalArgumentException("Invalid saved command ID");
     if (!(record.get("observed") instanceof Long observed))
-      throw new IllegalArgumentException("Invalid observation time");
+      throw new IllegalArgumentException("Invalid time for a saved command");
     if (!(record.get("stages") instanceof List<?> stages)
         || stages.size() > MutationRecovery.MAX_STAGES)
       throw new IllegalArgumentException("Invalid saved stage count");

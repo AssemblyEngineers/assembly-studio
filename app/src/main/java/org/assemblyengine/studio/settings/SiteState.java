@@ -83,7 +83,7 @@ public record SiteState(
           && (!receipt.isEmpty()
               || source != DateSource.CONFIRMED
               || !inPlaceManifest.matches("sha256:[0-9a-f]{64}")))
-        throw new IllegalArgumentException("Invalid manifest for plan evidence");
+        throw new IllegalArgumentException("Invalid manifest digest for an in-place plan");
     }
 
     public Dated(long at, DateSource source, String receipt, boolean inPlace) {

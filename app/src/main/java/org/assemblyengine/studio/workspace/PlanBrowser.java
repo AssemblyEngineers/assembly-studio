@@ -89,7 +89,7 @@ public final class PlanBrowser extends ArtifactBrowser {
     private String inspectedId;
 
     DirectoryRenders() {
-      tabs.getAccessibleContext().setAccessibleName("Plan evidence");
+      tabs.getAccessibleContext().setAccessibleName("Plan details and renders");
       tabs.addTab("Renders", unselected);
       tabs.addChangeListener(event -> {
         if (inspectedId != null
