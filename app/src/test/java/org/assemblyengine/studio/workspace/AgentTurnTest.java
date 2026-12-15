@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -159,6 +160,49 @@ class AgentTurnTest {
     } finally {
       releaseCheckpoint.countDown();
     }
+  }
+
+  @Test
+  void aReconnectedAgentWaitsForTheStoppedConversationsCheckpoint() throws Exception {
+    var checkpointStarted = new CountDownLatch(1);
+    var releaseCheckpoint = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              checkpointStarted.countDown();
+              releaseCheckpoint.await();
+              throw new java.io.IOException("No compiled cells");
+            }));
+    fixture(
+        List.of(
+            prompt(4, "Inspect the replacement"),
+            checkpoint(BEFORE),
+            text("Replacement inspected"),
+            reply(4, "end_turn")));
+    openSession();
+    send("Abandoned message");
+    try {
+      assertTrue(checkpointStarted.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> view.run("agent.stop"));
+      // The new process gives Studio the same session ID while the original checkpoint is pending.
+      openSession();
+      SwingUtilities.invokeAndWait(() -> {
+        area("agentComposer").setText("Inspect the replacement");
+        assertEquals("Wait for this turn to finish.", pane.unavailableReason("agent.send"));
+      });
+    } finally {
+      releaseCheckpoint.countDown();
+    }
+
+    await(() -> pane.unavailableReason("agent.send") == null);
+    SwingUtilities.invokeAndWait(() -> assertFalse(view.proposals().isOpen()));
+    send("Inspect the replacement");
+    await(() -> transcript().contains("Replacement inspected"));
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(transcript().contains("Abandoned message"));
+      assertFalse(view.proposals().isOpen());
+    });
   }
 
   @Test

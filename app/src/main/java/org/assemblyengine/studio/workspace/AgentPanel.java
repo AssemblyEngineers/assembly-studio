@@ -14,8 +14,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -38,15 +36,12 @@ import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.agent.AgentProtocol;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
-import org.assemblyengine.studio.agent.AgentProtocol.PromptResult;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
 import org.assemblyengine.studio.agent.AgentProtocol.TextUpdate;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolUpdate;
 import org.assemblyengine.studio.agent.AgentProtocol.Update;
-import org.assemblyengine.studio.agent.AgentReceipts;
 import org.assemblyengine.studio.agent.AgentRecording;
-import org.assemblyengine.studio.agent.AgentReviewMessage;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.proposal.AgentHandoff;
@@ -68,7 +63,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.AgentPermissionCards.Choice;
 
-/// Owns a session for this workspace, not for a docking attachment. All view state belongs to EDT.
+/// Presents the workspace's agent connection, conversation and commands on the EDT.
 final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {
   private static final System.Logger LOG = System.getLogger(AgentPanel.class.getName());
 
@@ -83,32 +78,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         AgentDiscovery.Found agent, AgentPolicy policy, AgentClient.PermissionHandler permissions);
   }
 
-  private static final class Turn {
-    private final AgentClient owner;
-    private final ProposalController.AgentTurn checkpoint;
-    private AgentReceipts receipts;
-    private boolean finishing;
-    private boolean polling;
-    private boolean observationFailed;
-
-    private Turn(AgentClient owner, ProposalController.AgentTurn checkpoint) {
-      this.owner = owner;
-      this.checkpoint = checkpoint;
-    }
-  }
-
   private final ActionContext actions;
   private final Path site;
-  private final SaveTabs saveTabs;
-  private final Supplier<String> context;
   private final Connect connect;
+  private final AgentTurnLifecycle turns;
   // The engine the window checks the site with now, which a session is told about as it starts.
   private Supplier<Optional<Path>> engine = Optional::empty;
-  // The servers files and preferences folder the agent is refused, read as a session starts.
-  private Supplier<List<Path>> secrets = List::of;
-  // The servers files the open session refuses, and whether Studio has learned of another since.
-  private List<Path> sessionSecrets = List.of();
-  private boolean serversChanged;
   // The engine the open session was told to run. A session keeps it until it is connected again.
   private Optional<Path> sessionEngine = Optional.empty();
   // Each note is said once in a window, not with every connection.
@@ -221,21 +196,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private long discoveryGeneration;
   private boolean discovering = true;
   private AgentClient client;
-  private Session session;
   private Runnable unsubscribe = () -> {};
   private Runnable changed = () -> {};
-  private final ExecutorService receiptWorker =
-      Executors.newSingleThreadExecutor(Thread.ofVirtual().name("agent-receipts").factory());
-  private final javax.swing.Timer receiptTimer =
-      new javax.swing.Timer(500, event -> pollReceipts());
-  private ProposalController proposals;
-  private Turn activeTurn;
-  private Turn receiptRetry;
-  private AgentReviewQueue reviewMessages;
+  private final ProposalController proposals;
   private boolean starting;
-  private boolean saving;
-  private boolean working;
-  private boolean cancelling;
   private boolean disposed;
   private boolean refreshQueued;
   private long generation;
@@ -263,10 +227,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         site,
         saveTabs,
         context,
-        AgentClient::start);
+        AgentClient::start,
+        proposals);
     engine(engine);
-    this.secrets = () -> AgentPolicy.secrets(preferences);
-    this.proposals = proposals;
+    secrets(() -> AgentPolicy.secrets(preferences));
     this.preferences = preferences;
     proposals.handoffForReview(this::captureReviewConversation);
     proposals.agentOutcomes(this::changesDecided);
@@ -318,12 +282,26 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       SaveTabs saveTabs,
       Supplier<String> context,
       Connect connect) {
+    this(mode, actions, discover, site, saveTabs, context, connect, null);
+  }
+
+  private AgentPanel(
+      WorkspaceToolbar.Mode mode,
+      ActionContext actions,
+      Supplier<AgentDiscovery.Result> discover,
+      Path site,
+      SaveTabs saveTabs,
+      Supplier<String> context,
+      Connect connect,
+      ProposalController proposals) {
     super("agent", "Agent", "agent");
     this.actions = actions;
     this.site = site;
-    this.saveTabs = saveTabs;
-    this.context = context;
     this.connect = connect;
+    this.proposals = proposals;
+    turns =
+        new AgentTurnLifecycle(
+            site, saveTabs, context, proposals, this::ownsReviewFocus, this::showTurnEvent);
     demo = mode == WorkspaceToolbar.Mode.RECORDED_DEMO;
     configureConnectionLabels();
     var gap = StudioTheme.px("space-6");
@@ -799,7 +777,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   boolean turnRunning() {
-    return working;
+    return turns.running();
   }
 
   boolean needsPermission() {
@@ -828,9 +806,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                   : id.equals("agent.start") && found == null ? "Set up an agent first." : null;
       case "agent.stop" -> starting || client != null ? null : "No session is open.";
       case "agent.attach-annotation", "agent.remove-annotation" ->
-          session == null
+          turns.session() == null
               ? "Connect an agent first."
-              : working || saving
+              : turns.running() || turns.saving()
                   ? "Wait for this turn to finish."
                   : id.equals("agent.remove-annotation")
                       ? attached == null ? "No annotation attached." : null
@@ -838,20 +816,24 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                           ? "Add an annotation first."
                           : null;
       case "agent.send" ->
-          session == null
+          turns.session() == null
               ? "Connect an agent first."
-              : serversChanged
+              : turns.serversChanged()
                   ? "Connect the agent again first."
-                  : turnBusy()
+                  : turns.busy()
                       ? "Wait for this turn to finish."
                       : composer.getText().isBlank() ? "Write a message first." : null;
       case "agent.retry-review-send", "agent.dismiss-review-send" -> reviewSendUnavailable(id);
       case "agent.cancel" ->
-          !working ? "No agent turn is running." : cancelling ? "Stopping the turn." : null;
+          !turns.running()
+              ? "No agent turn is running."
+              : turns.cancelling() ? "Stopping the turn." : null;
       case "agent.check-receipts" ->
-          receiptRetry == null
-              ? "There is no receipt check to retry."
-              : receiptRetry.polling ? "Studio is checking for new receipts." : null;
+          switch (turns.receiptRetry()) {
+            case NONE -> "There is no receipt check to retry.";
+            case CHECKING -> "Studio is checking for new receipts.";
+            case READY -> null;
+          };
       case "agent.allow" -> permissionCards.unavailableReason(Choice.ALLOW);
       case "agent.reject" -> permissionCards.unavailableReason(Choice.REJECT);
       default -> "Proposal review is separate from the agent session.";
@@ -859,15 +841,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private String reviewSendUnavailable(String id) {
-    if (!reviewSendFailed()) return "No review comments are waiting to be sent again.";
-    if (turnBusy()) return "Wait for this turn to finish.";
-    return serversChanged && id.equals("agent.retry-review-send")
+    if (!turns.reviewSendFailed()) return "No review comments are waiting to be sent again.";
+    if (turns.busy()) return "Wait for this turn to finish.";
+    return turns.serversChanged() && id.equals("agent.retry-review-send")
         ? "Connect the agent again first."
         : null;
-  }
-
-  private boolean turnBusy() {
-    return working || saving || activeTurn != null;
   }
 
   void run(String id) {
@@ -878,12 +856,15 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       case "agent.configure" -> setUp();
       case "agent.stop" -> stop();
       case "agent.send" -> send();
-      case "agent.retry-review-send" -> retryReviewSend();
-      case "agent.dismiss-review-send" -> dismissReviewSend();
+      case "agent.retry-review-send" -> turns.retryReviewSend();
+      case "agent.dismiss-review-send" -> {
+        turns.dismissReviewSend();
+        refresh();
+      }
       case "agent.attach-annotation" -> attachAnnotation();
       case "agent.remove-annotation" -> attach(null);
-      case "agent.cancel" -> stopTurn();
-      case "agent.check-receipts" -> retryReceiptScan(receiptRetry);
+      case "agent.cancel" -> turns.cancel();
+      case "agent.check-receipts" -> turns.retryReceipts();
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
       case "agent.reject" -> permissionCards.decide(Choice.REJECT);
       default -> {}
@@ -899,7 +880,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     // The policy reads where the site and engine really are and which servers files Studio
     // knows, and the site's settings files are read, off the event thread.
     var chosen = engine.get().orElse(null);
-    var known = secrets;
+    var known = turns.knownServers();
     var policy = new CompletableFuture<AgentPolicy>();
     Thread.ofVirtual()
         .name("agent-policy")
@@ -940,12 +921,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       return;
     }
     client = opened;
-    opened.exit().thenAccept(exit -> edt(() -> agentExited(opened, exit)));
+    opened.exit().thenAccept(exit -> SwingUtilities.invokeLater(() -> agentExited(epoch, exit)));
     try {
       unsubscribe =
           opened.subscribe(update ->
               edt(() -> {
-                if (client == opened) update(update);
+                if (epoch == generation && client == opened) update(update);
               }));
     } catch (RuntimeException failureToSubscribe) {
       connectionFailed(failureToSubscribe);
@@ -959,28 +940,31 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             edt(() -> sessionReady(epoch, policy, ignoredFiles, opened, created, error)));
   }
 
-  private void agentExited(AgentClient opened, AgentClient.Exit exit) {
-    if (client == opened) {
+  private void agentExited(long epoch, AgentClient.Exit exit) {
+    if (!disposed && epoch == generation) {
       client = null;
       unsubscribe.run();
       unsubscribe = () -> {};
-      starting = working = saving = false;
-      session = null;
-      discardReviewMessages();
-      clearComposerSaveFailure();
-      permissionCards.cancelAll();
-      showProblem(
-          agentProblem,
-          "The agent stopped.",
-          "Exit status " + exit.code() + "\n" + exit.said(),
-          "Connect agent",
-          "agent.start",
-          () -> actions.run("agent.start"));
-      if (!exit.said().isEmpty()) append("\nAgent diagnostics\n" + AgentSaid.code(exit.said()));
+      starting = false;
+      var unsent = turns.disconnect();
+      render(() -> showAgentExit(exit, unsent));
       refresh();
     }
-    var turn = activeTurn;
-    if (turn != null && turn.owner == opened) finishTurn(turn);
+    turns.processExited(epoch);
+  }
+
+  private void showAgentExit(AgentClient.Exit exit, boolean unsent) {
+    permissionCards.cancelAll();
+    discardReviewMessages(unsent);
+    clearComposerSaveFailure();
+    showProblem(
+        agentProblem,
+        "The agent stopped.",
+        "Exit status " + exit.code() + "\n" + exit.said(),
+        "Connect agent",
+        "agent.start",
+        () -> actions.run("agent.start"));
+    if (!exit.said().isEmpty()) append("\nAgent diagnostics\n" + AgentSaid.code(exit.said()));
   }
 
   private void sessionReady(
@@ -996,13 +980,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     else {
       // Insert the divider before publishing the session so its first message appears below it.
       if (thread.divide(NEW_CONVERSATION)) append("\n" + NEW_CONVERSATION + "\n");
-      session = created;
-      reviewMessages = new AgentReviewQueue();
-      sessionEngine = policy.join().engine();
-      sessionSecrets = policy.join().secrets();
-      serversChanged = false;
+      var sessionPolicy = policy.join();
+      turns.connect(epoch, opened, created, sessionPolicy.secrets());
+      sessionEngine = sessionPolicy.engine();
       engineNoted = false;
-      if (policy.join().engineShut()) {
+      if (sessionPolicy.engineShut()) {
         thread.note("agentEngineShut", ENGINE_SHUT);
         append("\n" + ENGINE_SHUT + "\n");
       }
@@ -1021,7 +1003,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   /// Where the panel reads the servers files the agent is refused, as a session starts.
   void secrets(Supplier<List<Path>> secrets) {
-    this.secrets = secrets;
+    turns.knownServers(secrets);
   }
 
   /// Says once that Claude settings in the site are not used. A site an agent worked in before may
@@ -1046,7 +1028,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   /// The window's engine changed. A session keeps the engine it was told about as it started, so
   /// the builder is told once that the agent still runs that one.
   void engineChanged() {
-    if (session == null || engineNoted) return;
+    if (turns.session() == null || engineNoted) return;
     var now = engine.get();
     if (now.equals(sessionEngine)) return;
     engineNoted = true;
@@ -1060,7 +1042,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private void send() {
-    saveForTurn(composer.getText(), attached, null);
+    var attachment =
+        attached == null
+            ? null
+            : new AgentTurnLifecycle.Attachment(attached, AnnotationsPanel.copyText(attached));
+    turns.send(composer.getText(), attachment);
   }
 
   @Override
@@ -1069,43 +1055,17 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private AgentHandoff captureReviewConversation() {
-    var reviewedConversation = reviewMessages;
+    var reviewedConversation = turns.conversation();
     return (checkpoint, comments) ->
         SwingUtilities.invokeLater(() -> {
           if (disposed) return;
-          if (reviewedConversation == null || reviewMessages != reviewedConversation) {
+          if (!turns.enqueueReview(reviewedConversation, checkpoint, comments)) {
             reviewCommentsNotSent();
-            return;
           }
-          reviewedConversation.enqueue(AgentReviewMessage.text(checkpoint, comments));
-          sendNextReview();
         });
   }
 
-  private void sendNextReview() {
-    if (reviewMessages == null || serversChanged || turnBusy()) return;
-    var next = reviewMessages.next();
-    if (next != null) saveForTurn(next.text(), null, next);
-  }
-
-  private void retryReviewSend() {
-    reviewMessages.retry();
-    sendNextReview();
-  }
-
-  private void dismissReviewSend() {
-    reviewMessages.dismiss();
-    sendNextReview();
-    refresh();
-  }
-
-  private boolean reviewSendFailed() {
-    return reviewMessages != null && reviewMessages.failed();
-  }
-
-  private void showReviewSendFailure(
-      AgentReviewQueue.Message review, String notice, String detail) {
-    reviewMessages.fail(review);
+  private void showReviewSendFailure(String notice, String detail) {
     reviewSendNotice.setText(notice);
     reviewSendDetails.removeAll();
     if (detail != null)
@@ -1114,15 +1074,14 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     reviewSendDetails.setVisible(detail != null);
   }
 
-  /// Says that the session must be connected again before it takes another turn, and holds turns
-  /// until it is.
-  private void serversChanged() {
-    if (!serversChanged) {
-      serversChanged = true;
-      thread.note("agentServersChanged", SERVERS_CHANGED);
-      append("\n" + SERVERS_CHANGED + "\n");
-      textRole = "";
-    }
+  private void showServersChanged(boolean review) {
+    if (review)
+      showReviewSendFailure(
+          "Studio didn’t send your review comments. Connect the agent again to send messages.",
+          null);
+    thread.note("agentServersChanged", SERVERS_CHANGED);
+    append("\n" + SERVERS_CHANGED + "\n");
+    textRole = "";
     stateText.setText("Connect the agent again");
     presentationChanged();
   }
@@ -1143,233 +1102,102 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     presentationChanged();
   }
 
-  private record OutgoingMessage(
-      String message,
-      Annotation attachment,
-      String subject,
-      AgentClient owner,
-      Session conversation,
-      AgentReviewQueue.Message review) {}
+  private void showTurnEvent(AgentTurnLifecycle.Event event) {
+    if (disposed) return;
+    render(() -> {
+      switch (event) {
+        case AgentTurnLifecycle.Progress progress -> showTurnProgress(progress);
+        case AgentTurnLifecycle.Saving saving -> showSaving(saving.review());
+        case AgentTurnLifecycle.SaveRefused refusal -> showSaveRefusal(refusal);
+        case AgentTurnLifecycle.ServersChanged changed -> {
+          showServersChanged(changed.review());
+          refresh();
+        }
+        case AgentTurnLifecycle.SendFailed failed -> showSendFailure(failed);
+        case AgentTurnLifecycle.Sent sent -> showSent(sent);
+        case AgentTurnLifecycle.CancelFailed failed -> showCancelFailure(failed.problem());
+        case AgentTurnLifecycle.PromptEnded ended -> showPromptEnded(ended);
+        case AgentTurnLifecycle.ReceiptsChecked checked -> showReceipts(checked);
+        case AgentTurnLifecycle.Completed completed -> showCompletion(completed);
+      }
+    });
+  }
 
-  private void saveForTurn(String message, Annotation attachment, AgentReviewQueue.Message review) {
-    // The subject is what the builder had selected as they pressed Send. Saving and the checkpoint
-    // come after, and a selection made meanwhile belongs to the next message, not this one.
-    var outgoing = new OutgoingMessage(message, attachment, context.get(), client, session, review);
+  private void showTurnProgress(AgentTurnLifecycle.Progress progress) {
+    switch (progress) {
+      case CHECKPOINTING -> stateText.setText("Taking a checkpoint…");
+      case CANCELLING -> {
+        permissionCards.cancelAll();
+        refresh();
+      }
+      case FINISHING -> {
+        // Reply fragments may still be waiting for layout when the prompt completes.
+        render(thread::settle);
+        permissionCards.cancelAll();
+        refresh();
+      }
+      case IDLE -> refresh();
+    }
+  }
+
+  private void showSaving(boolean review) {
     clearProblem(agentProblem);
-    if (review == null) clearComposerSaveFailure();
-    saving = true;
+    if (!review) clearComposerSaveFailure();
     stateText.setText("Saving design files…");
     refresh();
-    var unchanged = checkSessionServers();
-    saveTabs.save(
-        () -> unchanged.thenAccept(fine -> edt(() -> prepareTurn(outgoing, fine))),
-        reason -> edt(() -> saveForTurnFailed(outgoing, reason)));
   }
 
-  private boolean ownsConversation(OutgoingMessage outgoing) {
-    return !disposed && session == outgoing.conversation() && client == outgoing.owner();
-  }
-
-  private CompletableFuture<Boolean> checkSessionServers() {
-    // The agent only knows which server files to refuse from the start of its session.
-    // Compare off the EDT while the tabs save, before handing it a turn.
-    var known = secrets;
-    var told = sessionSecrets;
-    var unchanged = new CompletableFuture<Boolean>();
-    Thread.ofVirtual()
-        .name("agent-servers-files")
-        .start(() -> {
-          try {
-            unchanged.complete(
-                known.get().stream()
-                    .allMatch(path -> told.contains(path.toAbsolutePath().normalize())));
-          } catch (RuntimeException unreadable) {
-            // Files Studio can't list now are not ones it would use.
-            unchanged.complete(true);
-          }
-        });
-    return unchanged;
-  }
-
-  private void saveForTurnFailed(OutgoingMessage outgoing, String reason) {
-    if (!ownsConversation(outgoing)) return;
-    saving = false;
-    if (outgoing.review() != null) {
-      showReviewSendFailure(
-          outgoing.review(), reason + " Studio didn’t send your review comments.", null);
+  private void showSaveRefusal(AgentTurnLifecycle.SaveRefused refusal) {
+    if (refusal.review()) {
+      showReviewSendFailure(refusal.reason() + " Studio didn’t send your review comments.", null);
     } else {
-      sendNotice.setText(reason + " Studio didn’t send your message.");
+      sendNotice.setText(refusal.reason() + " Studio didn’t send your message.");
       composerSaveFailed = true;
     }
     refresh();
   }
 
-  private void prepareTurn(OutgoingMessage outgoing, boolean serversUnchanged) {
-    if (!ownsConversation(outgoing)) return;
-    if (!serversUnchanged) {
-      saving = false;
-      if (outgoing.review() != null)
-        showReviewSendFailure(
-            outgoing.review(),
-            "Studio didn’t send your review comments. Connect the agent again to send messages.",
-            null);
-      serversChanged();
-      refresh();
-      return;
-    }
-    stateText.setText("Taking a checkpoint…");
-    var preparation =
-        proposals == null
-            ? CompletableFuture.<ProposalController.AgentTurn>completedFuture(null)
-            : proposals.prepareAgentTurn();
-    preparation.whenComplete((checkpoint, failure) ->
-        SwingUtilities.invokeLater(() -> checkpointReady(outgoing, checkpoint, failure)));
-  }
-
-  private void checkpointReady(
-      OutgoingMessage outgoing, ProposalController.AgentTurn checkpoint, Throwable failure) {
-    // A checkpoint reserved before disconnect still needs to be released by its original turn.
-    if (!ownsConversation(outgoing)) {
-      if (checkpoint != null) proposals.finishAgentTurn(checkpoint);
-      return;
-    }
-    if (failure != null) {
-      saving = false;
-      sendFailed(outgoing, "save a checkpoint", failure);
-      refresh();
-      return;
-    }
-    var turn = new Turn(outgoing.owner(), checkpoint);
-    activeTurn = turn;
-    CompletableFuture.supplyAsync(
-            () -> {
-              try {
-                return AgentReceipts.begin(site);
-              } catch (IOException problem) {
-                throw new CompletionException(problem);
-              }
-            },
-            receiptWorker)
-        .whenComplete(
-            (receipts, problem) -> edt(() -> receiptsReady(outgoing, turn, receipts, problem)));
-  }
-
-  private void receiptsReady(
-      OutgoingMessage outgoing, Turn turn, AgentReceipts receipts, Throwable problem) {
-    if (activeTurn != turn || turn.finishing) return;
-    if (!ownsConversation(outgoing)) {
-      finishTurn(turn);
-      return;
-    }
-    if (problem != null) {
-      sendFailed(outgoing, "check for existing receipts", problem);
-      finishTurn(turn);
-      return;
-    }
-    turn.receipts = receipts;
-    promptAgent(outgoing, turn);
-  }
-
-  private void promptAgent(OutgoingMessage outgoing, Turn turn) {
-    saving = false;
-    working = true;
+  private void showSent(AgentTurnLifecycle.Sent sent) {
+    var outgoing = sent.outgoing();
     turnActivity = "Waiting for the agent";
-    cancelling = false;
-    var message = outgoing.message();
-    var attachment = outgoing.attachment();
-    CompletableFuture<PromptResult> prompt;
-    try {
-      var blocks =
-          attachment == null
-              ? List.of(outgoing.subject(), message)
-              : List.of(outgoing.subject(), AnnotationsPanel.copyText(attachment), message);
-      prompt = outgoing.owner().prompt(outgoing.conversation(), blocks);
-    } catch (RuntimeException error) {
-      sendFailed(outgoing, null, error);
-      finishTurn(turn);
-      return;
-    }
-    // Once handed to the client, a cancelled or interrupted prompt may already have been seen.
-    // Retrying it automatically could deliver the same comments twice.
-    if (outgoing.review() != null) reviewMessages.sent(outgoing.review());
-    user(message);
-    if (attachment != null) thread.attachment(annotationLabel(attachment));
+    user(outgoing.text());
+    if (outgoing.attachment() != null)
+      thread.attachment(annotationLabel(outgoing.attachment().annotation()));
     stateText.setText("Working…");
-    receiptTimer.start();
-    prompt.whenComplete((result, error) -> edt(() -> promptFinished(turn, result, error)));
-    if (outgoing.review() == null) {
+    if (!sent.review()) {
       attached = null;
-      clearComposer(message);
+      clearComposer(outgoing);
     }
     refresh();
   }
 
-  private void promptFinished(Turn turn, PromptResult result, Throwable error) {
-    if (activeTurn != turn || turn.finishing || client != turn.owner) return;
-    if (error != null) {
-      var cause = rootCause(error);
-      if (needsLogin(cause)) connectionFailed(cause);
-      else
-        showProblem(
-            agentProblem,
-            "The agent couldn't finish this turn.",
-            cause.toString(),
-            null,
-            null,
-            null);
-    } else if (cancelling && "cancelled".equals(result.stopReason()))
+  private void showPromptEnded(AgentTurnLifecycle.PromptEnded ended) {
+    if (ended.problem() != null) {
+      var cause = rootCause(ended.problem());
+      if (needsLogin(cause)) {
+        connectionFailed(cause);
+        return;
+      }
+      showProblem(
+          agentProblem, "The agent couldn't finish this turn.", cause.toString(), null, null, null);
+    } else if (ended.stopped()) {
       actions.status("Agent turn stopped.");
+    }
     stateText.setText("Ready");
-    finishTurn(turn);
   }
 
-  private void pollReceipts() {
-    var turn = activeTurn;
-    if (turn == null
-        || turn.receipts == null
-        || turn.finishing
-        || turn.polling
-        || turn.observationFailed) return;
-    turn.polling = true;
-    scanReceipts(turn)
-        .whenComplete((ids, failure) ->
-            edt(() -> {
-              turn.polling = false;
-              if (activeTurn != turn) return;
-              showReceipts(turn, ids, failure);
-            }));
-  }
-
-  private CompletableFuture<List<String>> scanReceipts(Turn turn) {
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            return turn.receipts == null ? List.of() : turn.receipts.poll();
-          } catch (IOException failure) {
-            throw new CompletionException(failure);
-          }
-        },
-        receiptWorker);
-  }
-
-  private void showReceipts(Turn turn, List<String> ids, Throwable failure) {
-    if (failure != null) {
-      turn.observationFailed = true;
-      receiptRetry = turn;
+  private void showReceipts(AgentTurnLifecycle.ReceiptsChecked checked) {
+    if (checked.problem() != null) {
       showProblem(
           receiptProblem,
           "Studio couldn't check for new receipts. Check the world before applying again.",
-          rootCause(failure).toString(),
+          rootCause(checked.problem()).toString(),
           "Retry",
           "agent.check-receipts",
           () -> run("agent.check-receipts"));
     } else {
-      if (receiptRetry == turn) {
-        receiptRetry = null;
-        clearProblem(receiptProblem);
-      }
-      turn.observationFailed = false;
-      for (var id : ids) {
+      if (checked.retryResolved()) clearProblem(receiptProblem);
+      for (var id : checked.ids()) {
         var note =
             "A new receipt appeared during the agent turn. The receipt does not prove what"
                 + " changed in the world. Check the world before applying again.";
@@ -1378,59 +1206,26 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         receiptDetails.removeAll();
         receiptDetails.add(ProblemDetails.disclosure("agentReceiptDetails", "Receipt " + id));
         receiptDetails.setVisible(true);
-        append("\n" + note + "\nReceipt " + id + "\n");
+        if (checked.latestConversation()) append("\n" + note + "\nReceipt " + id + "\n");
         render(() -> actions.status("A new receipt appeared during the agent turn."));
       }
     }
     presentationChanged();
   }
 
-  private void retryReceiptScan(Turn turn) {
-    if (disposed || turn.polling) return;
-    turn.polling = true;
-    scanReceipts(turn)
-        .whenComplete((ids, failure) ->
-            edt(() -> {
-              turn.polling = false;
-              if (!disposed) showReceipts(turn, ids, failure);
-            }));
-  }
-
-  private void finishTurn(Turn turn) {
-    if (activeTurn != turn || turn.finishing) return;
-    turn.finishing = true;
-    working = saving = cancelling = false;
-    // The last parts of a reply may still be waiting their turn to be laid out.
-    thread.settle();
-    receiptTimer.stop();
-    permissionCards.cancelAll();
-    refresh();
-    scanReceipts(turn)
-        .whenComplete((ids, failure) ->
-            edt(() -> {
-              if (activeTurn != turn) return;
-              showReceipts(turn, ids, failure);
-              var finished =
-                  turn.checkpoint == null
-                      ? CompletableFuture.completedFuture("")
-                      : proposals.finishAgentTurn(turn.checkpoint, this::ownsReviewFocus);
-              finished.whenComplete((message, problem) ->
-                  edt(() -> {
-                    if (activeTurn != turn) return;
-                    activeTurn = null;
-                    if (problem != null) {
-                      showProblem(
-                          agentProblem,
-                          "The agent finished, but Studio couldn't open its changes for review.",
-                          rootCause(problem).toString(),
-                          "Review changes",
-                          "proposal.review",
-                          () -> actions.run("proposal.review"));
-                    } else if (!message.isEmpty()) append("\n" + message + "\n");
-                    sendNextReview();
-                    refresh();
-                  }));
-            }));
+  private void showCompletion(AgentTurnLifecycle.Completed completed) {
+    if (!completed.latestConversation()) return;
+    if (completed.problem() != null) {
+      showProblem(
+          agentProblem,
+          "The agent finished, but Studio couldn't open its changes for review.",
+          rootCause(completed.problem()).toString(),
+          "Review changes",
+          "proposal.review",
+          () -> actions.run("proposal.review"));
+    } else if (!completed.message().isEmpty()) {
+      append("\n" + completed.message() + "\n");
+    }
   }
 
   private boolean ownsReviewFocus() {
@@ -1449,22 +1244,14 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return failure;
   }
 
-  private void stopTurn() {
-    try {
-      client.cancel(session);
-    } catch (RuntimeException failure) {
-      showProblem(
-          agentProblem,
-          "Studio couldn't ask the agent to stop the turn.",
-          failure.toString(),
-          "Stop agent",
-          "agent.stop",
-          () -> actions.run("agent.stop"));
-      refresh();
-      return;
-    }
-    cancelling = true;
-    permissionCards.cancelAll();
+  private void showCancelFailure(Throwable problem) {
+    showProblem(
+        agentProblem,
+        "Studio couldn't ask the agent to stop the turn.",
+        problem.toString(),
+        "Stop agent",
+        "agent.stop",
+        () -> actions.run("agent.stop"));
     refresh();
   }
 
@@ -1473,7 +1260,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var answer = new CompletableFuture<PermissionDecision>();
     SwingUtilities.invokeLater(() -> {
       // A replacement agent may reuse a session ID, but only the current connection may ask.
-      var accepting = !disposed && epoch == generation && working && !cancelling ? session : null;
+      var accepting = !disposed && epoch == generation ? turns.permissionSession() : null;
       permissionCards.offer(accepting, request, answer);
     });
     return answer;
@@ -1509,6 +1296,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   void update(Update update) {
     // What a closed session, or one Studio never opened, still sends has no place here.
+    var session = turns.session();
     if (!demo && (session == null || !session.id().equals(update.sessionId()))) return;
     if (update instanceof TextUpdate text) updateText(text);
     else if (update instanceof ToolUpdate tool) updateTool(tool);
@@ -1537,7 +1325,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var updated = thread.call(tool.tool());
     permissionCards.toolUpdated(updated);
     turnActivity = "Using a tool";
-    if (working && !needsPermission() && !cancelling) activity.setText(turnActivity);
+    if (turns.running() && !needsPermission() && !turns.cancelling())
+      activity.setText(turnActivity);
     var merged = updated != null ? updated.latest() : tool.tool().fields();
     var title = AgentToolText.title(merged);
     var command =
@@ -1601,27 +1390,36 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         && refusal.getMessage().contains("Authentication required");
   }
 
-  private void sendFailed(OutgoingMessage outgoing, String step, Throwable error) {
-    var detail = rootCause(error).toString();
-    if (outgoing.review() != null) {
+  private void showSendFailure(AgentTurnLifecycle.SendFailed failed) {
+    var detail = rootCause(failed.problem()).toString();
+    var step =
+        switch (failed.step()) {
+          case SAVE -> "save your design files";
+          case SERVER_FILES -> "check which servers files the agent must stay out of";
+          case CHECKPOINT -> "save a checkpoint";
+          case INVENTORY -> "check for existing receipts";
+          case PROMPT -> null;
+        };
+    if (failed.review()) {
       var notice =
           step == null
               ? "Studio couldn't send your review comments to the agent."
               : "Studio couldn't " + step + ", so it didn't send your review comments.";
-      showReviewSendFailure(outgoing.review(), notice, detail);
-      return;
+      showReviewSendFailure(notice, detail);
+    } else {
+      showProblem(
+          agentProblem,
+          step == null
+              ? "Studio couldn't send your message to the agent."
+              : "Studio couldn't " + step + ", so it didn't send your message.",
+          detail,
+          "Retry",
+          "agent.send",
+          () -> {
+            if (turns.isCurrent(failed.conversation())) run("agent.send");
+          });
     }
-    showProblem(
-        agentProblem,
-        step == null
-            ? "Studio couldn't send your message to the agent."
-            : "Studio couldn't " + step + ", so it didn't send your message.",
-        detail,
-        "Retry",
-        "agent.send",
-        () -> {
-          if (ownsConversation(outgoing)) run("agent.send");
-        });
+    refresh();
   }
 
   private static void clearProblem(JPanel panel) {
@@ -1653,27 +1451,27 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     generation++;
     discoveryGeneration++;
     discovering = false;
+    var stopped = client;
+    client = null;
+    starting = false;
     unsubscribe.run();
     unsubscribe = () -> {};
-    permissionCards.cancelAll();
-    receiptTimer.stop();
-    discardReviewMessages();
-    if (client != null) client.close();
-    client = null;
-    session = null;
-    clearProblem(agentProblem);
-    clearComposerSaveFailure();
-    starting = saving = working = cancelling = false;
-    stateText.setText("");
+    var unsent = turns.disconnect();
+    render(() -> {
+      discardReviewMessages(unsent);
+      clearProblem(agentProblem);
+      clearComposerSaveFailure();
+      stateText.setText("");
+    });
+    render(permissionCards::cancelAll);
+    if (stopped != null) stopped.close();
     refresh();
   }
 
-  private void discardReviewMessages() {
-    var ended = reviewMessages;
-    reviewMessages = null;
+  private void discardReviewMessages(boolean unsent) {
     reviewSendNotice.setText("");
     reviewSendDetails.removeAll();
-    if (ended != null && !ended.isEmpty())
+    if (unsent)
       append(
           "\nThe agent stopped before the queued comments were sent. They are still in the annotations file.\n");
   }
@@ -1696,19 +1494,21 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     updateTranscriptState();
     refreshComposerControls();
     refreshButtons();
-    cancel.setVisible(working || cancelling);
+    var working = turns.running();
+    cancel.setVisible(working);
     refreshComposerEditability();
     if (working && !needsPermission() && wasComposing) cancel.requestFocusInWindow();
-    else if (!working && wasCancelling && session != null) composer.requestFocusInWindow();
+    else if (!working && wasCancelling && turns.session() != null) composer.requestFocusInWindow();
     changed.run();
   }
 
   private void refreshComposerControls() {
+    var working = turns.running();
     busyBar.setVisible(working);
     activity.setText(
         needsPermission()
             ? "Waiting for your permission."
-            : cancelling ? "Stopping the turn…" : turnActivity);
+            : turns.cancelling() ? "Stopping the turn…" : turnActivity);
     input.setVisible(!working && !demo);
     messageActions.setVisible(!working && !demo);
     attachmentRow.setVisible(attached != null && !working && !demo);
@@ -1722,7 +1522,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             annotations != null && annotations.selectedNote() != null
                 ? "Attach annotation"
                 : "Choose annotation…");
-    buttons.get("agent.send").setText(saving ? "Preparing…" : "Send message");
+    buttons.get("agent.send").setText(turns.saving() ? "Preparing…" : "Send message");
   }
 
   private void refreshButtons() {
@@ -1735,7 +1535,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private void refreshComposerEditability() {
-    composer.setEditable(!demo && !saving && !working && !disposed);
+    var working = turns.running();
+    composer.setEditable(!demo && !turns.saving() && !working && !disposed);
     composer.setEnabled(!working);
     composer
         .getAccessibleContext()
@@ -1749,9 +1550,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             : null);
   }
 
-  private void clearComposer(String sent) {
+  private void clearComposer(AgentTurnLifecycle.Outgoing sent) {
     SwingUtilities.invokeLater(() -> {
-      if (!disposed && composer.getText().equals(sent)) render(() -> composer.setText(""));
+      if (turns.isCurrent(sent.conversation()) && composer.getText().equals(sent.text()))
+        render(() -> composer.setText(""));
     });
   }
 
@@ -1773,12 +1575,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private void updateTranscriptState() {
-    boolean connected = session != null;
+    boolean connected = turns.session() != null;
     boolean empty = !demo && !connected;
     refreshSendRetry(connected);
-    reviewSendProblem.setVisible(reviewSendFailed());
+    reviewSendProblem.setVisible(turns.reviewSendFailed());
     transcriptCards.show(transcriptContent, empty ? "empty" : "messages");
-    state.setVisible(starting || saving);
+    state.setVisible(starting || turns.saving());
     location.setVisible(demo);
     connectionDetails.setVisible(
         !empty
@@ -1970,7 +1772,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     if (disposed) return;
     disposed = true;
     stop();
-    receiptWorker.shutdownNow();
+    turns.close();
     thread.close();
     discoveryText.close();
     locationText.close();

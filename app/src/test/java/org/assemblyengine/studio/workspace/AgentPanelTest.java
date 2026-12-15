@@ -79,6 +79,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Timeout(30)
 class AgentPanelTest {
@@ -2837,6 +2838,127 @@ class AgentPanelTest {
   }
 
   private record SaveAttempt(Runnable ready, Consumer<String> refused) {}
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void failedServersFileCheckHoldsTheMessageUntilRetry(boolean review) throws Exception {
+    var saves = new ControlledSaves();
+    var failure = new AtomicReference<IllegalStateException>();
+    var checkedOffEdt = new CompletableFuture<Boolean>();
+    var expected =
+        review ? reviewPrompt(4, 1, "Check the deck") : expect(4, "session/prompt", prompt());
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(expected, text("Message received"), reply(4, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      SwingUtilities.invokeAndWait(() ->
+          panel.secrets(() -> {
+            var problem = failure.get();
+            if (problem != null) {
+              checkedOffEdt.complete(!SwingUtilities.isEventDispatchThread());
+              throw problem;
+            }
+            return List.of();
+          }));
+      connect(panel);
+      failure.set(new IllegalStateException("Could not list servers files"));
+      if (review) handOff(panel, 1, "Check the deck");
+      else send(panel);
+      saves.next().ready().run();
+
+      var reason = "couldn't check which servers files the agent must stay out of";
+      var transcript = onEdt(() -> label(panel, "agentTranscript"));
+      var retry = review ? "agent.retry-review-send" : "agent.send";
+      assertTrue(checkedOffEdt.get(5, TimeUnit.SECONDS));
+      await(
+          panel,
+          () -> anyTextWith(panel, reason) || transcript.getText().contains("Message received"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(anyTextWith(panel, reason), "The check failure must be shown");
+        assertFalse(transcript.getText().contains("Message received"));
+        assertNull(panel.unavailableReason(retry));
+      });
+
+      failure.set(null);
+      SwingUtilities.invokeAndWait(() -> panel.run(retry));
+      saves.next().ready().run();
+      await(panel, () -> transcript.getText().contains("Message received"));
+    }
+  }
+
+  @Test
+  void aSaveCallbackCannotPromptAgainWhileItsTurnIsRunning() throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(
+                expect(4, "session/prompt", prompt()),
+                text("First prompt received"),
+                expectCancel(),
+                text("Cancellation received"),
+                reply(4, Map.of("stopReason", "cancelled"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      send(panel);
+      var save = saves.next();
+      save.ready().run();
+      await(
+          panel, () -> label(panel, "agentTranscript").getText().contains("First prompt received"));
+
+      // A second completion from the same save must leave Cancel targeting the original prompt.
+      save.refused().accept("A stale save failure.");
+      SwingUtilities.invokeAndWait(
+          () -> assertFalse(component(panel, "agentRetrySend").isVisible()));
+      SwingUtilities.invokeAndWait(save.ready());
+      SwingUtilities.invokeAndWait(() -> panel.run("agent.cancel"));
+      await(
+          panel, () -> label(panel, "agentTranscript").getText().contains("Cancellation received"));
+      await(panel, () -> !panel.turnRunning());
+      SwingUtilities.invokeAndWait(() ->
+          assertEquals(
+              1, label(panel, "agentTranscript").getText().split("\nYou\n", -1).length - 1));
+    }
+  }
+
+  @Test
+  void stoppingDuringAdmissionLeavesTheReplacementFreeToSave() throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(
+                expect(4, "session/prompt", prompt()),
+                text("Replacement prompt received"),
+                reply(4, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      SwingUtilities.invokeAndWait(() ->
+          panel.onChange(() -> {
+            if (!"Wait for this turn to finish.".equals(panel.unavailableReason("agent.send")))
+              return;
+            panel.onChange(() -> {});
+            panel.run("agent.stop");
+          }));
+
+      send(panel);
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals("Connect an agent first.", panel.unavailableReason("agent.send")));
+      assertTrue(saves.attempts.isEmpty(), "The stopped conversation started a save");
+
+      // Both connections use the same protocol session ID.
+      connect(panel);
+      send(panel);
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("Replacement prompt received"));
+    }
+  }
 
   private static final class ControlledSaves implements AgentPanel.SaveTabs {
     private final LinkedBlockingQueue<SaveAttempt> attempts = new LinkedBlockingQueue<>();
