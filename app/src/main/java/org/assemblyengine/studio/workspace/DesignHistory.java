@@ -502,7 +502,7 @@ final class DesignHistory {
     } else if (!activeReplay.rewound.isEmpty()) {
       // Only a successful undo can move the typing out of the native redo stacks.
       for (var tail : activeReplay.rewound.values())
-        tail.editor().discardRedoAfterHistoryStep(step);
+        tail.editor().discardRedoAfterHistoryStep(step, tail.count());
       step.bundledTyping = Map.copyOf(activeReplay.drafts);
     }
   }

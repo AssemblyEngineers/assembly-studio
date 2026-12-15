@@ -4,6 +4,8 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
@@ -26,6 +28,7 @@ final class LinkedUndo extends RUndoManager {
   private Group typing;
   private int lastCaret;
   private int atomicDepth;
+  private final Set<Boundary> draftBoundaries = Collections.newSetFromMap(new WeakHashMap<>());
   private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
   Runnable typed = () -> {};
 
@@ -153,9 +156,15 @@ final class LinkedUndo extends RUndoManager {
     updateActions();
   }
 
-  record Boundary(
-      WeakReference<LinkedUndo> owner, WeakReference<UndoableEdit> preceding, boolean empty)
-      implements DraftMark {}
+  // Eviction can remove the edit before a checkpoint while leaving later draft edits in history.
+  // Track the gap itself. The proposal owns the mark, so the editor needs only a weak key.
+  static final class Boundary implements DraftMark {
+    private int position;
+
+    Boundary(int position) {
+      this.position = position;
+    }
+  }
 
   // A Keep runs alone. Track its insertion point through branch changes and history eviction
   // without holding on to an edit or the text it can restore.
@@ -172,17 +181,17 @@ final class LinkedUndo extends RUndoManager {
       position = afterTrim(position, from, to);
       redoEnd = afterTrim(redoEnd, from, to);
     }
+  }
 
-    private static int afterTrim(int position, int from, int to) {
-      return position - Math.max(0, Math.min(position, to + 1) - from);
-    }
+  private static int afterTrim(int position, int from, int to) {
+    return position - Math.max(0, Math.min(position, to + 1) - from);
   }
 
   DraftMark boundary() {
     sealTyping();
-    var preceding = editToBeUndone();
-    return new Boundary(
-        new WeakReference<>(this), new WeakReference<>(preceding), preceding == null);
+    var boundary = new Boundary(edits.indexOf(editToBeUndone()) + 1);
+    draftBoundaries.add(boundary);
+    return boundary;
   }
 
   AcceptanceMark admitAcceptance() {
@@ -194,8 +203,7 @@ final class LinkedUndo extends RUndoManager {
 
   @Override
   protected void trimEdits(int from, int to) {
-    var admission = pendingAdmission.get();
-    if (admission != null) admission.trimmed(from, to);
+    trimMarks(from, to);
     int open = typing == null ? -1 : edits.indexOf(typing);
     if (open >= 0 && open >= from && open <= to) typing = null;
     super.trimEdits(from, to);
@@ -203,18 +211,17 @@ final class LinkedUndo extends RUndoManager {
 
   @Override
   public void discardAllEdits() {
-    var admission = pendingAdmission.get();
-    if (admission != null) admission.trimmed(0, edits.size() - 1);
+    trimMarks(0, edits.size() - 1);
     super.discardAllEdits();
     typing = null;
     atomicDepth = 0;
   }
 
-  private int firstAfter(DraftMark mark) {
-    if (!(mark instanceof Boundary boundary) || boundary.owner().get() != this) return -1;
-    if (boundary.empty()) return 0;
-    int index = edits.lastIndexOf(boundary.preceding().get());
-    return index < 0 ? -1 : index + 1;
+  private void trimMarks(int from, int to) {
+    if (from > to) return;
+    for (var boundary : draftBoundaries) boundary.position = afterTrim(boundary.position, from, to);
+    var admission = pendingAdmission.get();
+    if (admission != null) admission.trimmed(from, to);
   }
 
   List<Object> publishAcceptance(
@@ -236,10 +243,12 @@ final class LinkedUndo extends RUndoManager {
     // As with a new edit, retire redo that already existed at admission. A redo created
     // while Keep was in flight can still restore the builder's later typing.
     trimHistory(Math.max(cursor, admission.position), admission.redoEnd, shared);
-    int first = firstAfter(draft);
-    if (first >= 0 && first < boundary) {
-      trimHistory(first, boundary, shared);
-      boundary = first;
+    if (draft instanceof Boundary start && draftBoundaries.contains(start)) {
+      int first = start.position;
+      if (first < boundary) {
+        trimHistory(first, boundary, shared);
+        boundary = first;
+      }
     }
     insertApplied(boundary, step);
     updateActions();
@@ -273,6 +282,8 @@ final class LinkedUndo extends RUndoManager {
     edits.add(cursor, step);
     redoTo(step);
     Collections.rotate(edits.subList(position, cursor + 1), 1);
+    // A new link at the gap itself belongs after the checkpoint.
+    for (var boundary : draftBoundaries) if (position < boundary.position) boundary.position++;
     trimForLimit();
   }
 
@@ -393,13 +404,18 @@ final class LinkedUndo extends RUndoManager {
     return (redo ? other.canUndo() : other.canRedo()) ? index : -1;
   }
 
-  void discardRedoAfter(Object key) {
+  void discardRedoAfter(Object key, int count) {
     var next = editToBeRedone();
-    if (next instanceof Step step && step.link.key() == key) {
-      int first = edits.indexOf(next) + 1;
-      if (first < edits.size()) trimEdits(first, edits.size() - 1);
-      updateActions();
-    }
+    if (count <= 0 || !(next instanceof Step step) || step.link.key() != key) return;
+    int first = edits.indexOf(next) + 1;
+    if (count > edits.size() - first) return;
+    int end = first + count;
+    // The workspace rewound this prefix before undoing the link. Any groups farther along
+    // were already on Redo and still replay against the text restored by the bundle.
+    for (int i = first; i < end; i++)
+      if (!(edits.get(i) instanceof Group group) || !group.canRedo()) return;
+    trimEdits(first, end - 1);
+    updateActions();
   }
 
   @Override

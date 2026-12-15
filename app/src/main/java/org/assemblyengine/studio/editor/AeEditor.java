@@ -174,8 +174,10 @@ public final class AeEditor {
     return area.linkedUndo().tryCompleteTyping(redo);
   }
 
-  public void discardRedoAfterHistoryStep(Object step) {
-    area.linkedUndo().discardRedoAfter(step);
+  /// Retires exactly the typing groups the workspace rewound just before undoing this step. The
+  /// step must be next on Redo. Later groups remain available for source Redo.
+  public void discardRedoAfterHistoryStep(Object step, int count) {
+    area.linkedUndo().discardRedoAfter(step, count);
   }
 
   public String historyName(boolean redo) {
@@ -190,7 +192,8 @@ public final class AeEditor {
     area.linkedUndo().typed = callback;
   }
 
-  /// Marks native history before a proposal starts, without retaining its editor.
+  /// Marks the checkpoint's position in native history through eviction, without retaining its
+  /// editor.
   public sealed interface DraftMark permits LinkedUndo.Boundary {}
 
   public DraftMark historyBoundary() {

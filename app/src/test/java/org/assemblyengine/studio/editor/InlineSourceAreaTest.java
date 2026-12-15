@@ -628,6 +628,42 @@ class InlineSourceAreaTest {
   }
 
   @Test
+  void publishingKeepRetiresAcceptedTypingAfterEvictingTheCheckpointGroup() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var undo = area.linkedUndo();
+      undo.setLimit(2);
+      typeGroup(area, "!");
+      assertEquals("Typing", undo.name(false));
+      var checkpoint = area.getText();
+      var draft = undo.boundary();
+      typeGroup(area, " A");
+      area.replaceRange("", 0, 1);
+      assertEquals("ase! A", area.getText());
+      var admission = undo.admitAcceptance();
+
+      var keep = new Object();
+      undo.publishAcceptance(
+          keep,
+          "Keep",
+          redo -> {
+            assertFalse(redo);
+            undo.withoutRecording(
+                () -> area.replaceRange(checkpoint, 0, area.getDocument().getLength()));
+            undo.complete(false);
+          },
+          draft,
+          admission);
+      assertSame(keep, undo.linkedEdit(false));
+      area.undoLastAction();
+      assertEquals(checkpoint, area.getText());
+      area.undoLastAction();
+      assertEquals(checkpoint, area.getText());
+      assertFalse(area.canUndo());
+    });
+  }
+
+  @Test
   void onlySuccessfulPublicationDropsRedoThatExistedAtAdmission() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var area = historyArea();

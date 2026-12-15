@@ -25,6 +25,8 @@ class DesignHistoryTest {
   private AeEditor second;
   private DesignHistory history;
   private DesignHistory.Step step;
+  private String firstSaved = "base";
+  private List<Path> confirmedFiles = List.of();
   private int replays;
 
   @BeforeEach
@@ -40,8 +42,11 @@ class DesignHistoryTest {
               () -> {},
               () -> null,
               ignored -> {},
-              ignored -> "base",
-              (name, files, check, decision) -> decision.accept(null),
+              file -> file.equals(first.file()) ? firstSaved : "base",
+              (name, files, check, decision) -> {
+                confirmedFiles = files;
+                decision.accept(null);
+              },
               (name, discard, check, decision) -> fail("Unexpected saved text"));
       step =
           new DesignHistory.Step(
@@ -128,6 +133,45 @@ class DesignHistoryTest {
       assertFalse(first.area().canRedo());
       assertFalse(second.area().canRedo());
       assertEquals(0, replays, "The checkpoint must never see a refused rewind");
+    });
+  }
+
+  @Test
+  void successfulUndoBothLeavesAlreadyUndoneTypingOnSourceRedo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var keep =
+          new DesignHistory.Step(
+              "Keep changes",
+              List.of(first.file()),
+              (redo, discard, done) -> {
+                firstSaved = redo ? "base" : "before";
+                first.withoutHistory(() ->
+                    first.area().replaceRange(firstSaved, 0, first.area().getText().length()));
+                history.replayedRevision(first.file(), firstSaved);
+                done.accept(null);
+              },
+              () -> {},
+              false,
+              null);
+      history.remember(keep);
+      typeGroup(first, "A");
+      typeGroup(first, "B");
+      var area = first.area();
+      area.undoLastAction();
+      assertEquals("baseA", area.getText());
+
+      assertTrue(history.replay(history.latest(false), false).join().isEmpty());
+      assertEquals(List.of(first.file()), confirmedFiles);
+      assertEquals("before", area.getText());
+      assertEquals("Keep changes", first.historyName(true));
+
+      assertTrue(history.replay(history.latest(true), true).join().isEmpty());
+      assertEquals("baseA", area.getText());
+      assertEquals("Keep changes", first.historyName(false));
+      assertEquals("Typing", first.historyName(true));
+      area.redoLastAction();
+      assertEquals("baseAB", area.getText());
+      assertFalse(area.canRedo());
     });
   }
 
