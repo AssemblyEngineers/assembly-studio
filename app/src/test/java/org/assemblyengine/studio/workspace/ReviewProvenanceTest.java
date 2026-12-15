@@ -25,6 +25,7 @@ import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.ReviewEngineReplies;
 import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.proposal.Review;
@@ -196,6 +197,116 @@ class ReviewProvenanceTest {
     assertEquals(addresses, onEdt(() -> view.proposals().pane().addresses().changes()));
   }
 
+  @Test
+  void undoKeepShowsTheDecidedCellsWithoutFindingsFromTheRestoredFile() throws Exception {
+    makeSiteWithCheckpointCells();
+    var original = Files.readString(fixture.site().resolve(DESIGN)) + cells("original", 2, "stone");
+    write(DESIGN, original);
+    open(null);
+    openFile(DESIGN);
+    saveCheckpoint();
+    var saved = movedAreaWithFinding(original);
+    saveAndOpenCheckpoint(saved);
+    awaitCheckpointEvidence();
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.ACCEPT));
+    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "Keep to finish");
+
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.UNDO_ACCEPT));
+    EngineWaits.await(
+        engine,
+        () ->
+            engine.designCurrent()
+                && !platformFinding()
+                && engine.diagnostics().stream().anyMatch(f -> "original".equals(f.namedPart())),
+        "the findings of the restored file");
+    refresh();
+    awaitState(
+        () -> view.proposals().proposal().reopened() && cellsInReview("platform") == 2,
+        "the reopened comparison of the decided cells");
+    assertEquals(original, Files.readString(fixture.site().resolve(DESIGN)));
+    assertEquals(saved, onEdt(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(0, onEdt(this::checkpointFindingCount), "the restored file has a different check");
+  }
+
+  @Test
+  void aFailedCheckOfTheSavedFileReportsFindingsWithoutTheRetainedCells() throws Exception {
+    makeSiteWithCheckpointCells();
+    var replies = new ReviewEngineReplies();
+    open(replies);
+    openFile(DESIGN);
+    EngineWaits.await(engine, engine::designCurrent, "the open checkpoint files to bind");
+    saveCheckpoint();
+    var valid = movedAreaWithFinding(Files.readString(fixture.site().resolve(DESIGN)));
+    replaceOpenDesign(valid);
+    saveOpenDesign();
+    EngineWaits.await(
+        engine, () -> engine.designCurrent() && platformFinding(), "the valid saved edit");
+    SwingUtilities.invokeAndWait(replies::manualRefresh);
+    var binding = engine.elementsSnapshot().orElseThrow();
+
+    try (var cells = replies.hold(binding)) {
+      SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REVIEW));
+      cells.answered().get(20, TimeUnit.SECONDS);
+
+      var invalid = valid + "\ncells unfinished {";
+      replaceOpenDesign(invalid);
+      saveOpenDesign();
+      EngineWaits.await(
+          engine,
+          () ->
+              !engine.checkingDesign()
+                  && engine.completedDesignCheck().filter(check -> !check.bound()).isPresent()
+                  && !platformFinding(),
+          "the failed check of the saved edit");
+      assertEquals(binding, engine.elementsSnapshot().orElseThrow(), "the retained binding");
+      cells.deliver();
+      awaitState(
+          () -> view.proposals().review() != null && checkpointFindingCount() > 0,
+          "the syntax findings for the saved file");
+      var review = onEdt(() -> view.proposals().review());
+      assertEquals(invalid, review.files().getFirst().after());
+      assertTrue(review.before().isPresent(), () -> review.beforeUnread().toString());
+      assertTrue(review.after().isEmpty());
+      assertTrue(review.design().isEmpty());
+      assertFalse(onEdt(() -> afterView().isEnabled()));
+      assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+    }
+  }
+
+  @Test
+  void unchangedSavedFilesRegainCellsAndAddressesAfterChangingSelectedInputs() throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    saveCheckpoint();
+    var saved = openReviewBeforeAddressesAreReady(replies);
+
+    try (var originalInput = onEdt(replies::hold)) {
+      SwingUtilities.invokeAndWait(() -> {
+        replies.checking = false;
+        view.proposals().languageChanged();
+      });
+      originalInput.answered().get(20, TimeUnit.SECONDS);
+      engine.setContext(Change.CLEAR, Change.KEEP).get(20, TimeUnit.SECONDS);
+      awaitState(
+          () -> view.proposals().pane().review().after().isEmpty() && !afterView().isEnabled(),
+          "the comparison without a world snapshot");
+      assertEquals(saved, onEdt(() -> view.proposals().review().files().getFirst().after()));
+
+      try (var selectedAgain = onEdt(replies::hold)) {
+        fixture.selectStoredInputs(engine);
+        awaitSavedFindingsAndCells();
+        selectedAgain.answered().get(20, TimeUnit.SECONDS);
+        originalInput.deliver();
+        assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+      }
+    }
+    awaitMovedArea();
+    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void keepStartsAnAddressReadThatBecameAvailableAfterReviewWasShown(boolean availableAtPress)
@@ -347,7 +458,8 @@ class ReviewProvenanceTest {
       awaitSavedFindingsAndCells();
       earlier.answered().get(20, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().selectPath(AUXILIARY)));
-      replaceOpenDesign(AUXILIARY_SAVED + cells("extra", 4, "air"));
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().selectedEditor().area().append(cells("extra", 4, "air")));
       EngineWaits.await(
           engine,
           () ->
@@ -358,7 +470,7 @@ class ReviewProvenanceTest {
       assertCheckpointEvidenceWithheld(saved);
 
       try (var restored = onEdt(replies::hold)) {
-        replaceOpenDesign(AUXILIARY_SAVED);
+        undoSourceTyping();
         awaitSavedFindingsAndCells();
         restored.answered().get(20, TimeUnit.SECONDS);
         earlier.deliver();
@@ -451,15 +563,28 @@ class ReviewProvenanceTest {
   }
 
   private void saveAndOpenCheckpointFromEditor() throws Exception {
-    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-    awaitState(() -> !view.editorPanel().currentDirty(), "the changed design to save");
+    saveOpenDesign();
     EngineWaits.await(
         engine, () -> engine.designCurrent() && platformFinding(), "the saved design to bind");
     SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REVIEW));
   }
 
+  private void saveOpenDesign() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+    awaitState(() -> !view.editorPanel().currentDirty(), "the changed design to save");
+  }
+
   private void replaceOpenDesign(String text) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(text));
+  }
+
+  private void undoSourceTyping() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, "edit.undo");
+      }
+    });
   }
 
   private boolean platformFinding() {

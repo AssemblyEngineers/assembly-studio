@@ -15,6 +15,7 @@ import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 
@@ -74,8 +75,11 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   }
 
   /// One observation supplies both the findings and the binding against which cells are judged.
-  record Publication(
-      EngineState engine, CheckStamp stamp, List<Finding> findings, String unplaced) {
+  record Publication(CheckStamp stamp, List<Finding> findings) {
+    EngineState engine() {
+      return stamp == null ? new EngineState(true, false, false, null) : stamp.engine();
+    }
+
     ProposedFileCheck assessFiles(
         Review review,
         Map<String, FileDecision> decisions,
@@ -97,7 +101,8 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     ProposedFileCheck assess(List<Finding> changedFiles) {
       var solves =
           changedFiles.stream().filter(f -> Findings.NEEDS_SOLVE.equals(f.severity())).count();
-      return evaluate(engine, changedFiles.size(), solves, unplaced);
+      return evaluate(
+          engine(), changedFiles.size(), solves, stamp == null ? null : unplaced(stamp.context()));
     }
 
     List<Finding> inFiles(Review review) {
@@ -123,12 +128,24 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
       return stamp != null && stamp.equals(CheckStamp.read(server));
     }
 
+    boolean hasCurrentBinding() {
+      var engine = engine();
+      return engine.current() && engine.chosenInputs();
+    }
+
+    boolean matchesCurrentBinding(LanguageServer server, Optional<String> snapshot) {
+      return snapshot.isPresent()
+          && hasCurrentBinding()
+          && stillCurrent(server)
+          && snapshot.equals(stamp.retained());
+    }
+
     Review caution(Review review, Optional<ReviewCompile> cells, boolean reopened) {
       if (reopened || review.after().isEmpty() || !review.designNote().isBlank()) return review;
       if (earlierCells(cells))
         return review.withDesign(
             review.design(), "These cells are from an earlier design check.", review.after());
-      if (engine.current()) return review;
+      if (engine().current()) return review;
       return review.withDesign(
           review.design(), "These cells may not include your latest edits.", review.after());
     }
@@ -141,7 +158,9 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
       Optional<LanguageServer.DesignCheck> completed,
       Optional<String> retained,
       Optional<LanguageContext> context,
-      LanguageServer.State state) {
+      LanguageServer.State state,
+      EngineState engine,
+      List<Diagnostic> diagnostics) {
     static CheckStamp read(LanguageServer server) {
       return new CheckStamp(
           server.connectionGeneration(),
@@ -150,7 +169,13 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
           server.completedDesignCheck(),
           server.elementsSnapshot(),
           server.context(),
-          server.state());
+          server.state(),
+          new EngineState(
+              server.checkingDesign(),
+              server.checkedWithChosenInputs(),
+              server.designCurrent(),
+              server.checkStop().orElse(null)),
+          server.diagnostics());
     }
 
     Optional<ReviewCompile> compile() {
@@ -180,20 +205,10 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
 
   static Publication observe(LanguageServer server, Supplier<List<Finding>> readFindings) {
     var stamp = CheckStamp.read(server);
-    var diagnostics = server.diagnostics();
     var findings = List.copyOf(readFindings.get());
-    var engine =
-        new EngineState(
-            server.checkingDesign(),
-            server.checkedWithChosenInputs(),
-            server.designCurrent(),
-            server.checkStop().orElse(null));
-    var unplaced = unplaced(server.context());
     // Findings and the retained binding can be published on the reader thread during this read.
     // Wait for the next publication when we cannot attribute this observation to one check.
-    if (!diagnostics.equals(server.diagnostics()) || !stamp.equals(CheckStamp.read(server)))
-      return new Publication(new EngineState(true, false, false, null), null, findings, unplaced);
-    return new Publication(engine, stamp, findings, unplaced);
+    return new Publication(stamp.equals(CheckStamp.read(server)) ? stamp : null, findings);
   }
 
   static ProposedFileCheck evaluate(
