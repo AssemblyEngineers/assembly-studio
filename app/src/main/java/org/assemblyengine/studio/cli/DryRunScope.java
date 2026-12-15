@@ -27,7 +27,7 @@ public sealed interface DryRunScope {
       case Unstaged ignored -> "Dry run passed. " + cells + " Nothing changed. " + NOT_COMPARED;
       case Staged staged ->
           "Dry run passed for the first pending stage, stage "
-              + (staged.pending() + 1)
+              + StagePresentation.number(staged.pending())
               + " of "
               + staged.stages()
               + ". "

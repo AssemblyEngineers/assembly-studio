@@ -28,7 +28,9 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
   public record Stage(String receipt, OptionalLong stage, OptionalLong cells) {
     /// The stage as a builder counts it, from 1.
     public String label() {
-      return stage.isPresent() ? "Stage " + (stage.getAsLong() + 1) : "Unstaged";
+      return stage.isPresent()
+          ? "Stage " + StagePresentation.number(stage.getAsLong())
+          : "Unstaged";
     }
   }
 

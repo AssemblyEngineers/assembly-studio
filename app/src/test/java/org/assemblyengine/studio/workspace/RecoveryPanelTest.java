@@ -14,15 +14,18 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
@@ -42,12 +45,15 @@ import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class RecoveryPanelTest {
   @org.junit.jupiter.api.BeforeEach
@@ -93,6 +99,60 @@ class RecoveryPanelTest {
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  @Test
+  void savedStagedRollbackKeepsItsStageNumbersAndOrder(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(3, 2, 1);
+    fixture.saveApplied(plan, 2, 1);
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.ROLLBACK_STAGED,
+            fixture.engines.current().orElseThrow(),
+            fixture.site,
+            fixture.config,
+            StagedOperationFixture.SERVER,
+            StagedOperationFixture.SECOND);
+    var output =
+        Files.readString(
+            Path.of("src/test/resources/cli/mutation/rollback-rolled-back-stages-json.jsonl"));
+    var state = fixture.root.resolve("settings");
+    var runs =
+        MutationTestRuns.withRecovery(
+            state,
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Completed(
+                        output, "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(10));
+    var result = runs.submit(review).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertEquals(output, ((ProcessRunner.Completed) result.process()).stdout());
+    MutationRuns.flushRecoveryWrites().get(5, TimeUnit.SECONDS);
+    var reopenedRuns = new MutationRuns(new SiteCommandOwnership(), state);
+    var reopened =
+        onEdt(() -> new RecoveryPanel(fixture.site, reopenedRuns, RecoveryInspection::inspect));
+    try {
+      var saved = onEdt(() -> (JTextArea) named(reopened, "recoverySavedCommands"));
+      awaitText(
+          saved, text -> text.contains("Reported stage 1"), () -> {}, "saved rollback stages");
+      assertEquals(
+          List.of(
+              "Reported stage 2: receipt r-000000000003, rolls back r-000000000002, 1 cell requested for reversal",
+              "Reported stage 1: receipt r-000000000004, rolls back r-000000000001, 2 cells requested for reversal"),
+          reportedStages(onEdt(saved::getText)));
+    } finally {
+      SwingUtilities.invokeAndWait(reopened::close);
+    }
+  }
+
+  private static List<String> reportedStages(String text) {
+    return text.lines().filter(line -> line.startsWith("Reported stage ")).toList();
   }
 
   private static Component named(Container root, String name) {
@@ -337,26 +397,29 @@ class RecoveryPanelTest {
     });
   }
 
-  @Test
-  void stageFaultSurvivesCloseAndRelaunchWithAnUnreadableReceipt(@TempDir Path temporary)
-      throws Exception {
+  @ParameterizedTest
+  @CsvSource({"0, 1", "1, 2"})
+  void stageFaultSurvivesCloseAndRelaunchWithAnUnreadableReceipt(
+      int index, int stageNumber, @TempDir Path temporary) throws Exception {
     var fixture = new StagedOperationFixture(temporary);
     var plan = fixture.savePlan(27, 10, 10, 7);
+    if (index > 0) fixture.saveApplied(plan, 10);
     var preferences = new StudioPreferences(fixture.root.resolve("settings/preferences"));
-    var expectedStage = "Reported stage 0: receipt " + StagedOperationFixture.FIRST;
-    var command = new StageFault(plan.id());
+    var command = new StageFault(plan.id(), index);
+    var expectedStage =
+        "Reported stage " + stageNumber + ": receipt " + command.receipt + ", cells 10";
     var runs =
         MutationTestRuns.withRecovery(
             preferences.directory(), () -> command, Duration.ofSeconds(10));
     var view = workspaceWithoutWatcher(fixture.site, preferences, runs);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      runToStageFault(fixture, plan.id(), preferences, runs);
+      runToStageFault(fixture, preferences, runs, command, stageNumber);
       var recovery =
           onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
       try {
         var details = onEdt(() -> runDetails(recovery).getText());
-        assertTrue(details.contains(expectedStage), details);
+        assertEquals(List.of(expectedStage), reportedStages(details));
         assertTrue(details.contains("Status: Reported fault"), details);
       } finally {
         SwingUtilities.invokeAndWait(recovery::close);
@@ -385,13 +448,18 @@ class RecoveryPanelTest {
     assertFalse(saved.contains("fixture-only"));
     assertFalse(saved.contains(fixture.site.toString()));
     assertFalse(saved.contains(fixture.config.toString()));
+    assertTrue(saved.contains("[" + index + ",\"" + command.receipt + "\""), saved);
     assertRestoredFault(fixture, preferences, expectedStage, command);
     assertEquals(saved, Files.readString(journal));
     assertEquals(lastWrite, Files.getLastModifiedTime(journal));
   }
 
   private static void runToStageFault(
-      StagedOperationFixture fixture, String plan, StudioPreferences preferences, MutationRuns runs)
+      StagedOperationFixture fixture,
+      StudioPreferences preferences,
+      MutationRuns runs,
+      StageFault command,
+      int stageNumber)
       throws Exception {
     var completed = new LinkedBlockingQueue<MutationRuns.Run>();
     var unsubscribe = runs.onCompletion(fixture.site, completed::add);
@@ -407,7 +475,7 @@ class RecoveryPanelTest {
                   MutationReview::capture);
           ((JTextField) named(review, "mutationConfiguration")).setText(fixture.config.toString());
           ((JTextField) named(review, "mutationServer")).setText(StagedOperationFixture.SERVER);
-          ((JTextField) named(review, "mutationArtifact")).setText(plan);
+          ((JTextField) named(review, "mutationArtifact")).setText(command.plan);
           ((JButton) named(review, "mutationReview")).doClick();
           return review;
         });
@@ -422,6 +490,16 @@ class RecoveryPanelTest {
       assertNotNull(run, "The confirmed Apply did not finish");
       SwingTestSignals.awaitState(() -> !runs.awaitingHandoff(fixture.site), "result delivery");
       assertTrue(run.evidence().orElseThrow().store().acceptedReceipts().isEmpty());
+      assertEquals(stageNumber, run.lastReportedStage());
+      var summary = onEdt(() -> (JTextArea) named(panel, "mutationSummary"));
+      awaitText(
+          summary, text -> text.contains("Engine output: fixture-only"), () -> {}, "the fault");
+      var finished =
+          onEdt(summary::getText)
+              .lines()
+              .filter(line -> line.startsWith("Finished stages: "))
+              .toList();
+      assertEquals(List.of("Finished stages: " + stageNumber), finished);
     } finally {
       unsubscribe.run();
       SwingUtilities.invokeAndWait(panel::close);
@@ -451,6 +529,7 @@ class RecoveryPanelTest {
         awaitText(savedCommands, value -> value.contains(stage), () -> {}, "the saved stage");
         SwingUtilities.invokeAndWait(() -> {
           var saved = savedCommands.getText();
+          assertEquals(List.of(stage), reportedStages(saved));
           assertTrue(saved.contains("Outcome unknown"), saved);
           assertTrue(saved.contains("The engine reported a fault"), saved);
           assertFalse(saved.contains("may still be running"), saved);
@@ -458,8 +537,9 @@ class RecoveryPanelTest {
           assertEquals(0, ((JList<?>) named(panel, "recoveryHistory")).getModel().getSize());
           assertNotNull(view.unavailableReason("operation.verify"));
         });
-        ReviewScreenshotTest.shootEveryTheme(
-            "recovery-saved-stage-fault", panel, onEdt(panel::getPreferredSize));
+        if (command.index == 0)
+          ReviewScreenshotTest.shootEveryTheme(
+              "recovery-saved-stage-fault", panel, onEdt(panel::getPreferredSize));
       } finally {
         SwingUtilities.invokeAndWait(panel::close);
       }
@@ -472,18 +552,29 @@ class RecoveryPanelTest {
   private static final class StageFault implements MutationRuns.Command {
     private final AtomicInteger invocations = new AtomicInteger();
     private final String plan;
+    private final int index;
+    private final String receipt;
 
-    private StageFault(String plan) {
+    private StageFault(String plan, int index) {
       this.plan = plan;
+      this.index = index;
+      receipt = List.of(StagedOperationFixture.FIRST, StagedOperationFixture.SECOND).get(index);
     }
 
     @Override
-    public ProcessRunner.Result run(Invocation invocation) {
+    public ProcessRunner.Nonzero run(Invocation invocation, Consumer<byte[]> output) {
+      var result = run(invocation);
+      output.accept(result.stdout().getBytes(StandardCharsets.UTF_8));
+      return result;
+    }
+
+    @Override
+    public ProcessRunner.Nonzero run(Invocation invocation) {
       invocations.incrementAndGet();
       try {
         var receipt =
             Files.createDirectories(
-                invocation.directory().resolve("receipts").resolve(StagedOperationFixture.FIRST));
+                invocation.directory().resolve("receipts").resolve(this.receipt));
         Files.writeString(receipt.resolve("receipt.json"), "{");
       } catch (IOException failure) {
         throw new UncheckedIOException(failure);
@@ -491,10 +582,10 @@ class RecoveryPanelTest {
       var events =
           """
           {"event":"started","command":"apply","server":"sandbox","plan_id":"%1$s"}
-          {"event":"stage_finished","stage":0,"receipt_id":"%2$s","path":"receipts/%2$s","plan_id":"%1$s","cells":10}
+          {"event":"stage_finished","stage":%3$d,"receipt_id":"%2$s","path":"receipts/%2$s","plan_id":"%1$s","cells":10}
           {"event":"failed","fault":{"kind":"engine","invariant":"fixture-only","message":"fixture-only"}}
           """
-              .formatted(plan, StagedOperationFixture.FIRST);
+              .formatted(plan, receipt, index);
       return new ProcessRunner.Nonzero(
           3, events, "fixture-only", ProcessLifecycleFixtures.exited());
     }
@@ -647,7 +738,7 @@ class RecoveryPanelTest {
 
   private static void assertRefusalDetails(String text) {
     assertTrue(text.contains("Saved local results read at"));
-    assertTrue(text.contains("Reported stage 1: receipt r-000000000001"));
+    assertTrue(text.contains("Reported stage 2: receipt r-000000000001"));
     assertTrue(text.contains("Finding code: AE6007"));
     assertFalse(text.contains("private credential"));
     assertFalse(text.contains("receipt null"));

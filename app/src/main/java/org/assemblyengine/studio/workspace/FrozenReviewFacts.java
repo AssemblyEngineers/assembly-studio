@@ -12,6 +12,7 @@ import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.cli.DryRunScope;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.RollbackScope;
+import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
@@ -118,11 +119,13 @@ final class FrozenReviewFacts extends StudioPanel {
     var scope =
         DryRunScope.of(plan, review.artifact(), review.server().name(), review.receiptStore());
     if (scope instanceof DryRunScope.Staged staged) {
-      facts.row("Apply starts at", "Stage " + (staged.pending() + 1) + " of " + staged.stages());
+      facts.row(
+          "Apply starts at",
+          "Stage " + StagePresentation.number(staged.pending()) + " of " + staged.stages());
       for (int i = 0; i < staged.stages(); i++) {
         long units = plan.stageUnits().get(i);
         facts.row(
-            "Stage " + (i + 1),
+            "Stage " + StagePresentation.number(i),
             units
                 + (units == 1 ? " plan unit. " : " plan units. ")
                 + (i < staged.pending() ? "Applied." : "Pending."));
@@ -192,7 +195,7 @@ final class FrozenReviewFacts extends StudioPanel {
       facts.row(
           "Stage",
           "Stage "
-              + (receipt.stage().getAsLong() + 1)
+              + StagePresentation.number(receipt.stage().getAsLong())
               + (known > 0
                   ? ". The site still records " + stages(known) + " of this plan as applied."
                   : ". Only this stage is in scope."));

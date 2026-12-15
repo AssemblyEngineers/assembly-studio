@@ -153,6 +153,16 @@ class MutationEventsTest {
   }
 
   @Test
+  void stageProgressNamesTheFirstAndSecondStagesInTheRecordedApply() throws Exception {
+    var lines = fixture("apply-applied-staged-json").lines().toList();
+    var progress = new StageProgress(PLAN, "sandbox", 2);
+    progress.accept((lines.get(0) + "\n" + lines.get(1) + "\n").getBytes(StandardCharsets.UTF_8));
+    assertEquals(1, progress.finished());
+    progress.accept((lines.get(2) + "\n").getBytes(StandardCharsets.UTF_8));
+    assertEquals(2, progress.finished());
+  }
+
+  @Test
   void pinnedIndividualAndStagedResults() throws Exception {
     var apply =
         parse(

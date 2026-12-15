@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.OptionalLong;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.contracts.RollbackLeft.Cause;
 
@@ -61,7 +62,7 @@ final class RollbackReport {
     if (!complete && !details) return;
     var left = new LeftCells();
     for (var stage : events.reportedStages())
-      left.add(stage.left(), "stage " + (stage.stage() + 1) + " ");
+      left.add(stage.left(), "stage " + StagePresentation.number(stage.stage()) + " ");
     if (complete) {
       var terminal = events.reportedTerminal();
       text.append("\nThe engine reported ").append(requested(terminal.cells())).append('.');

@@ -4,6 +4,7 @@ import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
+import org.assemblyengine.studio.cli.StagePresentation;
 
 /** Presents reviewed choices and bounded engine reports for command history. */
 final class MutationEventDisplay {
@@ -28,7 +29,7 @@ final class MutationEventDisplay {
     if (rollback) RollbackReport.appendProcess(text, outcome, true);
     for (var stage : events.reportedStages().stream().limit(LIMIT).toList()) {
       text.append("\nReported stage ")
-          .append(rollback ? stage.stage() + 1 : stage.stage())
+          .append(StagePresentation.number(stage.stage()))
           .append(": receipt ")
           .append(stage.receiptId());
       if (rollback) {

@@ -942,7 +942,7 @@ class MutationPanelTest {
       assertTrue(text.indexOf("Command:\n") > 0);
       assertTrue(text.indexOf("These process reports") < text.indexOf("Command:\n"));
       assertTrue(text.contains("check and stop it and its child processes before trying again."));
-      assertTrue(text.contains("Reported stage 1: receipt r-000000000001"));
+      assertTrue(text.contains("Reported stage 2: receipt r-000000000001"));
       assertTrue(text.contains("Finding code: AE6007"));
       assertFalse(text.contains("private credential"));
       assertTrue(details.getLineWrap());

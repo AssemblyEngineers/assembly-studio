@@ -38,6 +38,7 @@ import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
+import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -1931,7 +1932,7 @@ final class MutationPanel extends DialogScaffold {
         text.append("\nFinished stages: ")
             .append(
                 stages.stream()
-                    .map(s -> Long.toString(s.stage() + 1))
+                    .map(s -> Long.toString(StagePresentation.number(s.stage())))
                     .collect(java.util.stream.Collectors.joining(", ")));
       }
       return new ReportedResult(receipt, text.toString());
@@ -2050,7 +2051,9 @@ final class MutationPanel extends DialogScaffold {
               ? RollbackReport.cells(r.cells().getAsLong())
               : "Cell count unknown")
           + "\nRecorded stage: "
-          + (r.stage().isPresent() ? Long.toString(r.stage().getAsLong() + 1) : "Not recorded")
+          + (r.stage().isPresent()
+              ? Long.toString(StagePresentation.number(r.stage().getAsLong()))
+              : "Not recorded")
           + "\nLive review present: "
           + r.liveReviewPresent()
           + (review.mode() == MutationReview.Mode.ROLLBACK_STAGED ? reviewedStages(review) : "");

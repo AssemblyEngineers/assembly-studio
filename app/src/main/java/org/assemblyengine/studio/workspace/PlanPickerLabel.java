@@ -5,6 +5,7 @@ import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Receipt;
+import org.assemblyengine.studio.cli.StagePresentation;
 
 /// The plan picker describes saved evidence across the site's local receipt store. Its text makes
 /// no claim about the selected server, the ownership index, or the current world.
@@ -76,7 +77,7 @@ record PlanPickerLabel(
     private static String describe(Receipt receipt) {
       var description = state(receipt) + " · " + receipt.id() + "\nServer: " + receipt.server();
       if (receipt.stage().isPresent())
-        description += "\nStage " + (receipt.stage().getAsLong() + 1);
+        description += "\nStage " + StagePresentation.number(receipt.stage().getAsLong());
       if (receipt.rollsBack() != null) description += "\nApply receipt " + receipt.rollsBack();
       return description;
     }

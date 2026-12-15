@@ -12,6 +12,7 @@ final class StageProgress implements Consumer<byte[]> {
   private final ByteArrayOutputStream line = new ByteArrayOutputStream();
   private String start;
   private boolean ended;
+  // Zero means no report yet. A resumed command can first report a later stage.
   private volatile int finished;
 
   StageProgress(String plan, String server, int total) {
@@ -54,7 +55,7 @@ final class StageProgress implements Consumer<byte[]> {
         ended = true;
         return;
       }
-      finished = (int) index + 1;
+      finished = (int) StagePresentation.number(index);
     }
   }
 }

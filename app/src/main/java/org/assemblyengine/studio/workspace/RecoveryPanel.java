@@ -20,6 +20,7 @@ import org.assemblyengine.studio.cli.MutationRecovery;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
@@ -188,7 +189,7 @@ final class RecoveryPanel extends DialogScaffold {
     if (omitted > 0) text.append("\nEarlier reported stages omitted: ").append(omitted);
     for (var stage : stages.subList(omitted, stages.size())) {
       boolean rollback = stage.reverses() != null;
-      text.append("\nReported stage ").append(rollback ? stage.index() + 1 : stage.index());
+      text.append("\nReported stage ").append(StagePresentation.number(stage.index()));
       text.append(": receipt ").append(stage.receipt());
       if (rollback)
         text.append(", rolls back ")
