@@ -204,15 +204,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           repaint();
         });
     slices.view().shapeMouse(event -> !hasToolSession() && shapeMouse(event));
-    slices
-        .view()
-        .keepShapeSelection(event ->
-            !hasToolSession()
-                && !slices.isPlanShowing()
-                && outlines.protectsSlice(
-                    event.getX(),
-                    event.getY(),
-                    slices.view().placementCell(event.getX(), event.getY())));
     slices.paintHandles(g -> {
       if (!hasToolSession() && handles != null) handles.paint(g);
     });
@@ -642,6 +633,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
   private java.util.function.BiConsumer<Ray, Boolean> scenePick;
+  private Consumer<DeclarationPick> declarationPick;
   private final List<Predicate<Ray>> pickClaims = new CopyOnWriteArrayList<>();
   private Supplier<List<String>> sceneElementNames = List::of;
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
@@ -1319,6 +1311,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       pickNote(name == null ? null : "Selected " + name + ".");
       for (var listener : elementPickListeners) listener.accept(name);
     });
+    slices.view().keepShapeSelection(this::pickSliceOutline);
     slices.onPlanCell(cell -> {
       pickNote(cell == null ? null : SchematicView.planCellDescription(cell));
       cellDetails.setVisible(cell != null);
@@ -2010,6 +2003,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// selected element without preventing a real cell of another element from being picked.
   public void onScenePick(java.util.function.BiConsumer<Ray, Boolean> pick) {
     scenePick = pick;
+  }
+
+  /// The current source address of a declaration selected in the preview. Lines are zero-based.
+  public record DeclarationPick(Path file, String name, int line) {}
+
+  public void onDeclarationPick(Consumer<DeclarationPick> pick) {
+    declarationPick = Objects.requireNonNull(pick);
   }
 
   /// Turns around the target by steps of ten degrees. Positive yaw swings the camera toward
@@ -2915,9 +2915,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void selectElement(String element, LanguageServer.Box bounds) {
+    selectElement(element, null, bounds);
+  }
+
+  public void selectElement(String element, Path file, LanguageServer.Box bounds) {
     selection.select(element, bounds);
     slices.select(element);
-    outlines.select(element);
+    outlines.select(element, file);
     refreshSelectionBounds();
     // The review's two views stand in for the scene while they show, and they are there to look
     // at what changed, so a selection there is brought into view in both.
@@ -3758,14 +3762,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (comparison == null && mode == ViewMode.SCENE && failure == null && outlines.visible()) {
       var g = (Graphics2D) graphics.create();
       try {
-        var scene = canvas.getBounds();
-        var top = checkedBar.isVisible() ? checkedBar : sceneTools;
-        if (top.isVisible()) {
-          int contentY = SwingUtilities.convertPoint(top, 0, top.getHeight(), this).y;
-          int trim = Math.max(0, contentY - scene.y);
-          scene.y += trim;
-          scene.height -= trim;
-        }
+        var scene = sceneOutlineBounds();
         g.clip(scene);
         if (toolPrompt != null && toolPrompt.isVisible()) {
           var clip = new java.awt.geom.Area(scene);
@@ -3779,6 +3776,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         g.dispose();
       }
     }
+  }
+
+  private Rectangle sceneOutlineBounds() {
+    var bounds = canvas.getBounds();
+    var top = checkedBar.isVisible() ? checkedBar : sceneTools;
+    if (top.isVisible()) {
+      int contentY = SwingUtilities.convertPoint(top, 0, top.getHeight(), this).y;
+      int trim = Math.max(0, contentY - bounds.y);
+      bounds.y += trim;
+      bounds.height -= trim;
+    }
+    return bounds;
   }
 
   private void paintEditingOverlay(Graphics graphics) {
@@ -3949,13 +3958,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   @Override
   public void click(int x, int y) {
-    if ((elementPick == null && scenePick == null && pickClaims.isEmpty())
+    if ((elementPick == null
+            && scenePick == null
+            && declarationPick == null
+            && pickClaims.isEmpty())
         || getWidth() <= 0
         || getHeight() <= 0) return;
-    if (toolPrompt != null
-        && toolPrompt.isVisible()
-        && SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this).contains(x, y))
-      return;
+    if (drawingPromptCovers(x, y)) return;
     var ray = rayAt(x, y);
     var picking = elementPick;
     if (picking != null) {
@@ -3963,8 +3972,75 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     for (var claim : pickClaims) if (claim.test(ray)) return;
+    if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
     if (scenePick != null)
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+  }
+
+  private boolean declarationPickingAllowed() {
+    return !closed
+        && comparison == null
+        && elementPick == null
+        && !hasToolSession()
+        && declarationPick != null
+        && declaredGeometry != null
+        && outlines.visible();
+  }
+
+  public boolean hasSceneDeclarationsToPick() {
+    return mode == ViewMode.SCENE
+        && failure == null
+        && declarationPickingAllowed()
+        && !declaredGeometry.sourceLines().isEmpty();
+  }
+
+  /// The existing camera-target command uses the same declaration geometry as a pointer click.
+  public boolean pickDeclarationAtTarget() {
+    return pickSceneDeclaration(getWidth() / 2.0, getHeight() / 2.0, camera.targetRay());
+  }
+
+  private boolean pickSceneDeclaration(double x, double y, Ray ray) {
+    if (mode != ViewMode.SCENE
+        || failure != null
+        || !declarationPickingAllowed()
+        || getWidth() < 1
+        || getHeight() < 1
+        || drawingPromptCovers(x, y)) return false;
+    var lines = declaredGeometry.sourceLines();
+    if (lines.isEmpty()) return false;
+    var identity =
+        outlines.pickScene(
+            x, y, ray, camera, getWidth(), getHeight(), sceneOutlineBounds(), lines::containsKey);
+    // The existing scene picker owns real cells, including their ordering and conflict readout.
+    return identity != null && sceneElementAt.apply(ray).isEmpty() && chooseDeclaration(identity);
+  }
+
+  private boolean drawingPromptCovers(double x, double y) {
+    return toolPrompt != null
+        && toolPrompt.isVisible()
+        && SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this).contains(x, y);
+  }
+
+  private boolean pickSliceOutline(MouseEvent event) {
+    if (hasToolSession() || elementPick != null || slices.isPlanShowing()) return false;
+    int x = event.getX(), y = event.getY();
+    if (declarationPickingAllowed()) {
+      var lines = declaredGeometry.sourceLines();
+      if (!lines.isEmpty() && chooseDeclaration(slices.pickDeclaration(x, y, lines::containsKey)))
+        return true;
+    }
+    return outlines.protectsSlice(x, y, sliceView().placementCell(x, y));
+  }
+
+  private boolean chooseDeclaration(OutlineLayer.Identity identity) {
+    if (identity == null) return false;
+    Integer line = declaredGeometry.sourceLines().get(identity);
+    if (line == null) return false;
+    if (!outlines.isSelected(identity)) {
+      declarationPick.accept(new DeclarationPick(identity.file(), identity.name(), line));
+      pickNote("Selected " + identity.name() + ".");
+    }
+    return true;
   }
 
   private void pickSceneReference(Ray ray, ElementPick picking) {

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,26 +8,35 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
+import org.assemblyengine.studio.view3d.OutlineLayer.Declaration;
+import org.assemblyengine.studio.view3d.OutlineLayer.Identity;
 
 /// Reads declared members independently of design cells. One request at a time keeps the engine's
 /// request queue available to the editor even in a large site.
 final class DeclaredGeometry {
   private record Reading(
-      long connection, long revision, String snapshot, List<Path> files, long compile) {}
+      long connection,
+      long revision,
+      long source,
+      String snapshot,
+      List<Path> files,
+      long compile,
+      Map<String, Integer> versions) {}
 
   private final LanguageServer lsp;
   private final WorkspaceClient members;
   private final Path root;
   private final View3dPane pane;
   private Reading reading;
-  private List<OutlineLayer.Declaration> outlines = List.of();
+  private List<Declaration> outlines = List.of();
+  private Reading addressed;
+  private Map<Identity, Integer> lines = Map.of();
 
   DeclaredGeometry(LanguageServer lsp, Path root, View3dPane pane) {
     this.lsp = lsp;
@@ -39,11 +49,10 @@ final class DeclaredGeometry {
     var state = lsp.state();
     if (state == LanguageServer.State.UNAVAILABLE) {
       reading = null;
-      publish(List.of());
+      publish(null, List.of(), Map.of());
       return;
     }
-    if (lsp.checkingDesign()
-        || (state != LanguageServer.State.READY && state != LanguageServer.State.PAUSED)) return;
+    if (!settled()) return;
     var checked = lsp.completedDesignCheck();
     // A checked design with no element yet is the moment before a builder's first one, which the
     // view frames once it appears.
@@ -52,9 +61,11 @@ final class DeclaredGeometry {
         new Reading(
             lsp.connectionGeneration(),
             lsp.elementsRevision(),
+            lsp.designSourceRevision(),
             lsp.elementsSnapshot().orElse(null),
-            files,
-            checked.map(LanguageServer.DesignCheck::compile).orElse(-1L));
+            List.copyOf(files),
+            checked.map(LanguageServer.DesignCheck::compile).orElse(-1L),
+            Map.copyOf(lsp.fileVersions()));
     if (next.equals(reading)) return;
     reading = next;
     if (next.snapshot() == null
@@ -63,27 +74,56 @@ final class DeclaredGeometry {
       keepNamed(next);
     } else {
       var paths = new HashSet<>(files);
+      var bound = lsp.elements();
       var elements =
-          lsp.elements().stream()
-              .filter(element -> paths.contains(Path.of(element.path())))
-              .iterator();
-      readMembers(next, elements, new ArrayList<>());
+          bound.stream().filter(element -> paths.contains(Path.of(element.path()))).iterator();
+      readMembers(next, elements, new ArrayList<>(), sourceLines(bound));
     }
   }
 
+  private boolean settled() {
+    var state = lsp.state();
+    return !lsp.checkingDesign()
+        && (state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED);
+  }
+
   private boolean current(Reading request) {
-    return reading == request
+    return request != null
+        && reading == request
         && request.connection() == lsp.connectionGeneration()
-        && request.revision() == lsp.elementsRevision();
+        && request.revision() == lsp.elementsRevision()
+        && request.source() == lsp.designSourceRevision()
+        && request.versions().equals(lsp.fileVersions());
+  }
+
+  /// A retained wire can remain visible while the builder edits its file. Navigation requires a
+  /// unique source position confirmed for the current text and connection.
+  Map<Identity, Integer> sourceLines() {
+    if (!current(addressed) || !settled()) return Map.of();
+    long compile = lsp.completedDesignCheck().map(LanguageServer.DesignCheck::compile).orElse(-1L);
+    return compile == addressed.compile() ? lines : Map.of();
+  }
+
+  private static Map<Identity, Integer> sourceLines(List<LanguageServer.Element> elements) {
+    // The Inspector looks up the retained binding by name. A duplicate cannot identify its form.
+    var names = new HashMap<String, Integer>();
+    for (var element : elements) names.merge(element.name(), 1, Integer::sum);
+    var positions = new HashMap<Identity, Integer>();
+    for (var element : elements) {
+      if (names.get(element.name()) == 1)
+        positions.put(new Identity(Path.of(element.path()), element.name()), element.first());
+    }
+    return positions;
   }
 
   private void readMembers(
       Reading request,
       Iterator<LanguageServer.Element> pending,
-      List<OutlineLayer.Declaration> found) {
+      List<Declaration> found,
+      Map<Identity, Integer> positions) {
     if (!current(request)) return;
     if (!pending.hasNext()) {
-      publish(List.copyOf(found));
+      publish(request, found, positions);
       return;
     }
     var element = pending.next();
@@ -102,72 +142,99 @@ final class DeclaredGeometry {
                   keepNamed(request);
                   return;
                 }
-                if (reply.element().name().equals(element.name())) {
+                if (reply.element().name().equals(element.name())
+                    && reply.element().kind().equals(element.kind())
+                    && reply.element().component().equals(element.component())) {
                   var outline = OutlineLayer.fromMembers(Path.of(element.path()), reply);
                   if (!outline.values().isEmpty()) found.add(outline);
                 }
               }
-              readMembers(request, pending, found);
+              readMembers(request, pending, found, positions);
             }));
   }
 
   private void keepNamed(Reading request) {
     var files = new HashSet<>(request.files());
     var candidates = outlines.stream().filter(outline -> files.contains(outline.file())).toList();
-    var pending = candidates.stream().map(OutlineLayer.Declaration::file).distinct().iterator();
+    var pending = candidates.stream().map(Declaration::file).distinct().iterator();
     readSymbols(request, pending, candidates, new HashMap<>());
   }
 
   private void readSymbols(
       Reading request,
       Iterator<Path> pending,
-      List<OutlineLayer.Declaration> candidates,
-      Map<Path, Set<String>> declared) {
+      List<Declaration> candidates,
+      Map<Path, Map<String, Integer>> declared) {
     if (!current(request)) return;
     if (!pending.hasNext()) {
-      publish(
-          candidates.stream()
-              .filter(outline ->
-                  !declared.containsKey(outline.file())
-                      || declared.get(outline.file()).contains(outline.name()))
-              .toList());
+      retainNamed(request, candidates, declared);
       return;
     }
     var file = pending.next();
     var uri = root.resolve(file).toUri();
     lsp.request(
             "textDocument/documentSymbol", Map.of("textDocument", Map.of("uri", uri.toString())))
-        .thenApply(reply -> symbolNames(uri, reply))
-        .whenComplete((names, failure) ->
+        .thenApply(reply -> symbolLines(uri, reply))
+        .whenComplete((positions, failure) ->
             SwingUtilities.invokeLater(() -> {
-              if (failure == null) declared.put(file, names);
+              if (failure == null) declared.put(file, positions);
               readSymbols(request, pending, candidates, declared);
             }));
   }
 
-  private static Set<String> symbolNames(java.net.URI uri, Object reply) {
-    var names = new HashSet<String>();
+  private void retainNamed(
+      Reading request, List<Declaration> candidates, Map<Path, Map<String, Integer>> symbols) {
+    var kept = new ArrayList<Declaration>();
+    var positions = new HashMap<Identity, Integer>();
+    for (var outline : candidates) {
+      var declarations = symbols.get(outline.file());
+      if (declarations == null) {
+        // If the read failed, leave the wire in view until the engine can confirm its source.
+        kept.add(outline);
+      } else if (declarations.containsKey(outline.name())) {
+        kept.add(outline);
+        positions.put(outline.identity(), declarations.get(outline.name()));
+      }
+    }
+    publish(request, kept, positions);
+  }
+
+  static Map<String, Integer> symbolLines(URI uri, Object reply) {
+    var lines = new HashMap<String, Integer>();
     for (var row : Json.array(reply)) {
       var symbol = Json.object(row);
       var location = Json.object(symbol.get("location"));
       if (!(symbol.get("name") instanceof String name)
           || name.isBlank()
           || !(location.get("uri") instanceof String reported)
-          || !Path.of(java.net.URI.create(reported)).equals(Path.of(uri)))
+          || !Path.of(URI.create(reported)).equals(Path.of(uri)))
         throw new IllegalArgumentException("Invalid document symbol");
-      names.add(name);
+      var start = Json.object(Json.object(location.get("range")).get("start"));
+      if (!(start.get("line") instanceof Long line) || line < 0 || line >= Integer.MAX_VALUE)
+        throw new IllegalArgumentException("Invalid document symbol line");
+      lines.merge(name, line.intValue(), (first, second) -> -1);
     }
-    return names;
+    return Map.copyOf(lines);
   }
 
-  private void publish(List<OutlineLayer.Declaration> next) {
+  private void publish(Reading request, List<Declaration> next, Map<Identity, Integer> positions) {
+    addressed = request;
+    var unique = new HashMap<Identity, Integer>();
+    for (var declaration : next) {
+      var identity = declaration.identity();
+      int line = positions.getOrDefault(identity, -1);
+      if (line >= 0) unique.put(identity, line);
+    }
+    lines = Map.copyOf(unique);
     if (outlines.equals(next)) return;
-    outlines = next;
-    pane.useOutlines(next);
+    outlines = List.copyOf(next);
+    pane.useOutlines(outlines);
   }
 
   void close() {
     reading = null;
+    addressed = null;
+    lines = Map.of();
     outlines = List.of();
   }
 }

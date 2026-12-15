@@ -1498,6 +1498,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       selection.select(name);
       if (name != null) revealSelectedElement(name);
     });
+    view3d.onDeclarationPick(this::selectPreviewDeclaration);
     // Scene picks follow the same selection path as slice picks.
     if (localScene != null) localScene.bindSelection(selection, this::revealSelectedElement);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
@@ -1532,14 +1533,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (memory != null) memory.changed();
     clearSolveOwners();
     shapes.clear();
+    var file = selection.file();
     var extent =
         lsp.elements().stream()
-            .filter(e -> e.name().equals(name))
+            .filter(e -> e.name().equals(name) && (file == null || file.equals(Path.of(e.path()))))
             .map(LanguageServer.Element::box)
             .filter(Objects::nonNull)
             .findFirst()
             .orElse(null);
-    view3d.selectElement(name, extent);
+    view3d.selectElement(name, file, extent);
+  }
+
+  private void selectPreviewDeclaration(View3dPane.DeclarationPick declaration) {
+    siteSelectionToRestore = null;
+    editor.open(declaration.file(), declaration.line() + 1, 1);
+    selection.select(declaration.name(), declaration.file());
+    inspector.showElementTab();
   }
 
   private void revealSelectedElement(String name) {

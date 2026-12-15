@@ -7,6 +7,7 @@ import java.awt.Graphics;
 import java.awt.Insets;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -15,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -922,6 +924,35 @@ final class SlicePane extends StudioPanel {
     view.onSelect(name -> {
       if (!planShowing) listener.accept(name);
     });
+  }
+
+  OutlineLayer.Identity pickDeclaration(
+      int x, int y, Predicate<OutlineLayer.Identity> addressable) {
+    if (planShowing || !view.hasOutlineInSlice() || !view.drawingBounds().contains(x, y))
+      return null;
+    // The schematic offers this fallback on a miss or on a hit of the current element. In
+    // either case a drawn cell still owns its pixel.
+    var point = view.placementCell(x, y);
+    if (point == null
+        || view.visible().stream()
+            .map(Mark::run)
+            .anyMatch(run ->
+                run.y() == point.y()
+                    && run.z() == point.z()
+                    && run.x() <= point.x()
+                    && point.x() <= run.lastX())) return null;
+    boolean top = view.mode() == Mode.PLAN;
+    double cell = view.cellSize();
+    var origin = view.shapePixel(0, 0, 0);
+    var affine = new AffineTransform(cell, 0, 0, top ? cell : -cell, origin[0], origin[1]);
+    return outlines.pickSlice(
+        x,
+        y,
+        affine,
+        top ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION,
+        top ? view.layerY() : view.sectionZ(),
+        view.drawingBounds(),
+        addressable);
   }
 
   void onPlanCell(Consumer<PlanCells.Cell> listener) {

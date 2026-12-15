@@ -144,7 +144,8 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         () -> scene.hasScene() ? null : "The 3D view has no site to draw yet.";
     commands.bind("scene.toggle-world", moving(scene::toggleWorld), reason);
     commands.bind("scene.toggle-design", moving(scene::toggleDesign), reason);
-    commands.bind("scene.select-at-target", moving(scene::selectAtTarget), reason);
+    commands.bind(
+        "scene.select-at-target", moving(scene::selectAtTarget), scene::selectAtTargetUnavailable);
   }
 
   private Runnable moving(Runnable action) {
