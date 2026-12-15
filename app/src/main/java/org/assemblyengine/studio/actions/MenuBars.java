@@ -228,6 +228,8 @@ public final class MenuBars {
             "review.reveal-change",
             "review.accept-change",
             "review.reject-change",
+            "review.undo-keep",
+            "review.redo-keep",
             "review.return-to-chat",
             SEPARATOR,
             "proposal.accept",

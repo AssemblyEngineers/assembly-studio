@@ -9,8 +9,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext.PaletteTargets;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
@@ -98,6 +100,9 @@ public final class CommandPalette {
   static QuickPicker<StudioAction> createPicker(
       ActionContext context, QuickPicker.Recents recents, Component origin) {
     var paths = new HashMap<>(MenuBars.actionPaths(context));
+    var targets = context.capturePaletteTargets();
+    Function<StudioAction, String> reason =
+        action -> unavailableReason(context, action.id(), origin, targets);
     var picker =
         new QuickPicker<>(
             "commandPalette",
@@ -106,13 +111,13 @@ public final class CommandPalette {
             action -> actionTitle(context, action, origin),
             action -> searchAliases(context, action, paths.getOrDefault(action.id(), "")),
             StudioAction::id,
-            action -> cell(context, action, paths.get(action.id()), origin),
+            action -> cell(context, action, paths.get(action.id()), origin, reason.apply(action)),
             recents,
             blank -> "No actions match your search.",
-            action -> run(context, action, origin));
+            action -> run(context, action, origin, reason.apply(action)));
     picker.putClientProperty(FOCUS_ORIGIN, origin);
     picker.groupRecentMatches();
-    picker.unavailableLast(action -> unavailableReason(context, action.id(), origin) != null);
+    picker.unavailableLast(action -> reason.apply(action) != null);
     picker.results().setName("commandPaletteActions");
     picker.whileShowing(() -> {
       var registry =
@@ -167,8 +172,7 @@ public final class CommandPalette {
   }
 
   private static ListRows.Cell cell(
-      ActionContext context, StudioAction action, String path, Component origin) {
-    var reason = unavailableReason(context, action.id(), origin);
+      ActionContext context, StudioAction action, String path, Component origin, String reason) {
     var shortcut =
         String.join(" / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
     var title = actionTitle(context, action, origin);
@@ -200,13 +204,15 @@ public final class CommandPalette {
     return id.equals("edit.undo-workspace-edit") || id.equals("edit.redo-workspace-edit");
   }
 
-  private static String unavailableReason(ActionContext context, String id, Component origin) {
-    return !Actions.has(id) && !context.siteActions().has(id)
-        ? "This action is no longer available."
-        : !Actions.visible(id, context.demo())
-            ? "This command is not available in this site."
-            : MenuBars.actionReasonAtFocus(
-                context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
+  private static String unavailableReason(
+      ActionContext context, String id, Component origin, PaletteTargets targets) {
+    if (!Actions.has(id) && !context.siteActions().has(id))
+      return "This action is no longer available.";
+    if (!Actions.visible(id, context.demo())) return "This command is not available in this site.";
+    var reason =
+        MenuBars.actionReasonAtFocus(
+            context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
+    return reason == null ? targets.unavailableReason(id) : reason;
   }
 
   private static boolean isPermissionChoice(String id) {
@@ -214,8 +220,8 @@ public final class CommandPalette {
   }
 
   /// Runs the chosen action, or says why it cannot run and leaves the palette open.
-  private static boolean run(ActionContext context, StudioAction action, Component origin) {
-    var reason = unavailableReason(context, action.id(), origin);
+  private static boolean run(
+      ActionContext context, StudioAction action, Component origin, String reason) {
     if (reason != null) {
       MenuBars.reportRefusal(context, action.id(), reason);
       return false;

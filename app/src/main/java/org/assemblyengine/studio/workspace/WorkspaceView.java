@@ -4139,7 +4139,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public String paletteActionName(StudioAction action) {
     if (action.id().equals("view.show-selection"))
       return action.name() + (planSelectedForPreview() ? ": plan" : ": selection");
+    if (proposals != null
+        && (action.id().equals(ProposalController.UNDO_KEEP)
+            || action.id().equals(ProposalController.REDO_KEEP)))
+      return proposals.keepActionName(action.id(), action.name());
     return actionName(action);
+  }
+
+  @Override
+  public PaletteTargets capturePaletteTargets() {
+    return proposals == null ? PaletteTargets.LIVE : proposals.captureReviewFileTarget();
   }
 
   @Override

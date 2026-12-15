@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
+import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
@@ -38,11 +39,24 @@ final class ReviewDecisions {
 
   sealed interface Admission permits Block, Decision {}
 
-  enum Block implements Admission {
+  sealed interface KeepAdmission permits Block, KeepDecision {}
+
+  sealed interface KeepDecision extends KeepAdmission permits UndoKeep, ReinstateKeep {
+    FileDiff file();
+  }
+
+  record UndoKeep(ProposalView view, FileDiff file) implements KeepDecision {}
+
+  record ReinstateKeep(FileDiff file, RedoKeep token) implements KeepDecision {}
+
+  enum Block implements Admission, KeepAdmission {
     NO_REVIEW(NO_PROPOSAL),
     WAIT_FOR_COMPARISON("Wait for the comparison to appear in Review."),
     NO_PENDING_FILES("Wait for the changed files to appear."),
     NO_FILE("Select a file that needs review."),
+    NO_KEPT_FILE("Select a file you kept in this review."),
+    NO_KEEP_TO_REDO("Select the file where you used Undo keep."),
+    LAST_FILE("Use Keep on the remaining file to finish Review."),
     CONFLICT("Resolve the file with both your edits and the agent’s changes first."),
     CHANGED("The review changed. Review the files again before restoring.");
 
@@ -176,6 +190,21 @@ final class ReviewDecisions {
     if (files.isEmpty()) return command.singleFile() ? Block.NO_FILE : Block.NO_PENDING_FILES;
     if (conflict(files, dirty) != null) return Block.CONFLICT;
     return new Decision(command, Target.FILES, view, comparison, files, pending);
+  }
+
+  /// The selected row supplies the version for this command. Source and element selections may
+  /// change independently, including while the proposal worker is waiting for its reservation.
+  KeepAdmission admitKeep(boolean redo, FileDiff selected, RedoKeep token, List<Path> dirty) {
+    var missing = redo ? Block.NO_KEEP_TO_REDO : Block.NO_KEPT_FILE;
+    if (!agentFiles || !view.agentProposal() || view.reopened() || selected == null) return missing;
+    if (!comparison.files().contains(selected)) return missing;
+    if (redo) {
+      if (token == null || !token.matches(view, selected) || !pending.contains(selected))
+        return missing;
+      if (pending.size() < 2) return Block.LAST_FILE;
+    } else if (view.decidedFiles().get(selected.path()) != FileDecision.KEPT) return missing;
+    if (dirty.contains(Path.of(selected.path()))) return Block.CONFLICT;
+    return redo ? new ReinstateKeep(selected, token) : new UndoKeep(view, selected);
   }
 
   /// A modal dialog can dispatch a selection change, another decision or a complete agent turn.

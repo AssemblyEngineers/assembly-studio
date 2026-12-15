@@ -22,6 +22,7 @@ import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.actions.ActionContext.PaletteTargets;
 import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -66,8 +68,12 @@ import org.assemblyengine.studio.workspace.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
+import org.assemblyengine.studio.workspace.ReviewDecisions.KeepAdmission;
+import org.assemblyengine.studio.workspace.ReviewDecisions.KeepDecision;
+import org.assemblyengine.studio.workspace.ReviewDecisions.ReinstateKeep;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Target;
+import org.assemblyengine.studio.workspace.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
@@ -98,6 +104,8 @@ final class ProposalController implements AutoCloseable {
   static final String ACCEPT_CHANGE = "review.accept-change";
 
   static final String REJECT_CHANGE = "review.reject-change";
+  static final String UNDO_KEEP = "review.undo-keep";
+  static final String REDO_KEEP = "review.redo-keep";
   static final String REVEAL_CHANGE = "review.reveal-change";
   static final String RETURN_TO_CHAT = "review.return-to-chat";
 
@@ -234,6 +242,14 @@ final class ProposalController implements AutoCloseable {
   private final AgentReviewTurn agent = new AgentReviewTurn();
   private java.util.function.Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
   private Consumer<String> agentReviewNotice = notice -> {};
+
+  /// The review's lifetime ends when the agent takes ownership, even if the checkpoint stays.
+  private long agentReviewGeneration;
+
+  /// One redo for the current settled review.
+  private RedoKeep redoKeep;
+
+  private Optional<ReviewCompile> agentReviewCompile = Optional.empty();
   // Where the Agent pane hears what became of the agent's changes.
   private Consumer<String> agentOutcome = says -> {};
   private final ReviewSession reviewSession = new ReviewSession();
@@ -366,6 +382,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void refreshComparisonActions() {
+    if (closed || !reviewSelected() || !pane.showingAgent()) pane.proposalFiles.cancelFilePresses();
     editor.comparisonAvailability(
         comparisonSourceReason(), reviewCommandReason(RETURN_TO_CHAT), pane.showingAgent());
   }
@@ -651,6 +668,7 @@ final class ProposalController implements AutoCloseable {
         yield proposalReason(
             id.equals(ACCEPT_CHANGE) ? "proposal.accept-file" : "proposal.reject-file");
       }
+      case UNDO_KEEP, REDO_KEEP -> keepChangeReason(id.equals(REDO_KEEP));
       case REVEAL_CHANGE ->
           !reviewEvidenceAvailable()
                   || (pane.addresses().selected() == null && pane.changeTree().selected().isEmpty())
@@ -668,6 +686,7 @@ final class ProposalController implements AutoCloseable {
     switch (id) {
       case ACCEPT_CHANGE -> run("proposal.accept-file");
       case REJECT_CHANGE -> run("proposal.reject-file");
+      case UNDO_KEEP, REDO_KEEP -> changeKeep(id.equals(REDO_KEEP));
       case REVEAL_CHANGE -> {
         if (pane.showingAgent() && comparisonPaused) showReviewTab(false);
         var address = pane.addresses().selected();
@@ -786,6 +805,65 @@ final class ProposalController implements AutoCloseable {
     };
   }
 
+  private String keepChangeReason(boolean redo) {
+    if (solves.open() || !pane.showingAgent() || !reviewSelected())
+      return "Open the agent’s changed files in Review.";
+    if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
+    return switch (keepChange(redo)) {
+      case Block block -> block.reason();
+      case KeepDecision ignored -> editorReason(false);
+    };
+  }
+
+  private KeepAdmission keepChange(boolean redo) {
+    return reviewDecisions()
+        .admitKeep(redo, pane.proposalFiles.selectedRow(), redoKeep, editor.dirtyFiles());
+  }
+
+  String keepActionName(String id, String name) {
+    if (unavailableReason(id) != null) return name;
+    return name + " for " + pane.proposalFiles.selectedPath();
+  }
+
+  PaletteTargets captureReviewFileTarget() {
+    var owner = proposal;
+    var generation = agentReviewGeneration;
+    var shown = owner == null ? null : owner.view();
+    var file = pane.showingAgent() ? pane.proposalFiles.selectedRow() : null;
+    var redo = redoKeep;
+    boolean visible = reviewSelected();
+    return id -> {
+      if (!targetsReviewFile(id)) return null;
+      boolean current =
+          pane.showingAgent()
+              && visible == reviewSelected()
+              && owner == proposal
+              && generation == agentReviewGeneration
+              && (owner == null || owner.view() == shown)
+              && Objects.equals(file, pane.proposalFiles.selectedRow())
+              && (!id.equals(REDO_KEEP) || redo == redoKeep);
+      return current ? null : "The selected review changed. Reopen Find action.";
+    };
+  }
+
+  private void retireReviewFileChoices() {
+    agentReviewGeneration++;
+    redoKeep = null;
+  }
+
+  private static boolean targetsReviewFile(String id) {
+    return switch (id) {
+      case "proposal.accept-file",
+          "proposal.reject-file",
+          ACCEPT_CHANGE,
+          REJECT_CHANGE,
+          UNDO_KEEP,
+          REDO_KEEP ->
+          true;
+      default -> false;
+    };
+  }
+
   private String decisionEditorReason(Decision decision) {
     if (!decision.command().keeps() || decision.target() != Target.HELD_REVIEW)
       return editorReason(decision.command().keeps() && decision.target() == Target.CHECKPOINT);
@@ -831,6 +909,7 @@ final class ProposalController implements AutoCloseable {
     var why = agentTurnUnavailableReason();
     if (why != null) return CompletableFuture.failedFuture(new IllegalStateException(why));
     agent.reserve();
+    retireReviewFileChoices();
     var boundaries = editor.historyBoundaries();
     var prepared = agent.<AgentTurn>begin();
     work.prepareWrite(
@@ -2128,6 +2207,42 @@ final class ProposalController implements AutoCloseable {
         this::acceptFailed);
   }
 
+  private void changeKeep(boolean redo) {
+    if (!(keepChange(redo) instanceof KeepDecision decision)) return;
+    var owner = proposal;
+    checkpointStep(
+        () -> writeKeepChange(owner, decision),
+        token -> {
+          redoKeep = token;
+          // The compared bytes are identical. Republish their standing without replacing the diff
+          // or asking the editor to adopt any files.
+          show(review(), agentReviewCompile);
+          refreshSoon();
+          var file = decision.file().path();
+          decided(true, redo ? "Kept " + file + " again." : file + " needs review again.");
+        },
+        failure -> keepChangeFailed(decision, failure));
+  }
+
+  private static RedoKeep writeKeepChange(Proposal owner, KeepDecision decision)
+      throws IOException {
+    return switch (decision) {
+      case UndoKeep undo -> owner.undoKeep(undo.view(), undo.file());
+      case ReinstateKeep redo -> {
+        owner.redoKeep(redo.token());
+        yield null;
+      }
+    };
+  }
+
+  private void keepChangeFailed(KeepDecision decision, Throwable failure) {
+    if (failure instanceof CheckpointStore.StaleReview) {
+      if (decision instanceof ReinstateKeep) redoKeep = null;
+      status.message(failure.getMessage());
+      refresh();
+    } else reviewFailed(failure);
+  }
+
   private void undo(Decision decision) {
     var owner = proposal;
     if (decision.target() == Target.FILES)
@@ -2440,6 +2555,8 @@ final class ProposalController implements AutoCloseable {
 
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
   private void closeReview() {
+    retireReviewFileChoices();
+    agentReviewCompile = Optional.empty();
     var previous = reviewReturn;
     var expected = prepareReviewReturn();
     reviewReturn = null;
@@ -2585,9 +2702,12 @@ final class ProposalController implements AutoCloseable {
 
   private void show(Review made, Optional<ReviewCompile> cellsCompile) {
     var state = proposal.view();
+    if (redoKeep != null && made.files().stream().noneMatch(file -> redoKeep.matches(state, file)))
+      redoKeep = null;
     boolean reopened = state.reopened();
     var decisions = new ReviewDecisions(state, made);
     if (decisions.showsAgentFiles()) {
+      agentReviewCompile = cellsCompile;
       savedEvidence.clear();
       cellNotice = CellNotice.SHARED;
       var observed = ProposedFileCheck.observe(lsp, links::findings);
@@ -2667,6 +2787,7 @@ final class ProposalController implements AutoCloseable {
     boolean cellsPending = check.cellsPending() && conflict == null && !earlierCells;
     agentComparison = check.comparison(made, conflict != null);
     scene.prepareComparison(agentComparison, cellsPending);
+    pane.proposalFiles.redoKeepPath(redoKeep == null ? null : redoKeep.path());
     pane.showAgent(
         made,
         state.checkpoint().orElseThrow().designFiles().size(),
@@ -3204,6 +3325,7 @@ final class ProposalController implements AutoCloseable {
   public void close() {
     if (closed) return;
     closed = true;
+    retireReviewFileChoices();
     reviewReturn = null;
     reviewNavigation.ended();
     endReviewDecision();

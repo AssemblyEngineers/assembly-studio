@@ -431,6 +431,8 @@ public final class Actions {
     addLocal("review.accept-change", "Accept change");
     addLocal("review.reject-change", "Reject change…");
     addLocal("review.return-to-chat", "Return to conversation");
+    addKeyedLocal("review.undo-keep", "Undo keep", "alt meta Z", "ctrl alt Z");
+    addKeyedLocal("review.redo-keep", "Redo keep", "shift alt meta Z", "ctrl alt shift Z");
     // A solver job's result goes through the same review. Previewing asks `ae serve` for the result
     // and applies its edit to the site's files under a checkpoint, and an accept then sends
     // `ae/job/discard`. It runs no `ae` command and touches no world, so it may have a key.

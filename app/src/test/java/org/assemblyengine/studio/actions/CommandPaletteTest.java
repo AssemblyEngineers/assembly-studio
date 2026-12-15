@@ -797,6 +797,15 @@ public final class CommandPaletteTest {
     invoke(picker.search(), "choose");
   }
 
+  public static Runnable findReviewFileAction(ActionContext context, String id) {
+    assertNull(context.unavailableReason(id));
+    var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
+    picker.search().setText(context.paletteActionName(Actions.get(id)));
+    assertEquals(id, picker.results().getSelectedValue().id());
+    assertEquals("choose", focusedAction(picker.search(), "ENTER"));
+    return () -> invoke(picker.search(), "choose");
+  }
+
   /// Checks both history routes and chooses the source action through the palette's Enter binding.
   public static void chooseReviewedFixHistory(
       ActionContext context, Component origin, boolean redo) {

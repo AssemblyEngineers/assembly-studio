@@ -96,7 +96,8 @@ final class ProposalFiles extends StudioPanel {
 
   private final Map<String, Counts> counts = new java.util.HashMap<>();
   private final JButton accept, reject, acceptAll, rejectAll;
-  private final JPanel fileActions;
+  private final JButton undoKeep, redoKeep;
+  private final JPanel fileActions, keptFileActions;
   private final JPanel comments = new StudioPanel(new BorderLayout());
   private final ActionContext actions;
   private Map<String, FileDecision> decisions = Map.of();
@@ -108,6 +109,7 @@ final class ProposalFiles extends StudioPanel {
   Runnable selected = () -> {};
   java.util.function.Consumer<AddressChanges.Change> addressSelected = change -> {};
   private boolean reopened;
+  private String redoKeepPath;
   private final AddressList addresses = new AddressList();
   private List<AddressChanges.Change> displayedAddresses = List.of();
 
@@ -118,7 +120,10 @@ final class ProposalFiles extends StudioPanel {
     int gap = StudioTheme.px("space-8");
     accept = action("proposal.accept-file", Buttons.secondary("Keep file", Buttons.Height.COMPACT));
     reject = action("proposal.reject-file", Buttons.quiet("Undo file…", Buttons.Height.COMPACT));
-    fileActions = Ui.row(gap, accept, reject);
+    undoKeep = keepAction(ProposalController.UNDO_KEEP, false);
+    redoKeep = keepAction(ProposalController.REDO_KEEP, true);
+    fileActions = Ui.row(0, accept, redoKeep, Box.createHorizontalStrut(gap), reject);
+    keptFileActions = Ui.row(0, undoKeep);
     acceptAll = action("proposal.accept", Buttons.primary("Keep changes", Buttons.Height.COMPACT));
     rejectAll = action("proposal.reject", Buttons.quiet("Undo changes…", Buttons.Height.COMPACT));
     addresses.onSelect(change -> addressSelected.accept(change));
@@ -221,6 +226,7 @@ final class ProposalFiles extends StudioPanel {
             files,
             fullList,
             fileActions,
+            keptFileActions,
             fileHelp,
             // With the page, not in the footer: it is the same for every review, and the footer
             // is for what this one needs decided.
@@ -257,9 +263,19 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private JButton action(String id, JButton button) {
+    button.setName(id);
     button.putClientProperty("studio.actionId", id);
     button.addActionListener(e -> actions.run(id));
     return button;
+  }
+
+  private JButton keepAction(String id, boolean keeps) {
+    var label = Actions.get(id).name();
+    return action(
+        id,
+        keeps
+            ? Buttons.secondary(label, Buttons.Height.COMPACT)
+            : Buttons.quiet(label, Buttons.Height.COMPACT));
   }
 
   private final class ChangeRow extends StudioPanel implements ListCellRenderer<Review.FileDiff> {
@@ -678,10 +694,10 @@ final class ProposalFiles extends StudioPanel {
       accept.setText("Keep " + file.path());
       reject.setText("Undo " + file.path() + "…");
     }
-    fileActions.setVisible(canDecide);
     fileHelp.setVisible(file != null);
     // A choice can change the standing of the same comparison. Keep its scroll position.
     if (!Objects.equals(diffFile, file)) {
+      cancelFilePresses();
       diffFile = file;
       diffSource = null;
       diff = file == null ? null : comparison(file);
@@ -693,6 +709,17 @@ final class ProposalFiles extends StudioPanel {
     }
     refreshActions();
     selected.run();
+  }
+
+  /// A delayed release belongs to the row and pane that received the press.
+  void cancelFilePresses() {
+    for (var button : List.of(accept, reject, undoKeep, redoKeep)) cancelPress(button);
+  }
+
+  private static void cancelPress(JButton button) {
+    var model = button.getModel();
+    model.setArmed(false);
+    model.setPressed(false);
   }
 
   private String fileHelp(Review.FileDiff file) {
@@ -755,11 +782,13 @@ final class ProposalFiles extends StudioPanel {
 
   void clear() {
     if (review == null) return;
+    cancelFilePresses();
     changing = true;
     try {
       rows.clear();
       counts.clear();
       decisions = Map.of();
+      redoKeepPath = null;
       review = null;
       diffFile = null;
       diffSource = null;
@@ -778,6 +807,35 @@ final class ProposalFiles extends StudioPanel {
       b.setToolTipText(why);
       b.getAccessibleContext().setAccessibleDescription(why);
     }
+    refreshFileActions();
+  }
+
+  void redoKeepPath(String path) {
+    redoKeepPath = path;
+  }
+
+  private void refreshFileActions() {
+    var row = selectedRow();
+    boolean kept = row != null && !reopened && decisions.get(row.path()) == FileDecision.KEPT;
+    boolean pending = !reopened && ReviewDecisions.isPending(row, decisions);
+    refreshKeepAction(undoKeep, row, kept);
+    refreshKeepAction(redoKeep, row, pending && row.path().equals(redoKeepPath));
+    accept.setVisible(pending && !redoKeep.isVisible());
+    reject.setVisible(pending);
+    fileActions.setVisible(pending);
+    keptFileActions.setVisible(kept);
+  }
+
+  private void refreshKeepAction(JButton button, Review.FileDiff row, boolean applies) {
+    var id = (String) button.getClientProperty("studio.actionId");
+    var why = actions.unavailableReason(id);
+    if (why != null || !applies) cancelPress(button);
+    button.setEnabled(applies && why == null);
+    button.setVisible(applies && (why == null || button == undoKeep));
+    var name = row == null ? button.getText() : button.getText() + " for " + row.path();
+    button.setToolTipText(why == null ? name : why);
+    button.getAccessibleContext().setAccessibleName(name);
+    button.getAccessibleContext().setAccessibleDescription(why);
   }
 
   List<Review.FileDiff> pending() {
@@ -785,13 +843,17 @@ final class ProposalFiles extends StudioPanel {
   }
 
   String selectedPath() {
-    var file = list.getSelectedValue();
+    var file = selectedRow();
     return file == null ? null : file.path();
   }
 
   Review.FileDiff selectedFile() {
-    var f = list.getSelectedValue();
+    var f = selectedRow();
     return ReviewDecisions.isPending(f, decisions) ? f : null;
+  }
+
+  Review.FileDiff selectedRow() {
+    return list.getSelectedValue();
   }
 
   AddressList addresses() {

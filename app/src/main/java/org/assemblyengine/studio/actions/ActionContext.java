@@ -31,6 +31,19 @@ public interface ActionContext {
     return actionName(action);
   }
 
+  @FunctionalInterface
+  interface PaletteTargets {
+    PaletteTargets LIVE = id -> null;
+
+    /// Why a scoped target can no longer be used by this picker, or null if it can.
+    String unavailableReason(String actionId);
+  }
+
+  /// Captures the targets that must remain the same while this palette is open.
+  default PaletteTargets capturePaletteTargets() {
+    return PaletteTargets.LIVE;
+  }
+
   default boolean isActionSelected(String id) {
     return false;
   }

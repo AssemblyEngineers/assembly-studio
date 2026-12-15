@@ -29,6 +29,7 @@ import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
+import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.MalformedReply;
@@ -425,6 +426,28 @@ public final class Proposal {
     return view.decidedFiles();
   }
 
+  /// One reversible Keep decision, issued only after its removal has been saved. It belongs to the
+  /// publication after Undo, so any intervening decision makes this token stale.
+  public static final class RedoKeep {
+    private final ProposalView afterUndo;
+    private final FileDiff file;
+    private final Decision kept;
+
+    private RedoKeep(ProposalView afterUndo, FileDiff file, Decision kept) {
+      this.afterUndo = afterUndo;
+      this.file = file;
+      this.kept = kept;
+    }
+
+    public boolean matches(ProposalView shown, FileDiff selected) {
+      return afterUndo == shown && file.equals(selected);
+    }
+
+    public String path() {
+      return file.path();
+    }
+  }
+
   /// Starts a proposal by taking a checkpoint of the site as it is now.
   ///
   /// @param designCells the path of the design cells file `ae/scene/designCells` just gave,
@@ -737,6 +760,58 @@ public final class Proposal {
       throws StaleReview {
     if (!reviewed.files().containsAll(selected))
       throw new StaleReview("The selected files are missing from this comparison.");
+  }
+
+  /// Removes one partial Keep from the ledger. The caller retains the returned token only for the
+  /// current agent review. The checkpoint and the reviewed files are untouched.
+  public synchronized RedoKeep undoKeep(ProposalView shown, FileDiff file) throws IOException {
+    requireKeepVersion(shown, file);
+    var kept = decisions.get(file.path());
+    if (kept == null
+        || !kept.kept()
+        || kept.kind() != file.kind()
+        || !kept.digest().equals(file.digest())) throw keepChanged(file);
+    var recorded = new LinkedHashMap<>(decisions);
+    recorded.remove(file.path());
+    replaceDecisions(recorded);
+    publishView();
+    return new RedoKeep(view, file, kept);
+  }
+
+  /// Reinstates the saved Keep only while a separate file still needs review. Keeping the final
+  /// file must go through normal acceptance, which validates and advances the checkpoint.
+  public synchronized void redoKeep(RedoKeep redo) throws IOException {
+    var file = redo.file;
+    var live = requireKeepVersion(redo.afterUndo, file);
+    if (decisions.containsKey(file.path())) throw keepChanged(file);
+    if (live.stream()
+        .noneMatch(
+            change -> !change.path().equals(file.path()) && !decisions.containsKey(change.path())))
+      throw new StaleReview("Only " + file.path() + " needs review. Use Keep to finish Review.");
+    var recorded = new LinkedHashMap<>(decisions);
+    recorded.put(file.path(), redo.kept);
+    replaceDecisions(recorded);
+    publishView();
+  }
+
+  private List<FileChange> requireKeepVersion(ProposalView shown, FileDiff file)
+      throws IOException {
+    if (view != shown || !isTentativeAgentReview() || reopenedAcceptance != null)
+      throw new StaleReview("The review changed. Review " + file.path() + " again.");
+    var live = store.changes();
+    if (live.stream().anyMatch(change -> change.path().startsWith(".ae/")))
+      throw new StaleReview("Review the extension store with the whole checkpoint.");
+    if (live.stream()
+            .noneMatch(change -> change.path().equals(file.path()) && change.kind() == file.kind())
+        || !reviewedDigest(site.resolve(file.path())).equals(file.digest()))
+      throw keepChanged(file);
+    // Invalidation is a separate refresh write. Both directions commit exactly one ledger entry.
+    return live;
+  }
+
+  private static StaleReview keepChanged(FileDiff file) {
+    return new StaleReview(
+        file.path() + " changed since this review. Review the saved file again.");
   }
 
   private void keepReviewedFiles(

@@ -537,6 +537,35 @@ class ProposalTest {
   }
 
   @Test
+  void reversingKeepOnADeletedFileOnlyChangesItsDecision() throws Exception {
+    write("remove.ae", "remove");
+    var proposal = open();
+    var checkpoint = proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve("remove.ae"));
+    write("gate.ae", "another agent change");
+    var shown = proposal.review(Optional.empty(), "");
+    var removed = file(shown, "remove.ae");
+    proposal.keepReviewedFiles(shown, List.of(removed), false);
+    var kept = proposal.view();
+
+    Files.writeString(site.resolve("remove.ae"), "a new saved version");
+    assertThrows(StaleReview.class, () -> proposal.undoKeep(kept, removed));
+    assertEquals(Map.of("remove.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
+    Files.delete(site.resolve("remove.ae"));
+
+    var redo = proposal.undoKeep(kept, removed);
+    assertTrue(proposal.decidedFiles().isEmpty());
+    assertFalse(Files.exists(site.resolve("remove.ae")));
+    proposal.redoKeep(redo);
+
+    assertFalse(Files.exists(site.resolve("remove.ae")));
+    assertEquals("another agent change", read("gate.ae"));
+    assertEquals(checkpoint, proposal.checkpoint().orElseThrow());
+    assertEquals(Map.of("remove.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
+    assertThrows(StaleReview.class, () -> proposal.redoKeep(redo));
+  }
+
+  @Test
   void keepingTheLastAgentFileRecordsOnlySelectedAndPreviouslyKeptVersions() throws Exception {
     write("remove.ae", "remove");
     var proposal = open();
