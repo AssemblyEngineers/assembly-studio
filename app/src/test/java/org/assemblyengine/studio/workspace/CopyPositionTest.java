@@ -54,8 +54,15 @@ final class CopyPositionTest {
 
         var pane = view.view3dPane();
         pane.setSize(800, 520);
-        pointAt(pane, 400, new View3dPane.Pointed(new Point(-14, 70, 99), null));
+        WorkspaceModesTest.layoutAll(pane);
+        var hit = new AtomicReference<>(new View3dPane.Pointed(new Point(-14, 70, 99), null));
+        pane.pointerCells(ray -> {
+          var answer = hit.get();
+          return cancelled -> Optional.of(answer);
+        });
+        pointAt(pane, 400);
         assertCopyFromMenu(view, copied);
+        hit.set(new View3dPane.Pointed(new Point(3, 200, 4), null, false));
         assertFarGroundCannotReplaceCopiedCell(view, copied);
       });
     } finally {
@@ -102,7 +109,7 @@ final class CopyPositionTest {
 
   private static void assertFarGroundCannotReplaceCopiedCell(
       WorkspaceView view, List<String> copied) {
-    pointAt(view.view3dPane(), 410, new View3dPane.Pointed(new Point(3, 200, 4), null, false));
+    pointAt(view.view3dPane(), 410);
     assertEquals(
         "Point at nearer ground to copy a position. Far ground is drawn without its height.",
         view.unavailableReason(COPY_POSITION));
@@ -110,8 +117,8 @@ final class CopyPositionTest {
     assertEquals(List.of(COPIED_POSITION), copied);
   }
 
-  private static void pointAt(View3dPane pane, int x, View3dPane.Pointed hit) {
-    pane.pointerCells(ray -> cancelled -> Optional.of(hit));
+  private static void pointAt(View3dPane pane, int x) {
+    assertTrue(pane.editBounds().contains(x, 260), pane.editBounds().toString());
     pointerEvent(pane, MouseEvent.MOUSE_MOVED, x);
     pane.restPointerForTest();
   }

@@ -42,22 +42,7 @@ class CutawayPointerTest {
     var visibleCellRead = new CountDownLatch(1);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> {
-        view.clipboard(copied::add);
-        var pane = view.view3dPane();
-        pane.setSize(800, 520);
-        pane.cutAbove(1);
-        pane.pointerCells(ray -> picks.capture(pane.cutLevel()));
-        var height = heightReadout(pane);
-        assertNotNull(height);
-        height.addPropertyChangeListener(
-            "text",
-            event -> {
-              if ("1".equals(event.getNewValue())) picks.oldAnswerDecided.countDown();
-              if ("0".equals(event.getNewValue())) visibleCellRead.countDown();
-            });
-        pane.dispatchEvent(new MouseEvent(pane, MouseEvent.MOUSE_MOVED, 0, 0, 400, 260, 0, false));
-      });
+      SwingUtilities.invokeAndWait(() -> aimAndHoldPick(view, picks, copied, visibleCellRead));
 
       var old = picks.next();
       assertEquals(1, old.cut());
@@ -83,11 +68,47 @@ class CutawayPointerTest {
         assertTrue(pane.readoutText().startsWith("Pointer X 5 Y 0 Z 3"), pane.readoutText());
         MenuBars.dispatch(view, "view.copy-position");
         assertEquals(List.of("[5, 0, 3]"), copied);
+        MenuBars.dispatch(view, "camera.cut-raise");
+        assertEquals(1, pane.cutLevel());
+        assertTrue(pane.pointedCell().isEmpty(), "the cell from the lower cut is retired");
+        assertNotNull(view.unavailableReason("view.copy-position"));
+        pane.restPointerForTest();
+        assertEquals(Optional.of(new Point(5, 1, 3)), pane.pointedCell());
+        MenuBars.dispatch(view, "view.copy-position");
+        assertEquals(List.of("[5, 0, 3]", "[5, 1, 3]"), copied);
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
       picks.release.release(2);
     }
+  }
+
+  private static void aimAndHoldPick(
+      WorkspaceView view, HeldPicks picks, List<String> copied, CountDownLatch visibleCellRead) {
+    view.clipboard(copied::add);
+    var pane = view.view3dPane();
+    pane.setSize(800, 520);
+    pane.cutAbove(1);
+    pane.pointerCells(ray -> picks.capture(pane.cutLevel()));
+    WorkspaceModesTest.layoutAll(pane);
+    movePointer(pane, 400);
+    pane.restPointerForTest();
+    assertEquals(Optional.of(new Point(5, 1, 3)), pane.pointedCell());
+    var height = heightReadout(pane);
+    assertNotNull(height);
+    height.addPropertyChangeListener(
+        "text",
+        event -> {
+          if ("1".equals(event.getNewValue())) picks.oldAnswerDecided.countDown();
+          if ("0".equals(event.getNewValue())) visibleCellRead.countDown();
+        });
+    movePointer(pane, 401);
+    assertEquals(Optional.of(new Point(5, 1, 3)), pane.pointedCell());
+  }
+
+  private static void movePointer(View3dPane pane, int x) {
+    assertTrue(pane.editBounds().contains(x, 260), pane.editBounds().toString());
+    pane.dispatchEvent(new MouseEvent(pane, MouseEvent.MOUSE_MOVED, 0, 0, x, 260, 0, false));
   }
 
   private static WorkspaceView open(Path site) throws Exception {
@@ -134,12 +155,13 @@ class CutawayPointerTest {
 
     View3dPane.PointerPick capture(int cut) {
       return cancelled -> {
+        var answer = Optional.of(new View3dPane.Pointed(new Point(5, cut, 3), null));
+        if (SwingUtilities.isEventDispatchThread()) return answer;
         started.add(new Request(cut, cancelled));
         if (cut == 0) oldAnswerDecided.countDown();
-        if (SwingUtilities.isEventDispatchThread()) return Optional.empty();
         release.acquireUninterruptibly();
         // A worker can finish a tile after cancellation. Return its captured answer anyway.
-        return Optional.of(new View3dPane.Pointed(new Point(5, cut, 3), null));
+        return answer;
       };
     }
 

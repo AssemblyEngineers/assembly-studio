@@ -5,24 +5,33 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractAction;
+import javax.swing.Action;
+import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.RecordedServe;
@@ -1355,6 +1364,7 @@ public class View3dPaneTest {
         pane.moveTo(new Camera(20, 40, 20, Math.toRadians(145), Math.toRadians(35), 230));
         int px = 560;
         int py = 380;
+        assertTrue(pane.editBounds().contains(px, py), pane.editBounds().toString());
         pane.dispatchEvent(
             new java.awt.event.MouseEvent(
                 pane,
@@ -1645,16 +1655,14 @@ public class View3dPaneTest {
   @Test
   void acceptedScenePickDoesNotChangeWorkspaceSelection() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      var pane = referencePane();
       try {
-        pane.setSize(800, 520);
-        var selection = new java.util.concurrent.atomic.AtomicReference<>("existing");
-        var picked = new java.util.concurrent.atomic.AtomicReference<String>();
+        var selection = new AtomicReference<>("existing");
+        var picked = new AtomicReference<String>();
         var cancelled = new AtomicInteger();
         var cell = new DesignLayer.Picked(1, 2, 3, List.of("blocked", "grade"), null, false, false);
         pane.onScenePick((ray, keepSelection) -> selection.set("changed"));
-        pane.elementPickSource(
-            () -> List.of("blocked", "grade"), ray -> java.util.Optional.of(cell));
+        pane.elementPickSource(() -> List.of("blocked", "grade"), ray -> Optional.of(cell));
 
         var registration =
             pane.pickElement(
@@ -1662,7 +1670,14 @@ public class View3dPaneTest {
                 name -> name.equals("grade"),
                 picked::set,
                 cancelled::incrementAndGet);
-        pane.click(400, 260);
+        moveToPickTarget(pane);
+        var target = find(pane, JLabel.class, "Current element");
+        assertTrue(target.isVisible());
+        assertEquals(
+            "Current element grade", target.getAccessibleContext().getAccessibleDescription());
+        for (int event : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED))
+          pane.dispatchEvent(
+              new MouseEvent(pane, event, 0, 0, 400, 260, 1, false, MouseEvent.BUTTON1));
 
         assertEquals("grade", picked.get());
         assertEquals("existing", selection.get());
@@ -1678,15 +1693,13 @@ public class View3dPaneTest {
   @Test
   void arrowKeysCycleAcceptedSceneElementsAndEnterPicks() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      var pane = referencePane();
       try {
-        pane.setSize(800, 520);
-        var selection = new java.util.concurrent.atomic.AtomicReference<>("existing");
-        var picked = new java.util.concurrent.atomic.AtomicReference<String>();
+        var selection = new AtomicReference<>("existing");
+        var picked = new AtomicReference<String>();
         var cell = new DesignLayer.Picked(1, 2, 3, List.of("bank"), null, false, false);
         pane.onScenePick((ray, keepSelection) -> selection.set("changed"));
-        pane.elementPickSource(
-            () -> List.of("blocked", "grade", "bank"), ray -> java.util.Optional.of(cell));
+        pane.elementPickSource(() -> List.of("blocked", "grade", "bank"), ray -> Optional.of(cell));
 
         pane.pickElement(
             "Pick a landform.", name -> !name.equals("blocked"), picked::set, () -> {});
@@ -1705,13 +1718,13 @@ public class View3dPaneTest {
   @Test
   void escapeAndClosingRegistrationCancelPickWithoutChangingSelection() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      var pane = referencePane();
       try {
-        var selection = new java.util.concurrent.atomic.AtomicReference<>("existing");
-        var picked = new java.util.concurrent.atomic.AtomicReference<String>();
+        var selection = new AtomicReference<>("existing");
+        var picked = new AtomicReference<String>();
         var cancelled = new AtomicInteger();
         pane.onScenePick((ray, keepSelection) -> selection.set("changed"));
-        pane.elementPickSource(List::of, ray -> java.util.Optional.empty());
+        pane.elementPickSource(List::of, ray -> Optional.empty());
 
         pane.pickElement("Pick a landform.", name -> true, picked::set, cancelled::incrementAndGet);
         firePickKey(pane, "ESCAPE");
@@ -1730,15 +1743,173 @@ public class View3dPaneTest {
     });
   }
 
-  private static void firePickKey(View3dPane pane, String key) {
-    var stroke = javax.swing.KeyStroke.getKeyStroke(key);
-    var action = pane.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
+  @Test
+  void cutLayerAndSubjectChangesRetireTheTargetWithoutEndingThePick() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = referencePane();
+      try {
+        var picked = new AtomicReference<String>();
+        var cancelled = new AtomicInteger();
+        var cell = new DesignLayer.Picked(1, 2, 3, List.of("grade"), null, false, false);
+        pane.elementPickSource(() -> List.of("grade"), ray -> Optional.of(cell));
+        pane.pickElement("Pick a landform.", name -> true, picked::set, cancelled::incrementAndGet);
+
+        assertTargetRetired(pane, () -> pane.cutAbove(1));
+        pane.cutAbove(null);
+        assertTargetRetired(pane, () -> pane.designLayerShown(false));
+        pane.designLayerShown(true);
+        assertTargetRetired(pane, () -> pane.selectElement("bank"));
+        assertTargetRetired(pane, pane::pointerSceneChanged);
+        assertTargetRetired(pane, () -> pane.setMode(ViewMode.PLAN));
+        assertNull(picked.get());
+        assertEquals(0, cancelled.get());
+
+        pane.setMode(ViewMode.SCENE);
+        firePickKey(pane, "DOWN");
+        firePickKey(pane, "ENTER");
+        assertEquals("grade", picked.get());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void enterChecksTheHoveredCellAgainstTheCurrentScene() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = referencePane();
+      try {
+        var cell =
+            new AtomicReference<>(
+                new DesignLayer.Picked(1, 2, 3, List.of("grade"), null, false, false));
+        var picked = new AtomicReference<String>();
+        pane.elementPickSource(() -> List.of("grade"), ray -> Optional.of(cell.get()));
+        pane.pickElement("Pick a landform.", name -> true, picked::set, () -> {});
+        moveToPickTarget(pane);
+
+        // The source can finish publishing new cells before the notification reaches Swing.
+        cell.set(new DesignLayer.Picked(1, 0, 3, List.of("grade"), null, false, false));
+        firePickKey(pane, "ENTER");
+        assertNull(picked.get());
+        assertFalse(find(pane, JLabel.class, "Current element").isVisible());
+        moveToPickTarget(pane);
+        firePickKey(pane, "ENTER");
+        assertEquals("grade", picked.get());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void pickDismissalRestoresLocalAndInheritedBindingsAndRetiresOldActions() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = referencePane();
+      try {
+        var enter = KeyStroke.getKeyStroke("ENTER");
+        var focused = pane.getInputMap(JComponent.WHEN_FOCUSED);
+        focused.put(enter, "existing-enter");
+        var sliceKeys = pane.sliceView().getInputMap(JComponent.WHEN_FOCUSED);
+        var parentKeys = new InputMap();
+        sliceKeys.setParent(parentKeys);
+        sliceKeys.remove(enter);
+        parentKeys.put(enter, "first-parent-enter");
+        var previous =
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent event) {}
+            };
+        pane.getActionMap().put("viewport-pick-choose", previous);
+        var cancelled = new AtomicInteger();
+        var registration =
+            pane.pickElement(
+                "Pick a landform.", name -> true, ignored -> {}, cancelled::incrementAndGet);
+        var oldEscape = pickKey(pane, "ESCAPE");
+        assertEquals("viewport-pick-choose", sliceKeys.get(enter));
+        firePickKey(pane, "ESCAPE");
+        parentKeys.put(enter, "new-parent-enter");
+        assertEquals("existing-enter", focused.get(enter));
+        assertSame(previous, pane.getActionMap().get("viewport-pick-choose"));
+        assertEquals("new-parent-enter", sliceKeys.get(enter));
+
+        pane.pickElement(
+            "Pick a landform.", name -> true, ignored -> {}, cancelled::incrementAndGet);
+        registration.close();
+        oldEscape.actionPerformed(new ActionEvent(pane, ActionEvent.ACTION_PERFORMED, "ESCAPE"));
+        assertEquals(1, cancelled.get());
+        pane.close();
+        assertEquals(2, cancelled.get());
+        assertEquals("existing-enter", focused.get(enter));
+        assertEquals("new-parent-enter", sliceKeys.get(enter));
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static View3dPane referencePane() {
+    StudioTheme.install(Theme.DARK);
+    var pane = new View3dPane(new EmptyScene(), ignored -> {});
+    pane.setSize(800, 520);
+    layoutAll(pane);
+    return pane;
+  }
+
+  @Test
+  void cancellationCallbackCanOpenAnotherPickWithoutLeavingKeysInstalled() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = referencePane();
+      try {
+        var escape = KeyStroke.getKeyStroke("ESCAPE");
+        var keys = pane.getInputMap(JComponent.WHEN_FOCUSED);
+        var original = keys.get(escape);
+        var picked = new AtomicReference<String>();
+        var superseded = new AtomicInteger();
+        pane.elementPickSource(() -> List.of("grade"), ray -> Optional.empty());
+        pane.pickElement(
+            "Pick a first element.",
+            name -> true,
+            ignored -> {},
+            () -> pane.pickElement("Pick a landform.", name -> true, picked::set, () -> {}));
+
+        pane.pickElement(
+            "Pick another element.", name -> true, ignored -> {}, superseded::incrementAndGet);
+        assertEquals(1, superseded.get());
+        firePickKey(pane, "DOWN");
+        firePickKey(pane, "ENTER");
+        assertEquals("grade", picked.get());
+        assertEquals(original, keys.get(escape));
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static void assertTargetRetired(View3dPane pane, Runnable change) {
+    moveToPickTarget(pane);
+    var target = find(pane, JLabel.class, "Current element");
+    assertTrue(target.isVisible());
+    change.run();
+    assertFalse(target.isVisible());
+    firePickKey(pane, "ENTER");
+  }
+
+  private static void moveToPickTarget(View3dPane pane) {
+    assertTrue(pane.editBounds().contains(400, 260), pane.editBounds().toString());
+    pane.dispatchEvent(new MouseEvent(pane, MouseEvent.MOUSE_MOVED, 0, 0, 400, 260, 0, false));
+  }
+
+  static void firePickKey(JComponent component, String key) {
+    pickKey(component, key)
+        .actionPerformed(new ActionEvent(component, ActionEvent.ACTION_PERFORMED, key));
+  }
+
+  private static Action pickKey(JComponent component, String key) {
+    var id = component.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key));
+    assertNotNull(id);
+    var action = component.getActionMap().get(id);
     assertNotNull(action);
-    var command = pane.getActionMap().get(action);
-    assertNotNull(command);
-    command.actionPerformed(
-        new java.awt.event.ActionEvent(
-            pane, java.awt.event.ActionEvent.ACTION_PERFORMED, action.toString()));
+    return action;
   }
 
   private static <T extends Component> T find(Component component, Class<T> type, String name) {

@@ -23,7 +23,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -47,11 +46,7 @@ import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.accessibility.AccessibleState;
 import javax.accessibility.AccessibleStateSet;
-import javax.swing.AbstractAction;
-import javax.swing.Action;
-import javax.swing.ActionMap;
 import javax.swing.ButtonGroup;
-import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
@@ -59,7 +54,6 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -211,7 +205,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean shapeMouse(MouseEvent event) {
-    if (elementPick != null) return false;
+    if (elementPicker.isActive()) return false;
     if (mode != ViewMode.SCENE && event.getComponent() != sliceView()) return false;
     if (comparison != null) return false;
     if (handles != null && handles.mouse(event)) return true;
@@ -544,8 +538,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private double[] zoomAnchor;
   private java.awt.Point zoomAnchorPointer;
   private Camera zoomAnchorCamera;
-  // Copy position works from a menu or the palette, which the pointer leaves the view to reach.
+  // Keep the copy position on exit. Its view identifies which scene changes can retire it.
   private org.assemblyengine.studio.serve.Point lastPointed;
+  private ViewMode lastPointedMode;
   // Whether the last thing pointed at was far ground, whose level is not known.
   private boolean farPointed;
   private final Timer pointerRest =
@@ -641,9 +636,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Predicate<Ray>> pickClaims = new CopyOnWriteArrayList<>();
   private Supplier<List<String>> sceneElementNames = List::of;
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
-  private ElementPick elementPick;
-  private DesignLayer.Picked pickHoverCell;
-  private final List<PickKeyBinding> elementPickBindings = new ArrayList<>();
+  private final ElementPicker elementPicker;
 
   private Camera home;
   private Camera camera;
@@ -961,7 +954,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void designLayerShown(boolean shown) {
-    if (selection.designLayerShown(shown)) refreshOutOfView();
+    if (!selection.designLayerShown(shown)) return;
+    elementPicker.clearTarget();
+    refreshOutOfView();
   }
 
   /// Show in view: frames only the selection, at the builder's request.
@@ -1051,7 +1046,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && !opening.getParent().isVisible()
             && !gripHint.isVisible()
             && (toolPrompt == null || !toolPrompt.isVisible())
-            && elementPick == null
+            && !elementPicker.isActive()
             && !hasToolSession()
             && cameraHintWanted.getAsBoolean();
     if (cameraHint.isVisible() == show) return;
@@ -1075,10 +1070,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     pickTargetText.getAccessibleContext().setAccessibleName("Current element");
     pickTargetText.setVisible(false);
     cancelElementPick.getAccessibleContext().setAccessibleName("Cancel picking from view");
-    cancelElementPick.addActionListener(event -> {
-      var current = elementPick;
-      if (current != null) current.cancel();
-    });
+    cancelElementPick.addActionListener(event -> elementPicker.cancel());
     pickBannerBody.setOpaque(false);
     pickBannerBody.add(
         Ui.column(StudioTheme.px("space-2"), pickPromptText, pickInstructionText),
@@ -1153,6 +1145,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
               showReadout();
             },
             this::sliceModeChanged);
+    elementPicker =
+        new ElementPicker(
+            this,
+            sliceView(),
+            this::elementPickNames,
+            ray -> sceneElementAt.apply(ray),
+            new PickPresentation());
     previewNotices = new PreviewNotices(this, slices, this::dispatchPreviewAction);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
@@ -1319,15 +1318,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices
         .view()
         .onViewChange(() -> {
+          if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) elementPicker.clearTarget();
           refreshOutOfView();
           showReadout();
           syncTerrain();
         });
     slices.onElementPick(name -> {
-      var current = elementPick;
-      if (current != null) {
-        if (name != null && current.accepts.test(name)) current.choose(name);
-        else slices.select(selection.elementName());
+      if (elementPicker.isActive()) {
+        if (!elementPicker.chooseSlice(name)) slices.select(selection.elementName());
         return;
       }
       pickNote(name == null ? null : "Selected " + name + ".");
@@ -1346,10 +1344,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       else showReadout();
     });
 
-    slices.onElementHover(name -> {
-      var current = elementPick;
-      if (current != null) current.hover(name, null);
-    });
+    slices.onElementHover(elementPicker::hoverSlice);
   }
 
   private void mountReadout() {
@@ -1434,11 +1429,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             if (toolLayer != null) toolLayer.viewportResized();
             refreshOutOfView();
             push();
-            pointerSceneChanged();
+            pointerGeometryChanged();
           }
         });
     // A display of another scale draws the same camera's picture with other tiles.
-    addPropertyChangeListener("graphicsConfiguration", event -> pointerSceneChanged());
+    addPropertyChangeListener("graphicsConfiguration", event -> pointerGeometryChanged());
     addHierarchyListener(e -> {
       if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) start();
     });
@@ -1450,7 +1445,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (captionQueued.compareAndSet(false, true))
       SwingUtilities.invokeLater(() -> {
         captionQueued.set(false);
-        if (!closed) refreshSceneCaption();
+        if (!closed) {
+          elementPicker.sceneCellsChanged();
+          refreshSceneCaption();
+        }
       });
   }
 
@@ -1479,6 +1477,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     if (comparison == null) {
       comparison = new ReviewComparison(source, camera);
+      elementPicker.clearTarget();
+      discardCopyPosition();
+      invalidateScenePointer();
       comparison.onRetry(() -> {
         if (actions != null) MenuBars.dispatch(actions, "proposal.refresh");
       });
@@ -1562,7 +1563,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     pointerPickWorker.shutdownNow();
     previewNotices.close();
     leadingNoticeTimer.stop();
-    if (elementPick != null) elementPick.cancel();
+    elementPicker.close();
     disconnectShapes.run();
     disconnectAvailability.run();
     compareReview(null, List.of(), ReviewMarks.NONE, null, false);
@@ -1804,6 +1805,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void place(Camera next) {
+    if (mode == ViewMode.SCENE && !next.equals(camera)) elementPicker.clearTarget();
     camera = next;
     // The view moved under a pointer that did not, so what it is over is read again once it rests.
     if (mode == ViewMode.SCENE && (pointed != null || pointerPickCancelled != null)) {
@@ -2150,7 +2152,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Hides everything above a block level, or shows everything again for null.
   public void cutAbove(Integer level) {
     int next = level == null ? RenderThread.NO_CUT : level;
-    if (next != cutLevel) invalidateScenePointer();
+    if (next != cutLevel) {
+      if (mode == ViewMode.SCENE) elementPicker.clearTarget();
+      discardScenePosition();
+      invalidateScenePointer();
+    }
     cutLevel = next;
     if (level != null && level != RenderThread.NO_CUT) lastCutHeight = level.toString();
     refreshOutOfView();
@@ -2288,6 +2294,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void modeChanged() {
+    elementPicker.clearTarget();
     syncProfileTab();
     int selected = ViewMode.PREVIEW_MODES.indexOf(mode);
     if (selected >= 0 && showsTab(mode)) modeTabs.select(selected);
@@ -2656,6 +2663,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Draws Top and Side from `cells`, or from none for null. Their cells are read one layer or
   /// section at a time, and the view reads them again whenever the source says they changed.
   public void useSlices(SliceSource cells) {
+    if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) elementPicker.clearTarget();
+    if (lastPointedMode == ViewMode.PLAN || lastPointedMode == ViewMode.ELEVATION)
+      discardCopyPosition();
     slices.useSource(cells);
   }
 
@@ -2942,6 +2952,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void selectElement(String element, Path file, LanguageServer.Box bounds) {
+    elementPicker.clearTarget();
     selection.select(element, bounds);
     slices.select(element);
     outlines.select(element, file);
@@ -3061,13 +3072,32 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     zoomAnchorCamera = camera;
   }
 
-  /// Retires the pick when the scene source, visible layers or display geometry changes. Call on
-  /// the event thread as part of the change so an old worker result cannot update the view.
+  /// Retires positions from a replaced scene source or changed layers. Call on the event thread as
+  /// part of the change so an old worker result cannot update the view.
   public void pointerSceneChanged() {
     requirePickEdt();
     if (closed) return;
+    elementPicker.clearTarget();
+    discardScenePosition();
+    pointerGeometryChanged();
+  }
+
+  private void pointerGeometryChanged() {
+    if (closed) return;
+    var target = elementPicker.target();
+    if (target != null && target.cell() != null) elementPicker.clearTarget();
     invalidateScenePointer();
     showReadout();
+  }
+
+  private void discardScenePosition() {
+    if (lastPointedMode == ViewMode.SCENE) discardCopyPosition();
+  }
+
+  private void discardCopyPosition() {
+    lastPointed = null;
+    farPointed = false;
+    lastPointedMode = null;
   }
 
   private void invalidateScenePointer() {
@@ -3099,6 +3129,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       // not point at.
       lastPointed = next.exact() ? next.cell() : null;
       farPointed = !next.exact();
+      lastPointedMode = mode;
     }
     showReadout();
   }
@@ -3117,6 +3148,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     requirePickEdt();
     sceneElementNames = Objects.requireNonNull(names);
     sceneElementAt = Objects.requireNonNull(atRay);
+    elementPicker.clearTarget();
   }
 
   /// Temporarily accepts an element from the view without changing the workspace selection.
@@ -3125,33 +3157,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public Registration pickElement(
       String prompt, Predicate<String> accepts, Consumer<String> picked, Runnable cancelled) {
     requirePickEdt();
-    Objects.requireNonNull(prompt);
-    Objects.requireNonNull(accepts);
-    Objects.requireNonNull(picked);
-    Objects.requireNonNull(cancelled);
-    if (closed) {
-      cancelled.run();
-      return () -> {};
-    }
-    if (elementPick != null) elementPick.cancel();
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    var next = new ElementPick(accepts, picked, cancelled, focus);
-    elementPick = next;
-    pickPromptText.setText(prompt);
-    pickTargetText.setText("");
-    pickTargetText.setVisible(false);
-    slices.hoverFilter(accepts);
-    pickBanner.setVisible(true);
-    installPickKeys();
-    canvas.revalidate();
-    canvas.doLayout();
-    canvas.repaint();
-    SwingUtilities.invokeLater(() -> {
-      if (elementPick != next) return;
-      if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) sliceView().requestFocusInWindow();
-      else requestFocusInWindow();
-    });
-    return next;
+    return elementPicker.start(prompt, accepts, picked, cancelled);
   }
 
   private static void requirePickEdt() {
@@ -3159,31 +3165,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       throw new IllegalStateException("Viewport pick mode belongs to the event thread.");
   }
 
-  private final class ElementPick implements Registration {
-    private final Predicate<String> accepts;
-    private final Consumer<String> picked;
-    private final Runnable cancelled;
-    private final Component returnFocus;
-    private String hovered;
-    private boolean finished;
+  private List<String> elementPickNames() {
+    if (comparison != null) return List.of();
+    return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
+        ? sliceView().visible().stream().map(mark -> mark.element()).toList()
+        : sceneElementNames.get();
+  }
 
-    ElementPick(
-        Predicate<String> accepts,
-        Consumer<String> picked,
-        Runnable cancelled,
-        Component returnFocus) {
-      this.accepts = accepts;
-      this.picked = picked;
-      this.cancelled = cancelled;
-      this.returnFocus = returnFocus;
+  private final class PickPresentation implements ElementPicker.Presentation {
+    @Override
+    public void showPrompt(String prompt, Predicate<String> accepts) {
+      pickPromptText.setText(prompt);
+      slices.hoverFilter(accepts);
+      pickBanner.setVisible(true);
+      canvas.revalidate();
+      canvas.doLayout();
+      canvas.repaint();
     }
 
-    void hover(String name, DesignLayer.Picked cell) {
-      if (finished || name != null && !accepts.test(name)) name = null;
-      if (Objects.equals(hovered, name)
-          && Objects.equals(pickHoverCell, name == null ? null : cell)) return;
-      hovered = name;
-      pickHoverCell = name == null ? null : cell;
+    @Override
+    public void showTarget(ElementPicker.Target target) {
+      String name = target == null ? null : target.name();
       outlines.hoverElement(name);
       pickTargetText.setText(name == null ? "" : name);
       pickTargetText.setVisible(name != null);
@@ -3198,141 +3200,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) sliceView().repaint();
     }
 
-    void cycle(int direction) {
-      var names = acceptedPickNames(this);
-      if (names.isEmpty()) {
-        hover(null, null);
-        return;
-      }
-      int current = hovered == null ? -1 : names.indexOf(hovered);
-      int target =
-          current < 0
-              ? direction > 0 ? 0 : names.size() - 1
-              : Math.floorMod(current + direction, names.size());
-      hover(names.get(target), null);
-    }
-
-    void choose(String name) {
-      if (!finished && name != null && accepts.test(name)) finish(name);
-    }
-
-    void cancel() {
-      finish(null);
-    }
-
-    private void finish(String name) {
-      if (finished) return;
-      finished = true;
-      boolean current = elementPick == this;
-      if (current) {
-        elementPick = null;
-        restorePickKeys();
-        pickBanner.setVisible(false);
-        pickTargetText.setVisible(false);
-        pickTargetText.setText("");
-        pickHoverCell = null;
-        outlines.hoverElement(null);
-        slices.hoverFilter(ignored -> true);
-        slices.select(selection.elementName());
-        canvas.revalidate();
-        canvas.repaint();
-        repaint();
-      }
-      try {
-        if (name == null) cancelled.run();
-        else picked.accept(name);
-      } finally {
-        if (current && !closed && elementPick == null && returnFocus != null)
-          SwingUtilities.invokeLater(() -> {
-            if (!closed && elementPick == null && returnFocus.isShowing())
-              returnFocus.requestFocusInWindow();
-          });
-      }
+    @Override
+    public void dismiss() {
+      pickBanner.setVisible(false);
+      showTarget(null);
+      slices.hoverFilter(ignored -> true);
+      slices.select(selection.elementName());
+      canvas.revalidate();
     }
 
     @Override
-    public void close() {
-      if (SwingUtilities.isEventDispatchThread()) cancel();
-      else SwingUtilities.invokeLater(this::cancel);
-    }
-  }
-
-  private List<String> acceptedPickNames(ElementPick pick) {
-    var candidates =
-        mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
-            ? sliceView().visible().stream().map(mark -> mark.element()).toList()
-            : sceneElementNames.get();
-    var accepted = new LinkedHashSet<String>();
-    if (candidates != null)
-      for (var name : candidates) if (name != null && pick.accepts.test(name)) accepted.add(name);
-    return List.copyOf(accepted);
-  }
-
-  private void installPickKeys() {
-    bindPickKeys(this, JComponent.WHEN_FOCUSED, true);
-    bindPickKeys(this, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, false);
-    bindPickKeys(sliceView(), JComponent.WHEN_FOCUSED, true);
-  }
-
-  private void bindPickKeys(JComponent component, int condition, boolean enter) {
-    bindPickKey(component, condition, "UP", "viewport-pick-previous", () -> cyclePick(-1));
-    bindPickKey(component, condition, "LEFT", "viewport-pick-previous", () -> cyclePick(-1));
-    bindPickKey(component, condition, "DOWN", "viewport-pick-next", () -> cyclePick(1));
-    bindPickKey(component, condition, "RIGHT", "viewport-pick-next", () -> cyclePick(1));
-    bindPickKey(component, condition, "ESCAPE", "viewport-pick-cancel", this::cancelPick);
-    if (enter) bindPickKey(component, condition, "ENTER", "viewport-pick-choose", this::choosePick);
-  }
-
-  private void bindPickKey(
-      JComponent component, int condition, String stroke, String id, Runnable action) {
-    var key = KeyStroke.getKeyStroke(stroke);
-    var input = component.getInputMap(condition);
-    var actions = component.getActionMap();
-    var previousInput = input.get(key);
-    var previousAction = actions.get(id);
-    elementPickBindings.add(
-        new PickKeyBinding(input, key, previousInput, actions, id, previousAction));
-    input.put(key, id);
-    actions.put(
-        id,
-        new AbstractAction() {
-          @Override
-          public void actionPerformed(java.awt.event.ActionEvent event) {
-            action.run();
-          }
-        });
-  }
-
-  private void restorePickKeys() {
-    for (int index = elementPickBindings.size() - 1; index >= 0; index--)
-      elementPickBindings.get(index).restore();
-    elementPickBindings.clear();
-  }
-
-  private void cyclePick(int direction) {
-    if (elementPick != null) elementPick.cycle(direction);
-  }
-
-  private void cancelPick() {
-    if (elementPick != null) elementPick.cancel();
-  }
-
-  private void choosePick() {
-    if (elementPick != null) elementPick.choose(elementPick.hovered);
-  }
-
-  private record PickKeyBinding(
-      InputMap input,
-      KeyStroke stroke,
-      Object previousInput,
-      ActionMap actions,
-      Object id,
-      Action previousAction) {
-    void restore() {
-      if (previousInput == null) input.remove(stroke);
-      else input.put(stroke, previousInput);
-      if (previousAction == null) actions.remove(id);
-      else actions.put(id, previousAction);
+    public JComponent focusTarget() {
+      return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : View3dPane.this;
     }
   }
 
@@ -3737,9 +3616,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void processMouseEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPick != null) {
+    if (elementPicker.isActive()) {
       if (event.getID() == MouseEvent.MOUSE_EXITED && mode == ViewMode.SCENE)
-        elementPick.hover(null, null);
+        elementPicker.clearTarget();
       super.processMouseEvent(event);
     } else if (hasToolSession()) {
       if (!toolLayer.mouse(event)) super.processMouseEvent(event);
@@ -3749,9 +3628,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void processMouseMotionEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPick != null) {
-      if (mode == ViewMode.SCENE && event.getID() == MouseEvent.MOUSE_MOVED)
-        updateElementPickHover(event.getX(), event.getY());
+    if (elementPicker.isActive()) {
+      if (mode == ViewMode.SCENE && event.getID() == MouseEvent.MOUSE_MOVED) {
+        if (canPickSceneElementAt(event.getX(), event.getY()))
+          elementPicker.hoverScene(rayAt(event.getX(), event.getY()));
+        else elementPicker.clearTarget();
+      }
       super.processMouseMotionEvent(event);
     } else if (hasToolSession()) {
       if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
@@ -3799,9 +3681,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void paintSceneMarkers(Graphics2D g) {
     if (shownStop != null) outlines.paintStop(g, shownStop, camera, getWidth(), getHeight());
-    if (elementPick != null && pickHoverCell != null) {
+    var target = elementPicker.target();
+    if (target != null && target.cell() != null) {
       clipAwayFrom(g, pickBanner);
-      outlines.paintHoverCell(g, pickHoverCell, camera, getWidth(), getHeight());
+      outlines.paintHoverCell(g, target.cell(), camera, getWidth(), getHeight());
     }
   }
 
@@ -3926,19 +3809,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   @Override
   public void click(int x, int y) {
-    if ((elementPick == null
-            && scenePick == null
-            && declarationPick == null
-            && pickClaims.isEmpty())
+    if (elementPicker.isActive()) {
+      if (canPickSceneElementAt(x, y)) elementPicker.chooseScene(rayAt(x, y));
+      return;
+    }
+    if ((scenePick == null && declarationPick == null && pickClaims.isEmpty())
         || getWidth() <= 0
         || getHeight() <= 0) return;
     if (drawingPromptInset() > 0 && !editBounds().contains(x, y)) return;
     var ray = rayAt(x, y);
-    var picking = elementPick;
-    if (picking != null) {
-      pickSceneReference(ray, picking);
-      return;
-    }
     for (var claim : pickClaims) if (claim.test(ray)) return;
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
     if (scenePick != null)
@@ -3948,7 +3827,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private boolean declarationPickingAllowed() {
     return !closed
         && comparison == null
-        && elementPick == null
+        && !elementPicker.isActive()
         && !hasToolSession()
         && declarationPick != null
         && declaredGeometry != null
@@ -3983,7 +3862,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean pickSliceOutline(MouseEvent event) {
-    if (hasToolSession() || elementPick != null || slices.isPlanShowing()) return false;
+    if (hasToolSession() || elementPicker.isActive() || slices.isPlanShowing()) return false;
     int x = event.getX(), y = event.getY();
     if (declarationPickingAllowed()) {
       var lines = declaredGeometry.sourceLines();
@@ -4004,14 +3883,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return true;
   }
 
-  private void pickSceneReference(Ray ray, ElementPick picking) {
-    var cell = sceneElementAt.apply(ray).orElse(null);
-    if (cell != null)
-      for (var name : cell.elements())
-        if (picking.accepts.test(name)) {
-          picking.choose(name);
-          break;
-        }
+  private boolean canPickSceneElementAt(int x, int y) {
+    return mode == ViewMode.SCENE
+        && comparison == null
+        && failure == null
+        && editBounds().contains(x, y);
   }
 
   Ray rayAt(int x, int y) {
@@ -4019,21 +3895,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     double ndcX = 2 * (x + 0.5) / getWidth() - 1;
     double ndcY = 1 - 2 * (y + 0.5) / getHeight();
     return camera.rayThrough(ndcX, ndcY, (double) getWidth() / getHeight());
-  }
-
-  private void updateElementPickHover(int x, int y) {
-    var current = elementPick;
-    if (current == null) return;
-    if (!editBounds().contains(x, y)) {
-      current.hover(null, null);
-      return;
-    }
-    var cell = sceneElementAt.apply(rayAt(x, y)).orElse(null);
-    var name =
-        cell == null
-            ? null
-            : cell.elements().stream().filter(current.accepts).findFirst().orElse(null);
-    current.hover(name, name == null ? null : cell);
   }
 
   // ---- render thread hand-off ----
@@ -4086,6 +3947,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (closed) return;
     thread = null;
     failure = cause.toString();
+    if (mode == ViewMode.SCENE) elementPicker.clearTarget();
     previewNotices.loading().graphicsFailed(failure);
     showEmptyReason("Switch to Top to inspect the design without 3D graphics.");
     refreshPreviewProgress();

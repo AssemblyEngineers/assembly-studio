@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.io.IOException;
@@ -1421,19 +1422,10 @@ class LocalSceneTest {
 
     SwingUtilities.invokeAndWait(() -> {
       pane.setSize(800, 520);
+      layout(pane);
       // Looking down at the middle of that face, the middle of the view is over it.
       pane.moveTo(new Camera(face[0], face[1], face[2], 0.6, 0.8, 12));
-      pane.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              pane,
-              java.awt.event.MouseEvent.MOUSE_MOVED,
-              System.currentTimeMillis(),
-              0,
-              400,
-              260,
-              0,
-              false,
-              0));
+      movePointer(400, 260);
       assertTrue(pane.pointedCell().isEmpty(), "nothing is found before the pointer rests");
       pane.restPointerForTest();
       var pointed = pane.pointedCell().orElseThrow();
@@ -1446,6 +1438,7 @@ class LocalSceneTest {
       scene.showLayers(false, true);
       pane.restPointerForTest();
       assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+      assertTrue(pane.pointedCell().isEmpty(), "the hidden world's cell cannot be copied");
     });
   }
 
@@ -1478,18 +1471,15 @@ class LocalSceneTest {
   }
 
   private void pointAt(int x, int y) {
-    pane.dispatchEvent(
-        new java.awt.event.MouseEvent(
-            pane,
-            java.awt.event.MouseEvent.MOUSE_MOVED,
-            System.currentTimeMillis(),
-            0,
-            x,
-            y,
-            0,
-            false,
-            0));
+    movePointer(x, y);
     pane.restPointerForTest();
+  }
+
+  private void movePointer(int x, int y) {
+    assertTrue(pane.editBounds().contains(x, y), pane.editBounds().toString());
+    pane.dispatchEvent(
+        new MouseEvent(
+            pane, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x, y, 0, false));
   }
 
   /// Once a block is under half a pixel every tile is a skin, so the ground under the pointer has
@@ -1505,7 +1495,13 @@ class LocalSceneTest {
     context.set(selected(SNAPSHOT));
     // A pane of odd width and height has a middle pixel whose ray is the camera's own line of
     // sight, so the pointer there is over the point the camera looks at, at any distance.
-    start(Optional.of(ARCHIVE), AssetArchiveStore.NONE, view -> view.setSize(801, 601));
+    start(
+        Optional.of(ARCHIVE),
+        AssetArchiveStore.NONE,
+        view -> {
+          view.setSize(801, 601);
+          layout(view);
+        });
     var streamer = made.getFirst();
     double pixelsAtOneBlock = Camera.blockPixels(601, 1);
     // The middle of the top of the tile's one block, at 1, 1, 1.

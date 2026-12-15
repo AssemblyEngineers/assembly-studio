@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.MouseEvent;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -39,6 +41,12 @@ class PointerReadoutTest {
   private static final Camera OVER_THE_BLOCK = new Camera(5.5, 2.0, 3.5, 0.6, 0.8, 14);
 
   private static void move(View3dPane pane, int id, int x, int y) {
+    if (id == MouseEvent.MOUSE_MOVED)
+      assertTrue(pane.editBounds().contains(x, y), pane.editBounds().toString());
+    dispatchPointer(pane, id, x, y);
+  }
+
+  private static void dispatchPointer(View3dPane pane, int id, int x, int y) {
     pane.dispatchEvent(new MouseEvent(pane, id, System.currentTimeMillis(), 0, x, y, 0, false, 0));
   }
 
@@ -204,9 +212,24 @@ class PointerReadoutTest {
     move(pane, MouseEvent.MOUSE_DRAGGED, 402, 260);
     assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
 
-    // Over open sky there is no cell.
-    move(pane, MouseEvent.MOUSE_MOVED, 5, 5);
+    // A ray through open sky is checked, but names no cell.
+    int picksBeforeSky = picks.size();
+    move(pane, MouseEvent.MOUSE_MOVED, 20, 100);
     pane.restPointerForTest();
+    assertEquals(picksBeforeSky + 1, picks.size());
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+
+    // The mode bar is inside the pane, but outside the scene that can answer a ray.
+    var header = ((BorderLayout) pane.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+    int x = header.getX() + header.getWidth() / 2;
+    int y = header.getY() + header.getHeight() / 2;
+    assertTrue(header.getBounds().contains(x, y));
+    assertTrue(pane.contains(x, y));
+    assertFalse(pane.editBounds().contains(x, y));
+    int picksBeforeControls = picks.size();
+    dispatchPointer(pane, MouseEvent.MOUSE_MOVED, x, y);
+    pane.restPointerForTest();
+    assertEquals(picksBeforeControls, picks.size(), "controls do not start a pick");
     assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
   }
 
@@ -335,6 +358,7 @@ class PointerReadoutTest {
         pane[0].restPointerForTest();
         assertTrue(pane[0].readoutText().startsWith("Pointer X 5 Y 1 Z 3"), pane[0].readoutText());
         pane[0].setSize(800, 460);
+        layoutAll(pane[0]);
       });
       // The resize is told to the pane after the block that made it.
       SwingUtilities.invokeAndWait(() -> {
@@ -365,6 +389,7 @@ class PointerReadoutTest {
         pane[0].restPointerForTest();
         assertTrue(pane[0].readoutText().startsWith("Pointer X "), pane[0].readoutText());
         pane[0].setSize(800, 280);
+        layoutAll(pane[0]);
       });
       // The rest is ended here and the search made before it returns, so that nothing being read
       // is seen and not waited out: a pointer still taken to be over the pane would be picked.
@@ -653,6 +678,40 @@ class PointerReadoutTest {
     runs.add(new CellRun(0, 65, 3, 8, CellRun.Kind.WRITE, List.of("wall"), "minecraft:stone"));
     runs.add(new CellRun(0, 66, 3, 8, CellRun.Kind.WRITE, List.of("wall"), "minecraft:stone"));
     return runs;
+  }
+
+  @Test
+  void slicePickKeysCannotChooseTheElementOfTheFormerLayer() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new TestScene(), text -> {});
+      try {
+        pane.setSize(800, 520);
+        pane.useSlices(new Runs(floor()));
+        pane.setMode(ViewMode.PLAN);
+        var slice = pane.sliceView();
+        slice.setLayerBelow(false);
+        slice.setLayerY(64);
+        layoutAll(pane);
+        var picked = new ArrayList<String>();
+        pane.pickElement("Pick a reference.", name -> true, picked::add, () -> {});
+
+        View3dPaneTest.firePickKey(slice, "DOWN");
+        var target = (JLabel) named(pane, "elementPickTarget");
+        assertTrue(target.isVisible());
+        assertEquals("floor", target.getText());
+
+        slice.setLayerY(65);
+        assertFalse(target.isVisible());
+        View3dPaneTest.firePickKey(slice, "ENTER");
+        assertTrue(picked.isEmpty());
+        View3dPaneTest.firePickKey(slice, "DOWN");
+        View3dPaneTest.firePickKey(slice, "ENTER");
+        assertEquals(List.of("wall"), picked);
+      } finally {
+        pane.close();
+      }
+    });
   }
 
   /// Moves over the slice until the readout names `cell`, and leaves the pointer there.
