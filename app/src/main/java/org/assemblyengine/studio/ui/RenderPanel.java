@@ -38,7 +38,8 @@ public final class RenderPanel extends StudioPanel {
   }
 
   private Backend backend;
-  private Consumer<String> render = id -> {};
+  private Consumer<String> render;
+  private final boolean readOnly;
   private final JComboBox<String> views = new JComboBox<>();
   private final JComboBox<String> images = new JComboBox<>();
   private final JLabel plan = Ui.label("", "text-primary");
@@ -88,9 +89,19 @@ public final class RenderPanel extends StudioPanel {
   }
 
   public RenderPanel(Backend backend, Consumer<String> render) {
+    this(backend, render, false);
+  }
+
+  /// Presents saved images without offering to create a plan or run a render.
+  public static RenderPanel readOnly(Backend backend) {
+    return new RenderPanel(backend, null, true);
+  }
+
+  private RenderPanel(Backend backend, Consumer<String> render, boolean readOnly) {
     super(new BorderLayout());
     this.backend = backend;
     this.render = render;
+    this.readOnly = readOnly;
     StudioTheme.bg(this, "surface-panel");
     image = new ImageView();
     var pickers = renderPickers();
@@ -403,7 +414,7 @@ public final class RenderPanel extends StudioPanel {
   private void updateRenderAction() {
     String label;
     String id;
-    if (closed || loadFailureDetails != null) {
+    if (readOnly || closed || loadFailureDetails != null) {
       emptyStep = null;
       label = "";
       id = null;
@@ -558,8 +569,11 @@ public final class RenderPanel extends StudioPanel {
           updating = false;
           if (entries.isEmpty()) {
             emptyTitle.setText("No renders yet");
-            text("No renders for this plan. Render it to create an image.\n" + result.reason());
-            emptyMessage.setText("Render this plan to create an image.");
+            if (readOnly) text("No saved images for this plan.\n" + result.reason());
+            else {
+              text("No renders for this plan. Render it to create an image.\n" + result.reason());
+              emptyMessage.setText("Render this plan to create an image.");
+            }
             completion.complete(null);
           } else {
             selectView(requestedView != null ? requestedImage : selectedImage);

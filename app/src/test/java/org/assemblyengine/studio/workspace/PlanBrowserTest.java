@@ -215,7 +215,7 @@ class PlanBrowserTest {
     var browser = new AtomicReference<PlanBrowser>();
     var dispatched = new AtomicReference<String>();
     SwingUtilities.invokeAndWait(() -> {
-      var panel = new PlanBrowser(PlanBrowser.directoryBackend(path), () -> {});
+      var panel = new PlanBrowser(path, () -> {});
       panel.attachActions(
           new org.assemblyengine.studio.actions.ActionContext() {
             public void run(String id) {

@@ -4,10 +4,15 @@ import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
 import javax.swing.JDialog;
+import javax.swing.JTabbedPane;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.RenderImage;
+import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.ui.RenderPanel;
+import org.assemblyengine.studio.ui.Tabs;
 
 /// Read-only inspection of explicitly selected stored plan manifests.
 public final class PlanBrowser extends ArtifactBrowser {
@@ -36,11 +41,10 @@ public final class PlanBrowser extends ArtifactBrowser {
   }
 
   public static JDialog showDirectory(Component parent, Path directory) {
-    return show(
-        parent, "Open plan folder", close -> new PlanBrowser(directoryBackend(directory), close));
+    return show(parent, "Open plan folder", close -> new PlanBrowser(directory, close));
   }
 
-  static ArtifactBrowser.Backend directoryBackend(Path directory) {
+  private static ArtifactBrowser.Backend directoryBackend(Path directory) {
     Path selected = directory.toAbsolutePath().normalize();
     String id =
         selected.getFileName() == null ? selected.toString() : selected.getFileName().toString();
@@ -60,9 +64,58 @@ public final class PlanBrowser extends ArtifactBrowser {
     };
   }
 
-  PlanBrowser(ArtifactBrowser.Backend backend, Runnable close) {
-    super("Plan", backend, close, true);
+  PlanBrowser(Path directory, Runnable close) {
+    this(directoryBackend(directory), new DirectoryRenders(directory), close);
+  }
+
+  private PlanBrowser(ArtifactBrowser.Backend backend, DirectoryRenders renders, Runnable close) {
+    super("Plan", backend, close, renders, true);
     heading("Inspect the saved plan in this folder.");
+    useDetailTabs(renders.tabs);
+  }
+
+  private static final class DirectoryRenders implements SelectionListener {
+    private final JTabbedPane tabs = Tabs.create();
+    private final RenderPanel panel;
+    private String inspectedId;
+
+    DirectoryRenders(Path directory) {
+      Path selected = directory.toAbsolutePath().normalize();
+      panel =
+          RenderPanel.readOnly(
+              new RenderPanel.Backend() {
+                public RenderInspection.Result inspect(String id) {
+                  return RenderInspection.inspectDirectory(selected, id);
+                }
+
+                public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+                  return RenderImage.readDirectory(selected, id, entry);
+                }
+              });
+      tabs.getAccessibleContext().setAccessibleName("Plan evidence");
+      tabs.addTab("Renders", panel);
+      tabs.addChangeListener(event -> {
+        if (inspectedId != null
+            && tabs.getSelectedComponent() == panel
+            && panel.selectedPlanId() == null) panel.showPlan(inspectedId);
+      });
+    }
+
+    public void clear() {
+      // Clearing the selection also invalidates any render read still on a worker.
+      inspectedId = null;
+      panel.clearPlan();
+      int renderTab = tabs.indexOfComponent(panel);
+      tabs.setEnabledAt(renderTab, false);
+      if (renderTab > 0) tabs.setSelectedIndex(0);
+    }
+
+    public void inspected(String id, Object payload) {
+      if (payload instanceof PlanInspection.Result plan && plan.manifest() != null) {
+        inspectedId = id;
+        tabs.setEnabledAt(tabs.indexOfComponent(panel), true);
+      }
+    }
   }
 
   interface Selection {
@@ -129,15 +182,7 @@ public final class PlanBrowser extends ArtifactBrowser {
       String location) {
     boolean standalone = location != null;
     boolean read = plan.manifest() != null;
-    String summary = format(id, plan);
-    if (standalone) {
-      summary =
-          read
-              ? location
-                  + "\n\nStudio can't look up this plan's inspection record without its site.\n\n"
-                  + summary
-              : summary + "\n\n" + location;
-    }
+    String summary = format(id, plan, location);
     String diagnostic =
         (read ? "" : "Plan ID: " + id + "\n" + plan.reason()) + formatRecord(record);
     var recovery =
@@ -190,18 +235,25 @@ public final class PlanBrowser extends ArtifactBrowser {
         new ManifestFact("Engine build", source.engineBuild()));
   }
 
-  private static String format(String id, PlanInspection.Result result) {
+  private static String format(String id, PlanInspection.Result result, String location) {
     var manifest = result.manifest();
-    if (manifest == null) return planProblem(id, result);
-    var text =
-        new StringBuilder("Saved plan ")
-            .append(manifest.planId())
-            .append("\n\n")
-            .append(result.reason())
-            .append("\n\nBlocking findings: ")
-            .append(manifest.blocking() ? "Yes" : "No");
+    boolean standalone = location != null;
+    if (manifest == null) {
+      var problem = planProblem(id, result);
+      return standalone ? problem + "\n\n" + location : problem;
+    }
+    var text = new StringBuilder("Saved plan ").append(manifest.planId());
+    if (standalone)
+      text.append("\n\n").append(PlanEvidence.inspect(result, false, false).summary());
+    text.append("\n\n")
+        .append(result.reason())
+        .append("\n\nBlocking findings: ")
+        .append(manifest.blocking() ? "Yes" : "No");
+    if (standalone) text.append("\n\n").append(location);
     for (var fact : manifestFacts(manifest))
       text.append("\n\n").append(fact.label()).append(": ").append(fact.value());
+    if (standalone)
+      text.append("\n\nStudio can't look up this plan's inspection record without its site.");
     return text.toString();
   }
 

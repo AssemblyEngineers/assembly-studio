@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -37,6 +38,19 @@ public final class RenderImage {
   private RenderImage() {}
 
   public static Result read(Path site, String planId, RenderInspection.Rendered entry) {
+    return read(site, List.of(".ae", "plans"), planId, entry);
+  }
+
+  /// Uses the same decoder and admission limit for a render from a selected plan folder.
+  public static Result readDirectory(
+      Path directory, String planId, RenderInspection.Rendered entry) {
+    Path selected = RenderInspection.selectedPlanDirectory(directory, planId);
+    if (selected == null) return result(Status.REFUSED, "Invalid plan folder");
+    return read(selected.getParent(), List.of(), planId, entry);
+  }
+
+  private static Result read(
+      Path root, List<String> prefix, String planId, RenderInspection.Rendered entry) {
     try {
       DECODER.acquire();
     } catch (InterruptedException e) {
@@ -44,19 +58,23 @@ public final class RenderImage {
       return result(Status.REFUSED, "Render image loading was interrupted");
     }
     try {
-      return readAdmitted(site, planId, entry);
+      return readAdmitted(root, prefix, planId, entry);
     } finally {
       DECODER.release();
     }
   }
 
-  private static Result readAdmitted(Path site, String planId, RenderInspection.Rendered entry) {
-    if (!validSelection(site, planId, entry))
+  private static Result readAdmitted(
+      Path root, List<String> prefix, String planId, RenderInspection.Rendered entry) {
+    if (!validSelection(root, planId, entry))
       return result(Status.REFUSED, "Invalid render selection");
-    Path path = site.toAbsolutePath().normalize();
+    var folders = new ArrayList<>(prefix);
+    folders.add(planId);
+    folders.add("renders");
+    Path path = root.toAbsolutePath().normalize();
     try {
-      // The selected site may have aliases above it. Refuse links in its artifact path.
-      for (String part : List.of(".ae", "plans", planId, "renders")) {
+      // Parent aliases are permitted, but links from the plan folder onward are refused.
+      for (String part : folders) {
         path = path.resolve(part);
         Result invalid = checkComponent(path, true);
         if (invalid != null) return invalid;

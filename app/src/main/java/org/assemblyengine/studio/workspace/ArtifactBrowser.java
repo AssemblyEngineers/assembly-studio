@@ -16,6 +16,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -109,6 +110,7 @@ class ArtifactBrowser extends DialogScaffold {
   private final JButton next = Buttons.primary("");
   private final java.awt.CardLayout detailCards = new java.awt.CardLayout();
   private final JPanel detailContent = new StudioPanel(detailCards);
+  private final JPanel output = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
   private final JPanel diagnosticHost = new StudioPanel(new BorderLayout());
   private final JLabel emptyTitle = Ui.heading("");
   private final JLabel emptyMessage = Ui.small("", "text-secondary");
@@ -136,11 +138,7 @@ class ArtifactBrowser extends DialogScaffold {
     this(kind, backend, closeDialog, selectionListener, false);
   }
 
-  ArtifactBrowser(String kind, Backend backend, Runnable closeDialog, boolean standalone) {
-    this(kind, backend, closeDialog, NO_SELECTION_LISTENER, standalone);
-  }
-
-  private ArtifactBrowser(
+  ArtifactBrowser(
       String kind,
       Backend backend,
       Runnable closeDialog,
@@ -167,7 +165,6 @@ class ArtifactBrowser extends DialogScaffold {
     detailContent.setOpaque(false);
     var detailScroll = new JScrollPane(details);
     detailScroll.setBorder(Ui.line(1, 1, 1, 1));
-    var output = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
     output.setOpaque(false);
     diagnosticHost.setOpaque(false);
     diagnosticHost.setVisible(false);
@@ -301,6 +298,14 @@ class ArtifactBrowser extends DialogScaffold {
   private void showDetails() {
     emptyPresentation = false;
     detailCards.show(detailContent, "details");
+  }
+
+  final void useDetailTabs(JTabbedPane tabs) {
+    detailContent.remove(output);
+    tabs.insertTab("Summary", null, output, null, 0);
+    tabs.setSelectedComponent(output);
+    detailContent.add(tabs, "details");
+    updateEmptyPresentation();
   }
 
   void refresh() {

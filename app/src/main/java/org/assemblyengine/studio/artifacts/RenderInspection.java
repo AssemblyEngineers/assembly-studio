@@ -90,11 +90,34 @@ public final class RenderInspection {
   private RenderInspection() {}
 
   public static Result inspect(Path site, String planId) {
-    if (planId == null || !planId.matches("p-[0-9a-f]{16}"))
-      return result(Status.REFUSED, "Invalid plan ID");
-    Path current = site.toAbsolutePath().normalize();
+    if (!validPlanId(planId)) return result(Status.REFUSED, "Invalid plan ID");
+    return inspect(
+        site.toAbsolutePath().normalize(), planId, List.of(".ae", "plans", planId, "renders"));
+  }
+
+  /// Looks for a render index inside an explicitly selected plan folder.
+  public static Result inspectDirectory(Path directory, String planId) {
+    Path selected = selectedPlanDirectory(directory, planId);
+    if (selected == null) return result(Status.REFUSED, "Invalid plan folder");
+    return inspect(selected.getParent(), planId, List.of(planId, "renders"));
+  }
+
+  static Path selectedPlanDirectory(Path directory, String planId) {
+    if (directory == null || !validPlanId(planId)) return null;
+    Path selected = directory.toAbsolutePath().normalize();
+    return selected.getFileName() != null && planId.equals(selected.getFileName().toString())
+        ? selected
+        : null;
+  }
+
+  private static boolean validPlanId(String planId) {
+    return planId != null && planId.matches("p-[0-9a-f]{16}");
+  }
+
+  private static Result inspect(Path root, String planId, List<String> path) {
+    Path current = root;
     try {
-      for (String part : List.of(".ae", "plans", planId, "renders")) {
+      for (String part : path) {
         current = current.resolve(part);
         checkRenderDirectory(current);
       }
