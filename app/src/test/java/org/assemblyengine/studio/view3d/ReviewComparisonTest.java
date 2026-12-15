@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -9,7 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
+import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -22,6 +27,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -39,6 +46,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The two views of a review show the same thing: the same camera, framed on what changed, and the
 /// same layers, whether or not the engine has the cells yet.
 class ReviewComparisonTest {
+  private static final int SIDE_WIDTH = 300;
+  private static final int SIDE_HEIGHT = 320;
   private static final Path CHANGES =
       Path.of(System.getProperty("studio.root", "."), "demo/changes/neotrains-east");
 
@@ -62,6 +71,152 @@ class ReviewComparisonTest {
       String note, Optional<DesignCellsFile> before, Optional<DesignCellsFile> after) {
     return new Review(
         1, Instant.EPOCH, List.of(), Optional.empty(), note, before, after, List.of());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void captionsCoverStaleFramesAcrossThemeChanges(Theme theme) throws Exception {
+    var comparison = openComparison(theme.isDark() ? Theme.LIGHT : Theme.DARK);
+    try {
+      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
+      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      var darkFrame = terrainFrame(Color.BLACK);
+      var lightFrame = terrainFrame(Color.WHITE);
+      before.sink().frame(darkFrame);
+      after.sink().frame(lightFrame);
+      SwingUtilities.invokeAndWait(() -> {
+        comparison.showReview(
+            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty())
+                .withUnread(
+                    Optional.empty(),
+                    Optional.of(new Review.Unread("No block list is chosen.", "No block list."))),
+            List.of(),
+            ReviewMarks.NONE,
+            null,
+            false);
+        openCaptionDetails(after.side());
+        layoutSide(before.side());
+        layoutSide(after.side());
+        var beforeBounds = caption(before.side()).getBounds();
+        var afterBounds = caption(after.side()).getBounds();
+
+        StudioTheme.switchTo(theme);
+        StudioTheme.refreshTree(comparison);
+
+        var camera = comparison.camera();
+        assertEquals(beforeBounds, assertFramedCaption(before.side(), darkFrame, camera));
+        assertEquals(afterBounds, assertFramedCaption(after.side(), lightFrame, camera));
+        assertSame(camera, comparison.camera());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(comparison::close);
+    }
+  }
+
+  private static Frame terrainFrame(Color ground) throws ReflectiveOperationException {
+    var image = new BufferedImage(SIDE_WIDTH, SIDE_HEIGHT, BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      graphics.setColor(ground);
+      graphics.fillRect(0, 0, SIDE_WIDTH, SIDE_HEIGHT);
+      graphics.setColor(Color.GREEN);
+      graphics.fillPolygon(new int[] {20, 108, 280, 156}, new int[] {245, 5, 250, 295}, 4);
+    } finally {
+      graphics.dispose();
+    }
+    // A readback with exact pixels lets this test exercise Swing without a graphics driver.
+    var frame = new Frame();
+    var pixels = Frame.class.getDeclaredField("image");
+    pixels.setAccessible(true);
+    pixels.set(frame, image);
+    return frame;
+  }
+
+  private static void openCaptionDetails(ReviewComparison.Side side) {
+    var details = assertInstanceOf(JToggleButton.class, named(side, "reviewAfterCellsDetails"));
+    layoutSide(side);
+    var point =
+        SwingUtilities.convertPoint(details, details.getWidth() / 2, details.getHeight() / 2, side);
+    assertSame(details, SwingUtilities.getDeepestComponentAt(side, point.x, point.y));
+    assertTrue(details.isFocusable());
+    details.doClick(0);
+    assertTrue(details.isSelected());
+  }
+
+  private static Rectangle assertFramedCaption(
+      ReviewComparison.Side side, Frame frame, Camera camera) {
+    assertSame(frame, side.frame, "the original frame is still being presented");
+    // The synthetic producer owns the mailbox. Record the paint request it represents so this
+    // paint cannot start a second producer.
+    side.lastBackground = side.getBackground();
+    side.lastParams =
+        new RenderThread.Params(
+            camera, RenderThread.NO_CUT, SIDE_WIDTH, SIDE_HEIGHT, 1, 0, 0, 0, 0, List.of());
+    var image = paintSide(side);
+    var caption = caption(side);
+    var bounds = caption.getBounds();
+    assertEquals(
+        StudioTheme.color("surface-header").getRGB(),
+        image.getRGB(bounds.x, bounds.y),
+        "the caption uses the current theme even when the frame still shows the previous one");
+    assertArrayEquals(
+        pixels(paintWithoutFrame(side), bounds),
+        pixels(image, bounds),
+        "the complete caption paints the same with or without terrain underneath");
+    var stack = (Container) caption.getComponent(0);
+    var title = assertInstanceOf(JLabel.class, stack.getComponent(0));
+    assertEquals(side.getAccessibleContext().getAccessibleName(), title.getText());
+    assertPaintedContrast(side, image, title);
+    assertPaintedContrast(side, image, side.explanation);
+    if (side.details.isVisible()) {
+      for (var suffix : List.of("", "Output", "Copy")) {
+        assertPaintedContrast(side, image, named(side, "reviewAfterCellsDetails" + suffix));
+      }
+    }
+    int bottom = bounds.y + bounds.height;
+    var visibleScene = new Rectangle(0, bottom, image.getWidth(), image.getHeight() - bottom);
+    assertArrayEquals(
+        pixels(frame.image(), visibleScene),
+        pixels(image, visibleScene),
+        "every pixel below the caption keeps its rendered position and color");
+    return bounds;
+  }
+
+  private static int[] pixels(BufferedImage image, Rectangle bounds) {
+    return image.getRGB(bounds.x, bounds.y, bounds.width, bounds.height, null, 0, bounds.width);
+  }
+
+  private static Container caption(ReviewComparison.Side side) {
+    var layout = (BorderLayout) side.getLayout();
+    return (Container) layout.getLayoutComponent(BorderLayout.NORTH);
+  }
+
+  private static void assertPaintedContrast(
+      ReviewComparison.Side side, BufferedImage image, Component text) {
+    var bounds = SwingUtilities.convertRectangle(text.getParent(), text.getBounds(), side);
+    double surface = luminance(image.getRGB(0, bounds.y));
+    // Antialiasing blends glyph edges into the surface, so measure the strongest painted pixel.
+    double strongest = 1;
+    for (int y = bounds.y; y < bounds.y + bounds.height; y++) {
+      for (int x = bounds.x; x < bounds.x + bounds.width; x++) {
+        double pixel = luminance(image.getRGB(x, y));
+        double contrast = (Math.max(surface, pixel) + 0.05) / (Math.min(surface, pixel) + 0.05);
+        strongest = Math.max(strongest, contrast);
+      }
+    }
+    assertTrue(strongest >= 4.5, "painted contrast at " + bounds + ": " + strongest);
+  }
+
+  private static double luminance(int rgb) {
+    var color = new Color(rgb);
+    return 0.2126 * linear(color.getRed())
+        + 0.7152 * linear(color.getGreen())
+        + 0.0722 * linear(color.getBlue());
+  }
+
+  private static double linear(int channel) {
+    double srgb = channel / 255.0;
+    return srgb <= 0.04045 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
   }
 
   private static ReviewMarks moved() {
@@ -256,6 +411,7 @@ class ReviewComparisonTest {
     assertGraphicsNotice(after, failure);
     // Painting the refreshed side would try to attach to the sealed mailbox if it could restart.
     var image = paintSide(after);
+    assertPaintedContrast(after, image, named(after, "reviewAfterGraphicsNotice"));
 
     comparison.showReview(read, List.of(), refreshed, null, false);
     assertEquals("", comparison.afterSays());
@@ -264,8 +420,7 @@ class ReviewComparisonTest {
   }
 
   private static BufferedImage paintSide(ReviewComparison.Side side) {
-    side.setSize(300, 320);
-    for (int pass = 0; pass < 3; pass++) layout(side);
+    layoutSide(side);
     var image = new BufferedImage(side.getWidth(), side.getHeight(), BufferedImage.TYPE_INT_RGB);
     var graphics = image.createGraphics();
     try {
@@ -274,6 +429,23 @@ class ReviewComparisonTest {
       graphics.dispose();
     }
     return image;
+  }
+
+  private static BufferedImage paintWithoutFrame(ReviewComparison.Side side) {
+    // Keep the same Swing paint path for both images so glyph rasterization is identical. Frame
+    // presentation and recycling cannot interleave with this reference paint on the event thread.
+    var frame = side.frame;
+    side.frame = null;
+    try {
+      return paintSide(side);
+    } finally {
+      side.frame = frame;
+    }
+  }
+
+  private static void layoutSide(ReviewComparison.Side side) {
+    side.setSize(SIDE_WIDTH, SIDE_HEIGHT);
+    for (int pass = 0; pass < 3; pass++) layout(side);
   }
 
   private static void assertGraphicsNotice(ReviewComparison.Side after, Throwable failure) {

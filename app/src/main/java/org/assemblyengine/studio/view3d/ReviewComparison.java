@@ -576,6 +576,8 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
                   graphicsNotice,
                   explanation,
                   details));
+      // A presented frame can outlive its theme. The caption covers it with the current surface.
+      StudioTheme.bg(caption, "surface-header");
       setName(was ? "reviewBeforeCanvas" : "reviewAfterCanvas");
       add(caption, BorderLayout.NORTH);
       getAccessibleContext().setAccessibleName(title);
