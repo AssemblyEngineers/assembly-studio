@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
@@ -93,7 +94,13 @@ class FindingSurfacesTest {
               named(named(surface.inspector(), "inspectorElementMessage"), "designMessageRaw"));
       assertTrue(raw.getText().startsWith("AE1001\n"), raw.getText());
       assertTrue(raw.getText().contains("Remove or replace `@`."), "the engine's words stay");
-      ReviewScreenshotTest.shoot("finding-syntax-error", theme, surface.view, WINDOW);
+      surface.captureInspector(
+          "finding-syntax-error",
+          theme,
+          raw,
+          named(surface.problems(), "designMessageAction"),
+          named(surface.preview(), "designMessageText"),
+          named(surface.preview(), "designMessageAction"));
 
       SwingUtilities.invokeAndWait(
           () -> ((JButton) named(surface.preview(), "designMessageAction")).doClick());
@@ -277,7 +284,11 @@ class FindingSurfacesTest {
           "Go to source",
           assertInstanceOf(JButton.class, named(surface.preview(), "designMessageAction"))
               .getText());
-      ReviewScreenshotTest.shoot("finding-duplicate-name-header", theme, surface.view, WINDOW);
+      surface.captureInspector(
+          "finding-duplicate-name-header",
+          theme,
+          named(surface.problems(), "designMessageText"),
+          named(surface.preview(), "designMessageText"));
     }
   }
 
@@ -360,7 +371,13 @@ class FindingSurfacesTest {
       });
       SwingUtilities.invokeAndWait(() -> surface.view.run("finding.move-block"));
       assertEquals(List.of("platform.ae", "platform.ae", "platform.ae"), asked);
-      ReviewScreenshotTest.shoot("finding-site-block-repair", theme, surface.view, WINDOW);
+      surface.captureInspector(
+          "finding-site-block-repair",
+          theme,
+          named(surface.problems(), "designMessageAction"),
+          named(surface.problems(), "designMessageSecondary"),
+          named(surface.preview(), "designMessageAction"),
+          named(surface.preview(), "designMessageSecondary"));
       SwingUtilities.invokeAndWait(
           () -> ((AbstractButton) named(surface.problems(), "designMessageSecondary")).doClick());
       surface.await(() -> "site.ae:1".equals(surface.view.caretPlace()));
@@ -400,7 +417,11 @@ class FindingSurfacesTest {
           "one state, one message: the empty state repeats nothing of the notice: " + again);
     assertNull(
         buttonWith(surface.preview(), "Open finding"), "and offers no second way to the finding");
-    ReviewScreenshotTest.shoot(shot, theme, surface.view, WINDOW);
+    surface.captureInspector(
+        shot,
+        theme,
+        named(surface.problems(), "designMessageText"),
+        named(surface.preview(), "designMessageText"));
     SwingUtilities.invokeAndWait(
         () -> ((JButton) named(surface.problems(), "designMessageAction")).doClick());
     surface.await(() -> surface.editor.caretLine() == 12);
@@ -456,9 +477,7 @@ class FindingSurfacesTest {
                   "nothing_written",
                   "sample wrote nothing: nothing_written."));
       surface.language.fire();
-      // The Inspector is a task pane: selecting an element no longer brings it forward.
-      SwingUtilities.invokeAndWait(() -> surface.view.dockHost().showPane("inspector"));
-
+      surface.openInspector();
       surface.await(() ->
           named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
               && visible(note)
@@ -471,7 +490,8 @@ class FindingSurfacesTest {
       assertNull(named(surface.preview(), "designMessage"), "no notice in the preview");
       assertNull(FindingCount.item(surface.language.server, null), "the status bar counts nothing");
       assertTrue(surface.view.allFindings().live().isEmpty(), "the findings list stays empty");
-      ReviewScreenshotTest.shoot("finding-quiet-outcome", theme, surface.view, WINDOW);
+      surface.captureInspector(
+          "finding-quiet-outcome", theme, named(surface.inspector(), "inspectorStateNote"));
 
       surface.language.outcomes = List.of();
       surface.language.fire();
@@ -538,8 +558,11 @@ class FindingSurfacesTest {
         assertNull(named(surface.preview(), "designMessage"), "the 3D view draws the snapshot");
         return null;
       });
-      ReviewScreenshotTest.shoot(
-          "inspector-snapshot-older-than-rollback", theme, surface.view, WINDOW);
+      surface.captureInspector(
+          "inspector-snapshot-older-than-rollback",
+          theme,
+          named(surface.problems(), "designMessageText"),
+          named(surface.problems(), "designMessageAction"));
 
       // Once the site uses a snapshot fetched after the Roll back, the engine's word stands.
       world.set(new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null));
@@ -588,8 +611,12 @@ class FindingSurfacesTest {
       // An element that adopts its cells gets no word that they are in place.
       surface.language.outcomes = List.of();
       surface.language.fire();
-      surface.await(() -> stateNote(surface) == null);
-      ReviewScreenshotTest.shoot("inspector-adopting-element", theme, surface.view, WINDOW);
+      surface.await(() ->
+          "sample".equals(surface.view.elementInspector().shownElement())
+              && stateNote(surface) == null);
+      var name = assertInstanceOf(JLabel.class, named(surface.inspector(), "inspectorElementName"));
+      assertEquals("sample", name.getText());
+      surface.captureInspector("inspector-adopting-element", theme, name);
 
       surface.language.outcomes = inPlace;
       surface.language.fire();
@@ -898,6 +925,37 @@ class FindingSurfacesTest {
 
     Component preview() {
       return view.view3dPane();
+    }
+
+    void openInspector() throws Exception {
+      // Reveal selects the source. Opening the Inspector is a separate workspace action.
+      SwingUtilities.invokeAndWait(() -> {
+        if (!visible(inspector()) || !SwingUtilities.isDescendingFrom(inspector(), view)) {
+          view.run("view.inspector");
+        }
+      });
+    }
+
+    void captureInspector(String name, Theme theme, Component... evidence) throws Exception {
+      openInspector();
+      ReviewScreenshotTest.shoot(
+          name,
+          theme,
+          view,
+          WINDOW,
+          () -> {
+            assertInFrame(inspector());
+            for (var component : evidence) assertInFrame(component);
+          });
+    }
+
+    private void assertInFrame(Component component) {
+      var witness = assertInstanceOf(JComponent.class, component);
+      assertTrue(
+          SwingUtilities.isDescendingFrom(witness, view)
+              && visible(witness)
+              && !witness.getVisibleRect().isEmpty(),
+          () -> "Screenshot must show " + chain(witness));
     }
 
     /// Has the site use a world snapshot whose tick Studio reads, with no run after it, so the

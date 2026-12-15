@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -15,9 +16,11 @@ import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
+import java.awt.Window;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
+import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -28,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -59,13 +63,17 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -74,6 +82,18 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class StudioDeskTest {
+  private static final Path DEMO_SITE = Path.of("demo/sites/neotrains-east").toAbsolutePath();
+  private static final Path EAST_PLOT = Path.of("plots/east.ae");
+  private static final String PLATFORM = "platform_deck";
+  private static final int PLATFORM_LAYER = 64;
+  private static final List<Dimension> REFERENCE_SIZES =
+      List.of(
+          new Dimension(960, 640),
+          new Dimension(1024, 680),
+          new Dimension(1280, 800),
+          new Dimension(1440, 900),
+          new Dimension(1920, 983));
+
   @AfterEach
   void finishWorkspaceWrites() throws Exception {
     // Disposal queues site state and layout saves on separate writers. Both still own the
@@ -88,8 +108,7 @@ class StudioDeskTest {
     var previous = WorkspaceView.hostFactory;
     StudioDesk.install();
     try {
-      return new WorkspaceView(
-          DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+      return new WorkspaceView(DemoSite.open(DEMO_SITE));
     } finally {
       WorkspaceView.hostFactory = previous;
     }
@@ -113,17 +132,38 @@ class StudioDeskTest {
   }
 
   private static void paint(JComponent view, String name, int width, int height) {
-    view.setSize(width, height);
+    layoutAt(view, width, height);
+    writeScreenshot(view, name);
+  }
+
+  private static void layoutAt(JComponent view, int width, int height) {
+    if (SwingUtilities.getWindowAncestor(view) instanceof JFrame frame
+        && frame.getContentPane() == view) {
+      // Evidence sizes describe the workspace content. Keep the native window in step with it.
+      var insets = frame.getInsets();
+      frame.setSize(width + insets.left + insets.right, height + insets.top + insets.bottom);
+      frame.validate();
+      assertEquals(new Dimension(width, height), view.getSize());
+    } else {
+      view.setSize(width, height);
+    }
     for (int pass = 0; pass < 3; pass++) layout(view);
+  }
+
+  private static void writeScreenshot(JComponent view, String name) {
+    int width = view.getWidth(), height = view.getHeight();
     var shot = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     var graphics = shot.createGraphics();
-    graphics.setColor(StudioTheme.color("surface-panel"));
-    graphics.fillRect(0, 0, width, height);
-    view.printAll(graphics);
-    graphics.dispose();
+    try {
+      graphics.setColor(StudioTheme.color("surface-panel"));
+      graphics.fillRect(0, 0, width, height);
+      view.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
     try {
       var out = Files.createDirectories(Path.of("app/build/screenshots/workspace"));
-      ImageIO.write(shot, "png", out.resolve("next-" + name + ".png").toFile());
+      assertTrue(ImageIO.write(shot, "png", out.resolve("next-" + name + ".png").toFile()));
     } catch (IOException failure) {
       throw new AssertionError(failure);
     }
@@ -192,82 +232,96 @@ class StudioDeskTest {
     });
   }
 
-  @Test
-  void fitAndRestore() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var owner = open(Theme.DARK);
-      try {
-        var desk = (StudioDesk) owner.dockHost();
-        var preview = owner.view3dPane();
-        owner.run("view.workspace-labels");
-        for (var size :
-            new int[][] {{960, 640}, {1024, 680}, {1280, 800}, {1440, 900}, {1920, 983}}) {
-          int width = size[0], height = size[1];
-          owner.setSize(width, height);
-          layout(owner);
-          for (var listener : desk.getComponentListeners())
-            listener.componentResized(
-                new java.awt.event.ComponentEvent(
-                    desk, java.awt.event.ComponentEvent.COMPONENT_RESIZED));
-          paint(owner, "fit-" + width, width, height);
-          var expected = WorkspaceFit.of(width, height);
-          assertEquals(expected.left() > 0 ? "site" : null, desk.selectedTaskPane());
-          assertEquals(expected.editor(), owner.editorPanel().getWidth(), "Editor at " + width);
-          assertEquals(expected.preview(), preview.getWidth(), "Preview at " + width);
-          assertEquals(expected.right() > 0, desk.isOpen("inspector"));
-        }
-        desk.showPane("explore");
-        desk.showPane("findings");
-        desk.sizes(new PaneLayout.Sizes(338, 357, .43, .35));
-        layout(owner);
-        var original = desk.sizes();
-        var data = desk.captureLayout();
-        desk.maximizePane("findings");
-        layout(owner);
-        assertFalse(desk.isOpen("editor"));
-        assertNull(desk.selectedTaskPane());
-        desk.restorePane("findings");
-        desk.closePane("findings");
-        assertEquals(List.of("findings"), desk.closedPanes());
-        desk.movePane("explore", PaneRegion.RIGHT);
-        assertTrue(desk.isOpen("explore"));
-        desk.resetLayout();
-        try {
-          desk.applyLayout(data);
-        } catch (IOException problem) {
-          throw new AssertionError(problem);
-        }
-        assertEquals("explore", desk.selectedTaskPane());
-        assertEquals("findings", desk.selectedDrawerPane());
-        assertEquals(original, desk.sizes());
-        owner.run("studio.inspect");
-        layout(owner);
-        assertFalse(desk.isOpen("editor"));
-        assertTrue(desk.isOpen("view3d"));
-        owner.run("studio.restore-work");
-        assertEquals("explore", desk.selectedTaskPane());
-        assertEquals("findings", desk.selectedDrawerPane());
-        preview.cutAbove(70);
-        var withView = DeskLayouts.encode(desk.snapshot(true));
-        preview.cutAbove(null);
-        try {
-          desk.applyLayout(withView);
-        } catch (IOException e) {
-          throw new AssertionError(e);
-        }
-        assertEquals(70, preview.cutLevel());
-        assertSame(preview, owner.view3dPane());
-        assertThrows(
-            IOException.class,
-            () ->
-                desk.applyLayout(
-                    new LayoutStore.Layout(
-                        "<app-layout/>".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
-        assertEquals(original, desk.sizes());
-      } finally {
-        owner.dispose();
-      }
-    });
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void fitAndRestore(Theme theme) throws Exception {
+    var create = new FutureTask<>(() -> open(theme));
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      awaitDemoSelection(owner);
+      captureReferenceSizes(owner, theme);
+      SwingUtilities.invokeAndWait(() -> verifyLayoutRestore(owner));
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  private static void captureReferenceSizes(WorkspaceView owner, Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
+    for (var size : REFERENCE_SIZES) {
+      SwingUtilities.invokeAndWait(() -> layoutAt(owner, size.width, size.height));
+      // The host's resize event places the Inspector before this layout measures the split.
+      SwingUtilities.invokeAndWait(() -> captureFit(owner, theme, size));
+    }
+  }
+
+  private static void captureFit(WorkspaceView owner, Theme theme, Dimension size) {
+    var desk = assertInstanceOf(StudioDesk.class, owner.dockHost());
+    int width = size.width, height = size.height;
+    layoutAt(owner, width, height);
+    var expected = WorkspaceFit.of(width, height);
+    assertEquals(expected.left() > 0 ? "site" : null, desk.selectedTaskPane());
+    assertEquals(expected.editor(), owner.editorPanel().getWidth(), "Editor at " + width);
+    assertEquals(expected.preview(), owner.view3dPane().getWidth(), "Preview at " + width);
+    assertEquals(expected.right() > 0, desk.isOpen("inspector"));
+    assertDemoSourceVisible(owner);
+    assertDemoPreviewVisible(owner);
+    String suffix = theme == Theme.DARK ? "" : "-" + theme.id();
+    writeScreenshot(owner, "fit-" + width + suffix);
+  }
+
+  private static void verifyLayoutRestore(WorkspaceView owner) {
+    var desk = (StudioDesk) owner.dockHost();
+    var preview = owner.view3dPane();
+    desk.showPane("explore");
+    desk.showPane("findings");
+    desk.sizes(new PaneLayout.Sizes(338, 357, .43, .35));
+    layout(owner);
+    var original = desk.sizes();
+    var data = desk.captureLayout();
+    desk.maximizePane("findings");
+    layout(owner);
+    assertFalse(desk.isOpen("editor"));
+    assertNull(desk.selectedTaskPane());
+    desk.restorePane("findings");
+    desk.closePane("findings");
+    assertEquals(List.of("findings"), desk.closedPanes());
+    desk.movePane("explore", PaneRegion.RIGHT);
+    assertTrue(desk.isOpen("explore"));
+    desk.resetLayout();
+    try {
+      desk.applyLayout(data);
+    } catch (IOException problem) {
+      throw new AssertionError(problem);
+    }
+    assertEquals("explore", desk.selectedTaskPane());
+    assertEquals("findings", desk.selectedDrawerPane());
+    assertEquals(original, desk.sizes());
+    owner.run("studio.inspect");
+    layout(owner);
+    assertFalse(desk.isOpen("editor"));
+    assertTrue(desk.isOpen("view3d"));
+    owner.run("studio.restore-work");
+    assertEquals("explore", desk.selectedTaskPane());
+    assertEquals("findings", desk.selectedDrawerPane());
+    preview.cutAbove(70);
+    var withView = DeskLayouts.encode(desk.snapshot(true));
+    preview.cutAbove(null);
+    try {
+      desk.applyLayout(withView);
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
+    assertEquals(70, preview.cutLevel());
+    assertSame(preview, owner.view3dPane());
+    assertThrows(
+        IOException.class,
+        () ->
+            desk.applyLayout(
+                new LayoutStore.Layout(
+                    "<app-layout/>".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    assertEquals(original, desk.sizes());
   }
 
   @Test
@@ -333,10 +387,7 @@ class StudioDeskTest {
       verifyNamedLayoutDialogs(frame, settings);
       verifyOperationResultsDialog(frame, settings);
     } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        frame.dispose();
-        owner.dispose();
-      });
+      SwingUtilities.invokeAndWait(() -> closeWorkspace(owner));
     }
   }
 
@@ -475,8 +526,27 @@ class StudioDeskTest {
         assertFalse(desk.isFloating("view3d"));
         assertTrue(SwingUtilities.isDescendingFrom(owner.view3dPane(), desk));
       } finally {
-        frame.dispose();
-        owner.dispose();
+        closeWorkspace(owner);
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspaceStartup(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = open(theme);
+      try {
+        // The startup state ends when the first load result runs on the event thread.
+        layoutAt(view, 1440, 900);
+        assertNotNull(find(view, StudioDesk.class, null));
+        assertNull(view.editorPanel().currentFile());
+        assertInFrame(view, find(view.editorPanel(), JButton.class, "editorOpenDesign"));
+        assertNull(view.view3dPane().previewProgressUnavailable("scene.cancel-loading"));
+        assertInFrame(view, find(view.view3dPane(), JComponent.class, "previewLoadingText"));
+        writeScreenshot(view, "startup-" + theme.id());
+      } finally {
+        view.dispose();
       }
     });
   }
@@ -484,84 +554,271 @@ class StudioDeskTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void workspace(Theme theme) throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var view = open(theme);
-      try {
+    var view = CellEditorWorkspaceTest.onEdt(() -> open(theme));
+    try {
+      if (!GraphicsEnvironment.isHeadless())
+        SwingUtilities.invokeAndWait(() -> showDemoWorkspace(view));
+      awaitDemoSelection(view);
+      SwingUtilities.invokeAndWait(() -> {
         var desk = find(view, StudioDesk.class, null);
         assertNotNull(desk);
         assertNull(desk.selectedDrawerPane());
-        var preview = view.view3dPane();
-        var settings = org.assemblyengine.studio.actions.SettingsDialog.createPanel(view);
-        var names = find(settings, JCheckBox.class, "view.workspace-labels");
-        var toolsOption = find(settings, JCheckBox.class, "view.preview-labels");
-        assertTrue(names.isSelected());
-        assertTrue(toolsOption.isSelected());
-        var site = find(view, JButton.class, "view.site");
-        var select =
-            find(
-                view.workspaceToolbar().previewTools(),
-                AbstractButton.class,
-                "extension-action-tools.select");
-        assertEquals("Select", select.getText());
-        assertEquals(SwingConstants.BOTTOM, select.getVerticalTextPosition());
-        names.doClick(0);
-        assertEquals("", site.getText());
-        assertEquals("Site", site.getAccessibleContext().getAccessibleName());
-        assertEquals("Select", select.getText());
-        toolsOption.doClick(0);
-        assertEquals("", select.getText());
-        paint(settings, "preferences-" + theme.id(), 800, 590);
-        paint(view, "icons-" + theme.id(), 960, 640);
-        names.doClick(0);
-        toolsOption.doClick(0);
-        assertEquals("Site", site.getText());
-        view.run("studio.explore");
-        assertEquals("explore", desk.selectedTaskPane());
-        var tools = find(view, Explore.class, null);
-        assertNotNull(tools);
-        String id = "extension.fixture.action.inspect";
-        view.siteActions().register(SiteActions.SiteAction.of(id, "Inspect terrain", () -> {}));
-        tools.refresh();
-        assertNotNull(find(tools, JButton.class, id));
-        view.siteActions().remove(id);
-        tools.refresh();
-        assertNull(find(tools, JButton.class, id));
-        preview.cutAbove(60);
-        paint(view, "explore-" + theme.id(), 1440, 900);
-        assertTrue(find(view, JButton.class, "camera.cut-clear").getWidth() > 0);
-        preview.cutAbove(null);
-        view.run("view.annotations");
-        assertNotNull(find(view, JButton.class, "studio.discuss-note"));
-        assertNotNull(view.unavailableReason("studio.discuss-note"));
-        view.run("view.plan");
-        assertNotNull(find(view, JButton.class, "studio.plan-history"));
-        view.run("studio.plan-history");
-        assertNotNull(find(view, JButton.class, "studio.plan-current"));
-        view.run("studio.plan-current");
-        view.run("view.site");
-        view.setSize(960, 640);
-        layout(view);
-        view.run("view.runs");
-        assertEquals("run", desk.selectedDrawerPane());
-        paint(view, "compact-" + theme.id(), 960, 640);
-        assertTrue(site.getWidth() >= site.getPreferredSize().width);
-        assertTrue(site.getHeight() >= site.getPreferredSize().height);
-        assertTrue(preview.getHeight() > 200);
-        view.run("studio.close-drawer");
-        assertEquals("site", desk.selectedTaskPane());
-        assertNull(desk.selectedDrawerPane());
-        assertSame(preview, view.view3dPane());
-        var older = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH);
-        var selected = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.now());
-        var menu =
-            view.workspaceToolbar()
-                .snapshotMenu(List.of(older, selected), selected.digest(), entry -> {});
-        assertTrue(((JRadioButtonMenuItem) menu.getComponent(0)).isSelected());
-        assertEquals(1, ((JMenu) menu.getComponent(menu.getComponentCount() - 1)).getItemCount());
-      } finally {
-        view.dispose();
-      }
+        verifySidebarLabels(view, theme);
+      });
+      SwingUtilities.invokeAndWait(() -> exerciseExplore(view));
+      showDemoTop(view);
+      SwingUtilities.invokeAndWait(() -> captureDemoExplore(view, theme));
+      SwingUtilities.invokeAndWait(() -> openCompactRunDrawer(view));
+      SwingUtilities.invokeAndWait(() -> verifyCompactWorkspace(view, theme));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> closeWorkspace(view));
+    }
+  }
+
+  private static void showDemoWorkspace(WorkspaceView view) {
+    // Command availability in a desktop workspace depends on a showing preview.
+    var frame = new JFrame("Workspace evidence");
+    frame.setContentPane(view);
+    frame.setAutoRequestFocus(false);
+    frame.setFocusableWindowState(false);
+    frame.setSize(1440, 900);
+    frame.setVisible(true);
+    layoutAt(view, 1440, 900);
+    assertTrue(view.isShowing());
+  }
+
+  private static void closeWorkspace(WorkspaceView view) {
+    Window window = SwingUtilities.getWindowAncestor(view);
+    try {
+      // As in Studio, stop the workspace's renderer while its native peer is still valid.
+      view.dispose();
+    } finally {
+      if (window != null) window.dispose();
+    }
+  }
+
+  private static void awaitDemoSelection(WorkspaceView view) throws Exception {
+    awaitDemoSource(view);
+    SwingUtilities.invokeAndWait(() -> view.reveal(PLATFORM));
+    showDemoTop(view);
+    SwingUtilities.invokeAndWait(() -> view.run("view.editor"));
+  }
+
+  private static void showDemoTop(WorkspaceView view) throws Exception {
+    var slice = view.view3dPane().sliceView();
+    var terrain = new CountDownLatch(1);
+    // Cells and terrain arrive independently. Changing the cut clears the previous terrain.
+    PropertyChangeListener projection =
+        event -> {
+          if (slice.layerY() == PLATFORM_LAYER
+              && event.getNewValue() instanceof List<?> patches
+              && !patches.isEmpty()) terrain.countDown();
+        };
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(ViewMode.SCENE, view.view3dPane().mode(), "Start a fresh Top projection");
+        slice.addPropertyChangeListener("worldPatches", projection);
+        view.run("scene.mode-plan");
+        slice.setLayerY(PLATFORM_LAYER);
+      });
+      await("recorded platform cells in Top", () -> showsPlatformCells(slice));
+      assertTrue(terrain.await(10, TimeUnit.SECONDS), "Top did not receive the recorded terrain");
+    } finally {
+      SwingUtilities.invokeAndWait(
+          () -> slice.removePropertyChangeListener("worldPatches", projection));
+    }
+  }
+
+  private static void awaitDemoSource(WorkspaceView view) throws Exception {
+    var source = Files.readString(DEMO_SITE.resolve(EAST_PLOT));
+    var loaded = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      Runnable check =
+          () -> {
+            if (!view.loading()
+                && EAST_PLOT.equals(editor.currentFile())
+                && source.equals(editor.currentText())) loaded.countDown();
+          };
+      view.onStateChanged(check);
+      check.run();
     });
+    try {
+      assertTrue(loaded.await(10, TimeUnit.SECONDS), "The workspace did not open the east plot");
+    } finally {
+      SwingUtilities.invokeAndWait(() -> view.onStateChanged(() -> {}));
+    }
+  }
+
+  private static boolean showsPlatformCells(SchematicView slice) {
+    return slice.layerY() == PLATFORM_LAYER
+        && slice.visible().stream().anyMatch(StudioDeskTest::platformWrite);
+  }
+
+  private static boolean platformWrite(SchematicView.Mark mark) {
+    return PLATFORM.equals(mark.element()) && mark.role() == SchematicView.Role.WRITE;
+  }
+
+  private static void assertDemoSourceVisible(WorkspaceView view) {
+    var editor = view.editorPanel();
+    assertEquals(EAST_PLOT, editor.currentFile());
+    assertEquals(PLATFORM, view.selectedElementForTest());
+    var source = find(editor, JTextArea.class, null);
+    assertInFrame(view, source);
+    assertEquals(editor.currentText(), source.getText());
+  }
+
+  private static void assertDemoPreviewVisible(WorkspaceView view) {
+    var preview = view.view3dPane();
+    assertEquals(ViewMode.PLAN, preview.mode());
+    assertNull(find(preview, JComponent.class, "previewLoadingText"));
+    var slice = preview.sliceView();
+    assertTrue(showsPlatformCells(slice), "Top must contain the recorded platform cells");
+    assertInFrame(view, slice);
+    assertEquals(PLATFORM, slice.selected());
+    var drawing = slice.drawingBounds().intersection(slice.getVisibleRect());
+    assertTrue(
+        slice.visible().stream()
+            .filter(StudioDeskTest::platformWrite)
+            .anyMatch(mark -> {
+              var run = mark.run();
+              var center = slice.placementPixel(run.x() + run.length() / 2, run.y(), run.z());
+              return drawing.contains(center[0], center[1]);
+            }),
+        "The selected platform must be inside the drawing");
+  }
+
+  private static void assertInFrame(WorkspaceView view, JComponent component) {
+    assertNotNull(component);
+    for (Component ancestor = component; ancestor != view; ancestor = ancestor.getParent()) {
+      assertNotNull(ancestor, "Evidence must belong to the hosted workspace");
+      assertTrue(ancestor.isVisible(), () -> "Hidden workspace component: " + component);
+    }
+    if (view.isDisplayable())
+      assertTrue(component.isShowing(), () -> "Hidden component: " + component);
+    assertFalse(component.getVisibleRect().isEmpty(), () -> "Empty frame for " + component);
+  }
+
+  private static void verifySidebarLabels(WorkspaceView view, Theme theme) {
+    var settings = org.assemblyengine.studio.actions.SettingsDialog.createPanel(view);
+    var names = find(settings, JCheckBox.class, "view.workspace-labels");
+    var toolsOption = find(settings, JCheckBox.class, "view.preview-labels");
+    assertTrue(names.isSelected());
+    assertTrue(toolsOption.isSelected());
+    var site = find(view, JButton.class, "view.site");
+    var select =
+        find(
+            view.workspaceToolbar().previewTools(),
+            AbstractButton.class,
+            "extension-action-tools.select");
+    assertEquals("Select", select.getText());
+    assertEquals(SwingConstants.BOTTOM, select.getVerticalTextPosition());
+    names.doClick(0);
+    assertEquals("", site.getText());
+    assertEquals("Site", site.getAccessibleContext().getAccessibleName());
+    assertEquals("Select", select.getText());
+    toolsOption.doClick(0);
+    assertEquals("", select.getText());
+    paint(settings, "preferences-" + theme.id(), 800, 590);
+    layoutAt(view, 960, 640);
+    assertInFrame(view, site);
+    assertDemoSourceVisible(view);
+    assertDemoPreviewVisible(view);
+    writeScreenshot(view, "icons-" + theme.id());
+    names.doClick(0);
+    toolsOption.doClick(0);
+    assertEquals("Site", site.getText());
+  }
+
+  private static void exerciseExplore(WorkspaceView view) {
+    var desk = assertInstanceOf(StudioDesk.class, view.dockHost());
+    layoutAt(view, 1440, 900);
+    view.run("studio.explore");
+    assertEquals("explore", desk.selectedTaskPane());
+    var tools = find(view, Explore.class, null);
+    assertNotNull(tools);
+    String id = "extension.fixture.action.inspect";
+    view.siteActions().register(SiteActions.SiteAction.of(id, "Inspect terrain", () -> {}));
+    tools.refresh();
+    assertNotNull(find(tools, JButton.class, id));
+    view.siteActions().remove(id);
+    tools.refresh();
+    assertNull(find(tools, JButton.class, id));
+    var preview = view.view3dPane();
+    view.run("scene.mode-3d");
+    preview.cutAbove(60);
+    layoutAt(view, 1440, 900);
+    assertTrue(find(view, JButton.class, "camera.cut-clear").getWidth() > 0);
+    preview.cutAbove(null);
+  }
+
+  private static void captureDemoExplore(WorkspaceView view, Theme theme) {
+    layoutAt(view, 1440, 900);
+    var tools = find(view, Explore.class, null);
+    assertInFrame(view, tools);
+    var frame = find(tools, JButton.class, "view.show-selection");
+    assertInFrame(view, frame);
+    assertFalse(frame.isEnabled());
+    var reason = find(tools, JTextArea.class, "view.show-selection.reason");
+    assertInFrame(view, reason);
+    String alreadyVisible = "The selection is already in view.";
+    assertEquals(alreadyVisible, reason.getText());
+    assertEquals(alreadyVisible, frame.getAccessibleContext().getAccessibleDescription());
+    assertDemoSourceVisible(view);
+    assertDemoPreviewVisible(view);
+    writeScreenshot(view, "explore-" + theme.id());
+  }
+
+  private static void openCompactRunDrawer(WorkspaceView view) {
+    view.run("view.annotations");
+    assertNotNull(find(view, JButton.class, "studio.discuss-note"));
+    assertNotNull(view.unavailableReason("studio.discuss-note"));
+    view.run("view.plan");
+    assertNotNull(find(view, JButton.class, "studio.plan-history"));
+    view.run("studio.plan-history");
+    assertNotNull(find(view, JButton.class, "studio.plan-current"));
+    view.run("studio.plan-current");
+    view.run("view.site");
+    view.run("view.editor");
+    layoutAt(view, 960, 640);
+    view.run("view.runs");
+    // Keep the empty drawer example while the editor and preview show the demo selection.
+    view.run("run.clear-finished");
+  }
+
+  private static void verifyCompactWorkspace(WorkspaceView view, Theme theme) {
+    var desk = assertInstanceOf(StudioDesk.class, view.dockHost());
+    var preview = view.view3dPane();
+    assertEquals("run", desk.selectedDrawerPane());
+    layoutAt(view, 960, 640);
+    var run = find(view, RunPane.class, null);
+    assertInFrame(view, find(run, EmptyState.class, null));
+    assertDemoSourceVisible(view);
+    assertFalse(desk.isOpen("view3d"));
+    writeScreenshot(view, "compact-" + theme.id());
+    var site = find(view, JButton.class, "view.site");
+    assertTrue(site.getWidth() >= site.getPreferredSize().width);
+    assertTrue(site.getHeight() >= site.getPreferredSize().height);
+    assertTrue(preview.getHeight() > 200);
+    view.run(DockActions.focusId("view3d"));
+    layoutAt(view, 960, 640);
+    assertEquals("run", desk.selectedDrawerPane());
+    assertInFrame(view, find(run, EmptyState.class, null));
+    assertFalse(desk.isOpen("editor"));
+    assertDemoPreviewVisible(view);
+    writeScreenshot(view, "compact-preview-" + theme.id());
+    view.run("view.editor");
+    view.run("studio.close-drawer");
+    assertEquals("site", desk.selectedTaskPane());
+    assertNull(desk.selectedDrawerPane());
+    assertSame(preview, view.view3dPane());
+    var older = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH);
+    var selected = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.now());
+    var menu =
+        view.workspaceToolbar()
+            .snapshotMenu(List.of(older, selected), selected.digest(), entry -> {});
+    assertTrue(((JRadioButtonMenuItem) menu.getComponent(0)).isSelected());
+    assertEquals(1, ((JMenu) menu.getComponent(menu.getComponentCount() - 1)).getItemCount());
   }
 
   @Test
@@ -569,54 +826,57 @@ class StudioDeskTest {
       named = "java.awt.headless",
       matches = "false")
   void idleAgent() throws Exception {
-    var count = new java.util.concurrent.atomic.AtomicInteger();
-    var ready =
-        new java.util.concurrent.FutureTask<>(() -> {
-          var owner = open(Theme.DARK);
-          var original = RepaintManager.currentManager(owner);
+    var frame =
+        showWorkspaceWindow(
+            "Assembly Studio layout check",
+            Theme.DARK,
+            new Dimension(1440, 900),
+            () -> new WorkspaceView(DemoSite.open(DEMO_SITE)));
+    var owner = (WorkspaceView) frame.getContentPane();
+    var original = CellEditorWorkspaceTest.onEdt(() -> RepaintManager.currentManager(owner));
+    var count = new AtomicInteger();
+    try {
+      SwingUtilities.invokeAndWait(() ->
           RepaintManager.setCurrentManager(
               new RepaintManager() {
                 @Override
                 public void addInvalidComponent(JComponent child) {
-                  if (child instanceof org.assemblyengine.studio.ui.MarkdownPane
-                      && child.isShowing()) count.incrementAndGet();
+                  if (child instanceof MarkdownPane && child.isShowing()) count.incrementAndGet();
                   super.addInvalidComponent(child);
                 }
-              });
-          var window = new JFrame("Assembly Studio layout check");
-          window.setContentPane(owner);
-          window.setSize(1440, 900);
-          window.setVisible(true);
-          owner.run("view.annotations");
-          var notes = (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
-          var entries = notes.refresh();
-          entries.thenAccept(items ->
-              SwingUtilities.invokeLater(() -> {
-                notes.select(items.getFirst().id());
-                owner.run("studio.discuss-note");
               }));
-          return (Runnable)
-              () -> {
-                try {
-                  assertEquals("agent", owner.dockHost().selectedTaskPane());
-                  assertNotNull(find(owner, org.assemblyengine.studio.ui.MarkdownPane.class, null));
-                } finally {
-                  window.dispose();
-                  owner.dispose();
-                  RepaintManager.setCurrentManager(original);
-                }
-              };
-        });
-    SwingUtilities.invokeAndWait(ready);
-    var close = ready.get();
-    try {
+      discussFirstNote(owner);
       Thread.sleep(2500);
       count.set(0);
       Thread.sleep(1200);
       assertTrue(count.get() < 20, "Idle reply layout requests " + count.get());
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("agent", owner.dockHost().selectedTaskPane());
+        assertNotNull(find(owner, MarkdownPane.class, null));
+      });
     } finally {
-      SwingUtilities.invokeAndWait(close);
+      SwingUtilities.invokeAndWait(() -> {
+        try {
+          closeWorkspace(owner);
+        } finally {
+          RepaintManager.setCurrentManager(original);
+        }
+      });
     }
+  }
+
+  private static void discussFirstNote(WorkspaceView owner) throws Exception {
+    var notes =
+        CellEditorWorkspaceTest.onEdt(() -> {
+          owner.run("view.annotations");
+          return (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
+        });
+    // Keep the action on the test's timeline so a late load cannot select a note after teardown.
+    var entries = CellEditorWorkspaceTest.onEdt(notes::refresh).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      notes.select(entries.getFirst().id());
+      owner.run("studio.discuss-note");
+    });
   }
 
   @Test
@@ -666,10 +926,7 @@ class StudioDeskTest {
       verifyAdoptionUndo(owner, original);
       captureInspector(owner, "restored");
     } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        frame.dispose();
-        owner.dispose();
-      });
+      SwingUtilities.invokeAndWait(() -> closeWorkspace(owner));
     }
   }
 
