@@ -507,16 +507,18 @@ final class ElementInspector extends ToolWindow {
     listener.accept(members);
   }
 
-  void commit(String member, MemberValue value, Consumer<String> done) {
-    commit(member, value, () -> true, done);
-  }
-
-  void commit(String member, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
-    String act = gripAct(member, value);
+  void commit(
+      ShapeId address, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
     var selected = members;
-    String label = selected == null ? null : memberEditName(selected.members(), member);
+    if (selected == null) {
+      done.accept("No element selected");
+      return;
+    }
+    var reply = selected.members();
+    String act = gripAct(address, writtenMemberValue(reply, address.member()), value);
+    String label = memberEditName(reply, address);
     commit(
-        memberEditAddress(member),
+        address,
         value,
         act,
         unchanged,
@@ -530,16 +532,9 @@ final class ElementInspector extends ToolWindow {
         });
   }
 
-  private String gripAct(String member, MemberValue value) {
-    var shape = shapes == null ? null : shapes.currentShape().orElse(null);
-    if (shape == null
-        || !shape.id().member().equals(member)
-        || !(shape.value() instanceof MemberValue.BoxValue before)) return "Move";
-    var id = shape.id();
-    if (id.row() >= 0
-        && value instanceof MemberValue.RecordsValue rows
-        && id.row() < rows.rows().size()) value = rows.rows().get(id.row()).get(id.field());
-    if (!(value instanceof MemberValue.BoxValue after)) return "Move";
+  private static String gripAct(ShapeId address, MemberValue prior, MemberValue value) {
+    if (!(gripValue(address, prior) instanceof MemberValue.BoxValue before)
+        || !(gripValue(address, value) instanceof MemberValue.BoxValue after)) return "Move";
     var a = before.span();
     var b = after.span();
     return a.max().x() - a.min().x() == b.max().x() - b.min().x()
@@ -547,6 +542,14 @@ final class ElementInspector extends ToolWindow {
             && a.max().z() - a.min().z() == b.max().z() - b.min().z()
         ? "Move"
         : "Resize";
+  }
+
+  private static MemberValue gripValue(ShapeId address, MemberValue member) {
+    if (address.field() == null) return member;
+    if (!(member instanceof MemberValue.RecordsValue rows)
+        || address.row() < 0
+        || address.row() >= rows.rows().size()) return null;
+    return rows.rows().get(address.row()).get(address.field());
   }
 
   void commit(
@@ -680,15 +683,18 @@ final class ElementInspector extends ToolWindow {
   }
 
   private void memberWritten(WorkspaceClient.Members input, String name, MemberValue next) {
-    var prior =
-        input.members().stream()
-            .filter(member -> member.name().equals(name))
-            .findFirst()
-            .flatMap(Member::written)
-            .map(Member.Written::value)
-            .orElse(null);
+    var prior = writtenMemberValue(input, name);
     if (!Objects.equals(prior, next))
       memberWritten.accept(new MemberChange(input.element().name(), name, prior, next));
+  }
+
+  private static MemberValue writtenMemberValue(WorkspaceClient.Members input, String name) {
+    return input.members().stream()
+        .filter(member -> member.name().equals(name))
+        .findFirst()
+        .flatMap(Member::written)
+        .map(Member.Written::value)
+        .orElse(null);
   }
 
   void showDesignMessage(JComponent message, boolean inStrip) {

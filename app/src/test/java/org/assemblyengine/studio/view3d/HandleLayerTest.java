@@ -167,8 +167,8 @@ class HandleLayerTest {
               shapes,
               ElementShapes::fallbackName,
               path -> "before",
-              (member, value, guard, done) -> {
-                assertEquals("pads", member);
+              (address, value, guard, done) -> {
+                assertEquals(new ElementShapes.ShapeId("pads", 1, "box"), address);
                 assertTrue(guard.getAsBoolean());
                 printed.add(value);
                 done.accept(null);
@@ -573,8 +573,8 @@ class HandleLayerTest {
         new HandleLayer(
             pane,
             path -> "original",
-            (member, value, guard, done) -> {
-              assertEquals("box", member);
+            (address, value, guard, done) -> {
+              assertEquals(new ElementShapes.ShapeId("box", -1, null), address);
               assertTrue(guard.getAsBoolean());
               changes.add(value);
               done.accept(null);
@@ -831,6 +831,19 @@ class HandleLayerTest {
     });
   }
 
+  @Test
+  void retryWritesTheOriginalGripAddress() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.done.accept("The design edit could not be saved.");
+        fixture.pane.retryEdit();
+        assertEquals(List.of(PointGripFixture.SECOND, PointGripFixture.SECOND), fixture.addresses);
+        assertEquals(List.of(fixture.prints.getFirst(), fixture.prints.getFirst()), fixture.prints);
+      }
+    });
+  }
+
   private enum Interruption {
     DECLARATION,
     ELEMENT,
@@ -902,6 +915,7 @@ class HandleLayerTest {
     final ElementShapes shapes = new ElementShapes();
     final HandleLayer layer;
     final List<MemberValue> prints = new ArrayList<>();
+    final List<ElementShapes.ShapeId> addresses = new ArrayList<>();
     String text = "points before the move";
     Consumer<String> done;
 
@@ -914,9 +928,9 @@ class HandleLayerTest {
               pane,
               shapes,
               path -> text,
-              (member, value, unchanged, callback) -> {
-                assertEquals("points", member);
+              (address, value, unchanged, callback) -> {
                 assertTrue(unchanged.getAsBoolean());
+                addresses.add(address);
                 prints.add(value);
                 done = callback;
               });
@@ -928,6 +942,7 @@ class HandleLayerTest {
       layer.focusAccessibleHandle(1);
       assertEquals(SECOND, shapes.current().orElseThrow());
       layer.run("handles.right");
+      assertEquals(List.of(SECOND), addresses);
       assertEquals(List.of(new MemberValue.PositionsValue(MOVED)), prints);
     }
 

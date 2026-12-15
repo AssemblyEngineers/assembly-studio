@@ -677,7 +677,8 @@ class ChangedOnDiskRealWorkspaceTest {
       var shape = shapes.currentShape().orElseThrow();
       var span = ((MemberValue.BoxValue) shape.value()).span();
       var moved = new MemberValue.BoxValue(new Span(eastOf(span.min()), eastOf(span.max())));
-      inspector.commit(shape.id().member(), shapes.withValue(shape.id(), moved), failure::complete);
+      inspector.commit(
+          shape.id(), shapes.withValue(shape.id(), moved), () -> true, failure::complete);
     });
     return failure.get(30, TimeUnit.SECONDS);
   }

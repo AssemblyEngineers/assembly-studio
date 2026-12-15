@@ -48,6 +48,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -513,7 +514,13 @@ class InspectorFormTest {
       assertFalse(locked.inspector().canRunFormAction("inspector.addSetting"));
       assertFalse(locked.inspector().canRunFormAction("inspector.redraw"));
       assertFalse(locked.inspector().canRunFormAction("inspector.pickLevel"));
-      locked.inspector().commit("grade", new MemberValue.NumberValue("2/7"), refusal::complete);
+      locked
+          .inspector()
+          .commit(
+              new ShapeId("grade", -1, null),
+              new MemberValue.NumberValue("2/7"),
+              () -> true,
+              refusal::complete);
       locked.inspector().dispose();
     });
     assertEquals("piece.ae is in a locked library and can't be edited here.", refusal.get());
@@ -531,7 +538,11 @@ class InspectorFormTest {
       SwingUtilities.invokeAndWait(() ->
           fixture
               .inspector()
-              .commit("grade", new MemberValue.NumberValue("2/7"), unchanged::get, done::complete));
+              .commit(
+                  new ShapeId("grade", -1, null),
+                  new MemberValue.NumberValue("2/7"),
+                  unchanged::get,
+                  done::complete));
       if (scenario != 0) {
         if (scenario == 1) unchanged.set(false);
         else SwingUtilities.invokeAndWait(() -> fixture.selection().select(null));

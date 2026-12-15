@@ -241,6 +241,49 @@ public class InspectorViewTest {
   }
 
   @Test
+  void modeChangesKeepAChosenGripOnlyWhileItsProjectionShowsIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      try (var focus = new Focus();
+          var fixture = new Fixture()) {
+        fixture.selectPad(ViewMode.ELEVATION);
+        fixture.selectPad(ViewMode.PLAN);
+        var pane = fixture.pane;
+        var slice = pane.sliceView();
+        focus.give(slice);
+        pane.focusFirstGrip();
+        assertStatus(
+            pane, "Pad 1, top north west corner. Arrows move X and Z. Shift Up and Down move Y.");
+
+        fixture.selectPad(ViewMode.ELEVATION);
+        assertStatus(
+            pane, "Pad 1, top north west corner. Arrows move X and Y. Shift Up and Down move Z.");
+
+        fixture.selectPad(ViewMode.SCENE);
+        focus.give(pane);
+        focus.redispatchEvent(slice, new FocusEvent(slice, FocusEvent.FOCUS_LOST, false, pane));
+        focus.redispatchEvent(pane, new FocusEvent(pane, FocusEvent.FOCUS_GAINED, false, slice));
+        layout(pane);
+        assertStatus(
+            pane, "Pad 1, top north west corner. Arrows move X and Z. Shift Up and Down move Y.");
+
+        fixture.selectPad(ViewMode.PLAN);
+        focus.give(slice);
+        var southEast = slice.shapePixel(12, -58, 10);
+        mouse(slice, MouseEvent.MOUSE_PRESSED, southEast[0], southEast[1]);
+        mouse(slice, MouseEvent.MOUSE_RELEASED, southEast[0], southEast[1]);
+        assertStatus(
+            pane, "Pad 1, top south east corner. Arrows move X and Z. Shift Up and Down move Y.");
+
+        fixture.selectPad(ViewMode.ELEVATION);
+        assertFalse(statusArea(pane).isVisible());
+        focus.key(slice, KeyEvent.VK_RIGHT, 0);
+        assertTrue(fixture.printed.isEmpty());
+      }
+    });
+  }
+
+  @Test
   void planeDragAndLevelNudgesPrintOnlyTheLevel() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -1049,11 +1092,11 @@ public class InspectorViewTest {
     }
 
     private void print(
-        String member,
+        ElementShapes.ShapeId address,
         MemberValue value,
         java.util.function.BooleanSupplier guard,
         java.util.function.Consumer<String> done) {
-      assertEquals("pads", member);
+      assertEquals("pads", address.member());
       assertTrue(guard.getAsBoolean());
       printed.add(value);
       var previous = reply.retained();

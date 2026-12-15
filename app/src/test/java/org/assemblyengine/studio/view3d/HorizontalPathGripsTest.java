@@ -411,9 +411,9 @@ class HorizontalPathGripsTest {
               pane,
               shapes,
               path -> "original",
-              (member, value, guard, done) -> {
+              (address, value, guard, done) -> {
                 assertTrue(guard.getAsBoolean());
-                prints.add(new TypedHandles.Change(member, value));
+                prints.add(new TypedHandles.Change(address.member(), value));
                 done.accept(null);
               });
       layer.show(TARGET, members(), false);

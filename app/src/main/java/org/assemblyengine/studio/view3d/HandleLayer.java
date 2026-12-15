@@ -41,9 +41,14 @@ public final class HandleLayer {
   private static final String MOVE_PROBLEM = "handle-move";
   private static final String OPEN_FILE = "handles.open-design-file";
 
+  /// The address names the grip. The value is the complete member value sent to the Engine.
   @FunctionalInterface
   public interface Commit {
-    void apply(String member, MemberValue value, BooleanSupplier unchanged, Consumer<String> done);
+    void apply(
+        ElementShapes.ShapeId address,
+        MemberValue value,
+        BooleanSupplier unchanged,
+        Consumer<String> done);
   }
 
   private record PointerSample(int x, int y, boolean shift) {}
@@ -54,12 +59,20 @@ public final class HandleLayer {
       TypedHandles.Handle handle,
       ElementShapes.LevelId level) {}
 
+  private enum FocusIntent {
+    INITIAL,
+    CHOSEN,
+    DISARMED
+  }
+
   /// The writer can finish before or after the Inspector delivers the new binding. Only the writer
   /// owns the busy state, since a check with findings may never return members.
   private final class GripEdit {
     final long request = generation;
     final GripInspection inspection;
     final Grip grip;
+    // The edit address can differ from the Inspector selection held by the focus guard.
+    final ElementShapes.ShapeId address;
     final String before;
     final String label;
     final int index;
@@ -73,6 +86,7 @@ public final class HandleLayer {
       this.label = label;
       this.index = index;
       grip = gripAt(index);
+      address = gripAddress(index);
     }
 
     boolean unchanged() {
@@ -112,9 +126,10 @@ public final class HandleLayer {
   private ElementShapes.ShapeId selectedAddress;
   private Consumer<Path> openDesignFile;
   private String fileToOpen;
+  // The grip belongs to the current binding. Temporary focus loss only suspends its input and ring.
   private int focused = -1;
+  private FocusIntent focusIntent = FocusIntent.INITIAL;
   private int hovered = -1;
-  private boolean waitForTab;
   private int dragging = -1;
   private PointerSample press;
   private PointerSample lastDragSample;
@@ -156,15 +171,18 @@ public final class HandleLayer {
     bindKeys(pane);
     bindKeys(pane.sliceView());
     pane.sliceView().onViewChange(this::cancelDragOnCutChange);
-    pane.onModeChange(() -> {
-      cancel();
-      boolean editing = gripEdit != null;
-      retireGripEdit();
-      waitForTab = editing;
-      focused = focusAfterRefresh(null);
-      pane.refreshHandleTraversal();
-      pane.handleReadoutChanged();
-    });
+    pane.onModeChange(this::modeChanged);
+  }
+
+  private void modeChanged() {
+    cancel();
+    // Only initial keyboard entry may choose the first grip in a new projection.
+    if (gripEdit != null
+        || focusIntent == FocusIntent.CHOSEN && (!hasEditableHandles() || !visible(focused)))
+      clearGripFocus();
+    else if (focusIntent == FocusIntent.INITIAL) focused = focusAfterRefresh(null);
+    pane.refreshHandleTraversal();
+    pane.handleReadoutChanged();
   }
 
   private void bindKeys(JComponent canvas) {
@@ -206,19 +224,19 @@ public final class HandleLayer {
         new FocusAdapter() {
           @Override
           public void focusGained(FocusEvent event) {
+            if (event.getComponent() != canvas()) return;
             if (focused < 0) focused = focusAfterRefresh(null);
+            resumeGripEdit();
             pane.handleReadoutChanged();
             pane.repaint();
           }
 
           @Override
           public void focusLost(FocusEvent event) {
+            // The hidden canvas can lose focus after a grip press on the newly shown canvas.
+            if (event.getComponent() != canvas()) return;
             cancel();
-            focused = -1;
-            if (event.getComponent() == canvas()) {
-              waitForTab = gripEdit != null;
-              retireGripEdit();
-            }
+            if (!event.isTemporary()) clearGripFocus();
             pane.handleReadoutChanged();
             pane.repaint();
           }
@@ -242,10 +260,7 @@ public final class HandleLayer {
     boolean sameBinding = sameBinding(target, members);
     if (sameBinding && keepsPreview(members, locked, uneditableMembers)) return;
     if (gripEdit != null) gripEdit.inspect(target, members);
-    if (focused >= 0 && (locked || !sameBinding)) {
-      focused = -1;
-      waitForTab = true;
-    }
+    if (focused >= 0 && (locked || !sameBinding)) disarmGrip();
     shownTarget = target;
     shownMembers = members;
     cancel();
@@ -335,9 +350,21 @@ public final class HandleLayer {
   }
 
   private void clearGripFocus() {
-    if (focused >= 0 || gripEdit != null) waitForTab = true;
-    focused = -1;
+    if (focused >= 0 || gripEdit != null) disarmGrip();
     retireGripEdit();
+  }
+
+  private void disarmGrip() {
+    focused = -1;
+    focusIntent = FocusIntent.DISARMED;
+  }
+
+  private void chooseGrip(int index) {
+    if (index < 0) disarmGrip();
+    else {
+      focused = index;
+      focusIntent = FocusIntent.CHOSEN;
+    }
   }
 
   private void retireGripEdit() {
@@ -362,7 +389,7 @@ public final class HandleLayer {
     levels = model == null ? List.of() : shownLevels();
     footprint = model == null ? null : LevelGrip.Footprint.of(model.value());
     focused = focusAfterRefresh(previous);
-    if (previous != null && focused < 0) waitForTab = true;
+    if (previous != null && focused < 0) disarmGrip();
     resumeGripEdit();
     pane.refreshHandleTraversal();
     pane.handleReadoutChanged();
@@ -381,9 +408,9 @@ public final class HandleLayer {
   }
 
   private int focusAfterRefresh(Grip previous) {
-    if (pending() || !hasEditableHandles() || !canvas().isFocusOwner()) return -1;
+    if (pending() || !hasEditableHandles()) return -1;
     if (previous != null) return findGrip(previous);
-    return waitForTab ? -1 : firstVisible();
+    return focusIntent == FocusIntent.INITIAL && canvas().isFocusOwner() ? firstVisible() : -1;
   }
 
   private Grip gripAt(int index) {
@@ -472,8 +499,7 @@ public final class HandleLayer {
 
   void enterCanvasFromOutline() {
     retireGripEdit();
-    waitForTab = true;
-    focused = -1;
+    disarmGrip();
     canvas().requestFocusInWindow();
     pane.handleReadoutChanged();
     pane.repaint();
@@ -502,9 +528,8 @@ public final class HandleLayer {
       bringGripsIntoSlice();
       first = firstVisible();
     }
-    focused = first;
-    if (focused < 0) return;
-    waitForTab = false;
+    chooseGrip(first);
+    if (first < 0) return;
     canvas().requestFocusInWindow();
     pane.handleReadoutChanged();
     pane.repaint();
@@ -681,13 +706,12 @@ public final class HandleLayer {
     int next = focused < 0 && direction < 0 ? count() - 1 : focused + direction;
     while (next >= 0 && next < count() && !visible(next)) next += direction;
     if (next < 0 || next >= count()) {
+      clearGripFocus();
       if (direction < 0) canvas().transferFocusBackward();
       else canvas().transferFocus();
-      focused = -1;
     } else {
       shapes.selectInCanvas(gripAddress(next));
-      waitForTab = false;
-      focused = next;
+      chooseGrip(next);
     }
     pane.handleReadoutChanged();
     pane.repaint();
@@ -704,6 +728,7 @@ public final class HandleLayer {
 
   private void nudge(int dx, int dy, int dz) {
     if (!begin(focused)) return;
+    chooseGrip(dragging);
     try {
       var level = levelGrip(dragging);
       if (level == null) model.move(dx, dy, dz);
@@ -790,7 +815,7 @@ public final class HandleLayer {
     refusedMessage = null;
     var change = edit.inspection.change();
     commit.apply(
-        change.member(), change.value(), edit::unchanged, refusal -> finishWrite(edit, refusal));
+        edit.address, change.value(), edit::unchanged, refusal -> finishWrite(edit, refusal));
     pane.repaint();
   }
 
@@ -809,7 +834,6 @@ public final class HandleLayer {
     edit.savedText = now;
     if (edit.match == Match.ORIGINAL) {
       // The old interpretation is unusable as soon as the writer changes the buffer.
-      waitForTab = true;
       clearPreview();
     }
     if (now == null) gripEdit = null;
@@ -823,17 +847,22 @@ public final class HandleLayer {
   private void resumeGripEdit() {
     var edit = gripEdit;
     if (edit == null || pending() || edit.awaitingInspection()) return;
+    if (canResumeGripEdit(edit)) {
+      // A matching inspection can arrive while the window is inactive. A permanent focus
+      // transfer retires the edit, but temporary focus loss allows this exact grip to resume.
+      if (!canvas().isFocusOwner()) return;
+      chooseGrip(findGrip(edit.grip));
+    }
     gripEdit = null;
-    if (!edit.follow
-        || edit.match != Match.EDITED
-        || !edit.savedText.equals(text.apply(edit.file()))
-        || readOnly
-        || pane.hasToolSession()
-        || pane.slicePane().isPlanShowing()
-        || !canvas().isFocusOwner()) return;
-    // The Inspector owns its address bookkeeping. The preview only re-arms its own grip.
-    focused = findGrip(edit.grip);
-    waitForTab = focused < 0;
+  }
+
+  private boolean canResumeGripEdit(GripEdit edit) {
+    return edit.follow
+        && edit.match == Match.EDITED
+        && edit.savedText.equals(text.apply(edit.file()))
+        && !readOnly
+        && !pane.hasToolSession()
+        && !pane.slicePane().isPlanShowing();
   }
 
   private void handleRefusal(GripEdit edit, String refusal, String now) {
@@ -871,7 +900,7 @@ public final class HandleLayer {
     model = null;
     levels = List.of();
     footprint = null;
-    focused = -1;
+    disarmGrip();
     hovered = -1;
     refusedIndex = -1;
     refusedMessage = null;
@@ -1014,8 +1043,7 @@ public final class HandleLayer {
     if (pending()) return hit >= 0;
     if (hit < 0) {
       retireGripEdit();
-      waitForTab = true;
-      focused = -1;
+      disarmGrip();
       hovered = -1;
       pane.handleReadoutChanged();
       pane.repaint();
@@ -1023,8 +1051,7 @@ public final class HandleLayer {
     }
     observeDrag();
     shapes.selectInCanvas(gripAddress(hit));
-    waitForTab = false;
-    focused = hit;
+    chooseGrip(hit);
     hovered = hit;
     canvas().requestFocusInWindow();
     pointerOwned = true;
@@ -1218,8 +1245,7 @@ public final class HandleLayer {
   void focusAccessibleHandle(int index) {
     if (accessibleHandleUnavailableReason(index) != null) return;
     shapes.selectInCanvas(gripAddress(index));
-    waitForTab = false;
-    focused = index;
+    chooseGrip(index);
     hovered = -1;
     canvas().requestFocusInWindow();
     pane.handleReadoutChanged();
