@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.json.Json;
 
 /// Uses the recorded floor plan's cell and block list shapes, with smaller disposable scopes.
@@ -30,6 +31,8 @@ final class StagedOperationFixture {
   private static final Path FLOOR =
       Path.of("src/test/resources/contracts/plan-directory/staged/.ae/plans/p-e97e74ba688be2ce");
   private static final String INDEX = "index/manifest.json";
+  // The 27 contiguous writes extend the stone run through the chest and 26 air cells.
+  private static final List<Integer> APPLIED_BLOCK_RUNS = List.of(0, 256, 1, 16155, 3, 81893);
 
   final Path root;
   final Path site;
@@ -68,10 +71,18 @@ final class StagedOperationFixture {
             [ "$PWD" = "$root/site" ] && [ "$1" = --json ] || exit 2
             printf '%s\\n' "$@" >> "$root/arguments"
             case "$2:$3:$4" in
-              apply:p-*:--dry-run|check:r-*:--snapshot) ;;
+              apply:p-*:--dry-run) ;;
+              apply:p-*:--servers)
+                /bin/cp -R "$root/applied/receipts" "$root/applied/index" . ;;
+              check:r-*:--snapshot)
+                if [ -f "$root/$3.check" ]; then
+                  /bin/cat "$root/$3.check"
+                  exit
+                fi ;;
               rollback:r-000000000003:--servers|rollback:--stage:r-000000000003)
-                [ -d "$root/reversed" ] || exit 2
                 /bin/cp -R "$root/reversed/receipts" "$root/reversed/index" . ;;
+              rollback:--stage:r-000000000002)
+                /bin/cp -R "$root/remaining/receipts" "$root/remaining/index" . ;;
               fetch:snapshot:--servers|fetch:registry:--servers)
                 [ -f "$root/$3.reply" ] || exit 2
                 /bin/cp -R "$root/$3/." .ae
@@ -186,14 +197,40 @@ final class StagedOperationFixture {
   }
 
   void saveApplied(Plan plan, int... counts) throws IOException {
-    saveIndex(site, List.of(FIRST, SECOND, THIRD).get(counts.length - 1));
+    saveApplied(site, plan, counts);
+  }
+
+  private static void saveApplied(Path store, Plan plan, int... counts) throws IOException {
+    var receiptIds = List.of(FIRST, SECOND, THIRD);
+    saveIndex(store, receiptIds.get(counts.length - 1));
     int offset = 0;
     for (int stage = 0; stage < counts.length; stage++) {
       var units = plan.units().subList(offset, offset + counts[stage]);
-      saveReceipt(
-          site, plan.id(), List.of(FIRST, SECOND, THIRD).get(stage), units, "done", stage, null);
+      saveReceipt(store, plan.id(), receiptIds.get(stage), units, "done", stage, null);
       offset += counts[stage];
     }
+  }
+
+  void prepareStagedApply(Plan plan, String snapshot) throws IOException {
+    saveApplied(root.resolve("applied"), plan, 10, 10, 7);
+    for (var receipt : List.of(FIRST, SECOND, THIRD)) {
+      Files.writeString(
+          root.resolve(receipt + ".check"),
+          """
+          {"event":"started","command":"check","receipt_id":"%1$s","snapshot":"%2$s"}
+          {"event":"finished","receipt_id":"%1$s","plan_id":"%3$s","verdict":"landed","not_checked":[]}
+          """
+              .formatted(receipt, snapshot, plan.id()));
+    }
+    reply(
+        """
+        {"event":"started","command":"apply","server":"sandbox","plan_id":"%1$s"}
+        {"event":"stage_finished","stage":0,"receipt_id":"r-000000000001","path":"receipts/r-000000000001","plan_id":"%1$s","cells":10}
+        {"event":"stage_finished","stage":1,"receipt_id":"r-000000000002","path":"receipts/r-000000000002","plan_id":"%1$s","cells":10}
+        {"event":"stage_finished","stage":2,"receipt_id":"r-000000000003","path":"receipts/r-000000000003","plan_id":"%1$s","cells":7}
+        {"event":"finished","plan_id":"%1$s","cells":27}
+        """
+            .formatted(plan.id()));
   }
 
   void replaceMiddleWithAnotherPlansReceipt(Plan other) throws IOException {
@@ -208,6 +245,39 @@ final class StagedOperationFixture {
       prepareStageReversal(after, plan, SECOND, FIFTH, 10, 20);
       prepareStageReversal(after, plan, FIRST, REVERSAL, 0, 10);
     }
+  }
+
+  void prepareRemainingReversal(Plan plan) throws IOException {
+    var after = root.resolve("remaining");
+    saveIndex(after, REVERSAL);
+    prepareStageReversal(after, plan, SECOND, FIFTH, 10, 20);
+    prepareStageReversal(after, plan, FIRST, REVERSAL, 0, 10);
+    reply(
+        """
+        {"event":"started","command":"rollback","receipt_id":"r-000000000002","server":"sandbox"}
+        {"event":"stage_finished","stage":1,"receipt_id":"r-000000000005","rolls_back":"r-000000000002","path":"receipts/r-000000000005","cells":10}
+        {"event":"stage_finished","stage":0,"receipt_id":"r-000000000006","rolls_back":"r-000000000001","path":"receipts/r-000000000006","cells":10}
+        {"event":"finished","rolls_back":"r-000000000002","cells":20}
+        """);
+  }
+
+  void reportLastStageReversed() throws IOException {
+    reply(
+        """
+        {"event":"started","command":"rollback","server":"sandbox","receipt_id":"r-000000000003"}
+        {"event":"finished","receipt_id":"r-000000000004","rolls_back":"r-000000000003","path":"receipts/r-000000000004","cells":7}
+        """);
+  }
+
+  void reportAllStagesReversed() throws IOException {
+    reply(
+        """
+        {"event":"started","command":"rollback","receipt_id":"r-000000000003","server":"sandbox"}
+        {"event":"stage_finished","stage":2,"receipt_id":"r-000000000004","rolls_back":"r-000000000003","path":"receipts/r-000000000004","cells":7}
+        {"event":"stage_finished","stage":1,"receipt_id":"r-000000000005","rolls_back":"r-000000000002","path":"receipts/r-000000000005","cells":10}
+        {"event":"stage_finished","stage":0,"receipt_id":"r-000000000006","rolls_back":"r-000000000001","path":"receipts/r-000000000006","cells":10}
+        {"event":"finished","rolls_back":"r-000000000003","cells":27}
+        """);
   }
 
   private void prepareStageReversal(
@@ -319,8 +389,7 @@ final class StagedOperationFixture {
   record Snapshot(String digest, Path tile) {}
 
   Snapshot saveAppliedSnapshot() throws IOException {
-    // The 27 contiguous writes extend the stone run through the chest and 26 air cells.
-    return saveSnapshot(site.resolve(".ae"), 20, List.of(0, 256, 1, 16155, 3, 81893));
+    return saveSnapshot(site.resolve(".ae"), 20, APPLIED_BLOCK_RUNS);
   }
 
   Snapshot saveOriginalSnapshot() throws IOException {
@@ -330,7 +399,28 @@ final class StagedOperationFixture {
   record Refresh(String manifestDigest, Snapshot storedSnapshot) {}
 
   Refresh allowRefresh() throws IOException {
-    var snapshot = saveSnapshot(root.resolve("snapshot"), 40, List.of());
+    return allowRefresh(40, List.of());
+  }
+
+  Refresh allowRefreshAfterApply() throws IOException {
+    return allowRefresh(20, APPLIED_BLOCK_RUNS);
+  }
+
+  Refresh allowRefreshAfterLastStageReversal() throws IOException {
+    // Only the first 20 contiguous positions should still contain the Apply writes.
+    return allowRefresh(40, List.of(0, 256, 1, 16148, 3, 81900));
+  }
+
+  Refresh allowRefreshAfterRemainingReversal() throws IOException {
+    return allowRefresh(60, List.of());
+  }
+
+  void withholdSnapshotReply() throws IOException {
+    Files.delete(root.resolve("snapshot.reply"));
+  }
+
+  private Refresh allowRefresh(int tick, List<Integer> runs) throws IOException {
+    var snapshot = saveSnapshot(root.resolve("snapshot"), tick, runs);
     var box = new TreeMap<>(Map.of("count_x", 1, "count_z", 1, "cx", 0, "cz", 0));
     String manifest =
         Json.encode(
@@ -343,7 +433,7 @@ final class StagedOperationFixture {
                     "min_y",
                     -64,
                     "tick",
-                    40,
+                    tick,
                     "tiles",
                     List.of(new TreeMap<>(Map.of("box", box, "digest", snapshot.digest()))))));
     String manifestId = fingerprint(manifest).substring(7);
@@ -394,6 +484,26 @@ final class StagedOperationFixture {
   List<String> arguments() throws IOException {
     var log = root.resolve("arguments");
     return Files.exists(log) ? Files.readAllLines(log) : List.of();
+  }
+
+  Invocation invocation(List<String> arguments) {
+    return new Invocation(engines.current().orElseThrow().executable(), site, arguments);
+  }
+
+  List<String> rollbackArguments(String receipt, boolean all) {
+    var args = new ArrayList<>(List.of("--json", "rollback"));
+    if (all) args.add("--stage");
+    args.addAll(List.of(receipt, "--servers", config.toString(), "--server", SERVER));
+    return List.copyOf(args);
+  }
+
+  List<String> fetchArguments(String kind) {
+    var args =
+        new ArrayList<>(
+            List.of("--json", "fetch", kind, "--servers", config.toString(), "--server", SERVER));
+    if (kind.equals("snapshot"))
+      args.addAll(List.of("--dimension", DIMENSION, "--region", "0,0,1,1"));
+    return List.copyOf(args);
   }
 
   private static void write(Path path, String content) throws IOException {

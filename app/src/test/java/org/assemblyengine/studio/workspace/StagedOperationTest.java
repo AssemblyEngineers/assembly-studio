@@ -9,6 +9,15 @@ import static org.assemblyengine.studio.workspace.StagedOperationFixture.REVERSA
 import static org.assemblyengine.studio.workspace.StagedOperationFixture.SECOND;
 import static org.assemblyengine.studio.workspace.StagedOperationFixture.SERVER;
 import static org.assemblyengine.studio.workspace.StagedOperationFixture.THIRD;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.acknowledge;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.button;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.components;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.named;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.picker;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.review;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.stageRows;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.stagedRollback;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
@@ -20,7 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.ActionEvent;
@@ -29,7 +37,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,10 +48,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
@@ -52,7 +57,6 @@ import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.ComboPopup;
-import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -81,8 +85,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class StagedOperationTest {
-  private static final String ALL_STAGES =
-      "Roll back all completed stages of the plan, last stage first";
   private static final String RECEIPT_GAP = "Roll back is unavailable. Receipt sequence has a gap.";
   @TempDir Path temporary;
   private StagedOperationFixture fixture;
@@ -774,31 +776,11 @@ class StagedOperationTest {
   }
 
   @Test
-  void reversingOnlyTheLastStageLeavesTwenty() throws Exception {
+  void singleRollbackWithoutARegionRecordsItsReceiptWithoutComparison() throws Exception {
     var plan = fixture.savePlan(27, 10, 10, 7);
     fixture.saveApplied(plan, 10, 10, 7);
     fixture.prepareReversal(plan, false);
-    reverseLastStage();
-    var remaining = rollbackPanel(SECOND, new MutationRuns(), true, null);
-    try {
-      assertEquals(2, onEdt(() -> picker(remaining, "mutationArtifactPicker").getItemCount()));
-      review(remaining);
-      assertRollbackReview(
-          remaining, "Roll back 20 cells across 2 stages on sandbox.", SECOND, true);
-      assertEquals(
-          List.of("Stage 2: r-2 · 10 cells", "Stage 1: r-1 · 10 cells"),
-          onEdt(() -> stageRows(remaining)));
-    } finally {
-      SwingUtilities.invokeAndWait(remaining::close);
-    }
-  }
-
-  private void reverseLastStage() throws Exception {
-    fixture.reply(
-        """
-        {"event":"started","command":"rollback","server":"sandbox","receipt_id":"r-000000000003"}
-        {"event":"finished","receipt_id":"r-000000000004","rolls_back":"r-000000000003","path":"receipts/r-000000000004","cells":7}
-        """);
+    fixture.reportLastStageReversed();
     var runs = new MutationRuns();
     var panel = rollbackPanel(THIRD, runs, false, null);
     try {
@@ -811,7 +793,7 @@ class StagedOperationTest {
           value -> value.contains("Receipt: r-4"),
           () -> panel.button("mutationSubmit").doClick(0),
           "recorded rollback r-4");
-      assertEquals(rollbackArguments(THIRD, false), fixture.arguments());
+      assertEquals(fixture.rollbackArguments(THIRD, false), fixture.arguments());
       assertRecorded(runs, List.of(FOURTH), List.of(THIRD));
       assertTrue(onEdt(summary::getText).contains("This result has no block comparison."));
       assertTrue(fixture.comparisons().isEmpty());
@@ -842,8 +824,8 @@ class StagedOperationTest {
                   .message()
                   .startsWith("Rolled back on sandbox. Studio couldn’t refresh"),
           "the automatic snapshot read to fail after rollback");
-      var attempted = new ArrayList<>(rollbackArguments(THIRD, true));
-      attempted.addAll(fetchArguments("snapshot"));
+      var attempted = new ArrayList<>(fixture.rollbackArguments(THIRD, true));
+      attempted.addAll(fixture.fetchArguments("snapshot"));
       assertEquals(attempted, fixture.arguments());
       assertTrue(fixture.comparisons().isEmpty());
       var refreshed = retryRefresh(view);
@@ -860,41 +842,6 @@ class StagedOperationTest {
       assertEquals(
           originalBlocks, Json.object(Json.read(refreshed.storedSnapshot().tile())).get("chunks"));
       checkAfterRollback(view, applied.digest());
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
-    }
-  }
-
-  @Test
-  void defaultRollbackComparesTheSavedSamplesAfterBothReviewedReads() throws Exception {
-    var plan = fixture.savePlan(27, 10, 10, 7);
-    fixture.saveApplied(plan, 10, 10, 7);
-    fixture.prepareReversal(plan, true);
-    var read = fixture.allowRefresh();
-    fixture.comparisonReply(
-        Map.of(
-            "outcome", "compared",
-            "dimension", DIMENSION,
-            "tick", 40,
-            "compared", 27,
-            "different", 0,
-            "left", 0,
-            "examples", List.of()));
-    var runs = new MutationRuns();
-    var site = DemoSite.openLocal(fixture.site);
-    var view = workspace(runs, site);
-    try {
-      connectComparison(site);
-      awaitLoaded(view);
-      reverseAllStages(view, runs);
-      awaitState(
-          () -> view.statusBar().message().contains("27 rollback positions match"),
-          "the result for the saved block samples");
-      var expected = new ArrayList<>(rollbackArguments(THIRD, true));
-      expected.addAll(fetchArguments("snapshot"));
-      expected.addAll(fetchArguments("registry"));
-      assertEquals(expected, fixture.arguments());
-      assertComparisonQuery(plan.id(), read.manifestDigest());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -919,14 +866,7 @@ class StagedOperationTest {
   }
 
   private void reverseAllStages(WorkspaceView view, MutationRuns runs) throws Exception {
-    fixture.reply(
-        """
-        {"event":"started","command":"rollback","receipt_id":"r-000000000003","server":"sandbox"}
-        {"event":"stage_finished","stage":2,"receipt_id":"r-000000000004","rolls_back":"r-000000000003","path":"receipts/r-000000000004","cells":7}
-        {"event":"stage_finished","stage":1,"receipt_id":"r-000000000005","rolls_back":"r-000000000002","path":"receipts/r-000000000005","cells":10}
-        {"event":"stage_finished","stage":0,"receipt_id":"r-000000000006","rolls_back":"r-000000000001","path":"receipts/r-000000000006","cells":10}
-        {"event":"finished","rolls_back":"r-000000000003","cells":27}
-        """);
+    fixture.reportAllStagesReversed();
     var panel = rollbackPanel(THIRD, runs, true, new SiteState.Region(DIMENSION, 0, 0, 1, 1));
     var settled = new CompletableFuture<MutationRuns.Run>();
     var unsubscribe = runs.onCompletion(fixture.site, settled::complete);
@@ -1006,26 +946,10 @@ class StagedOperationTest {
                 .contains("engine version doesn’t support rollback comparison"),
         "the older engine's comparison refusal");
     var expected = new ArrayList<>(before);
-    expected.addAll(fetchArguments("snapshot"));
-    expected.addAll(fetchArguments("registry"));
+    expected.addAll(fixture.fetchArguments("snapshot"));
+    expected.addAll(fixture.fetchArguments("registry"));
     assertEquals(expected, fixture.arguments());
     return refreshed;
-  }
-
-  private List<String> fetchArguments(String kind) {
-    var args =
-        new ArrayList<>(
-            List.of(
-                "--json",
-                "fetch",
-                kind,
-                "--servers",
-                fixture.config.toString(),
-                "--server",
-                SERVER));
-    if (kind.equals("snapshot"))
-      args.addAll(List.of("--dimension", DIMENSION, "--region", "0,0,1,1"));
-    return args;
   }
 
   private void assertRecorded(MutationRuns runs, List<String> added, List<String> changed) {
@@ -1303,18 +1227,6 @@ class StagedOperationTest {
         fixture.site, null, runs, mode, fixture.engines, MutationReview::capture);
   }
 
-  private static void review(MutationPanel panel) throws Exception {
-    var ack = onEdt(() -> acknowledge(panel));
-    var review = onEdt(() -> panel.button("mutationReview"));
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(review.isEnabled(), review.getToolTipText());
-      review.doClick(0);
-    });
-    awaitState(() -> ack.isEnabled() || review.isEnabled(), "review preparation");
-    if (!onEdt(ack::isEnabled))
-      throw new AssertionError(onEdt(() -> text(panel, "mutationSummary").getText()));
-  }
-
   private static void changeScope(MutationPanel panel, boolean all) throws Exception {
     changeScopeInput(panel, all);
     review(panel);
@@ -1334,7 +1246,7 @@ class StagedOperationTest {
       MutationPanel panel, String heading, String receipt, boolean all) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(heading, panel.headingText());
-      assertPreview(panel, "mutationPreview", rollbackArguments(receipt, all));
+      assertPreview(panel, "mutationPreview", fixture.rollbackArguments(receipt, all));
       var submit = panel.button("mutationSubmit");
       assertFalse(acknowledge(panel).isSelected());
       assertFalse(submit.isEnabled());
@@ -1343,71 +1255,13 @@ class StagedOperationTest {
     });
   }
 
-  private List<String> rollbackArguments(String receipt, boolean all) {
-    var args = new ArrayList<>(List.of("--json", "rollback"));
-    if (all) args.add("--stage");
-    args.addAll(List.of(receipt, "--servers", fixture.config.toString(), "--server", SERVER));
-    return List.copyOf(args);
-  }
-
   private void assertPreview(Container panel, String name, List<String> arguments) {
-    var invocation =
-        new Invocation(
-            fixture.engines.current().orElseThrow().executable(), fixture.site, arguments);
-    assertEquals(CommandConfirmation.commands(List.of(invocation)), text(panel, name).getText());
+    assertEquals(
+        CommandConfirmation.commands(List.of(fixture.invocation(arguments))),
+        text(panel, name).getText());
   }
 
   private boolean fixtureArgumentsEmpty() {
     return !Files.exists(fixture.root.resolve("arguments"));
-  }
-
-  private static List<String> stageRows(Container panel) {
-    return components(panel).stream()
-        .filter(JLabel.class::isInstance)
-        .map(JLabel.class::cast)
-        .filter(label -> label.getText().matches("Stage [1-9][0-9]*"))
-        .map(label -> label.getText() + ": " + ((JTextComponent) label.getLabelFor()).getText())
-        .toList();
-  }
-
-  private static JButton button(Container root, String name) {
-    return named(root, JButton.class, c -> name.equals(c.getName()));
-  }
-
-  private static JComboBox<?> picker(Container root, String name) {
-    return named(root, JComboBox.class, c -> name.equals(c.getName()));
-  }
-
-  private static JCheckBox acknowledge(Container root) {
-    return named(root, JCheckBox.class, c -> "mutationAcknowledgement".equals(c.getName()));
-  }
-
-  private static JCheckBox stagedRollback(Container root) {
-    return named(root, JCheckBox.class, c -> ALL_STAGES.equals(c.getText()));
-  }
-
-  private static JTextComponent text(Container root, String name) {
-    return named(root, JTextComponent.class, c -> name.equals(c.getName()));
-  }
-
-  private static <T extends Component> T named(Container root, Class<T> type, Predicate<T> match) {
-    return components(root).stream()
-        .filter(type::isInstance)
-        .map(type::cast)
-        .filter(match)
-        .findFirst()
-        .orElseThrow();
-  }
-
-  private static List<Component> components(Container root) {
-    var pending = new ArrayDeque<Component>();
-    var found = new ArrayList<Component>();
-    pending.add(root);
-    while (!pending.isEmpty()) {
-      var next = pending.removeFirst();
-      found.add(next);
-      if (next instanceof Container container) pending.addAll(List.of(container.getComponents()));
-    }
-    return found;
   }
 }
