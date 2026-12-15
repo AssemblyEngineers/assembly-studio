@@ -3,7 +3,6 @@ package org.assemblyengine.studio.ui;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -122,7 +121,8 @@ public final class QuickPicker<T> extends StudioPanel {
   private final java.util.function.Function<Boolean, String> emptyMessage;
   private Supplier<Runnable> start = () -> () -> {};
   private Runnable stop = () -> {};
-  private Window returnToAnchorFrom;
+  private Popup popup;
+  private JDialog returnToAnchorFrom;
 
   /// @param name the prefix of the names of the field (`Search`), the list (`List`) and the message
   ///   (`Message`)
@@ -271,7 +271,7 @@ public final class QuickPicker<T> extends StudioPanel {
         WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
         "ESCAPE",
         "close",
-        () -> closeWindow(Choice.CLOSE));
+        () -> closePopup(popup, Choice.CLOSE));
     bind(search, "PAGE_UP", "pageUp", () -> move(-MAX_ROWS));
     bind(search, "PAGE_DOWN", "pageDown", () -> move(MAX_ROWS));
     list.addMouseListener(
@@ -376,6 +376,8 @@ public final class QuickPicker<T> extends StudioPanel {
 
   @Override
   public void removeNotify() {
+    // Disposal through the dialog, focus loss, and reparenting all end this attachment.
+    popup = null;
     stop.run();
     stop = () -> {};
     super.removeNotify();
@@ -488,10 +490,7 @@ public final class QuickPicker<T> extends StudioPanel {
     updateSelection();
     list.repaint();
     revalidate();
-    var window = SwingUtilities.getWindowAncestor(this);
-    if (window != null && window.isDisplayable()) {
-      window.pack();
-    }
+    if (popup != null) popup.requestFit();
   }
 
   private void updateGroupBoundaries(List<T> ranked, List<String> recent) {
@@ -538,27 +537,29 @@ public final class QuickPicker<T> extends StudioPanel {
     if (selected == null) {
       return;
     }
+    var shown = popup;
     var choice = choose.apply(selected);
     if (choice != Choice.KEEP_OPEN) {
       recents.touch(key.apply(selected));
-      closeWindow(choice);
+      closePopup(shown, choice);
     } else {
       updateSelection();
       list.repaint();
     }
   }
 
-  private void closeWindow(Choice choice) {
-    var window = SwingUtilities.getWindowAncestor(this);
-    if (window != null) {
-      if (choice == Choice.CLOSE_TO_ANCHOR && window.isFocused()) returnToAnchorFrom = window;
-      window.dispose();
-    }
+  private void closePopup(Popup shown, Choice choice) {
+    if (shown == null || popup != shown) return;
+    var window = shown.window;
+    if (choice == Choice.CLOSE_TO_ANCHOR && window.isFocused()) returnToAnchorFrom = window;
+    popup = null;
+    window.dispose();
   }
 
   /// Opens the picker as an undecorated popup over the window that holds `parent`, with the focus
   /// in its field. Escape closes it.
   public JDialog show(Component parent) {
+    // The first pack attaches the content and runs its refresh before measuring it.
     var window =
         DialogScaffold.popup(
             parent,
@@ -569,8 +570,46 @@ public final class QuickPicker<T> extends StudioPanel {
               returnToAnchorFrom = null;
               return true;
             });
-    SwingUtilities.invokeLater(search::requestFocusInWindow);
+    var shown = new Popup(window);
+    popup = shown;
+    SwingUtilities.invokeLater(shown::focusSearch);
     return window;
+  }
+
+  // One attachment owns the fit. A later attachment can never inherit its queued work.
+  private final class Popup {
+    private final JDialog window;
+    private Dimension fittedSize;
+    private boolean fitPending;
+
+    private Popup(JDialog window) {
+      this.window = window;
+      fittedSize = window.getPreferredSize();
+    }
+
+    private void requestFit() {
+      if (fitPending || !window.isShowing()) return;
+      // Let document changes settle and a choice in the same event dismiss the popup first.
+      fitPending = true;
+      SwingUtilities.invokeLater(this::fit);
+    }
+
+    private void fit() {
+      fitPending = false;
+      if (!isCurrent()) return;
+      var preferred = window.getPreferredSize();
+      if (preferred.equals(fittedSize)) return;
+      fittedSize = preferred;
+      if (!preferred.equals(window.getSize())) window.pack();
+    }
+
+    private void focusSearch() {
+      if (isCurrent()) search.requestFocusInWindow();
+    }
+
+    private boolean isCurrent() {
+      return popup == this && window.isShowing();
+    }
   }
 
   /// The search field.
