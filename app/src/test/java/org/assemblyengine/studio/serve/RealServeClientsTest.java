@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
@@ -19,14 +18,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.ServeProcessTree;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /// Runs the Engine clients against an installed Engine in a copy of the demo site.
 class RealServeClientsTest {
-  private static final Path RUNTIME = TestEngine.runtime();
-  private static final Path AE = RUNTIME.resolve("ae");
+  private static final Path AE = TestEngine.runtime().resolve("ae");
   @TempDir Path temp;
 
   private Path site() throws IOException {
@@ -41,23 +39,6 @@ class RealServeClientsTest {
       }
     }
     return copy;
-  }
-
-  private static Stream<ProcessHandle> runtimeProcesses() {
-    return ProcessHandle.allProcesses()
-        .filter(handle ->
-            handle.info().command().map(c -> c.startsWith(RUNTIME.toString())).orElse(false));
-  }
-
-  private static void assertNothingLeftRunning(List<Long> before) throws InterruptedException {
-    long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-    List<ProcessHandle> left;
-    do {
-      left = runtimeProcesses().filter(h -> !before.contains(h.pid())).toList();
-      if (left.isEmpty()) return;
-      Thread.sleep(100);
-    } while (System.nanoTime() < deadline);
-    fail("Runtime processes still running: " + left);
   }
 
   private static void await(BooleanSupplier condition) {
@@ -75,8 +56,8 @@ class RealServeClientsTest {
   @Test
   void aSiteWhoseComponentsAreMissingIsAnsweredWithContentModified() throws Exception {
     var site = site();
-    var before = runtimeProcesses().map(ProcessHandle::pid).toList();
-    try (var server = new LiveLanguageServer(List.of(AE.toString(), "serve"), site)) {
+    var processes = new ServeProcessTree();
+    try (var server = processes.connect(AE, site)) {
       server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
       await(() -> server.status().isPresent());
       assertEquals("AE8006", server.diagnostics().get(0).code());
@@ -86,8 +67,9 @@ class RealServeClientsTest {
       assertInstanceOf(ServeError.ContentModified.class, failure(new JobClient(channel).list()));
       assertInstanceOf(
           ServeError.ContentModified.class, failure(new WorkspaceClient(channel).settings()));
+      processes.observeDescendants();
     }
-    assertNothingLeftRunning(before);
+    processes.assertStopped();
   }
 
   /// The same copy with no component pinned and its design written in the kernel's own words, which
@@ -126,8 +108,8 @@ class RealServeClientsTest {
           block = "minecraft:stone"
         }
         """);
-    var before = runtimeProcesses().map(ProcessHandle::pid).toList();
-    try (var server = new LiveLanguageServer(List.of(AE.toString(), "serve"), site)) {
+    var processes = new ServeProcessTree();
+    try (var server = processes.connect(AE, site)) {
       server.openDocument(Path.of("site.ae"), design);
       await(() ->
           server.status().isPresent() && server.status().get().checks().containsKey("source"));
@@ -153,9 +135,8 @@ class RealServeClientsTest {
           new MemberValue.TextValue("minecraft:stone"),
           members.members().get(1).written().orElseThrow().value());
 
-      // The target is the open buffer. The runtime answers a begin that names the closed
-      // marker.ae with Content modified before it looks the tool up, which is noted in the
-      // report on this slice and not pinned here.
+      // Use the open site.ae buffer so the request reaches tool lookup. A closed target buffer
+      // returns Content modified before the runtime checks the tool name.
       var unknown =
           assertInstanceOf(
               ServeError.Unknown.class,
@@ -166,8 +147,9 @@ class RealServeClientsTest {
                           "nothing",
                           Target.of("site.ae", new WorkspaceEdit.Position(0, 0)))));
       assertEquals("tool", unknown.subject());
+      processes.observeDescendants();
     }
-    assertNothingLeftRunning(before);
+    processes.assertStopped();
   }
 
   private static Throwable failure(CompletableFuture<?> future) {
