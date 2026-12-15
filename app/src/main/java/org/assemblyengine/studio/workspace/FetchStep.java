@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -481,7 +482,7 @@ final class FetchStep implements WizardStep {
       var starter =
           query == null
               ? Optional.of(fit.fixedHeight())
-              : readExample(fit, query, engine, site.real(), probe);
+              : readExample(fit, query, engine, site, probe);
       // The site may have changed or the wizard may have closed while the Engine was reading.
       if (query != null && !canContinueExample(site, true)) return;
       if (starter.isEmpty()) {
@@ -515,20 +516,36 @@ final class FetchStep implements WizardStep {
 
   /// An empty result means this Engine explicitly reported that the check is unavailable.
   private Optional<StarterExample> readExample(
-      StarterFit fit, Query query, Engine engine, Path site, StarterProbe probe)
+      StarterFit fit, Query query, Engine engine, Journey.MadeSite site, StarterProbe probe)
       throws IOException {
     Result answer;
     try {
-      answer = journey.readStarter(probe, engine, site, query);
+      answer = journey.readStarter(probe, engine, site.real(), query);
     } catch (IOException failure) {
       if (failure instanceof ServeError refusal && refusal.code() == -32601)
         return Optional.empty();
-      throw new IOException(
-          "Studio could not check the fetched world snapshot and block list."
-              + " Open the site to check the fetch before adding a design.",
-          failure);
+      throw unreadableGround(failure);
     }
-    return Optional.of(fit.fit(answer));
+    return Optional.of(
+        fit.fit(
+            query,
+            answer,
+            retry -> {
+              if (!canContinueExample(site, true))
+                throw new InterruptedIOException("The wizard closed.");
+              try {
+                return journey.readStarter(probe, engine, site.real(), retry);
+              } catch (IOException failure) {
+                throw unreadableGround(failure);
+              }
+            }));
+  }
+
+  private static IOException unreadableGround(IOException failure) {
+    return new IOException(
+        "Studio could not check the fetched world snapshot and block list."
+            + " Open the site to check the fetch before adding a design.",
+        failure);
   }
 
   private void offerFixedHeight(StarterFit fit) {
@@ -544,7 +561,7 @@ final class FetchStep implements WizardStep {
     } else {
       finishExample(
           limitation
-              + " The dimension has no room for a post starting at Y 70."
+              + " The dimension has no room for a post at Y 70 and a canopy at Y 88."
               + " Open the site to start without a design.",
           false);
     }

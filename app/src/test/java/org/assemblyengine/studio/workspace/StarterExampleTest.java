@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -62,12 +63,13 @@ class StarterExampleTest {
     var region = new SiteState.Region(OVERWORLD, -1, -1, 1, 1);
     var dimension = new ServerInfo.Dimension(region.dimension(), -64, 384);
     var fit = StarterFit.in(region, dimension);
-    var example = fit.fit(flatGround(query(fit), 69));
+    var query = query(fit);
+    var example = fit.fit(query, flatGround(query, 69), StarterExampleTest::unexpectedRetry);
     example.write(site);
     var opened = example.firstView(SiteState.empty());
     assertEquals(-1.5, opened.view().camera().x());
     assertEquals(-1.5, opened.view().camera().z());
-    assertEquals(opened, new StarterExample(13, 13, 64).firstView(opened));
+    assertEquals(opened, new StarterExample(13, 13, 64, 88).firstView(opened));
     var post = site.resolve("plots/post.ae");
     var canopy = site.resolve("plots/east.ae");
     assertTrue(Files.readString(post).contains("[-3, 70, -3]"));
@@ -81,8 +83,28 @@ class StarterExampleTest {
 
   @Test
   void aDimensionWithoutEnoughHeightCannotCreateTheExample() throws Exception {
-    assertThrows(IOException.class, () -> atOrigin(0, 80));
-    assertThrows(IOException.class, () -> atOrigin(87, 384));
+    assertThrows(IOException.class, () -> atOrigin(0, 2));
+  }
+
+  @Test
+  void theCheckedRoofFitsAtEitherEndOfTheDimensionWithoutChangingTheFallback() throws Exception {
+    var shortFit = atOrigin(0, 80);
+    var shortQuery = query(shortFit);
+    var shortExample =
+        shortFit.fit(shortQuery, flatGround(shortQuery, 63), StarterExampleTest::unexpectedRetry);
+    assertEquals(new StarterExample(13, 13, 64, 79), shortExample);
+    assertEquals(72, shortExample.firstView(SiteState.empty()).view().camera().y());
+    assertTrue(shortExample.description().contains("canopy is at Y 79"));
+    assertFalse(shortFit.hasRoomAtFixedHeight());
+    assertThrows(IOException.class, shortFit::fixedHeight);
+
+    var highFit = atOrigin(100, 384);
+    var highQuery = query(highFit);
+    assertEquals(
+        new StarterExample(13, 13, 101, 102),
+        highFit.fit(highQuery, flatGround(highQuery, 100), StarterExampleTest::unexpectedRetry));
+    assertFalse(highFit.hasRoomAtFixedHeight());
+    assertEquals(new StarterExample(13, 13, 70, 88), atOrigin(-64, 384).fixedHeight());
   }
 
   @Test
@@ -90,8 +112,11 @@ class StarterExampleTest {
     var fit = atOrigin(85, 4);
     var query = query(fit);
     assertFalse(fit.hasRoomAtFixedHeight());
-    assertEquals(87, fit.fit(flatGround(query, 86)).postMinY());
-    assertThrows(IOException.class, () -> fit.fit(flatGround(query, 87)));
+    assertEquals(
+        87, fit.fit(query, flatGround(query, 86), StarterExampleTest::unexpectedRetry).postMinY());
+    assertThrows(
+        IOException.class,
+        () -> fit.fit(query, flatGround(query, 87), retry -> flatGround(retry, 87)));
   }
 
   @ParameterizedTest
@@ -100,13 +125,23 @@ class StarterExampleTest {
       names = {"CLEAR", "BLOCKED", "UNKNOWN"})
   void aPostWithoutConfirmedSupportIsRefused(Status status) throws Exception {
     var fit = atOrigin(-64, 384);
-    var ground = flatGround(query(fit), 63);
+    var query = query(fit);
+    var ground = flatGround(query, 63);
     var hit =
         status == Status.BLOCKED
             ? Optional.of(new Hit(70, "minecraft:water"))
             : Optional.<Hit>empty();
     var failure =
-        assertThrows(IOException.class, () -> fit.fit(replacingColumn(ground, 0, status, hit)));
+        assertThrows(
+            IOException.class,
+            () ->
+                fit.fit(
+                    query,
+                    replacingColumn(ground, 0, status, hit),
+                    retry -> {
+                      if (status == Status.UNKNOWN) return unexpectedRetry(retry);
+                      return flatGround(retry, Long.MIN_VALUE);
+                    }));
     assertTrue(failure.getMessage().contains("post"));
   }
 
@@ -116,41 +151,86 @@ class StarterExampleTest {
       names = {"STURDY", "BLOCKED", "UNKNOWN"})
   void theEntireCanopyNeedsKnownAir(Status status) throws Exception {
     var fit = atOrigin(-64, 384);
-    var ground = flatGround(query(fit), 63);
+    var query = query(fit);
+    var ground = flatGround(query, 63);
     var hit =
         status == Status.UNKNOWN
             ? Optional.<Hit>empty()
             : Optional.of(new Hit(88, "minecraft:oak_log"));
     var failure =
-        assertThrows(IOException.class, () -> fit.fit(replacingColumn(ground, 9, status, hit)));
+        assertThrows(
+            IOException.class,
+            () ->
+                fit.fit(
+                    query,
+                    replacingColumn(ground, 9, status, hit),
+                    retry -> {
+                      if (status == Status.UNKNOWN) return unexpectedRetry(retry);
+                      return flatGround(retry, 88);
+                    }));
     assertTrue(failure.getMessage().contains("canopy"));
   }
 
   @Test
   void aDifferentDimensionOrMissingMaterialIsRefused() throws Exception {
     var fit = atOrigin(-64, 384);
-    var ground = flatGround(query(fit), 63);
+    var query = query(fit);
+    var ground = flatGround(query, 63);
     assertThrows(
         IOException.class,
         () ->
             fit.fit(
+                query,
                 new Result(
                     ground.snapshot(),
                     ground.registry(),
                     "minecraft:the_nether",
                     ground.columns(),
-                    ground.blocks())));
+                    ground.blocks()),
+                StarterExampleTest::unexpectedRetry));
     assertThrows(
         IOException.class,
         () ->
             fit.fit(
+                query,
                 new Result(
                     ground.snapshot(),
                     ground.registry(),
                     ground.dimension(),
                     ground.columns(),
                     List.of(
-                        new Block("minecraft:stone", true), new Block("minecraft:glass", false)))));
+                        new Block("minecraft:stone", true), new Block("minecraft:glass", false))),
+                StarterExampleTest::unexpectedRetry));
+  }
+
+  @Test
+  void theSecondFootprintCanBeUsedFromTheSameBoundedRead() throws Exception {
+    var fit = atOrigin(0, 80);
+    var query = query(fit);
+    var log = Optional.of(new Hit(79, "minecraft:oak_log"));
+    var first = replacingColumn(flatGround(query, 63), 1, Status.STURDY, log);
+    StarterFit.AlternativeRead read =
+        retry -> {
+          assertEquals(query.snapshot(), retry.snapshot());
+          assertEquals(query.registry(), retry.registry());
+          assertEquals(query.blockIds(), retry.blockIds());
+          assertEquals(16, retry.columns().size());
+          assertEquals(16, retry.columns().stream().distinct().count());
+          assertTrue(
+              retry.columns().stream()
+                  .allMatch(column ->
+                      column.x() >= 0 && column.x() < 16 && column.z() >= 0 && column.z() < 16));
+          return replacingColumn(flatGround(retry, 63), 3, Status.STURDY, log);
+        };
+    var example = fit.fit(query, first, read);
+    assertEquals(new StarterExample(9, 12, 64, 79), example);
+    var repeated = atOrigin(0, 80);
+    assertEquals(query, query(repeated));
+    assertEquals(example, repeated.fit(query, first, read));
+  }
+
+  private static Result unexpectedRetry(Query query) {
+    return fail("Unexpected alternative footprint probe: " + query);
   }
 
   private static StarterFit atOrigin(int minY, int height) throws IOException {
@@ -171,9 +251,11 @@ class StarterExampleTest {
     var columns =
         query.columns().stream()
             .map(column ->
-                column.maxY() == 87
+                y >= column.minY()
                     ? new Answer(
-                        column, Status.STURDY, Optional.of(new Hit(y, "minecraft:grass_block")))
+                        column,
+                        Status.STURDY,
+                        Optional.of(new Hit(Math.min(y, column.maxY()), "minecraft:grass_block")))
                     : new Answer(column, Status.CLEAR, Optional.empty()))
             .toList();
     return new Result(

@@ -1,14 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.StarterExample.GLASS;
-import static org.assemblyengine.studio.workspace.StarterExample.POST_TOP_Y;
 import static org.assemblyengine.studio.workspace.StarterExample.ROOF_SIZE;
-import static org.assemblyengine.studio.workspace.StarterExample.ROOF_Y;
 import static org.assemblyengine.studio.workspace.StarterExample.STONE;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Answer;
@@ -18,44 +18,74 @@ import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Status;
 import org.assemblyengine.studio.settings.SiteState;
 
-/// The example's fixed footprint, with enough space in the dimension for a support, post and roof.
-record StarterFit(long x, long z, ServerInfo.Dimension dimension) {
-  static final int FIXED_POST_Y = 70;
+/// Orders the checked footprints independently of the reads. Only the selected candidate supplies
+/// coordinates to the design files and initial view.
+final class StarterFit {
+  private static final int HISTORICAL_ROOF_Y = 88;
+  private static final int FIXED_POST_Y = 70;
   private static final int MAX_PROBE_HEIGHT = 512;
   private static final int CHUNK_SIZE = 16;
   private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
 
+  private final ServerInfo.Dimension dimension;
+  private final Candidate preferred;
+  private final List<Candidate> alternatives;
+
+  private StarterFit(
+      ServerInfo.Dimension dimension, Candidate preferred, List<Candidate> alternatives) {
+    this.dimension = dimension;
+    this.preferred = preferred;
+    this.alternatives = alternatives;
+  }
+
   static StarterFit in(SiteState.Region region, ServerInfo.Dimension dimension) throws IOException {
     if (region == null || dimension == null || !region.dimension().equals(dimension.id()))
       throw new IOException("Choose a region in the dimension you fetched.");
-    long maxY = (long) dimension.minY() + dimension.height() - 1;
-    if (dimension.minY() >= POST_TOP_Y || maxY < ROOF_Y)
-      throw new IOException(
-          "The dimension has no room for both a supported post and a roof at Y 88.");
+    if (dimension.height() < 3)
+      throw new IOException("The dimension has no room for a support block, post and canopy.");
     if (region.countX() < 1 || region.countZ() < 1)
       throw new IOException("The example needs a region at least one chunk wide.");
-    return new StarterFit(
-        clamp(14, region.chunkX(), region.countX()),
-        clamp(99, region.chunkZ(), region.countZ()),
-        dimension);
+
+    var x = AnchorRange.in(region.chunkX(), region.countX());
+    var z = AnchorRange.in(region.chunkZ(), region.countZ());
+    long roofY = Math.clamp(HISTORICAL_ROOF_Y, (long) dimension.minY() + 2, maxY(dimension));
+    var preferred = new Candidate(x.clamp(14), z.clamp(99), roofY);
+    int dx = x.inward(preferred.x());
+    int dz = z.inward(preferred.z());
+    // Both alternatives clear the original footprint, and share four canopy cells with each
+    // other. This keeps their two posts and fourteen distinct roof cells within one Engine read.
+    var adjacent = new Candidate(preferred.x() + dx * ROOF_SIZE, preferred.z(), roofY);
+    var diagonal = new Candidate(adjacent.x() + dx, adjacent.z() + dz, roofY);
+    return new StarterFit(dimension, preferred, List.of(adjacent, diagonal));
   }
 
-  private static long clamp(long start, int chunk, int count) {
-    long min = (long) chunk * CHUNK_SIZE;
-    long end = min + (long) count * CHUNK_SIZE;
-    return Math.max(min, Math.min(start, end - ROOF_SIZE));
+  private static long maxY(ServerInfo.Dimension dimension) {
+    return (long) dimension.minY() + dimension.height() - 1;
+  }
+
+  /// A range of anchors, leaving room for the full canopy on the positive side.
+  private record AnchorRange(long min, long max) {
+    static AnchorRange in(int chunk, int count) {
+      long min = (long) chunk * CHUNK_SIZE;
+      return new AnchorRange(min, min + (long) count * CHUNK_SIZE - ROOF_SIZE);
+    }
+
+    long clamp(long anchor) {
+      return Math.clamp(anchor, min, max);
+    }
+
+    // Even one chunk leaves thirteen blocks of travel, so the inward side fits both offsets.
+    int inward(long anchor) {
+      return anchor - min >= max - anchor ? -1 : 1;
+    }
   }
 
   Query query(String snapshot, String registry) throws IOException {
-    var columns = new ArrayList<Column>();
-    long minY = Math.max(dimension.minY(), POST_TOP_Y - (MAX_PROBE_HEIGHT - 1));
-    columns.add(new Column(x, z, minY, POST_TOP_Y));
-    for (int dx = 0; dx < ROOF_SIZE; dx++) {
-      for (int dz = 0; dz < ROOF_SIZE; dz++) {
-        columns.add(new Column(x + dx, z + dz, ROOF_Y, ROOF_Y));
-      }
-    }
-    return new Query(fullDigest(snapshot), fullDigest(registry), columns, List.of(STONE, GLASS));
+    return new Query(
+        fullDigest(snapshot),
+        fullDigest(registry),
+        preferred.columns(dimension.minY()),
+        List.of(STONE, GLASS));
   }
 
   private static String fullDigest(String digits) throws IOException {
@@ -64,71 +94,130 @@ record StarterFit(long x, long z, ServerInfo.Dimension dimension) {
     return "sha256:" + digits;
   }
 
-  /// The probe has verified the request digests and the order of its answers. The first column is
-  /// the post; every remaining column is one cell of the roof.
-  StarterExample fit(Result result) throws IOException {
-    if (!dimension.id().equals(result.dimension()))
-      throw new IOException(
-          "The world snapshot is for another dimension. Fetch the intended dimension.");
-    if (result.blocks().stream().anyMatch(block -> !block.listed()))
-      throw new IOException(
-          "The fetched block list is missing stone or glass. Choose available blocks.");
-    for (var roof : result.columns().subList(1, result.columns().size())) {
-      if (roof.status() != Status.CLEAR) throw roofProblem(roof);
-    }
-    return new StarterExample(x, z, postBase(result.columns().getFirst()));
+  @FunctionalInterface
+  interface AlternativeRead {
+    /// The caller rechecks that the wizard still owns the site before starting another read.
+    Result read(Query query) throws IOException;
   }
 
-  private static IOException roofProblem(Answer roof) {
-    var cell = roof.column();
-    var spot = " at X %d, Y %d, Z %d.".formatted(cell.x(), ROOF_Y, cell.z());
-    return new IOException(
-        roof.status() == Status.UNKNOWN
-            ? "The world snapshot cannot confirm space for the canopy"
-                + spot
-                + " Fetch that area again."
-            : "The canopy would overlap a block" + spot + " Choose a clear spot for your design.");
-  }
-
-  private static long postBase(Answer post) throws IOException {
-    var span = post.column();
-    var spot = " at X %d, Z %d.".formatted(span.x(), span.z());
-    return switch (post.status()) {
-      case CLEAR ->
-          throw new IOException(
-              "There is no support for the post between Y %d and Y %d"
-                      .formatted(span.minY(), span.maxY())
-                  + spot
-                  + " Choose a spot with ground below the canopy.");
-      case BLOCKED ->
-          throw new IOException(
-              "A block in the post's way cannot support it"
-                  + spot
-                  + " Choose a clear spot above solid ground.");
-      case UNKNOWN ->
-          throw new IOException(
-              "The world snapshot cannot confirm support for the post"
-                  + spot
-                  + " Fetch that area again.");
-      case STURDY -> aboveSupport(post.hit().orElseThrow().y(), spot);
+  /// The typed client verifies the identity and order of every answer. Unknown evidence fails the
+  /// check. A confirmed lack of space or support permits one more read of the same saved inputs.
+  StarterExample fit(Query query, Result result, AlternativeRead read) throws IOException {
+    return switch (preferred.check(dimension.minY(), answers(result))) {
+      case Supported(var example) -> example;
+      case Obstruction(var problem) -> tryAlternatives(query, read, problem);
     };
   }
 
-  // A sturdy result also confirms known air above that face, through the top of the post.
-  private static long aboveSupport(long support, String spot) throws IOException {
-    if (support == POST_TOP_Y)
+  private StarterExample tryAlternatives(Query query, AlternativeRead read, String problem)
+      throws IOException {
+    var columns =
+        alternatives.stream()
+            .flatMap(candidate -> candidate.columns(dimension.minY()).stream())
+            .distinct()
+            .toList();
+    var retry = new Query(query.snapshot(), query.registry(), columns, query.blockIds());
+    var answers = answers(read.read(retry));
+    for (var candidate : alternatives) {
+      if (candidate.check(dimension.minY(), answers) instanceof Supported supported)
+        return supported.example();
+    }
+    throw new IOException(
+        "Studio could not fit the example in the checked spots. "
+            + problem
+            + " Open the site to start without an example.");
+  }
+
+  private Map<Column, Answer> answers(Result result) throws IOException {
+    if (!dimension.id().equals(result.dimension()))
       throw new IOException(
-          "A block fills the last space for the post at Y 87" + spot + " Choose a lower spot.");
-    return support + 1;
+          "The world snapshot is for another dimension. Open the site to check the fetch.");
+    if (result.blocks().stream().anyMatch(block -> !block.listed()))
+      throw new IOException(
+          "The fetched block list is missing stone or glass. Open the site to start without an example.");
+    var indexed = new HashMap<Column, Answer>();
+    for (var answer : result.columns()) indexed.put(answer.column(), answer);
+    return indexed;
+  }
+
+  private sealed interface Check permits Supported, Obstruction {}
+
+  private record Supported(StarterExample example) implements Check {}
+
+  private record Obstruction(String problem) implements Check {}
+
+  private record Candidate(long x, long z, long roofY) {
+    List<Column> columns(int floor) {
+      var columns = new ArrayList<Column>();
+      columns.add(postColumn(floor));
+      columns.addAll(roofColumns());
+      return columns;
+    }
+
+    private Column postColumn(int floor) {
+      long top = roofY - 1;
+      return new Column(x, z, Math.max(floor, top - (MAX_PROBE_HEIGHT - 1)), top);
+    }
+
+    private List<Column> roofColumns() {
+      var columns = new ArrayList<Column>();
+      for (int dx = 0; dx < ROOF_SIZE; dx++) {
+        for (int dz = 0; dz < ROOF_SIZE; dz++) {
+          columns.add(new Column(x + dx, z + dz, roofY, roofY));
+        }
+      }
+      return columns;
+    }
+
+    Check check(int floor, Map<Column, Answer> answers) throws IOException {
+      for (var roof : roofColumns()) {
+        var status = answers.get(roof).status();
+        if (status == Status.CLEAR) continue;
+        var cell = " at X %d, Y %d, Z %d.".formatted(roof.x(), roofY, roof.z());
+        if (status == Status.UNKNOWN) throw unknown("space for the canopy" + cell);
+        return new Obstruction("The canopy would overlap a block" + cell);
+      }
+      return post(answers.get(postColumn(floor)));
+    }
+
+    private Check post(Answer answer) throws IOException {
+      var span = answer.column();
+      var spot = " at X %d, Z %d.".formatted(x, z);
+      return switch (answer.status()) {
+        case CLEAR ->
+            new Obstruction(
+                "There is no support for the post between Y %d and Y %d"
+                        .formatted(span.minY(), span.maxY())
+                    + spot);
+        case BLOCKED -> new Obstruction("A block in the post's way cannot support it" + spot);
+        case UNKNOWN -> throw unknown("support for the post" + spot);
+        case STURDY -> aboveSupport(answer.hit().orElseThrow().y(), spot);
+      };
+    }
+
+    // A sturdy face also confirms known air above the hit through the top of the interval.
+    private Check aboveSupport(long support, String spot) {
+      if (support == roofY - 1)
+        return new Obstruction(
+            "A block fills the last space for the post at Y %d".formatted(support) + spot);
+      return new Supported(new StarterExample(x, z, support + 1, roofY));
+    }
+
+    private static IOException unknown(String problem) {
+      return new IOException(
+          "The world snapshot cannot confirm "
+              + problem
+              + " Open the site to check the fetched area.");
+    }
   }
 
   boolean hasRoomAtFixedHeight() {
-    return dimension.minY() <= FIXED_POST_Y;
+    return dimension.minY() <= FIXED_POST_Y && maxY(dimension) >= HISTORICAL_ROOF_Y;
   }
 
   StarterExample fixedHeight() throws IOException {
     if (!hasRoomAtFixedHeight())
-      throw new IOException("The dimension has no room for a post starting at Y 70.");
-    return new StarterExample(x, z, FIXED_POST_Y);
+      throw new IOException("The dimension has no room for a post at Y 70 and a canopy at Y 88.");
+    return new StarterExample(preferred.x(), preferred.z(), FIXED_POST_Y, HISTORICAL_ROOF_Y);
   }
 }

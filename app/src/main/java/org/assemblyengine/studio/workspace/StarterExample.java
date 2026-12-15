@@ -12,9 +12,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
 
 /// The geometry and first view of the two design files the wizard can add.
-record StarterExample(long x, long z, long postMinY) {
-  static final int ROOF_Y = 88;
-  static final int POST_TOP_Y = ROOF_Y - 1;
+record StarterExample(long x, long z, long postMinY, long roofY) {
   static final int ROOF_SIZE = 3;
   static final String STONE = "minecraft:stone";
   static final String GLASS = "minecraft:glass";
@@ -22,6 +20,11 @@ record StarterExample(long x, long z, long postMinY) {
   private static final String POST = "plots/post.ae";
   private static final String CANOPY = "plots/east.ae";
   static final String FILES = POST + " and " + CANOPY;
+
+  StarterExample {
+    if (postMinY >= roofY)
+      throw new IllegalArgumentException("The post must end below the canopy.");
+  }
 
   /// Use the regular workspace restore path so a slow design check cannot move the camera after the
   /// builder has already started looking around.
@@ -31,7 +34,7 @@ record StarterExample(long x, long z, long postMinY) {
     var eye =
         Camera.framing(
             new double[] {x, postMinY, z},
-            new double[] {x + ROOF_SIZE - 1, ROOF_Y, z + ROOF_SIZE - 1},
+            new double[] {x + ROOF_SIZE - 1, roofY, z + ROOF_SIZE - 1},
             direction.yaw(),
             direction.pitch());
     var camera =
@@ -52,13 +55,13 @@ record StarterExample(long x, long z, long postMinY) {
   }
 
   String description() {
-    long height = POST_TOP_Y - postMinY + 1;
+    long height = roofY - postMinY;
     var post =
         "The stone post at X %d, Z %d is %d %s tall, from Y %d through Y %d."
-            .formatted(x, z, height, height == 1 ? "block" : "blocks", postMinY, POST_TOP_Y);
+            .formatted(x, z, height, height == 1 ? "block" : "blocks", postMinY, roofY - 1);
     var roof =
         "The %d by %d glass canopy is at Y %d, from X %d to %d and Z %d to %d."
-            .formatted(ROOF_SIZE, ROOF_SIZE, ROOF_Y, x, x + ROOF_SIZE - 1, z, z + ROOF_SIZE - 1);
+            .formatted(ROOF_SIZE, ROOF_SIZE, roofY, x, x + ROOF_SIZE - 1, z, z + ROOF_SIZE - 1);
     return "Added " + FILES + ". " + post + " " + roof;
   }
 
@@ -86,13 +89,13 @@ record StarterExample(long x, long z, long postMinY) {
           "plots/post.ae or plots/east.ae already exists. Open the site to use your files.");
     Files.writeString(
         post,
-        box("post", x, postMinY, z, x, POST_TOP_Y, z, STONE),
+        box("post", x, postMinY, z, x, roofY - 1, z, STONE),
         StandardOpenOption.CREATE_NEW,
         StandardOpenOption.WRITE);
     try {
       Files.writeString(
           east,
-          box("canopy", x, ROOF_Y, z, x + ROOF_SIZE - 1, ROOF_Y, z + ROOF_SIZE - 1, GLASS),
+          box("canopy", x, roofY, z, x + ROOF_SIZE - 1, roofY, z + ROOF_SIZE - 1, GLASS),
           StandardOpenOption.CREATE_NEW,
           StandardOpenOption.WRITE);
     } catch (IOException failure) {
