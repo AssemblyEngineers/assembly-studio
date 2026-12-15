@@ -54,7 +54,8 @@ public final class FakeStudioContext implements StudioContext {
   private final Listeners<Void> designListeners = new Listeners<>();
   private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
-  private final List<Controls.PickRequest> picks = new ArrayList<>();
+  private ViewportPick activePick;
+  private long pickSequence;
   private final Listeners<Void> themeListeners = new Listeners<>();
   private ThemeTokens themeTokens;
   private final Tokens tokens =
@@ -313,33 +314,31 @@ public final class FakeStudioContext implements StudioContext {
     return List.copyOf(shapeTools.values());
   }
 
-  /// Reads pending reference-list pick requests on the EDT.
+  /// Reads the active reference-list pick on the EDT. A new pick cancels the previous one.
   ///
-  /// @return an immutable snapshot of open pick requests in the order they were started
+  /// @return an immutable snapshot containing zero or one pick request
   public List<Controls.PickRequest> pendingPicks() {
     requireUi();
-    return List.copyOf(picks);
+    return activePick == null ? List.of() : List.of(activePick.request);
   }
 
-  /// On the EDT, offers a reference to the first pending pick whose filter accepts it.
+  /// On the EDT, offers a reference to the active viewport pick. A reference that fails the initial
+  /// filter leaves the pick open.
   ///
   /// @param reference the element the builder would pick in the viewport
-  /// @return whether a matching request received the reference
+  /// @return whether the viewport accepted the choice
   public boolean pickElement(Controls.Reference reference) {
     requireUi();
-    for (var request : List.copyOf(picks)) {
-      if (request.accepts().test(reference)) {
-        request.picked().accept(reference);
-        return true;
-      }
-    }
-    return false;
+    var pick = activePick;
+    if (pick == null || !pick.request.accepts().test(reference) || activePick != pick) return false;
+    pick.choose(reference);
+    return true;
   }
 
-  /// Invokes the cancellation callback of each currently pending reference pick on the EDT.
+  /// Cancels the active viewport pick on the EDT. A pick started by its callback remains active.
   public void cancelPicks() {
     requireUi();
-    for (var request : List.copyOf(picks)) request.cancelled().run();
+    cancelActivePick();
   }
 
   /// {@return the number of availability refresh requests} The fake counts them without evaluating
@@ -774,12 +773,44 @@ public final class FakeStudioContext implements StudioContext {
 
   private Registration startPick(Controls.PickRequest request) {
     requireUi();
-    picks.add(request);
-    return register(
-        "view pick",
-        () -> {
-          if (picks.remove(request)) request.cancelled().run();
-        });
+    long sequence = ++pickSequence;
+    cancelActivePick();
+    // A cancellation callback can close the context or start a newer pick before this one opens.
+    if (closed || sequence != pickSequence) {
+      request.cancelled().run();
+      return () -> {};
+    }
+    var pick = new ViewportPick(request);
+    activePick = pick;
+    return pick.handle;
+  }
+
+  private void cancelActivePick() {
+    if (activePick != null) activePick.handle.close();
+  }
+
+  private final class ViewportPick {
+    private final Controls.PickRequest request;
+    private final Handle handle;
+
+    ViewportPick(Controls.PickRequest request) {
+      this.request = request;
+      handle = register("view pick", this::cancel);
+    }
+
+    void choose(Controls.Reference reference) {
+      activePick = null;
+      handle.close();
+      // Studio releases the viewport before checking eligibility again for delivery.
+      if (request.accepts().test(reference)) request.picked().accept(reference);
+      else request.cancelled().run();
+    }
+
+    private void cancel() {
+      if (activePick != this) return;
+      activePick = null;
+      request.cancelled().run();
+    }
   }
 
   private final class BackgroundTask<T> implements Runnable {

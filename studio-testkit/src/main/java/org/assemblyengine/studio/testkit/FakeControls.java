@@ -1147,8 +1147,17 @@ final class FakeControls implements Controls {
       banner.setVisible(true);
       var request =
           new Controls.PickRequest(prompt, session::accepts, session::picked, session::cancel);
-      session.registration = Objects.requireNonNull(picker.apply(request));
-      pickListener.accept(true);
+      Registration registration;
+      try {
+        registration = Objects.requireNonNull(picker.apply(request));
+      } catch (RuntimeException | Error failure) {
+        if (viewPick == session) new Failures(failure).run(this::endPick);
+        throw failure;
+      }
+      if (viewPick == session) {
+        session.registration = registration;
+        session.announceStart();
+      } else registration.close();
     }
 
     private void endPick() {
@@ -1158,23 +1167,26 @@ final class FakeControls implements Controls {
       cancel.setEnabled(false);
       banner.setVisible(false);
       if (previous == null) return;
-      previous.registration.close();
-      if (open.getAsBoolean()) pickListener.accept(false);
+      if (previous.registration != null) previous.registration.close();
+      if (previous.announced && open.getAsBoolean()) pickListener.accept(false);
     }
 
     private final class ViewPick {
       private Registration registration;
+      private boolean announced;
       private boolean delivering;
 
       boolean accepts(Controls.Reference reference) {
-        return current() && !delivering && accepts.test(reference) && current();
+        return canDeliver() && accepts.test(reference) && canDeliver();
       }
 
-      private boolean current() {
-        return viewPick == this && open.getAsBoolean() && pick.isEnabled();
+      private boolean canDeliver() {
+        return viewPick == this && open.getAsBoolean() && pick.isEnabled() && !delivering;
       }
 
       void picked(Controls.Reference reference) {
+        if (!canDeliver()) return;
+        announceStart();
         if (!accepts(reference)) return;
         delivering = true;
         try {
@@ -1185,7 +1197,16 @@ final class FakeControls implements Controls {
       }
 
       void cancel() {
+        if (viewPick != this) return;
+        if (open.getAsBoolean()) announceStart();
         if (viewPick == this) endPick();
+      }
+
+      void announceStart() {
+        // The host can cancel or complete a pick before returning its registration.
+        if (announced) return;
+        announced = true;
+        pickListener.accept(true);
       }
     }
 

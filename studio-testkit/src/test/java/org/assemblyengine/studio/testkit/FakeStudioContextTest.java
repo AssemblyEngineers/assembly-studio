@@ -304,6 +304,96 @@ class FakeStudioContextTest {
   }
 
   @Test
+  void aSecondReferenceListReplacesTheActiveViewportPick() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var first = context.controls().referenceList("Existing landforms");
+        var second = context.controls().referenceList("Proposed landforms");
+        var hill = new Controls.Reference("hill", "landform", "", false);
+        var path = new Controls.Reference("path", "path", "", false);
+        var firstStates = new ArrayList<Boolean>();
+        var secondStates = new ArrayList<Boolean>();
+        first.onPick(firstStates::add);
+        second.onPick(secondStates::add);
+        second.onCommit(references -> {
+          assertTrue(context.pendingPicks().isEmpty());
+          assertTrue(context.outstandingRegistrations().isEmpty());
+        });
+
+        first.setPicking(true);
+        second.setPicking(true);
+        assertTrue(context.pickElement(hill));
+        assertTrue(first.value().isEmpty());
+        assertEquals(List.of(hill), second.value());
+        assertEquals(List.of(true, false), firstStates);
+        assertEquals(List.of(true, false), secondStates);
+
+        first.setPicking(true);
+        second.setPickFilter(hill::equals);
+        second.setPicking(true);
+        var pending = context.pendingPicks();
+        assertEquals(1, pending.size());
+        assertEquals(List.of("view pick"), context.outstandingRegistrations());
+        assertFalse(context.pickElement(path));
+        assertEquals(pending, context.pendingPicks());
+        assertFalse(first.pickBanner().isVisible());
+        assertTrue(second.pickBanner().isVisible());
+
+        second.setPicking(false);
+        second.setPicking(false);
+        assertFalse(second.pickBanner().isVisible());
+        assertEquals(List.of(true, false, true, false), secondStates);
+        assertTrue(context.pendingPicks().isEmpty());
+        assertTrue(context.outstandingRegistrations().isEmpty());
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void cancellationCanStartANewerPickBeforeTheReplacementReturns() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var first = context.controls().referenceList("Existing landforms");
+        var second = context.controls().referenceList("Proposed landforms");
+        var hill = new Controls.Reference("hill", "landform", "", false);
+        var firstStates = new ArrayList<Boolean>();
+        var secondStates = new ArrayList<Boolean>();
+        first.onPick(active -> {
+          firstStates.add(active);
+          if (!active && firstStates.size() == 2) {
+            assertTrue(context.pendingPicks().isEmpty());
+            assertTrue(context.outstandingRegistrations().isEmpty());
+            first.setPicking(true);
+          }
+        });
+        second.onPick(secondStates::add);
+        first.setPicking(true);
+        var original = context.pendingPicks().getFirst();
+
+        second.setPicking(true);
+        assertEquals(List.of(true, false, true), firstStates);
+        assertEquals(List.of(true, false), secondStates);
+        assertTrue(first.pickBanner().isVisible());
+        assertFalse(second.pickBanner().isVisible());
+        assertEquals(1, context.pendingPicks().size());
+        assertEquals(List.of("view pick"), context.outstandingRegistrations());
+        assertFalse(original.accepts().test(hill));
+        assertTrue(context.pickElement(hill));
+        assertEquals(List.of(hill), first.value());
+        assertTrue(second.value().isEmpty());
+
+        second.setPicking(true);
+        context.cancelPicks();
+        assertEquals(List.of(true, false, true, false), secondStates);
+        assertTrue(context.pendingPicks().isEmpty());
+        assertTrue(context.outstandingRegistrations().isEmpty());
+      }
+      return null;
+    });
+  }
+
+  @Test
   void pendingMenusDisabledSegmentsAndHiddenResetsRejectTheirActions() {
     Edt.call(() -> {
       try (var context = new FakeStudioContext()) {
