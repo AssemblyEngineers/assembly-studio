@@ -206,14 +206,17 @@ class ArtifactDispatchTest {
       });
       var check = onEdt(() -> named(view.planPane(), "receiptCheck", JButton.class));
       awaitState(
-          () -> CommandDefaults.NOT_CHECKABLE.equals(check.getToolTipText()),
+          () -> ReceiptEligibility.CHECK_ROLLBACK.equals(check.getToolTipText()),
           "the receipt summary's Check refusal");
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(check.isEnabled());
+        assertEquals(check.getToolTipText(), view.unavailableReason("server.check"));
         view.run("server.check");
       });
       awaitState(
-          () -> opened.isDone() || CommandDefaults.NOT_CHECKABLE.equals(view.statusBar().message()),
+          () ->
+              opened.isDone()
+                  || ReceiptEligibility.CHECK_ROLLBACK.equals(view.statusBar().message()),
           "the workspace's Check decision");
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(opened.isDone(), () -> "Opened " + opened.getNow(""));

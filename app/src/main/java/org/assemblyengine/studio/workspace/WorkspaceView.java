@@ -2592,6 +2592,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     syncDesignState();
     refreshPlanMetadata();
+    notifyCommandAvailability();
+  }
+
+  private void notifyCommandAvailability() {
     for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
@@ -2671,7 +2675,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var compared = activeComparison();
     if (compared != null) compared.refreshActions();
     receiptSummary.availability(
-        unavailableReason("server.rollback"), unavailableReason("server.check"));
+        unavailableReason("server.rollback"), commands.unavailableReason("server.check"));
   }
 
   private void refreshRenderNotice() {
@@ -2691,6 +2695,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void receiptCommand(String id, String action) {
     dispatch(action, null, id);
+  }
+
+  private void openCheck(String receipt) {
+    var refusal = receiptSummary.checkRefusal(receipt);
+    if (refusal == null) commandForms.open(CommandForm.CHECK, receipt);
+    else status.message(refusal);
   }
 
   private void commandsChanged() {
@@ -3218,6 +3228,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       planPane.showReceipt(receiptSummary);
       planPane.records.highlight(id);
       dock.showPane("plan");
+      notifyCommandAvailability();
     }
     artifactReads.receipt(
         id,
@@ -3233,7 +3244,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                   receiptSummary.showPlanDate(
                       p.id(), ArtifactDate.label(artifactDates, p.id(), p.modified())));
           receiptSummary.availability(
-              unavailableReason("server.rollback"), unavailableReason("server.check"));
+              unavailableReason("server.rollback"), commands.unavailableReason("server.check"));
+          notifyCommandAvailability();
           stateChanged.run();
         },
         failure ->
@@ -4717,7 +4729,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> site.isDemo() ? "Open a local site to inspect an interrupted world command." : null);
     commands.bindReceipt(
         "server.check",
-        receipt -> commandForms.open(CommandForm.CHECK, receipt),
+        this::openCheck,
         () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
     commands.bind(
         "server.servers",
@@ -4940,7 +4952,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public String unavailableReason(String id) {
     if (disposed) return "This site is closed.";
-    return siteActions.has(id) ? siteActions.unavailableReason(id) : commands.unavailableReason(id);
+    if (siteActions.has(id)) return siteActions.unavailableReason(id);
+    var refusal = commands.unavailableReason(id);
+    return refusal == null && id.equals("server.check")
+        ? receiptSummary.checkRefusal(selectedReceiptId)
+        : refusal;
   }
 
   public FormatSession formatSession() {

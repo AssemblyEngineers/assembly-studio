@@ -87,12 +87,14 @@ class StoppedCommandStatusTest {
   @Test
   void checkSaysTheEngineStoppedInItsStatusLine() throws Exception {
     var engine = new Engine(ae());
+    var site = site(temp);
+    new ApplyReceiptFixture("r-123456789012", CommandFixture.PLAN_A, "sandbox").save(site);
     var panel = new AtomicReference<CheckEvidencePanel>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var p =
           new CheckEvidencePanel(
-              site(temp),
+              site,
               () ->
                   new CheckEvidencePanel.Run() {
                     public CommandReport run(Invocation invocation) {

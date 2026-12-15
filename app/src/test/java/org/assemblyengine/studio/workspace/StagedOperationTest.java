@@ -568,44 +568,55 @@ class StagedOperationTest {
   }
 
   private void checkAfterRollback(WorkspaceView view, String applied) throws Exception {
-    // The pinned verifier rejects the saved state before inspecting any snapshot.
     assertEquals("rolled_back", ReceiptInspection.inspect(fixture.site, THIRD).receipt().state());
-    fixture.reply(notChecked(applied, "not_done", "The receipt is not in the done state."));
+    fixture.reply("");
     var opened = routeCheck(view);
-    SwingUtilities.invokeAndWait(() -> {
-      view.openReceipt(REVERSAL);
-      view.run("server.check");
-    });
-    awaitState(
-        () -> CommandDefaults.NOT_CHECKABLE.equals(view.statusBar().message()),
-        "Check to refuse the rollback receipt");
-    assertTrue(opened.isEmpty());
+    assertCheckUnavailable(view, REVERSAL, ReceiptEligibility.CHECK_ROLLBACK);
     SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
     awaitState(
         () -> "A roll back cannot itself be rolled back.".equals(view.statusBar().message()),
         "Roll back to refuse the rollback receipt");
-    var panel = checkPanel(openApplyReceipt(view, opened));
+    assertCheckUnavailable(view, THIRD, ReceiptEligibility.CHECK_ROLLED_BACK);
+    assertTrue(opened.isEmpty());
+
+    var choices = CommandDefaults.load(fixture.site, null, null, null, Set.of(CommandForm.CHECK));
+    var panel = checkPanel(choices);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        var picker = picker(panel, "checkEvidenceReceiptPicker");
+        LocalCommandPanel.withOwner(panel, view.commandRuns());
         picker(panel, "checkEvidenceSnapshotPicker").setSelectedItem(applied);
-        picker.setSelectedItem(REVERSAL);
-        var run = button(panel, "checkEvidenceRun");
-        assertFalse(run.isEnabled());
-        assertEquals(
-            "r-6 is a rollback receipt. " + CommandDefaults.NOT_CHECKABLE, run.getToolTipText());
-        run.doClick(0);
-        assertTrue(fixtureArgumentsEmpty());
-        picker.setSelectedItem(THIRD);
-        assertTrue(run.isEnabled());
+        assertPickerRefusal(panel, REVERSAL, ReceiptEligibility.CHECK_ROLLBACK);
+        assertPickerRefusal(panel, THIRD, ReceiptEligibility.CHECK_ROLLED_BACK);
       });
-      checkSnapshot(panel, applied, "This receipt could not be checked.");
-      assertTrue(
-          onEdt(() -> text(panel, "checkEvidenceResult").getText())
-              .contains("The receipt is not in the done state."));
+      assertTrue(view.commandRuns().history(fixture.site, "checkEvidence").isEmpty());
+      assertTrue(fixtureArgumentsEmpty());
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  private static void assertCheckUnavailable(WorkspaceView view, String receipt, String reason)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.openReceipt(receipt));
+    var check = onEdt(() -> button(view.planPane(), "receiptCheck"));
+    awaitState(() -> reason.equals(check.getToolTipText()), "the saved receipt's Check refusal");
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(check.isEnabled());
+      assertEquals(reason, view.unavailableReason("server.check"));
+      check.doClick(0);
+      view.run("server.check");
+      assertEquals(reason, view.statusBar().message());
+    });
+  }
+
+  private static void assertPickerRefusal(CheckEvidencePanel panel, String receipt, String reason) {
+    var picker = picker(panel, "checkEvidenceReceiptPicker");
+    picker.setSelectedItem(receipt);
+    assertEquals(receipt, picker.getSelectedItem());
+    var run = button(panel, "checkEvidenceRun");
+    assertFalse(run.isEnabled());
+    assertEquals(reason, run.getToolTipText());
+    run.doClick(0);
   }
 
   private LinkedBlockingQueue<CommandDefaults> routeCheck(WorkspaceView view) throws Exception {

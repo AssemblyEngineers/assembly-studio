@@ -44,6 +44,11 @@ enum CommandForm {
   /// Read under the site lease, immediately before the worker starts the frozen command. Only a
   /// deliberate new choice may replace the version passed in by another surface.
   String recheck(CommandTarget target) {
+    if (this == CHECK) {
+      // Picker choices may have no inspected version, but still need a fresh receipt and request.
+      var result = ReceiptInspection.inspect(target.site(), target.id());
+      return checkReceiptRefusal(target, result, selectionChangedReason());
+    }
     if (target.version() == null) return null;
     var current =
         readsPlanTarget()
@@ -62,7 +67,7 @@ enum CommandForm {
     if (id == null) return null;
     var missing = missing(id, available);
     if (missing != null) return missing;
-    if (this == CHECK && !available.receipts().checkable(id)) return CommandDefaults.NOT_CHECKABLE;
+    if (this == CHECK) return available.receipts().checkRefusal(id);
     if (this == ROLLBACK && !available.receipts().rollbackIds().contains(id))
       return ROLLBACK_UNAVAILABLE;
     return null;
@@ -120,6 +125,7 @@ enum CommandForm {
     var result = ReceiptInspection.inspect(target.site(), target.id());
     if (result.receipt() == null)
       return new Selection(available, ReceiptEligibility.readReason(result));
+    if (this == CHECK) return readCheckReceipt(target, available, result);
     if (target.changed(result.version()))
       return new Selection(
           available, "This receipt changed. Read it again before opening the command.");
@@ -131,12 +137,34 @@ enum CommandForm {
       if (!relationships.rollbackCandidates().contains(target.id()))
         return new Selection(available, ROLLBACK_UNAVAILABLE);
     }
-    var current =
-        available.withReceipts(available.receipts().withKind(target.id(), result.receipt().kind()));
-    var refusal = refusal(target.id(), current);
+    var refusal = refusal(target.id(), available);
     return refusal == null
         ? new Selection(
-            current.selected(null, target.id()), null, target.inspected(result.version()), null)
-        : new Selection(current, refusal);
+            available.selected(null, target.id()), null, target.inspected(result.version()), null)
+        : new Selection(available, refusal);
+  }
+
+  private Selection readCheckReceipt(
+      CommandTarget target, CommandDefaults available, ReceiptInspection.Result result) {
+    var refusal =
+        checkReceiptRefusal(
+            target, result, "This receipt changed. Read it again before opening the command.");
+    if (refusal != null) return new Selection(available, refusal);
+    // The targeted read can be newer than the headers read for the picker.
+    var current =
+        available.withReceipts(
+            available.receipts().withStatus(target.id(), result.receipt().recordedStatus()));
+    return new Selection(
+        current.selected(null, target.id()), null, target.inspected(result.version()), null);
+  }
+
+  private static String checkReceiptRefusal(
+      CommandTarget target, ReceiptInspection.Result result, String changedReason) {
+    // A readable ineligible state gives a more useful refusal than the version alone.
+    if (result.receipt() != null) {
+      var refusal = ReceiptEligibility.checkReason(result.receipt().recordedStatus());
+      if (refusal != null) return refusal;
+    }
+    return target.changed(result.version()) ? changedReason : ReceiptEligibility.readReason(result);
   }
 }

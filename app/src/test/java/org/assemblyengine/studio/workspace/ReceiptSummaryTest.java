@@ -129,7 +129,7 @@ class ReceiptSummaryTest {
     assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
     assertFalse(rollback.isEnabled());
     assertFalse(check.isEnabled());
-    assertEquals(CommandDefaults.NOT_CHECKABLE, check.getToolTipText());
+    assertEquals(ReceiptEligibility.CHECK_ROLLBACK, check.getToolTipText());
     rollback.doClick(0);
     check.doClick(0);
 
@@ -137,6 +137,9 @@ class ReceiptSummaryTest {
     assertEquals("Rolled back", label(summary, "receiptState").getText());
     assertEquals("This Apply has been rolled back already.", actionReason.getText());
     assertEquals("Apply", label(summary, "receiptKind").getText());
+    assertFalse(check.isEnabled());
+    assertEquals(ReceiptEligibility.CHECK_ROLLED_BACK, check.getToolTipText());
+    assertEquals(check.getToolTipText(), named(summary, "receiptNote", JTextArea.class).getText());
   }
 
   private static void assertReadFailures(

@@ -6,16 +6,20 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -28,8 +32,12 @@ import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -217,6 +225,100 @@ class CommandSelectionTest {
     }
   }
 
+  @Test
+  void checkPreflightReadsAReceiptChosenInThePickerAgain() throws Exception {
+    saveReceipt(RECEIPT);
+    var record = saveReceipt(OTHER_RECEIPT);
+    var defaults = defaults().build();
+    var selection = inspect(CommandForm.CHECK, RECEIPT, defaults);
+    var calls = new AtomicInteger();
+    var owner = new LocalCommandRuns();
+    var panel = onEdt(() -> openCheck(selection, owner, calls, new AtomicReference<>()));
+    try {
+      SwingUtilities.invokeAndWait(
+          () -> choose(panel, "checkEvidenceReceiptPicker", OTHER_RECEIPT));
+      Files.writeString(record, rolledBack(record));
+      SwingUtilities.invokeAndWait(() -> {
+        var run = button(panel, "checkEvidenceRun");
+        assertTrue(run.isEnabled(), "The picker still shows the original reading");
+        run.doClick(0);
+      });
+      var entry = owner.history(site, "checkEvidence").getFirst();
+      awaitCompletion(entry);
+      assertEquals(OTHER_RECEIPT, entry.invocation.arguments().get(2));
+      assertEquals(0, calls.get(), entry.resultText());
+      assertTrue(
+          entry.resultText().contains(ReceiptEligibility.CHECK_ROLLED_BACK), entry.resultText());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
+  void checkReportsTheEngineRefusalWhenAReceiptChangesAfterPreflight() throws Exception {
+    var ae = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "An installed Engine is required");
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var fixture = Path.of("src/test/resources/contracts/receipt-store");
+    var receipts = site.resolve("receipts");
+    copyTree(fixture.resolve("applied/receipts"), receipts);
+    var reversed = fixture.resolve("rolled-back/receipts");
+    var snapshot = "sha256:" + "a".repeat(64);
+    var choices = defaults().snapshots(List.of(snapshot), snapshot).build();
+    var selection = inspect(CommandForm.CHECK, RECEIPT, choices);
+    var owner = new LocalCommandRuns();
+    var panel =
+        onEdt(() -> {
+          var check =
+              new CheckEvidencePanel(site, () -> changingCheck(reversed, receipts), () -> {});
+          LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(ae)));
+          LocalCommandPanel.withOwner(check, owner);
+          return LocalCommandPanel.withSelection(check, selection);
+        });
+    try {
+      SwingUtilities.invokeAndWait(() -> button(panel, "checkEvidenceRun").doClick(0));
+      var entry = owner.history(site, "checkEvidence").getFirst();
+      awaitCompletion(entry);
+      assertEquals(
+          List.of("--json", "check", RECEIPT, "--snapshot", snapshot),
+          entry.invocation.arguments());
+      var checked =
+          assertInstanceOf(
+              CommandReport.Check.class, entry.report().observation(), entry.resultText());
+      var refused = assertInstanceOf(CheckEvents.NotChecked.class, checked.result());
+      assertEquals("not_done", refused.findings().getFirst().cause());
+      awaitState(
+          () ->
+              named(panel, "checkEvidenceSummary", JTextComponent.class)
+                  .getText()
+                  .startsWith("This receipt could not be checked."),
+          "the Engine refusal in the Check form");
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static CheckEvidencePanel.Run changingCheck(Path reversed, Path receipts) {
+    var check = new CheckEvidence();
+    return new CheckEvidencePanel.Run() {
+      @Override
+      public CommandReport run(Invocation invocation) {
+        // A process outside Studio's site lease can still change the receipt before Engine lookup.
+        try {
+          copyTree(reversed, receipts);
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
+        return check.run(invocation);
+      }
+
+      @Override
+      public void cancel() {
+        check.cancel();
+      }
+    };
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = MutationReview.Mode.class,
@@ -358,7 +460,12 @@ class CommandSelectionTest {
     return new CommandFixture(site)
         .plans(List.of(PLAN), PLAN)
         .receipts(List.of(RECEIPT, OTHER_RECEIPT), OTHER_RECEIPT)
-        .kinds(Map.of(RECEIPT, "apply", OTHER_RECEIPT, "apply"))
+        .receiptStatuses(
+            Map.of(
+                RECEIPT,
+                new RecordedStatus("apply", "done"),
+                OTHER_RECEIPT,
+                new RecordedStatus("apply", "done")))
         .rollback(List.of(RECEIPT))
         .snapshots(List.of(SNAPSHOT), SNAPSHOT)
         .servers(configuration, List.of("sandbox"), "sandbox")
@@ -393,7 +500,7 @@ class CommandSelectionTest {
       for (var file : files.toList()) {
         var copy = destination.resolve(fixture.relativize(file));
         if (Files.isDirectory(file)) Files.createDirectories(copy);
-        else Files.copy(file, copy);
+        else Files.copy(file, copy, StandardCopyOption.REPLACE_EXISTING);
       }
     }
   }
@@ -420,8 +527,14 @@ class CommandSelectionTest {
     assertNotEquals(before.version(), after.version());
   }
 
-  private void saveReceipt(String id) throws IOException {
-    new ApplyReceiptFixture(id, PLAN, "sandbox").save(site);
+  private Path saveReceipt(String id) throws IOException {
+    return new ApplyReceiptFixture(id, PLAN, "sandbox").save(site);
+  }
+
+  private static String rolledBack(Path file) throws IOException {
+    var changed = new TreeMap<>(Json.object(Json.read(file)));
+    changed.put("state", "rolled_back");
+    return Json.encode(changed);
   }
 
   private void replaceReceipt(String id) throws IOException {

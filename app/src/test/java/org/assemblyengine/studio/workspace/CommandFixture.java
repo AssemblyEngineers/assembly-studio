@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.CommandDefaults.Choices;
@@ -20,7 +21,7 @@ final class CommandFixture {
   private Choices plans = Choices.from(List.of());
   private Choices receipts = Choices.from(List.of());
   private List<String> rollback = List.of();
-  private Map<String, String> kinds = Map.of();
+  private Map<String, RecordedStatus> receiptStatuses = Map.of();
   private Map<String, List<String>> views = Map.of();
   private Map<String, List<SavedRender>> renders = Map.of();
   private PlanDetails fromDisk;
@@ -79,8 +80,8 @@ final class CommandFixture {
     return this;
   }
 
-  CommandFixture kinds(Map<String, String> recorded) {
-    kinds = recorded;
+  CommandFixture receiptStatuses(Map<String, RecordedStatus> recorded) {
+    receiptStatuses = recorded;
     return this;
   }
 
@@ -131,7 +132,7 @@ final class CommandFixture {
         registries,
         plans,
         fromDisk != null ? fromDisk : new PlanDetails(views, renders, Map.of()),
-        new ReceiptChoices(receipts, rollback, kinds),
+        new ReceiptChoices(receipts, rollback, receiptStatuses),
         server,
         regions,
         new CommandDefaults.LocalFiles(

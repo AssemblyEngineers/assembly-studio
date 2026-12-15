@@ -69,7 +69,14 @@ public final class ReceiptInspection {
         String requestFingerprint) {
       this(receiptId, planId, kind, server, state, requestFingerprint, null, null, null, null);
     }
+
+    public RecordedStatus recordedStatus() {
+      return new RecordedStatus(kind, state);
+    }
   }
+
+  /// The kind and state recorded in a receipt header, independent of store relationships.
+  public record RecordedStatus(String kind, String state) {}
 
   /// The version fingerprints receipt.json. Its request fingerprint binds the accompanying bytes.
   public record Result(Status status, String reason, Receipt receipt, String version) {
@@ -125,11 +132,17 @@ public final class ReceiptInspection {
     return inspect(site, receiptId, true);
   }
 
-  /// Reads the saved header for a picker. A command targeting the receipt still inspects its
-  /// request. The header has no dependency on the sequence or contents of other receipts.
+  /// Reads the saved kind without inspecting the request.
   public static String recordedKind(Path site, String receiptId) {
+    var status = recordedStatus(site, receiptId);
+    return status == null ? null : status.kind();
+  }
+
+  /// Reads the validated header for a picker. A command targeting the receipt still inspects its
+  /// request. The header has no dependency on the sequence or contents of other receipts.
+  public static RecordedStatus recordedStatus(Path site, String receiptId) {
     var header = inspect(site, receiptId, false).receipt();
-    return header == null ? null : header.kind();
+    return header == null ? null : header.recordedStatus();
   }
 
   private static Result inspect(Path site, String receiptId, boolean withRequest) {

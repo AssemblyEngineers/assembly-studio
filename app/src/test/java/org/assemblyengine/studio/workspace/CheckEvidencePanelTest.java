@@ -13,6 +13,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,6 +27,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CheckEvidencePanelTest {
+  private static final String RECEIPT = "r-123456789012";
   @TempDir Path temporary;
 
   // Run alone, the class would otherwise build its forms before any theme gives them fonts.
@@ -52,6 +55,7 @@ class CheckEvidencePanelTest {
     var release = new CountDownLatch(1);
     var panel = new AtomicReference<CheckEvidencePanel>();
     Path site = Files.createDirectories(temporary.resolve("saved site"));
+    new ApplyReceiptFixture(RECEIPT, CommandFixture.PLAN_A, "sandbox").save(site);
     Path executable = temporary.resolve("ae executable").toAbsolutePath();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(
@@ -110,6 +114,7 @@ class CheckEvidencePanelTest {
 
   @Test
   void completedRunUnlocksInputsAndKeepsTheCapturedEvidence() throws Exception {
+    new ApplyReceiptFixture(RECEIPT, CommandFixture.PLAN_A, "sandbox").save(temporary);
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var panel = new AtomicReference<CheckEvidencePanel>();
@@ -166,6 +171,7 @@ class CheckEvidencePanelTest {
 
   @Test
   void cancellationRunsOffEdtOnceAndCloseSuppressesLateResult() throws Exception {
+    new ApplyReceiptFixture(RECEIPT, CommandFixture.PLAN_A, "sandbox").save(temporary);
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var cancelEntered = new CountDownLatch(1);
@@ -231,13 +237,24 @@ class CheckEvidencePanelTest {
 
   @Test
   void boundaryAndScreenshotsInEveryTheme() throws Exception {
+    var rolledBack = "r-000000000003";
+    var snapshot = "sha256:abcdef";
+    var defaults =
+        new CommandFixture(temporary.resolve("a long saved site directory"))
+            .snapshots(List.of(snapshot), snapshot)
+            .receipts(List.of(RECEIPT, rolledBack), RECEIPT)
+            .receiptStatuses(
+                Map.of(
+                    RECEIPT, new RecordedStatus("apply", "done"),
+                    rolledBack, new RecordedStatus("apply", "rolled_back")))
+            .build();
     for (Theme theme : Theme.values()) {
       var panel = new AtomicReference<CheckEvidencePanel>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         panel.set(
             new CheckEvidencePanel(
-                temporary.resolve("a long saved site directory"),
+                defaults.site(),
                 () -> {
                   throw new AssertionError();
                 },
@@ -249,8 +266,7 @@ class CheckEvidencePanelTest {
         LocalCommandPanel.withEngine(
             panel.get(),
             WorkspaceEngine.fixed(new Engine(temporary.resolve("ae executable").toAbsolutePath())));
-        field(panel.get(), "Snapshot").setText("sha256:abcdef");
-        field(panel.get(), "Receipt").setText("r-123456789012");
+        LocalCommandPanel.withDefaults(panel.get(), defaults);
       });
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.refreshTree(panel.get());
@@ -271,6 +287,11 @@ class CheckEvidencePanelTest {
           fail(e);
         }
         paint(panel.get(), "check-evidence-" + theme.id());
+        var picker = (JComboBox<?>) find(panel.get(), "checkEvidenceReceiptPicker");
+        assertRefusal(
+            picker, button(panel.get(), "Run"), rolledBack, ReceiptEligibility.CHECK_ROLLED_BACK);
+        settle(panel.get());
+        paint(panel.get(), "check-evidence-rolled-back-" + theme.id());
       });
       SwingUtilities.invokeAndWait(() -> panel.get().close());
     }
@@ -362,29 +383,57 @@ class CheckEvidencePanelTest {
     });
   }
 
-  /// The engine's Check refuses a rollback receipt, so the form offers an Apply receipt first and
-  /// says why a chosen rollback receipt cannot run, naming the comparison to make instead.
   @Test
-  void refusesARollbackReceiptWithTheWayToCompare() throws Exception {
-    Path site = Files.createDirectories(temporary.resolve("rolled back site"));
-    Path executable = temporary.resolve("ae").toAbsolutePath();
+  void keepsIneligibleReceiptsVisibleAndExplainsWhyEachCannotRun() throws Exception {
+    var done = "r-000000000001";
+    var rolledBack = "r-000000000002";
+    var failed = "r-000000000003";
+    var prepared = "r-000000000004";
+    var rollback = "r-000000000005";
+    var unknown = "r-000000000006";
     var defaults =
-        new CommandFixture(site)
+        new CommandFixture(temporary)
             .snapshots(List.of("sha256:abc123"), "sha256:abc123")
-            .receipts(List.of("r-000000000006", "r-000000000003"), "r-000000000006")
-            .kinds(java.util.Map.of("r-000000000006", "rollback", "r-000000000003", "apply"))
+            .receipts(List.of(rollback, prepared, failed, rolledBack, done, unknown), rollback)
+            .receiptStatuses(
+                Map.of(
+                    done, new RecordedStatus("apply", "done"),
+                    rolledBack, new RecordedStatus("apply", "rolled_back"),
+                    failed, new RecordedStatus("apply", "failed"),
+                    prepared, new RecordedStatus("apply", "prepared"),
+                    rollback, new RecordedStatus("rollback", "done")))
             .build();
     SwingUtilities.invokeAndWait(() -> {
-      var p = new CheckEvidencePanel(site, () -> null, () -> {});
-      LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(executable)));
-      LocalCommandPanel.withDefaults(p, defaults);
-      assertEquals("r-000000000003", field(p, "Receipt").getText());
-      assertTrue(button(p, "Run").isEnabled());
-      field(p, "Receipt").setText("r-000000000006");
-      assertFalse(button(p, "Run").isEnabled());
-      assertTrue(defaults.receipts().checkable("r-000000000003"));
-      assertFalse(defaults.receipts().checkable("r-000000000006"));
+      var panel = new CheckEvidencePanel(temporary, () -> null, () -> {});
+      try {
+        LocalCommandPanel.withEngine(
+            panel, WorkspaceEngine.fixed(new Engine(temporary.resolve("ae"))));
+        LocalCommandPanel.withDefaults(panel, defaults);
+        var picker = (JComboBox<?>) find(panel, "checkEvidenceReceiptPicker");
+        var run = button(panel, "Run");
+        assertEquals(done, picker.getSelectedItem());
+        assertTrue(run.isEnabled());
+        assertRefusal(picker, run, rollback, ReceiptEligibility.CHECK_ROLLBACK);
+        assertRefusal(picker, run, rolledBack, ReceiptEligibility.CHECK_ROLLED_BACK);
+        LocalCommandPanel.withDefaults(panel, defaults);
+        assertEquals(rolledBack, picker.getSelectedItem());
+        assertEquals(ReceiptEligibility.CHECK_ROLLED_BACK, run.getToolTipText());
+        assertRefusal(picker, run, failed, ReceiptEligibility.CHECK_FAILED);
+        assertRefusal(picker, run, prepared, ReceiptEligibility.CHECK_PREPARED);
+        picker.setSelectedItem(unknown);
+        assertTrue(run.isEnabled(), "An unread header has no recorded-state refusal");
+      } finally {
+        panel.close();
+      }
     });
+  }
+
+  private static void assertRefusal(JComboBox<?> picker, JButton run, String id, String reason) {
+    picker.setSelectedItem(id);
+    assertEquals(id, picker.getSelectedItem());
+    assertFalse(run.isEnabled());
+    assertEquals(reason, run.getToolTipText());
+    assertEquals(id + " · " + reason, picker.getToolTipText());
   }
 
   private static JTextField field(Container root, String suffix) {

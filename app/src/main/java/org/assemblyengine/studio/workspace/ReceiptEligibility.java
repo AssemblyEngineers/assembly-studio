@@ -1,13 +1,45 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 
 /// Rules about one inspected receipt. Rollback also needs the recorded store relationships.
 final class ReceiptEligibility {
+  private static final String CHOOSE_COMPLETED_APPLY = " Choose a completed Apply receipt.";
+  static final String CHECK_ROLLBACK = "This is a rollback receipt." + CHOOSE_COMPLETED_APPLY;
+  static final String CHECK_ROLLED_BACK =
+      "This Apply has been rolled back." + CHOOSE_COMPLETED_APPLY;
+  static final String CHECK_FAILED =
+      "This receipt records an Apply failure." + CHOOSE_COMPLETED_APPLY;
+  static final String CHECK_PREPARED =
+      "This receipt does not record a completed Apply. Check the Apply result or choose a completed Apply receipt.";
+
   private ReceiptEligibility() {}
 
-  static String checkReason(String kind) {
-    return "rollback".equals(kind) ? CommandDefaults.NOT_CHECKABLE : null;
+  /// A missing header leaves eligibility unknown. Only an inspected Apply in the done state can
+  /// reach the verifier.
+  static String checkReason(RecordedStatus status) {
+    if (status == null) return null;
+    if ("rollback".equals(status.kind())) return CHECK_ROLLBACK;
+    if (!"apply".equals(status.kind())) return "Check requires a completed Apply receipt.";
+    return switch (status.state()) {
+      case "done" -> null;
+      case "rolled_back" -> CHECK_ROLLED_BACK;
+      case "failed" -> CHECK_FAILED;
+      case "prepared" -> CHECK_PREPARED;
+      default -> "Check requires a completed Apply receipt.";
+    };
+  }
+
+  static String stateLabel(RecordedStatus status) {
+    boolean apply = status.kind().equals("apply");
+    return switch (status.state()) {
+      case "done" -> apply ? CommandDefaults.APPLY_RECORDED : "Roll back recorded";
+      case "rolled_back" -> "Rolled back";
+      case "prepared" -> "Completion not recorded";
+      case "failed" -> apply ? "Apply failure recorded" : "Roll back failure recorded";
+      default -> "Unavailable";
+    };
   }
 
   static String rollbackReason(ReceiptInspection.Receipt receipt) {

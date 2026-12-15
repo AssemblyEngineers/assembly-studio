@@ -177,6 +177,13 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
         : null;
   }
 
+  /// Only a read of this exact receipt can establish a recorded-state refusal.
+  String checkRefusal(String id) {
+    return receiptActions != null && receiptActions.receiptId().equals(id)
+        ? receiptActions.checkRefusal()
+        : null;
+  }
+
   private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
     var receipt = result == null ? null : result.receipt();
     receiptActions = receipt == null ? null : ReceiptActions.of(result);
@@ -254,27 +261,9 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     cells.setToolTipText(text);
   }
 
-  static final String ROLL_BACK_RECORDED = "Roll back recorded";
-
   private void showSavedState(ReceiptInspection.Receipt receipt) {
-    switch (receipt.state()) {
-      case "done" -> {
-        if (receipt.kind().equals("apply"))
-          showState(CommandDefaults.APPLY_RECORDED, Chip.Kind.PLAIN);
-        // A finished roll back is a command on record, as a finished Apply is. "Rolled back"
-        // is kept for the apply receipt a roll back undid.
-        else showState(ROLL_BACK_RECORDED, Chip.Kind.PLAIN);
-      }
-      case "rolled_back" -> showState("Rolled back", Chip.Kind.PLAIN);
-      case "prepared" -> showState("Completion not recorded", Chip.Kind.PLAIN);
-      case "failed" ->
-          showState(
-              receipt.kind().equals("apply")
-                  ? "Apply failure recorded"
-                  : "Roll back failure recorded",
-              Chip.Kind.ERROR);
-      default -> showState("Unavailable", Chip.Kind.PLAIN);
-    }
+    var kind = receipt.state().equals("failed") ? Chip.Kind.ERROR : Chip.Kind.PLAIN;
+    showState(ReceiptEligibility.stateLabel(receipt.recordedStatus()), kind);
   }
 
   private void showState(String text, Chip.Kind kind) {
@@ -315,7 +304,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
           receipt.receiptId(),
           result.version(),
           ReceiptEligibility.rollbackReason(receipt),
-          ReceiptEligibility.checkReason(receipt.kind()));
+          ReceiptEligibility.checkReason(receipt.recordedStatus()));
     }
   }
 

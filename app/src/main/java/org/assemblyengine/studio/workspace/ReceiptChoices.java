@@ -6,19 +6,23 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.workspace.CommandDefaults.Choices;
 
-/// Check needs the kind of one receipt. Roll back also needs its relationships to the whole store.
-/// Keep those two facts independent when another receipt is missing or unreadable.
+/// Check uses the recorded kind and state of one receipt. Roll back also needs its relationships to
+/// the whole store, which may be unknown even when a selected receipt is readable.
 record ReceiptChoices(
-    Choices all, List<String> rollbackIds, Map<String, String> kinds, String rollbackStoreProblem) {
+    Choices all,
+    List<String> rollbackIds,
+    Map<String, RecordedStatus> statuses,
+    String rollbackStoreProblem) {
   ReceiptChoices {
     rollbackIds = List.copyOf(rollbackIds);
-    kinds = Map.copyOf(kinds);
+    statuses = Map.copyOf(statuses);
   }
 
-  ReceiptChoices(Choices all, List<String> rollbackIds, Map<String, String> kinds) {
-    this(all, rollbackIds, kinds, null);
+  ReceiptChoices(Choices all, List<String> rollbackIds, Map<String, RecordedStatus> statuses) {
+    this(all, rollbackIds, statuses, null);
   }
 
   static ReceiptChoices read(
@@ -27,28 +31,28 @@ record ReceiptChoices(
       List<String> rollbackIds,
       boolean check,
       String rollbackStoreProblem) {
-    var kinds = new HashMap<String, String>();
+    var statuses = new HashMap<String, RecordedStatus>();
     if (check)
       for (var id : ids) {
-        var kind = ReceiptInspection.recordedKind(site, id);
-        if (kind != null) kinds.put(id, kind);
+        var status = ReceiptInspection.recordedStatus(site, id);
+        if (status != null) statuses.put(id, status);
       }
-    return new ReceiptChoices(Choices.from(ids), rollbackIds, kinds, rollbackStoreProblem);
+    return new ReceiptChoices(Choices.from(ids), rollbackIds, statuses, rollbackStoreProblem);
   }
 
   ReceiptChoices preferring(String id) {
-    return new ReceiptChoices(all.preferring(id), rollbackIds, kinds, rollbackStoreProblem);
+    return new ReceiptChoices(all.preferring(id), rollbackIds, statuses, rollbackStoreProblem);
   }
 
-  ReceiptChoices withKind(String id, String kind) {
-    if (kind.equals(kinds.get(id))) return this;
-    var changed = new HashMap<>(kinds);
-    changed.put(id, kind);
+  ReceiptChoices withStatus(String id, RecordedStatus status) {
+    if (status.equals(statuses.get(id))) return this;
+    var changed = new HashMap<>(statuses);
+    changed.put(id, status);
     return new ReceiptChoices(all, rollbackIds, changed, rollbackStoreProblem);
   }
 
-  boolean checkable(String id) {
-    return ReceiptEligibility.checkReason(kinds.get(id)) == null;
+  String checkRefusal(String id) {
+    return id == null ? null : ReceiptEligibility.checkReason(statuses.get(id));
   }
 
   Choices forRollback(String selected) {
@@ -60,15 +64,16 @@ record ReceiptChoices(
     return new Choices(displayed, null);
   }
 
-  /// Keep rollback receipts visible so the form can explain why Check refuses them.
+  /// Offer other choices first when opening without a target. Keep every saved receipt visible,
+  /// including a current selection that now has a refusal.
   Choices forCheck() {
-    var ordered = new ArrayList<String>();
-    var rollbacks = new ArrayList<String>();
-    for (var id : all.ids()) (checkable(id) ? ordered : rollbacks).add(id);
+    var candidates = new ArrayList<String>();
+    var refused = new ArrayList<String>();
+    for (var id : all.ids()) (checkRefusal(id) == null ? candidates : refused).add(id);
     String preferred = all.preferred();
-    if ((preferred == null || !checkable(preferred)) && !ordered.isEmpty())
-      preferred = ordered.getFirst();
-    ordered.addAll(rollbacks);
-    return new Choices(ordered, preferred);
+    if ((preferred == null || checkRefusal(preferred) != null) && !candidates.isEmpty())
+      preferred = candidates.getFirst();
+    candidates.addAll(refused);
+    return new Choices(candidates, preferred);
   }
 }

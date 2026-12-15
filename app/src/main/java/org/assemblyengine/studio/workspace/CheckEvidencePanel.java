@@ -62,7 +62,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
         closeDialog,
         deadlineMillis,
         "checkEvidence",
-        "Check this receipt against a later world snapshot.",
+        "Check a completed Apply against a later world snapshot.",
         "Compare the receipt with a world snapshot fetched after Apply, covering the same area. This reads saved files only, so it cannot confirm the server's current state.",
         "Check receipt",
         "Cancel");
@@ -84,11 +84,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   @Override
   protected String inputProblem() {
     if (receipt == null || defaults == null) return null;
-    String chosen = receipt.getText().strip();
-    if (chosen.isEmpty() || defaults.receipts().checkable(chosen)) return null;
-    return CommandDefaults.shortId(chosen)
-        + " is a rollback receipt. "
-        + CommandDefaults.NOT_CHECKABLE;
+    return defaults.receipts().checkRefusal(receipt.getText());
   }
 
   @Override
@@ -104,6 +100,8 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   @Override
   protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
     var selected = selectedArtifact();
+    if (!selected.id().equals(frozen.getFirst().arguments().get(2)))
+      throw new IllegalArgumentException(CommandForm.CHECK.selectionChangedReason());
     return submit(frozen, () -> CommandForm.CHECK.recheck(selected));
   }
 }

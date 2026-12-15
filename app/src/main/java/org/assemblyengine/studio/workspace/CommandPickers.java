@@ -29,6 +29,7 @@ import org.assemblyengine.studio.ui.Ui;
 final class CommandPickers {
   private static final String LOST_SELECTION = "lostCommandSelection";
   private static final String INSPECTED_TARGET = "inspectedCommandTarget";
+  private static final String IDENTITY_DEFAULTS = "commandIdentityDefaults";
   private static final String CHOOSE = "commandFileChoose";
 
   private CommandPickers() {}
@@ -68,11 +69,7 @@ final class CommandPickers {
           // Only a picker action starts a new selection, even when it chooses the same ID.
           field.putClientProperty(INSPECTED_TARGET, null);
           if (!field.getText().equals(selected)) field.setText(selected);
-          picker.setToolTipText(selected);
-          picker.getAccessibleContext().setAccessibleDescription(selected);
-          picker
-              .getAccessibleContext()
-              .setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + selected);
+          describeChoice(field, picker, selected);
         }
       });
       slot.set(picker);
@@ -90,11 +87,19 @@ final class CommandPickers {
     }
     String selected = available ? chosen : "";
     if (!field.getText().equals(selected)) field.setText(selected);
-    picker.setToolTipText(field.getText());
-    picker
-        .getAccessibleContext()
-        .setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + field.getText());
+    describeChoice(field, picker, selected);
     return picker;
+  }
+
+  private static void describeChoice(JTextField field, JComboBox<?> picker, String id) {
+    var description =
+        field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults defaults
+            ? defaults.choiceDescription(id)
+            : id;
+    picker.setToolTipText(description);
+    var accessible = picker.getAccessibleContext();
+    accessible.setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + id);
+    accessible.setAccessibleDescription(description);
   }
 
   /// A handoff selects the inspected artifact before the model is rebuilt. Refreshing choices
@@ -117,6 +122,7 @@ final class CommandPickers {
 
   static JComboBox<String> identities(
       JTextField field, CommandDefaults.Choices options, CommandDefaults defaults) {
+    field.putClientProperty(IDENTITY_DEFAULTS, defaults);
     var values = options.ids();
     var preferred = options.preferred();
     // New defaults may fill an empty form. Once a chosen ID vanishes, only a deliberate
@@ -135,9 +141,10 @@ final class CommandPickers {
               JList<?> list, Object value, int index, boolean selected, boolean focus) {
             super.getListCellRendererComponent(list, value, index, selected, focus);
             if (value instanceof String id) {
-              setText(defaults.labels().getOrDefault(id, CommandDefaults.shortId(id)));
-              setToolTipText(id);
-              getAccessibleContext().setAccessibleDescription(id);
+              setText(defaults.choiceLabel(id));
+              var description = defaults.choiceDescription(id);
+              setToolTipText(description);
+              getAccessibleContext().setAccessibleDescription(description);
             }
             return this;
           }

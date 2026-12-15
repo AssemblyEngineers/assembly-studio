@@ -34,14 +34,22 @@ record CommandDefaults(
     Regions regions,
     LocalFiles files,
     Map<String, String> labels) {
-  static final String NOT_CHECKABLE =
-      "Check takes an Apply receipt. To see whether this rollback restored the blocks, fetch the"
-          + " world and compare it with the snapshot from before the Apply.";
   static final String APPLY_RECORDED = "Apply recorded";
   static final String NO_COMPLETED_APPLY = "No completed Apply receipt found";
 
   CommandDefaults {
     labels = Map.copyOf(labels);
+  }
+
+  String choiceLabel(String id) {
+    var label = labels.getOrDefault(id, shortId(id));
+    var status = receipts.statuses().get(id);
+    return status == null ? label : label + " · " + ReceiptEligibility.stateLabel(status);
+  }
+
+  String choiceDescription(String id) {
+    var refusal = receipts.checkRefusal(id);
+    return refusal == null ? id : id + " · " + refusal;
   }
 
   /// A refreshed picker can suggest an item. Only the form knows whether the user has made a
