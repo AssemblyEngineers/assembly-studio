@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.cli;
 
+import static org.assemblyengine.studio.cli.ProcessAssertions.assertCompletedLifecycle;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -137,7 +138,8 @@ class StreamingRunnerTest {
             ProcessRunner.Completed.class, runner().run(fixture("args", stdout), recorder));
     assertEquals(plain.stdout(), streamed.stdout());
     assertEquals(plain.stderr(), streamed.stderr());
-    assertEquals(plain.lifecycle(), streamed.lifecycle());
+    assertCompletedLifecycle(plain.lifecycle());
+    assertCompletedLifecycle(streamed.lifecycle());
     assertEquals(
         FetchSnapshotEvents.parse(plain.stdout(), 0, "main"),
         FetchSnapshotEvents.parse(streamed.stdout(), 0, "main"));

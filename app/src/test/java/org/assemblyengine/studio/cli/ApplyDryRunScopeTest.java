@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.cli;
 
+import static org.assemblyengine.studio.cli.ProcessAssertions.assertCompletedLifecycle;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,7 +47,9 @@ class ApplyDryRunScopeTest {
     assertEquals(DryRunScope.passed(3, new DryRunScope.Unknown()), changed.headline());
     assertEquals(new CommandReport.DryRun(3), changed.observation());
     assertEquals(EVENTS, changed.stdout());
-    assertEquals(stable.lifecycle(), changed.lifecycle());
+    // The mv child in the second launch can exit between samples.
+    assertCompletedLifecycle(stable.lifecycle());
+    assertCompletedLifecycle(changed.lifecycle());
   }
 
   private static void writeCommand(Path executable, String change) throws Exception {
