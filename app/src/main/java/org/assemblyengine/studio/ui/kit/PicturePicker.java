@@ -174,7 +174,13 @@ public final class PicturePicker extends StudioPanel {
   }
 
   public void setPending(boolean pending) {
+    if (this.pending == pending) return;
     this.pending = pending;
+    // The tiles retain focus during a save. Release must still belong to a fresh press.
+    for (var tile : tiles) {
+      tile.getModel().setArmed(false);
+      tile.getModel().setPressed(false);
+    }
     strip.setRunning(pending);
     updateEnabled();
   }

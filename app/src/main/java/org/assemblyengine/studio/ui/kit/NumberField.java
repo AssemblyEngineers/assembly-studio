@@ -127,6 +127,7 @@ public final class NumberField extends StudioPanel {
   }
 
   private void restoreOrCancel() {
+    if (!input.isEnabled()) return;
     // With newer text in the field, Escape restores the submitted draft before it can cancel it.
     if (pending
         && submittedText != null
@@ -422,6 +423,7 @@ public final class NumberField extends StudioPanel {
 
   public void setDisabledReason(String reason) {
     String previous = input.getToolTipText();
+    if (reason != null) cancelScrub();
     input.setEnabled(reason == null);
     input.setToolTipText(reason);
     updateDescription();
@@ -431,6 +433,7 @@ public final class NumberField extends StudioPanel {
   public void setPending(boolean value) {
     boolean previous = pending;
     pending = value;
+    if (value) cancelScrub();
     if (previous && !value) submittedText = null;
     input.setEditable(!value);
     if (value && isDisplayable()) timer.start();
@@ -511,6 +514,13 @@ public final class NumberField extends StudioPanel {
     attachScrubHandle(handle, true);
   }
 
+  private void cancelScrub() {
+    // Reject the release of a drag that was interrupted, leaving its text available to submit.
+    if (!scrubbing) return;
+    scrubbing = false;
+    repaint();
+  }
+
   private void attachScrubHandle(JComponent handle, boolean showIcon) {
     handle.setCursor(Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR));
     JLabel label = showIcon && handle instanceof JLabel text ? text : null;
@@ -564,9 +574,9 @@ public final class NumberField extends StudioPanel {
 
           @Override
           public void mouseReleased(MouseEvent e) {
+            if (label != null && !handle.contains(e.getPoint())) label.setIcon(null);
             if (scrubbing) {
               scrubbing = false;
-              if (label != null && !handle.contains(e.getPoint())) label.setIcon(null);
               repaint();
               commit();
             }

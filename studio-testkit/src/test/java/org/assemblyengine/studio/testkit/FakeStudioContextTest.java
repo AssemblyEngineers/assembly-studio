@@ -2,18 +2,30 @@ package org.assemblyengine.studio.testkit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.event.MouseInputListener;
+import javax.swing.plaf.basic.BasicComboPopup;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Jobs;
@@ -175,7 +187,11 @@ class FakeStudioContextTest {
     Edt.call(() -> {
       var number = context.controls().number("Height", 4, "blocks");
       var commits = new ArrayList<Long>();
-      number.onCommit(commits::add);
+      number.onCommit(value -> {
+        assertEquals(4L, number.value());
+        commits.add(value);
+        number.setValue(value);
+      });
       var input = (javax.swing.JTextField) number.component();
       input.setText("7");
       input.postActionEvent();
@@ -197,6 +213,219 @@ class FakeStudioContextTest {
       assertThrows(IllegalStateException.class, context::controls);
       return null;
     });
+  }
+
+  @Test
+  void compositeNumericFieldsKeepAcceptedValuesUntilPublished() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var controls = context.controls();
+        var low = new Controls.Coordinate(4, -64, 4);
+        var high = new Controls.Coordinate(10, -56, 10);
+        var box = controls.box("Area", low, high);
+        var corner = (JPanel) box.component().getComponent(1);
+        var axis = (JTextField) corner.getComponent(1);
+        var proposed = new ArrayList<Controls.Coordinate>();
+        box.onCommit((min, max) -> proposed.add(max));
+        submit(axis, "-65");
+        assertTrue(proposed.isEmpty());
+        submit(axis, "-57");
+        var next = new Controls.Coordinate(10, -57, 10);
+        assertEquals(List.of(next), proposed);
+        assertEquals(high, box.maximum());
+        assertEquals("7 × 9 × 7", box.sizeText());
+        assertThrows(IllegalArgumentException.class, () -> box.setValues(high, low));
+        assertThrows(NullPointerException.class, () -> box.setValues(high, null));
+        assertEquals("-57", axis.getText());
+        assertEquals(low, box.minimum());
+        box.setValues(
+            new Controls.Coordinate(0, Long.MIN_VALUE, 0),
+            new Controls.Coordinate(0, Long.MAX_VALUE, 0));
+        assertEquals("1 × 18446744073709551616 × 1", box.sizeText());
+        assertCoordinateDraft(controls.coordinate("Origin", 4, 0, 7));
+      }
+      return null;
+    });
+  }
+
+  private static void assertCoordinateDraft(Controls.CoordinateField coordinate) {
+    var proposed = new ArrayList<Long>();
+    coordinate.onCommit((index, value) -> {
+      assertEquals(0, index);
+      proposed.add(value);
+    });
+    var x = (JTextField) coordinate.axis(0).component();
+    x.setText("6");
+    coordinate.setPending(true);
+    x.postActionEvent();
+    coordinate.setDisabledReason("Editing is unavailable.");
+    coordinate.setPending(false);
+    x.postActionEvent();
+    assertTrue(proposed.isEmpty());
+    assertEquals("6", x.getText());
+    coordinate.setDisabledReason(null);
+    x.postActionEvent();
+    assertEquals(List.of(6L), proposed);
+    assertEquals(new Controls.Coordinate(4, 0, 7), coordinate.value());
+    coordinate.axis(0).setValue(6);
+    assertEquals(new Controls.Coordinate(6, 0, 7), coordinate.value());
+  }
+
+  @Test
+  void stalePickCallbacksCannotCompleteOrCancelTheNextPick() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var refs = context.controls().referenceList("Landforms to fit");
+        var hill = new Controls.Reference("hill", "landform", "", false);
+        var events = new ArrayList<Boolean>();
+        refs.onPick(events::add);
+        refs.setPicking(true);
+        var old = context.pendingPicks().getFirst();
+        refs.setPickDisabledReason("The view is unavailable.");
+        assertFalse(refs.pickBanner().isVisible());
+        assertTrue(context.pendingPicks().isEmpty());
+        assertFalse(old.accepts().test(hill));
+        refs.acceptPicked(hill);
+        assertTrue(refs.value().isEmpty());
+        refs.setPicking(true);
+        assertTrue(context.pendingPicks().isEmpty());
+        refs.setPickDisabledReason(null);
+        refs.setPicking(true);
+        old.picked().accept(hill);
+        old.cancelled().run();
+        assertTrue(refs.value().isEmpty());
+        assertTrue(refs.pickBanner().isVisible());
+        assertTrue(context.pickElement(hill));
+        assertEquals(List.of(hill), refs.value());
+        assertEquals(List.of(true, false, true, false), events);
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void pendingMenusDisabledSegmentsAndHiddenResetsRejectTheirActions() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var controls = context.controls();
+        var options =
+            List.of(
+                new Controls.Option<>("none", "None", "Leave it bare."),
+                new Controls.Option<>("grass", "Grass", "Plant grass."));
+        var menu = controls.menu("Planting", options, "none");
+        var segment = controls.segmented("Planting", options, "none");
+        var choices = new ArrayList<String>();
+        menu.onCommit(choices::add);
+        segment.onCommit(choices::add);
+        var combo = (JComboBox<?>) menu.component().getComponent(0);
+        menu.setPending(true);
+        combo.setSelectedIndex(1);
+        menu.setDisabledReason("Editing is unavailable.");
+        menu.setPending(false);
+        combo.setSelectedIndex(1);
+        assertEquals("none", menu.value());
+        menu.setMixed(true);
+        assertNull(menu.value());
+        menu.setMixed(false);
+        assertEquals("none", menu.value());
+        assertTrue(choices.isEmpty());
+        menu.setDisabledReason(null);
+        combo.setSelectedIndex(1);
+        segment.setDisabledReason("Editing is unavailable.");
+        var second = (JToggleButton) segment.component().getComponent(1);
+        second.getActionListeners()[0].actionPerformed(new ActionEvent(second, 0, ""));
+        assertEquals("none", segment.value());
+        assertEquals(List.of("grass"), choices);
+        assertReset(controls);
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void aClosedMenuPopupCannotDeliverAnOldMouseRelease() {
+    Edt.call(() -> {
+      try (var context = new FakeStudioContext()) {
+        var menu =
+            context
+                .controls()
+                .menu(
+                    "Planting",
+                    List.of(
+                        new Controls.Option<>("none", "None", "Leave it bare."),
+                        new Controls.Option<>("grass", "Grass", "Plant grass.")),
+                    "none");
+        var commits = new ArrayList<String>();
+        menu.onCommit(commits::add);
+        var combo = (JComboBox<?>) menu.component().getComponent(0);
+        var popup =
+            assertInstanceOf(BasicComboPopup.class, combo.getUI().getAccessibleChild(combo, 0));
+        popup.setInvoker(combo);
+        popup.setVisible(true);
+        var list = popup.getList();
+        list.setSelectedIndex(1);
+        pressPopupChoice(list);
+        menu.setPending(true);
+        assertFalse(popup.isVisible());
+        menu.setPending(false);
+        var release =
+            new MouseEvent(
+                list, MouseEvent.MOUSE_RELEASED, 0, 0, 0, 0, 1, false, MouseEvent.BUTTON1);
+        for (var listener : list.getMouseListeners()) listener.mouseReleased(release);
+        popup.setVisible(true);
+        try {
+          for (var listener : list.getMouseListeners()) listener.mouseReleased(release);
+          assertTrue(popup.isVisible());
+          assertEquals("none", menu.value());
+          assertTrue(commits.isEmpty());
+
+          pressPopupChoice(list);
+          for (var listener : list.getMouseListeners()) listener.mouseReleased(release);
+          assertEquals(List.of("grass"), commits);
+          assertFalse(popup.isVisible());
+        } finally {
+          popup.setVisible(false);
+        }
+      }
+      return null;
+    });
+  }
+
+  private static void pressPopupChoice(JList<?> list) {
+    var press =
+        new MouseEvent(
+            list,
+            MouseEvent.MOUSE_PRESSED,
+            0,
+            MouseEvent.BUTTON1_DOWN_MASK,
+            0,
+            0,
+            1,
+            false,
+            MouseEvent.BUTTON1);
+    // Selection is already set. Only the popup's callback is needed without a screen toolkit.
+    for (var listener : list.getMouseListeners()) {
+      if (!(listener instanceof MouseInputListener)) listener.mousePressed(press);
+    }
+  }
+
+  private static void assertReset(Controls controls) {
+    var resets = new AtomicInteger();
+    var source = controls.valueSource(new JPanel(), Controls.Source.SITE, resets::incrementAndGet);
+    var reset = (JButton) source.component().getComponent(2);
+    reset.getActionListeners()[0].actionPerformed(new ActionEvent(reset, 0, ""));
+    source.setSource(Controls.Source.HERE);
+    source.setResetEnabled(false);
+    reset.getActionListeners()[0].actionPerformed(new ActionEvent(reset, 0, ""));
+    assertEquals(0, resets.get());
+    source.setResetEnabled(true);
+    reset.doClick(0);
+    assertEquals(1, resets.get());
+  }
+
+  private static void submit(JTextField input, String text) {
+    input.setText(text);
+    input.postActionEvent();
   }
 
   @Test

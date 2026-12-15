@@ -51,6 +51,8 @@ public interface Controls {
   /// @param minimum lower corner on all three axes
   /// @param maximum upper corner, at least as high as the minimum on each axis
   /// @return an editor for the supplied corners
+  /// @throws NullPointerException if either corner is null
+  /// @throws IllegalArgumentException if the minimum exceeds the maximum on any axis
   BoxField box(String name, Coordinate minimum, Coordinate maximum);
 
   /// Creates a source indicator to place beside a field, for example as the [meta
@@ -300,41 +302,53 @@ public interface Controls {
     void setPending(boolean pending);
   }
 
-  /// Edits two inclusive corners. Supply ordered corners on every refresh. A user edit that would
-  /// cross the opposite corner on the edited axis is refused in the field.
+  /// Edits two inclusive corners. Each submission proposes a change to one axis of the accepted
+  /// box. An edit that crosses the opposite corner on that axis stays in the field with validation
+  /// feedback. Each axis follows the draft and submission lifecycle of [NumberField].
+  ///
+  /// Only construction and [#setValues(Coordinate, Coordinate)] publish the accepted corners and
+  /// dimensions. Call the setter in the callback or after saving. Use [#setPending(boolean)] to
+  /// suspend submissions while saving and [#setInvalidMessage(String)] to explain a refusal. A
+  /// proposal left unanswered stays a draft.
   interface BoxField {
     /// {@return the Swing editor containing both corners}
     JComponent component();
 
-    /// {@return the lower corner most recently supplied or requested by a valid edit}
+    /// {@return the accepted lower corner}
     Coordinate minimum();
 
-    /// {@return the upper corner most recently supplied or requested by a valid edit}
+    /// {@return the accepted upper corner}
     Coordinate maximum();
 
-    /// Installs the listener for valid corner edits. Refresh both corners after accepting an edit
-    /// so the field uses the latest model values for subsequent edits and size text.
+    /// Installs the listener for valid corner edits.
     ///
     /// @param listener receives the proposed minimum and maximum, in that order
     void onCommit(BiConsumer<Coordinate, Coordinate> listener);
 
-    /// Replaces the base corners and clears validation without submitting an edit.
+    /// Replaces both accepted corners and their drafts, and clears validation without submitting an
+    /// edit. If validation of the supplied corners fails, the current box, drafts and feedback stay
+    /// in place.
     ///
     /// @param minimum accepted lower corner on all three axes
     /// @param maximum accepted upper corner, at least as high as the minimum on each axis
+    /// @throws NullPointerException if either corner is null
+    /// @throws IllegalArgumentException if the minimum exceeds the maximum on any axis
     void setValues(Coordinate minimum, Coordinate maximum);
 
-    /// Sets the disabled reason for both corners.
+    /// Makes both corners unavailable while a disabled reason is present, preserving drafts.
     ///
     /// @param reason explanation shown while editing is unavailable, or null to clear it
     void setDisabledReason(String reason);
 
-    /// Sets the save state for both corners.
+    /// Blocks submissions for both corners while saving, preserving drafts.
     ///
     /// @param pending whether a corner edit is awaiting a result
     void setPending(boolean pending);
 
-    /// {@return the inclusive dimensions of the last supplied box, in X, Y, Z order}
+    /// {@return the exact inclusive dimensions of the accepted box, in X, Y, Z order}
+    ///
+    /// Each dimension is the upper coordinate minus the lower coordinate plus one, even when the
+    /// result exceeds a signed 64-bit integer.
     String sizeText();
 
     /// Shows feedback that applies to the box as a whole.
@@ -448,12 +462,12 @@ public interface Controls {
     /// @param searchable whether to offer search by option label and description
     void setSearchable(boolean searchable);
 
-    /// Makes the menu unavailable while a disabled reason is present.
+    /// Makes the menu unavailable while a disabled reason is present and closes any open popup.
     ///
     /// @param reason explanation for the builder, or null to clear it
     void setDisabledReason(String reason);
 
-    /// Shows save progress and prevents opening the menu while pending.
+    /// Shows save progress, closes any open popup and prevents further choices while pending.
     ///
     /// @param pending whether a selected option is awaiting a save result
     void setPending(boolean pending);
@@ -521,13 +535,14 @@ public interface Controls {
     /// @param accepts non-null predicate returning true for references the viewport may pick
     void setPickFilter(Predicate<Reference> accepts);
 
-    /// Requests a viewport pick transition. Call this when starting or ending a session.
+    /// Requests a viewport pick transition. Starting is available only while picking is enabled.
+    /// Repeating the current state leaves the existing session in place.
     ///
     /// @param picking true to request a pick, false to end it
     void setPicking(boolean picking);
 
-    /// Submits an addition and ends the pick if the session is active and the reference passes its
-    /// filter.
+    /// Submits an addition and ends the pick if the session is active, picking is available and the
+    /// reference passes its filter.
     ///
     /// @param reference element selected in the viewport
     void acceptPicked(Reference reference);
@@ -542,18 +557,20 @@ public interface Controls {
     /// @param message explanation for the builder, or null or empty to hide it
     void setInvalidMessage(String message);
 
-    /// Makes add, remove and pick controls unavailable while a reason is present.
+    /// Makes add, remove and pick controls unavailable while a reason is present. Closes any open
+    /// search popup and ends an active pick.
     ///
     /// @param reason explanation for the builder, or null to clear it
     void setDisabledReason(String reason);
 
-    /// Makes the viewport pick button unavailable independently of adding and removing references.
+    /// Makes viewport picking unavailable independently of adding and removing references. Ends an
+    /// active pick when given a reason.
     ///
     /// @param reason explanation for the builder, or null to clear it
     void setPickDisabledReason(String reason);
 
-    /// Shows save progress and disables the list's edit controls. End an active pick separately
-    /// through [#setPicking(boolean)] when needed.
+    /// Shows save progress and blocks edits while pending. Closes any open search popup and ends an
+    /// active pick.
     ///
     /// @param pending whether a proposed list is awaiting a save result
     void setPending(boolean pending);

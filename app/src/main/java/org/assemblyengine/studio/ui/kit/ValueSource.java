@@ -25,6 +25,7 @@ public final class ValueSource extends StudioPanel {
   private final JComponent field;
   private Source source;
   private Source beforeEdit;
+  private boolean resetEnabled = true;
 
   public ValueSource(JComponent field, Source source, Runnable resetAction) {
     this.field = field;
@@ -38,7 +39,9 @@ public final class ValueSource extends StudioPanel {
     reset.setFocusable(true);
     reset.setActionCommand("inspector.resetToSite");
     reset.setToolTipText("Reset to site value");
-    reset.addActionListener(e -> resetAction.run());
+    reset.addActionListener(e -> {
+      if (this.source == Source.HERE && reset.isEnabled()) resetAction.run();
+    });
     add(site, Source.SITE.name());
     add(reset, Source.HERE.name());
     add(mixed, Source.MIXED.name());
@@ -72,7 +75,8 @@ public final class ValueSource extends StudioPanel {
   }
 
   public void setResetEnabled(boolean enabled) {
-    reset.setEnabled(enabled);
+    resetEnabled = enabled;
+    updateResetEnabled();
   }
 
   public Source source() {
@@ -86,6 +90,7 @@ public final class ValueSource extends StudioPanel {
 
   private void showSource(Source source) {
     this.source = source;
+    updateResetEnabled();
     cards.show(this, source.name());
     String description =
         switch (source) {
@@ -105,5 +110,9 @@ public final class ValueSource extends StudioPanel {
     } else {
       field.getAccessibleContext().setAccessibleDescription(description);
     }
+  }
+
+  private void updateResetEnabled() {
+    reset.setEnabled(resetEnabled && source == Source.HERE);
   }
 }

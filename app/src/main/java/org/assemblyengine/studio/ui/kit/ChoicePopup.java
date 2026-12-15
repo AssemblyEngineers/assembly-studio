@@ -23,6 +23,7 @@ final class ChoicePopup<T> extends JPopupMenu {
   private final DefaultListModel<T> matches = new DefaultListModel<>();
   private final JList<T> choices = new JList<>(matches);
   private final JLabel empty;
+  private boolean dismissed;
 
   ChoicePopup(int width, boolean searchable, JLabel empty) {
     this.empty = empty;
@@ -40,6 +41,17 @@ final class ChoicePopup<T> extends JPopupMenu {
 
   JList<T> choices() {
     return choices;
+  }
+
+  @Override
+  public void setVisible(boolean visible) {
+    // Key and mouse actions can still arrive from a popup whose interaction has ended.
+    if (!visible) dismissed = true;
+    super.setVisible(visible && !dismissed);
+  }
+
+  boolean dismissed() {
+    return dismissed;
   }
 
   int textWidth() {

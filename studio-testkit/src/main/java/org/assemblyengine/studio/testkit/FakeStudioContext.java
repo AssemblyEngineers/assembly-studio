@@ -82,7 +82,8 @@ public final class FakeStudioContext implements StudioContext {
           return register("token listener", () -> themeListeners.remove(changed));
         }
       };
-  private final Controls controls = new FakeControls(this::requireUi, this::startPick);
+  private final Controls controls =
+      new FakeControls(this::requireUi, this::isOpen, this::startPick);
   private final List<ProposedEdits.Proposal> proposals = new ArrayList<>();
   private Workspace.Selected selected = new Workspace.Selected(List.of());
   private Workspace.CameraPlace place =
@@ -791,6 +792,10 @@ public final class FakeStudioContext implements StudioContext {
     if (closed) throw new IllegalStateException("Studio context is closed");
   }
 
+  private boolean isOpen() {
+    return !closed;
+  }
+
   private void requireUi() {
     requireOpen();
     if (!javax.swing.SwingUtilities.isEventDispatchThread())
@@ -803,8 +808,7 @@ public final class FakeStudioContext implements StudioContext {
     return register(
         "view pick",
         () -> {
-          boolean pendingPick = picks.remove(request);
-          if (pendingPick && !closed) request.cancelled().run();
+          if (picks.remove(request)) request.cancelled().run();
         });
   }
 

@@ -7,13 +7,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.accessibility.AccessibleRole;
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPopupMenu;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -341,6 +349,49 @@ final class KitControlsTest {
   }
 
   @Test
+  void interruptedCornerScrubKeepsTheDraftButCannotSubmitOnRelease() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var box =
+          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
+      var axis = box.maximum().axis(0);
+      var handle = new JLabel("X");
+      axis.setScrubHandle(handle);
+      var submissions = new ArrayList<BoxField.Point>();
+      box.onCommit((low, high) -> submissions.add(high));
+      scrub(handle, MouseEvent.MOUSE_PRESSED, 100);
+      int dragged = 100 + 2 * StudioTheme.px("scrub-step");
+      scrub(handle, MouseEvent.MOUSE_DRAGGED, dragged);
+      assertEquals("12", axis.input().getText());
+      box.setPending(true);
+      scrub(handle, MouseEvent.MOUSE_DRAGGED, dragged * 2);
+      box.setPending(false);
+      scrub(handle, MouseEvent.MOUSE_RELEASED, dragged);
+      assertTrue(submissions.isEmpty());
+      assertEquals("12", axis.input().getText());
+      axis.input().postActionEvent();
+      assertEquals(List.of(new BoxField.Point(12, -56, 10)), submissions);
+    });
+  }
+
+  private static void scrub(JLabel handle, int event, int screenX) {
+    boolean dragging = event == MouseEvent.MOUSE_DRAGGED;
+    handle.dispatchEvent(
+        new MouseEvent(
+            handle,
+            event,
+            0,
+            dragging ? MouseEvent.BUTTON1_DOWN_MASK : 0,
+            0,
+            0,
+            screenX,
+            0,
+            dragging ? 0 : 1,
+            false,
+            dragging ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1));
+  }
+
+  @Test
   void choiceIsAccessibleAndUsesArrows() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -368,6 +419,64 @@ final class KitControlsTest {
   }
 
   @Test
+  void disabledSegmentsAndInterruptedPressesCannotSelectAnOption() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var choice =
+          new SegmentedChoice<>(
+              "Clear",
+              List.of(
+                  new SegmentedChoice.Option<>("changed", "Changed", "Changes only."),
+                  new SegmentedChoice.Option<>("all", "All", "Everything.")),
+              "changed");
+      var submissions = new ArrayList<String>();
+      choice.onCommit(submissions::add);
+      var first = choice.focusTarget();
+      var second = (JToggleButton) first.getParent().getComponent(1);
+      choice.setDisabledReason("Editing is unavailable.");
+      invoke(first, "RIGHT");
+      choice.setDisabledReason(null);
+      var press = second.getModel();
+      press.setArmed(true);
+      press.setPressed(true);
+      choice.setPending(true);
+      choice.setPending(false);
+      press.setPressed(false);
+      assertEquals("changed", choice.value());
+      assertTrue(submissions.isEmpty());
+      second.doClick(0);
+      assertEquals(List.of("all"), submissions);
+    });
+  }
+
+  @Test
+  void anInterruptedTilePressCannotSelectAPicture() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var picker =
+          new PicturePicker(
+              "Cover",
+              List.of(
+                  new PicturePicker.Choice("stone", "Stone", java.util.Optional.empty()),
+                  new PicturePicker.Choice("grass", "Grass", java.util.Optional.empty())),
+              "stone");
+      var submissions = new ArrayList<String>();
+      picker.onCommit(submissions::add);
+      var tile = (JToggleButton) picker.focusTarget().getParent().getComponent(1);
+      var press = tile.getModel();
+      press.setArmed(true);
+      press.setPressed(true);
+      picker.setPending(true);
+      picker.setPending(false);
+      press.setPressed(false);
+      assertEquals("stone", picker.value());
+      assertTrue(submissions.isEmpty());
+      tile.doClick(0);
+      assertEquals(List.of("grass"), submissions);
+    });
+  }
+
+  @Test
   void resetCallsOwner() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -378,6 +487,31 @@ final class KitControlsTest {
       for (var component : source.getComponents())
         if (component instanceof javax.swing.JButton button) button.doClick();
       assertTrue(reset.get());
+    });
+  }
+
+  @Test
+  void resetRequiresAnEnabledLocalOverrideAndAFreshPress() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var calls = new AtomicInteger();
+      var source =
+          new ValueSource(
+              new NumberField("Slope", 1, ""), ValueSource.Source.HERE, calls::incrementAndGet);
+      var button = (JButton) source.getComponent(1);
+      var press = button.getModel();
+      press.setArmed(true);
+      press.setPressed(true);
+      source.setSource(ValueSource.Source.SITE);
+      button.getActionListeners()[0].actionPerformed(new ActionEvent(button, 0, ""));
+      source.setSource(ValueSource.Source.HERE);
+      press.setPressed(false);
+      source.setResetEnabled(false);
+      button.getActionListeners()[0].actionPerformed(new ActionEvent(button, 0, ""));
+      assertEquals(0, calls.get());
+      source.setResetEnabled(true);
+      button.doClick(0);
+      assertEquals(1, calls.get());
     });
   }
 
@@ -474,10 +608,35 @@ final class KitControlsTest {
       search.setText("ridge");
       search.getActionMap().get("accept").actionPerformed(new ActionEvent(search, 0, ""));
       assertEquals(List.of(ridge), submitted.get());
-      search.setText("outside_site");
-      search.getActionMap().get("accept").actionPerformed(new ActionEvent(search, 0, ""));
+      var nextSearch = (JTextField) refs.createSearchPopup().getClientProperty("kit.search");
+      nextSearch.setText("outside_site");
+      invoke(nextSearch, "accept");
       assertEquals(
           List.of(new ReferenceList.Reference("outside_site", "", "", true)), submitted.get());
+    });
+  }
+
+  @Test
+  void referenceSearchFromBeforeDisableCannotSubmitAfterReenable() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var refs = new ReferenceList("Landforms to fit");
+      var ridge = new ReferenceList.Reference("ridge", "landform", "", false);
+      refs.setCandidates(List.of(ridge));
+      var submitted = new ArrayList<List<ReferenceList.Reference>>();
+      refs.onCommit(submitted::add);
+      var old = refs.createSearchPopup();
+      var search = (JTextField) old.getClientProperty("kit.search");
+      showWithoutWindow(old);
+      refs.setDisabledReason("Editing is unavailable.");
+      assertFalse(old.isVisible());
+      invoke(search, "accept");
+      refs.setDisabledReason(null);
+      invoke(search, "accept");
+      assertTrue(submitted.isEmpty());
+      var fresh = (JTextField) refs.createSearchPopup().getClientProperty("kit.search");
+      invoke(fresh, "accept");
+      assertEquals(List.of(List.of(ridge)), submitted);
     });
   }
 
@@ -551,6 +710,50 @@ final class KitControlsTest {
       nextSearch.getActionMap().get("ESCAPE").actionPerformed(new ActionEvent(nextSearch, 0, ""));
       assertEquals("match", chosen.get());
     });
+  }
+
+  @Test
+  void menuPopupFromBeforeSaveCannotSelectAfterSave() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var menu =
+          new DescribedMenu<>(
+              "Replanting",
+              List.of(
+                  new DescribedMenu.Option<>("none", "Do not replant", "Leaves ground bare."),
+                  new DescribedMenu.Option<>("match", "Match nearby ground", "Plants vegetation.")),
+              "none");
+      var submissions = new ArrayList<String>();
+      menu.onCommit(submissions::add);
+      menu.setSearchable(true);
+      var old = menu.createOptionsPopup();
+      var search = (JTextField) old.getClientProperty("kit.focus");
+      search.setText("nearby");
+      showWithoutWindow(old);
+      menu.setPending(true);
+      assertFalse(old.isVisible());
+      invoke(search, "ENTER");
+      menu.combo().setSelectedIndex(1);
+      menu.setPending(false);
+      invoke(search, "ENTER");
+      assertEquals(0, menu.combo().getSelectedIndex());
+      assertTrue(submissions.isEmpty());
+      var fresh = (JTextField) menu.createOptionsPopup().getClientProperty("kit.focus");
+      fresh.setText("nearby");
+      invoke(fresh, "ENTER");
+      assertEquals(List.of("match"), submissions);
+    });
+  }
+
+  private static void invoke(JComponent component, String action) {
+    component.getActionMap().get(action).actionPerformed(new ActionEvent(component, 0, ""));
+  }
+
+  private static void showWithoutWindow(JPopupMenu popup) {
+    // FlatLaf places popups against a physical screen. Exercise Swing's popup lifecycle headless.
+    popup.setUI(new BasicPopupMenuUI());
+    popup.setVisible(true);
+    assertTrue(popup.isVisible());
   }
 
   private static void assertPopupFits(javax.swing.JPopupMenu popup) {

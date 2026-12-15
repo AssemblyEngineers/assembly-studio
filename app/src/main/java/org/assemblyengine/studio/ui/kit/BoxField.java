@@ -1,13 +1,18 @@
 package org.assemblyengine.studio.ui.kit;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.math.BigInteger;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 
-/// A pair of coordinates whose maximum cannot be below its minimum on any axis.
+/// Edits ordered corners. The accepted pair supplies both proposals and inclusive dimensions.
 public final class BoxField extends StudioPanel {
   public record Point(long x, long y, long z) {
     long axis(int index) {
@@ -29,8 +34,31 @@ public final class BoxField extends StudioPanel {
     }
   }
 
-  private Point min;
-  private Point max;
+  private record Corners(Point minimum, Point maximum) {
+    Corners {
+      Objects.requireNonNull(minimum, "minimum");
+      Objects.requireNonNull(maximum, "maximum");
+      for (int axis = 0; axis < 3; axis++) {
+        if (minimum.axis(axis) > maximum.axis(axis))
+          throw new IllegalArgumentException("Minimum exceeds maximum on " + "XYZ".charAt(axis));
+      }
+    }
+
+    String sizeText() {
+      var parts = new String[3];
+      for (int axis = 0; axis < parts.length; axis++) {
+        // Even a single dimension can span all 2^64 signed-long positions.
+        parts[axis] =
+            BigInteger.valueOf(maximum.axis(axis))
+                .subtract(BigInteger.valueOf(minimum.axis(axis)))
+                .add(BigInteger.ONE)
+                .toString();
+      }
+      return String.join(" × ", parts);
+    }
+  }
+
+  private Corners accepted;
   private final CoordinateField minimum;
   private final CoordinateField maximum;
   private final JLabel message = StudioTheme.fg(new JLabel(), "danger-text");
@@ -38,9 +66,8 @@ public final class BoxField extends StudioPanel {
 
   public BoxField(String name, Point min, Point max) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
+    accepted = new Corners(min, max);
     setOpaque(false);
-    this.min = min;
-    this.max = max;
     minimum = new CoordinateField(name + " Min", min.x(), min.y(), min.z());
     maximum = new CoordinateField(name + " Max", max.x(), max.y(), max.z());
     var rows = new StudioPanel(new GridLayout(2, 1, 0, StudioTheme.px("space-4")));
@@ -49,8 +76,7 @@ public final class BoxField extends StudioPanel {
     rows.add(new FormRow("Max", maximum));
     add(rows, BorderLayout.CENTER);
     message.setFont(StudioTheme.font("ui-small"));
-    message.setIcon(
-        org.assemblyengine.studio.ui.Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
+    message.setIcon(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
     message.setIconTextGap(StudioTheme.px("space-4"));
     message.setVisible(false);
     add(message, BorderLayout.SOUTH);
@@ -60,8 +86,8 @@ public final class BoxField extends StudioPanel {
   }
 
   @Override
-  public java.awt.Dimension getMaximumSize() {
-    return new java.awt.Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+  public Dimension getMaximumSize() {
+    return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
   }
 
   public CoordinateField minimum() {
@@ -70,6 +96,16 @@ public final class BoxField extends StudioPanel {
 
   public CoordinateField maximum() {
     return maximum;
+  }
+
+  /// The accepted minimum corner, including when its editor holds a draft.
+  public Point minimumValue() {
+    return accepted.minimum();
+  }
+
+  /// The accepted maximum corner, including when its editor holds a draft.
+  public Point maximumValue() {
+    return accepted.maximum();
   }
 
   public void onCommit(BiConsumer<Point, Point> listener) {
@@ -87,27 +123,18 @@ public final class BoxField extends StudioPanel {
   }
 
   public String sizeText() {
-    var parts = new String[3];
-    for (int axis = 0; axis < parts.length; axis++) {
-      parts[axis] =
-          java.math.BigInteger.valueOf(max.axis(axis))
-              .subtract(java.math.BigInteger.valueOf(min.axis(axis)))
-              .add(java.math.BigInteger.ONE)
-              .toString();
-    }
-    return String.join(" × ", parts);
+    return accepted.sizeText();
   }
 
   public void setValues(Point min, Point max) {
-    this.min = min;
-    this.max = max;
+    accepted = new Corners(min, max);
     minimum.setValues(min.x(), min.y(), min.z());
     maximum.setValues(max.x(), max.y(), max.z());
     setInvalidMessage(null);
   }
 
   public void setInvalidMessage(String text) {
-    message.setText(text == null ? "" : org.assemblyengine.studio.ui.Html.literal(text));
+    message.setText(text == null ? "" : Html.literal(text));
     message.getAccessibleContext().setAccessibleName(text);
     message.setVisible(text != null && !text.isEmpty());
     revalidate();
@@ -118,8 +145,10 @@ public final class BoxField extends StudioPanel {
       if (minimum.axis(index).invalidMessage() != null
           || maximum.axis(index).invalidMessage() != null) return;
     }
-    Point lo = low ? min.with(axis, value) : min;
-    Point hi = low ? max : max.with(axis, value);
+    // Other axes may contain drafts. Only the submitted axis changes in the proposal.
+    var base = accepted;
+    Point lo = low ? base.minimum().with(axis, value) : base.minimum();
+    Point hi = low ? base.maximum() : base.maximum().with(axis, value);
     if (lo.axis(axis) > hi.axis(axis)) {
       String letter = "XYZ".substring(axis, axis + 1);
       String text =

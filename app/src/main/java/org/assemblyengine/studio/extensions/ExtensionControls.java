@@ -56,7 +56,7 @@ final class ExtensionControls implements Controls {
   public Controls.BoxField box(
       String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
     check();
-    return new Box(name, Objects.requireNonNull(minimum), Objects.requireNonNull(maximum));
+    return new Box(name, minimum, maximum);
   }
 
   @Override
@@ -117,7 +117,7 @@ final class ExtensionControls implements Controls {
   void close() {
     if (disposed) return;
     disposed = true;
-    for (var control : List.copyOf(referenceControls)) control.closePick();
+    for (var control : referenceControls) control.field.setPicking(false);
     referenceControls.clear();
   }
 
@@ -168,6 +168,7 @@ final class ExtensionControls implements Controls {
   }
 
   private static org.assemblyengine.studio.ui.kit.BoxField.Point toKit(Controls.Coordinate point) {
+    Objects.requireNonNull(point);
     return new org.assemblyengine.studio.ui.kit.BoxField.Point(point.x(), point.y(), point.z());
   }
 
@@ -387,19 +388,9 @@ final class ExtensionControls implements Controls {
 
   private final class Box implements Controls.BoxField {
     private final org.assemblyengine.studio.ui.kit.BoxField field;
-    private Controls.Coordinate minimum;
-    private Controls.Coordinate maximum;
-    private BiConsumer<Controls.Coordinate, Controls.Coordinate> commit = (low, high) -> {};
 
     Box(String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
-      this.minimum = minimum;
-      this.maximum = maximum;
       field = new org.assemblyengine.studio.ui.kit.BoxField(name, toKit(minimum), toKit(maximum));
-      field.onCommit((low, high) -> {
-        this.minimum = fromKit(low);
-        this.maximum = fromKit(high);
-        commit.accept(this.minimum, this.maximum);
-      });
     }
 
     @Override
@@ -411,26 +402,25 @@ final class ExtensionControls implements Controls {
     @Override
     public Controls.Coordinate minimum() {
       check();
-      return minimum;
+      return fromKit(field.minimumValue());
     }
 
     @Override
     public Controls.Coordinate maximum() {
       check();
-      return maximum;
+      return fromKit(field.maximumValue());
     }
 
     @Override
     public void onCommit(BiConsumer<Controls.Coordinate, Controls.Coordinate> listener) {
       check();
-      commit = guardedPair("box field commit", Objects.requireNonNull(listener));
+      var commit = guardedPair("box field commit", Objects.requireNonNull(listener));
+      field.onCommit((low, high) -> commit.accept(fromKit(low), fromKit(high)));
     }
 
     @Override
     public void setValues(Controls.Coordinate minimum, Controls.Coordinate maximum) {
       check();
-      this.minimum = Objects.requireNonNull(minimum);
-      this.maximum = Objects.requireNonNull(maximum);
       field.setValues(toKit(minimum), toKit(maximum));
     }
 
@@ -649,8 +639,7 @@ final class ExtensionControls implements Controls {
     private Predicate<Controls.Reference> accepts = ignored -> true;
     private String prompt = DEFAULT_PICK_PROMPT;
     private boolean customPrompt;
-    private Registration pickerRegistration;
-    private boolean picking;
+    private ViewPick viewPick;
 
     ReferenceControl(String name) {
       field = new org.assemblyengine.studio.ui.kit.ReferenceList(name);
@@ -724,7 +713,8 @@ final class ExtensionControls implements Controls {
     @Override
     public void acceptPicked(Controls.Reference reference) {
       check();
-      if (accepts.test(Objects.requireNonNull(reference))) field.acceptPicked(toKit(reference));
+      Objects.requireNonNull(reference);
+      if (viewPick != null) viewPick.picked(reference);
     }
 
     @Override
@@ -763,10 +753,8 @@ final class ExtensionControls implements Controls {
     }
 
     private void pickChanged(boolean active) {
-      picking = active;
       if (active) startPick();
       else closePick();
-      pickListener.accept(active);
     }
 
     private String pickPrompt() {
@@ -787,36 +775,74 @@ final class ExtensionControls implements Controls {
     }
 
     private void startPick() {
+      if (!isActive()) {
+        field.setPicking(false);
+        return;
+      }
+      var session = new ViewPick();
+      viewPick = session;
       String lead = pickPrompt();
+      if (!session.current()) return;
       field.setPickPrompt(lead);
       var request =
-          new Controls.PickRequest(
-              lead,
-              reference -> isActive() && accepts.test(reference),
-              reference -> {
-                if (picking && isActive() && accepts.test(reference))
-                  field.acceptPicked(toKit(reference));
-              },
-              () -> {
-                if (picking && isActive()) field.setPicking(false);
-              });
+          new Controls.PickRequest(lead, session::accepts, session::picked, session::cancel);
       Registration registration;
       try {
         registration = Objects.requireNonNull(picker.apply(request));
       } catch (RuntimeException | LinkageError failure) {
-        field.setPicking(false);
+        if (session.current()) field.setPicking(false);
         ExtensionCalls.report(componentId, "reference list view picker", failure);
         return;
       }
-      if (picking && isActive()) pickerRegistration = registration;
-      else registration.close();
+      if (session.current()) {
+        session.registration = registration;
+        session.announceStart();
+      } else registration.close();
     }
 
     private void closePick() {
-      picking = false;
-      var registration = pickerRegistration;
-      pickerRegistration = null;
-      if (registration != null) registration.close();
+      // A registration can report cancellation during close. Its callbacks must already be stale.
+      var previous = viewPick;
+      viewPick = null;
+      if (previous == null) return;
+      if (previous.registration != null) previous.registration.close();
+      if (previous.announced) pickListener.accept(false);
+    }
+
+    private final class ViewPick {
+      private Registration registration;
+      private boolean announced;
+
+      boolean current() {
+        return viewPick == this && isActive();
+      }
+
+      private boolean canDeliver() {
+        return current() && field.canAcceptPick();
+      }
+
+      boolean accepts(Controls.Reference reference) {
+        return canDeliver() && accepts.test(reference) && canDeliver();
+      }
+
+      void picked(Controls.Reference reference) {
+        if (!canDeliver()) return;
+        announceStart();
+        if (accepts(reference)) field.acceptPicked(toKit(reference));
+      }
+
+      void cancel() {
+        if (!current()) return;
+        announceStart();
+        if (current()) field.setPicking(false);
+      }
+
+      void announceStart() {
+        // A host can complete the pick before it returns the registration.
+        if (announced) return;
+        announced = true;
+        pickListener.accept(true);
+      }
     }
   }
 

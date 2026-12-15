@@ -40,6 +40,7 @@ public final class ReferenceList extends StudioPanel {
   private int removeIndex = -1;
   private final JButton add = Buttons.secondary("+  Add element…", Buttons.Height.COMPACT);
   private final JToggleButton pick = Buttons.quietToggle("Pick from view", Buttons.Height.COMPACT);
+  private final JButton cancel = Buttons.secondary("Cancel", Buttons.Height.COMPACT);
   private final JLabel message = StudioTheme.fg(new JLabel(), "danger-text");
   private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
   private final StudioPanel notices = new StudioPanel(new java.awt.GridLayout(0, 1));
@@ -59,6 +60,12 @@ public final class ReferenceList extends StudioPanel {
   private boolean pending;
   private String disabledReason;
   private String pickDisabledReason;
+  private ChoicePopup<Reference> searchPopup;
+  private Pick pickSession;
+
+  private static final class Pick {
+    private boolean delivering;
+  }
 
   public ReferenceList(String name) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
@@ -165,7 +172,7 @@ public final class ReferenceList extends StudioPanel {
 
   private void configurePickBanner() {
     StudioTheme.bg(banner, "info-bg");
-    var cancel = Buttons.secondary("Cancel", Buttons.Height.COMPACT);
+    cancel.setEnabled(false);
     cancel.setActionCommand("inspector.cancelPick");
     cancel.putClientProperty("studio.actionId", "inspector.cancelPick");
     cancel.addActionListener(e -> setPicking(false));
@@ -192,8 +199,8 @@ public final class ReferenceList extends StudioPanel {
     return switch (id) {
       case "inspector.addReference" -> add.isEnabled();
       case "inspector.removeReference" -> list.isEnabled() && list.getSelectedIndex() >= 0;
-      case "inspector.pickReference" -> pick.isEnabled() && !pick.isSelected();
-      case "inspector.cancelPick" -> pick.isSelected();
+      case "inspector.pickReference" -> pick.isEnabled() && pickSession == null;
+      case "inspector.cancelPick" -> pickSession != null;
       default -> false;
     };
   }
@@ -218,10 +225,22 @@ public final class ReferenceList extends StudioPanel {
   }
 
   public void setPicking(boolean active) {
+    if (active && !pick.isEnabled()) {
+      pick.setSelected(false);
+      return;
+    }
     pick.setSelected(active);
+    if (active == (pickSession != null)) return;
+    pickSession = active ? new Pick() : null;
+    cancel.setEnabled(active);
     banner.setVisible(active);
     pickHandler.accept(active);
-    if (!active) pick.requestFocusInWindow();
+    if (!active && pickSession == null && pick.isEnabled()) pick.requestFocusInWindow();
+  }
+
+  /// Whether the current pick can receive a viewport selection.
+  public boolean canAcceptPick() {
+    return pick.isEnabled() && pickSession != null && !pickSession.delivering;
   }
 
   public void setPickPrompt(String text) {
@@ -230,9 +249,15 @@ public final class ReferenceList extends StudioPanel {
 
   /// Called by the view when an eligible element is chosen.
   public void acceptPicked(Reference reference) {
-    if (!pick.isSelected()) return;
-    requestAdd(reference);
-    setPicking(false);
+    if (!canAcceptPick()) return;
+    var session = pickSession;
+    session.delivering = true;
+    try {
+      requestAdd(reference);
+    } finally {
+      // The owner can end this pick or open a new one while handling the submission.
+      if (pickSession == session) setPicking(false);
+    }
   }
 
   public void setCandidates(List<Reference> values) {
@@ -244,6 +269,7 @@ public final class ReferenceList extends StudioPanel {
   }
 
   private void requestAdd(Reference reference) {
+    if (!add.isEnabled()) return;
     var next = new java.util.ArrayList<>(values());
     next.add(reference);
     commit.accept(List.copyOf(next));
@@ -293,6 +319,7 @@ public final class ReferenceList extends StudioPanel {
     list.setEnabled(enabled);
     add.setEnabled(enabled);
     pick.setEnabled(enabled && pickDisabledReason == null);
+    if (!enabled && searchPopup != null) searchPopup.setVisible(false);
     add.setToolTipText(disabledReason);
     pick.setToolTipText(disabledReason == null ? pickDisabledReason : disabledReason);
     status.setText(disabledReason != null ? disabledReason : pending ? "Saving…" : "");
@@ -300,6 +327,7 @@ public final class ReferenceList extends StudioPanel {
     status.setVisible(disabledReason != null || pending);
     updateNotices();
     revalidate();
+    if (!pick.isEnabled()) setPicking(false);
   }
 
   private List<Reference> values() {
@@ -334,6 +362,7 @@ public final class ReferenceList extends StudioPanel {
       }
     removeIndex = index;
     boolean visible = list.isEnabled() && index >= 0 && index < model.size();
+    remove.setEnabled(visible);
     remove.setVisible(visible);
     if (visible) {
       String name = "Remove " + model.get(index).name();
@@ -374,12 +403,14 @@ public final class ReferenceList extends StudioPanel {
   }
 
   private void openSearch() {
+    if (!add.isEnabled() || (searchPopup != null && searchPopup.isVisible())) return;
     var popup = createSearchPopup();
     popup.show(add, 0, add.getHeight());
     ((JTextField) popup.getClientProperty("kit.search")).requestFocusInWindow();
   }
 
   JPopupMenu createSearchPopup() {
+    if (searchPopup != null) searchPopup.setVisible(false);
     var lines = new ArrayList<String>();
     for (var candidate : candidates) {
       lines.add(candidate.name());
@@ -391,6 +422,7 @@ public final class ReferenceList extends StudioPanel {
             new JLabel("No elements match. Press Enter to use this name."), "text-secondary");
     noMatches.setFont(StudioTheme.font("ui-small"));
     var popup = new ChoicePopup<Reference>(width, true, noMatches);
+    searchPopup = popup;
     var search = popup.search();
     var choices = popup.choices();
     popup.putClientProperty("kit.search", search);
@@ -402,6 +434,7 @@ public final class ReferenceList extends StudioPanel {
     Runnable accept = () -> acceptReference(popup);
     Runnable close =
         () -> {
+          if (popup.dismissed()) return;
           popup.setVisible(false);
           add.requestFocusInWindow();
         };
@@ -429,6 +462,7 @@ public final class ReferenceList extends StudioPanel {
   }
 
   private void acceptReference(ChoicePopup<Reference> popup) {
+    if (popup.dismissed() || !add.isEnabled()) return;
     var selected = popup.choices().getSelectedValue();
     String text = popup.search().getText();
     if (selected == null && !text.isBlank()) selected = new Reference(text, "", "", true);

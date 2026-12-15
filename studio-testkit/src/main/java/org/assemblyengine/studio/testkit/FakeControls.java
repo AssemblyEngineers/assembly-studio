@@ -1,16 +1,21 @@
 package org.assemblyengine.studio.testkit;
 
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseListener;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 import javax.swing.ButtonGroup;
+import javax.swing.ComboBoxModel;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -21,16 +26,26 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicComboBoxUI;
+import javax.swing.plaf.basic.BasicComboPopup;
+import javax.swing.plaf.basic.ComboPopup;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Registration;
 
 /// A small Swing-backed implementation for extensions tested without the Studio application.
 final class FakeControls implements Controls {
   private final Runnable requireUi;
+  private final BooleanSupplier open;
   private final Function<Controls.PickRequest, Registration> picker;
 
-  FakeControls(Runnable requireUi, Function<Controls.PickRequest, Registration> picker) {
+  FakeControls(
+      Runnable requireUi,
+      BooleanSupplier open,
+      Function<Controls.PickRequest, Registration> picker) {
     this.requireUi = Objects.requireNonNull(requireUi);
+    this.open = Objects.requireNonNull(open);
     this.picker = Objects.requireNonNull(picker);
   }
 
@@ -99,12 +114,20 @@ final class FakeControls implements Controls {
     private String rangeText = "";
     private boolean pending;
     private boolean mixed;
-    private boolean inherited;
+    private boolean unset;
+    private String submittedText;
 
     NumericState(String name, String unit) {
       input = new JTextField();
       input.getAccessibleContext().setAccessibleName(name);
       if (unit != null && !unit.isEmpty()) input.setToolTipText(unit);
+      input.addActionListener(event -> submit());
+      input.registerKeyboardAction(
+          event -> {
+            if (open.getAsBoolean() && input.isEnabled() && !pending) restore();
+          },
+          KeyStroke.getKeyStroke("ESCAPE"),
+          JComponent.WHEN_FOCUSED);
     }
 
     public JComponent component() {
@@ -115,13 +138,15 @@ final class FakeControls implements Controls {
     public void setUnset() {
       check();
       mixed = false;
-      input.setText("");
+      unset = true;
+      restore();
       input.putClientProperty("JTextField.placeholderText", "Not set");
     }
 
     public void setInvalidMessage(String message) {
       check();
       invalid = message;
+      if (message != null) submittedText = null;
       input.putClientProperty("JComponent.outline", message == null ? null : "error");
       input.getAccessibleContext().setAccessibleDescription(message);
     }
@@ -145,6 +170,7 @@ final class FakeControls implements Controls {
 
     public void setPending(boolean pending) {
       check();
+      if (this.pending && !pending) submittedText = null;
       this.pending = pending;
       input.setEditable(!pending);
     }
@@ -157,13 +183,14 @@ final class FakeControls implements Controls {
     public void setMixed(boolean mixed) {
       check();
       this.mixed = mixed;
+      unset = false;
       input.putClientProperty("JTextField.placeholderText", mixed ? "Mixed" : null);
-      if (mixed) input.setText("");
+      input.setText(displayedValue());
+      submittedText = null;
     }
 
     public void setInherited(boolean inherited) {
       check();
-      this.inherited = inherited;
       input.putClientProperty("kit.inherited", inherited);
     }
 
@@ -187,10 +214,39 @@ final class FakeControls implements Controls {
 
     void accepted() {
       mixed = false;
-      invalid = null;
+      unset = false;
       input.putClientProperty("JTextField.placeholderText", null);
-      input.putClientProperty("JComponent.outline", null);
+      restore();
     }
+
+    private void restore() {
+      input.setText(displayedValue());
+      submittedText = null;
+      setInvalidMessage(null);
+    }
+
+    private String displayedValue() {
+      return mixed || unset ? "" : acceptedText();
+    }
+
+    boolean canSubmit() {
+      if (!open.getAsBoolean()) return false;
+      check();
+      String text = input.getText();
+      return input.isEnabled()
+          && !pending
+          && !text.equals(submittedText)
+          && !text.equals(displayedValue());
+    }
+
+    void markSubmitted() {
+      setInvalidMessage(null);
+      submittedText = input.getText();
+    }
+
+    abstract String acceptedText();
+
+    abstract void submit();
   }
 
   private final class WholeNumber extends NumericState implements Controls.NumberField {
@@ -202,8 +258,7 @@ final class FakeControls implements Controls {
     WholeNumber(String name, long value, String unit) {
       super(name, unit);
       accepted = value;
-      input.setText(Long.toString(value));
-      input.addActionListener(event -> submit());
+      accepted();
     }
 
     @Override
@@ -223,7 +278,6 @@ final class FakeControls implements Controls {
       check();
       accepted = value;
       accepted();
-      input.setText(Long.toString(value));
     }
 
     @Override
@@ -241,18 +295,25 @@ final class FakeControls implements Controls {
       setRange(range.lowest(), range.highest());
     }
 
-    private void submit() {
-      check();
+    @Override
+    String acceptedText() {
+      return Long.toString(accepted);
+    }
+
+    @Override
+    void submit() {
+      if (!canSubmit()) return;
+      long value;
       try {
-        long value = Long.parseLong(input.getText().strip());
+        value = Long.parseLong(input.getText().strip());
         if ((minimum != null && value < minimum) || (maximum != null && value > maximum))
           throw new NumberFormatException();
-        accepted = value;
-        accepted();
-        commit.accept(value);
       } catch (NumberFormatException invalid) {
         setInvalidMessage("Enter a whole number in the allowed range.");
+        return;
       }
+      markSubmitted();
+      commit.accept(value);
     }
   }
 
@@ -294,8 +355,7 @@ final class FakeControls implements Controls {
       super(name, unit);
       Fraction.parse(value);
       accepted = value.strip();
-      input.setText(accepted);
-      input.addActionListener(event -> submit());
+      accepted();
     }
 
     @Override
@@ -316,7 +376,6 @@ final class FakeControls implements Controls {
       Fraction.parse(value);
       accepted = value.strip();
       accepted();
-      input.setText(accepted);
     }
 
     @Override
@@ -330,19 +389,25 @@ final class FakeControls implements Controls {
       setRangeText(minimum + " to " + maximum);
     }
 
-    private void submit() {
-      check();
+    @Override
+    String acceptedText() {
+      return accepted;
+    }
+
+    @Override
+    void submit() {
+      if (!canSubmit()) return;
+      String next = input.getText().strip();
       try {
-        String next = input.getText().strip();
         Fraction value = Fraction.parse(next);
         if ((minimum != null && value.compareTo(minimum) < 0)
             || (maximum != null && value.compareTo(maximum) > 0)) throw new NumberFormatException();
-        accepted = next;
-        accepted();
-        commit.accept(next);
       } catch (NumberFormatException invalid) {
         setInvalidMessage("Enter a rise/run value in the allowed range.");
+        return;
       }
+      markSubmitted();
+      commit.accept(next);
     }
   }
 
@@ -407,18 +472,24 @@ final class FakeControls implements Controls {
     }
   }
 
+  private record Corners(Controls.Coordinate minimum, Controls.Coordinate maximum) {
+    Corners {
+      Objects.requireNonNull(minimum, "minimum");
+      Objects.requireNonNull(maximum, "maximum");
+      if (minimum.x() > maximum.x() || minimum.y() > maximum.y() || minimum.z() > maximum.z())
+        throw new IllegalArgumentException("Minimum exceeds maximum");
+    }
+  }
+
   private final class Box implements Controls.BoxField {
     private final JPanel panel = new JPanel(new java.awt.GridLayout(0, 1));
     private final Coordinates minimumField;
     private final Coordinates maximumField;
-    private Controls.Coordinate minimum;
-    private Controls.Coordinate maximum;
+    private Corners accepted;
     private BiConsumer<Controls.Coordinate, Controls.Coordinate> commit = (low, high) -> {};
-    private String invalid;
 
     Box(String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
-      this.minimum = Objects.requireNonNull(minimum);
-      this.maximum = Objects.requireNonNull(maximum);
+      accepted = new Corners(minimum, maximum);
       minimumField = new Coordinates(name + " Min", minimum.x(), minimum.y(), minimum.z());
       maximumField = new Coordinates(name + " Max", maximum.x(), maximum.y(), maximum.z());
       minimumField.onCommit((axis, value) -> update(true, axis, value));
@@ -429,17 +500,27 @@ final class FakeControls implements Controls {
     }
 
     private void update(boolean low, int axis, long value) {
+      for (int index = 0; index < 3; index++) {
+        if (minimumField.axis(index).invalidMessage() != null
+            || maximumField.axis(index).invalidMessage() != null) return;
+      }
+      var minimum = accepted.minimum();
+      var maximum = accepted.maximum();
       long[] lo = {minimum.x(), minimum.y(), minimum.z()};
       long[] hi = {maximum.x(), maximum.y(), maximum.z()};
       (low ? lo : hi)[axis] = value;
       if (lo[axis] > hi[axis]) {
-        setInvalidMessage("Maximum must be at least minimum on each axis.");
+        String letter = "XYZ".substring(axis, axis + 1);
+        (low ? minimumField : maximumField)
+            .axis(axis)
+            .setInvalidMessage(
+                "Max " + letter + " must be at least min " + letter + " (" + lo[axis] + ").");
         return;
       }
-      minimum = new Controls.Coordinate(lo[0], lo[1], lo[2]);
-      maximum = new Controls.Coordinate(hi[0], hi[1], hi[2]);
       setInvalidMessage(null);
-      commit.accept(minimum, maximum);
+      commit.accept(
+          new Controls.Coordinate(lo[0], lo[1], lo[2]),
+          new Controls.Coordinate(hi[0], hi[1], hi[2]));
     }
 
     @Override
@@ -451,13 +532,13 @@ final class FakeControls implements Controls {
     @Override
     public Controls.Coordinate minimum() {
       requireUi.run();
-      return minimum;
+      return accepted.minimum();
     }
 
     @Override
     public Controls.Coordinate maximum() {
       requireUi.run();
-      return maximum;
+      return accepted.maximum();
     }
 
     @Override
@@ -469,8 +550,7 @@ final class FakeControls implements Controls {
     @Override
     public void setValues(Controls.Coordinate minimum, Controls.Coordinate maximum) {
       requireUi.run();
-      this.minimum = Objects.requireNonNull(minimum);
-      this.maximum = Objects.requireNonNull(maximum);
+      accepted = new Corners(minimum, maximum);
       minimumField.setValues(minimum.x(), minimum.y(), minimum.z());
       maximumField.setValues(maximum.x(), maximum.y(), maximum.z());
       setInvalidMessage(null);
@@ -493,6 +573,8 @@ final class FakeControls implements Controls {
     @Override
     public String sizeText() {
       requireUi.run();
+      var minimum = accepted.minimum();
+      var maximum = accepted.maximum();
       return size(maximum.x(), minimum.x())
           + " × "
           + size(maximum.y(), minimum.y())
@@ -503,7 +585,6 @@ final class FakeControls implements Controls {
     @Override
     public void setInvalidMessage(String message) {
       requireUi.run();
-      invalid = message;
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.getAccessibleContext().setAccessibleDescription(message);
     }
@@ -521,12 +602,17 @@ final class FakeControls implements Controls {
     private final JLabel label = new JLabel();
     private final JButton reset = new JButton("Reset to site value");
     private Controls.Source source;
+    private boolean resetEnabled = true;
 
     SourceMarker(JComponent field, Controls.Source source, Runnable resetAction) {
+      Objects.requireNonNull(resetAction);
       panel.add(Objects.requireNonNull(field), java.awt.BorderLayout.CENTER);
       panel.add(label, java.awt.BorderLayout.WEST);
       panel.add(reset, java.awt.BorderLayout.EAST);
-      reset.addActionListener(event -> Objects.requireNonNull(resetAction).run());
+      reset.addActionListener(event -> {
+        if (open.getAsBoolean() && reset.isEnabled() && this.source == Controls.Source.HERE)
+          resetAction.run();
+      });
       reset.getAccessibleContext().setAccessibleName("Reset to site value");
       setSource(source);
     }
@@ -554,6 +640,7 @@ final class FakeControls implements Controls {
             case MIXED -> "Mixed";
           });
       reset.setVisible(source == Controls.Source.HERE);
+      updateResetEnabled();
     }
 
     @Override
@@ -565,7 +652,12 @@ final class FakeControls implements Controls {
     @Override
     public void setResetEnabled(boolean enabled) {
       requireUi.run();
-      reset.setEnabled(enabled);
+      resetEnabled = enabled;
+      updateResetEnabled();
+    }
+
+    private void updateResetEnabled() {
+      reset.setEnabled(resetEnabled && source == Controls.Source.HERE);
     }
   }
 
@@ -587,11 +679,7 @@ final class FakeControls implements Controls {
         var button = new JToggleButton(option.label());
         button.setToolTipText(option.description());
         button.getAccessibleContext().setAccessibleName(option.label());
-        button.addActionListener(event -> {
-          this.value = option.value();
-          mixed = false;
-          commit.accept(this.value);
-        });
+        button.addActionListener(event -> choose(option.value()));
         buttons.add(button);
         group.add(button);
         panel.add(button);
@@ -669,6 +757,17 @@ final class FakeControls implements Controls {
     private void updateEnabled() {
       for (var button : buttons) button.setEnabled(disabled == null && !pending);
     }
+
+    private void choose(T value) {
+      if (!open.getAsBoolean()) return;
+      if (disabled != null || pending) {
+        setMixed(mixed);
+        return;
+      }
+      this.value = value;
+      mixed = false;
+      commit.accept(value);
+    }
   }
 
   private final class Menu<T> implements Controls.DescribedMenu<T> {
@@ -677,22 +776,24 @@ final class FakeControls implements Controls {
     private final JLabel description = new JLabel();
     private Consumer<T> commit = ignored -> {};
     private boolean updating;
+    private boolean pending;
+    private String disabled;
+    private int beforeMixed = -1;
 
     Menu(String name, List<Controls.Option<T>> options, T value) {
       var model = new DefaultComboBoxModel<Controls.Option<T>>();
       List.copyOf(options).forEach(model::addElement);
-      combo = new JComboBox<>(model);
+      combo =
+          new ChoiceCombo<>(model) {
+            @Override
+            public void setSelectedItem(Object item) {
+              if (updating || isEnabled()) super.setSelectedItem(item);
+            }
+          };
       combo.getAccessibleContext().setAccessibleName(name);
       combo.setRenderer((list, option, index, selected, focus) ->
           new JLabel(option == null ? "" : option.label()));
-      combo.addActionListener(event -> {
-        if (!updating && combo.getSelectedItem() instanceof Controls.Option<?> option) {
-          description.setText(option.description());
-          @SuppressWarnings("unchecked")
-          T next = (T) option.value();
-          commit.accept(next);
-        }
-      });
+      combo.addActionListener(event -> choose());
       panel.add(combo, java.awt.BorderLayout.CENTER);
       panel.add(description, java.awt.BorderLayout.SOUTH);
       setValue(value);
@@ -707,11 +808,8 @@ final class FakeControls implements Controls {
     @Override
     public T value() {
       requireUi.run();
-      Object selected = combo.getSelectedItem();
-      if (!(selected instanceof Controls.Option<?> option)) return null;
-      @SuppressWarnings("unchecked")
-      T result = (T) option.value();
-      return result;
+      int index = combo.getSelectedIndex();
+      return index < 0 ? null : combo.getItemAt(index).value();
     }
 
     @Override
@@ -727,6 +825,7 @@ final class FakeControls implements Controls {
       try {
         for (int i = 0; i < combo.getItemCount(); i++) {
           if (Objects.equals(combo.getItemAt(i).value(), value)) {
+            beforeMixed = -1;
             combo.setSelectedIndex(i);
             description.setText(combo.getItemAt(i).description());
             return;
@@ -747,21 +846,35 @@ final class FakeControls implements Controls {
     @Override
     public void setDisabledReason(String reason) {
       requireUi.run();
-      combo.setEnabled(reason == null);
-      combo.setToolTipText(reason);
+      disabled = reason;
+      updateEnabled();
     }
 
     @Override
     public void setPending(boolean pending) {
       requireUi.run();
-      combo.setEditable(false);
+      this.pending = pending;
+      updateEnabled();
       combo.putClientProperty("kit.pending", pending);
     }
 
     @Override
     public void setMixed(boolean mixed) {
       requireUi.run();
-      if (mixed) combo.setSelectedIndex(-1);
+      updating = true;
+      try {
+        if (mixed) {
+          if (combo.getSelectedIndex() >= 0) beforeMixed = combo.getSelectedIndex();
+          combo.setSelectedIndex(-1);
+          description.setText("Mixed values. Choosing sets all.");
+        } else if (beforeMixed >= 0) {
+          combo.setSelectedIndex(beforeMixed);
+          description.setText(combo.getItemAt(beforeMixed).description());
+          beforeMixed = -1;
+        }
+      } finally {
+        updating = false;
+      }
     }
 
     @Override
@@ -782,16 +895,96 @@ final class FakeControls implements Controls {
       panel.putClientProperty("JComponent.outline", message == null ? null : "error");
       panel.setToolTipText(message);
     }
+
+    private void updateEnabled() {
+      combo.setEnabled(disabled == null && !pending);
+      if (!combo.isEnabled()) combo.hidePopup();
+      combo.setToolTipText(disabled);
+    }
+
+    private void choose() {
+      if (updating || !combo.isEnabled() || !open.getAsBoolean()) return;
+      int index = combo.getSelectedIndex();
+      if (index < 0) return;
+      beforeMixed = -1;
+      var option = combo.getItemAt(index);
+      description.setText(option.description());
+      commit.accept(option.value());
+    }
+  }
+
+  private static class ChoiceCombo<T> extends JComboBox<T> {
+    ChoiceCombo(ComboBoxModel<T> model) {
+      super(model);
+    }
+
+    @Override
+    public void updateUI() {
+      setUI(
+          new BasicComboBoxUI() {
+            @Override
+            protected ComboPopup createPopup() {
+              return new ChoicePopup(comboBox);
+            }
+          });
+    }
+  }
+
+  private static final class ChoicePopup extends BasicComboPopup {
+    private long opening;
+
+    ChoicePopup(JComboBox<Object> combo) {
+      super(combo);
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+      if (!visible) opening++;
+      super.setVisible(visible);
+    }
+
+    @Override
+    protected MouseListener createMouseListener() {
+      return pickWithinOpening(super.createMouseListener());
+    }
+
+    @Override
+    protected MouseListener createListMouseListener() {
+      return pickWithinOpening(super.createListMouseListener());
+    }
+
+    private MouseListener pickWithinOpening(MouseListener delegate) {
+      // Swing's list can deliver a mouse release after its combo popup has closed or reopened.
+      return new MouseAdapter() {
+        private long pressedIn = -1;
+
+        @Override
+        public void mousePressed(MouseEvent event) {
+          delegate.mousePressed(event);
+          pressedIn = SwingUtilities.isLeftMouseButton(event) && isVisible() ? opening : -1;
+        }
+
+        @Override
+        public void mouseReleased(MouseEvent event) {
+          long pressed = pressedIn;
+          pressedIn = -1;
+          if (pressed == opening && isVisible() && comboBox.isEnabled())
+            delegate.mouseReleased(event);
+        }
+      };
+    }
   }
 
   private final class ReferenceControl implements Controls.ReferenceList {
     private final JPanel panel = new JPanel(new java.awt.BorderLayout());
     private final DefaultListModel<Controls.Reference> model = new DefaultListModel<>();
     private final JList<Controls.Reference> list = new JList<>(model);
-    private final JComboBox<Controls.Reference> candidate = new JComboBox<>();
+    private final JComboBox<Controls.Reference> candidate =
+        new ChoiceCombo<>(new DefaultComboBoxModel<>());
     private final JButton add = new JButton("Add element");
     private final JButton remove = new JButton("Remove element");
     private final JToggleButton pick = new JToggleButton("Pick from view");
+    private final JButton cancel = new JButton("Cancel");
     private final JPanel banner = new JPanel(new java.awt.BorderLayout());
     private final JLabel promptLabel = new JLabel();
     private final JLabel message = new JLabel();
@@ -804,8 +997,7 @@ final class FakeControls implements Controls {
     private String disabled;
     private String pickDisabled;
     private boolean pending;
-    private boolean picking;
-    private Registration pickRegistration;
+    private ViewPick viewPick;
 
     ReferenceControl(String name) {
       list.getAccessibleContext().setAccessibleName(name);
@@ -821,15 +1013,18 @@ final class FakeControls implements Controls {
       panel.add(actions, java.awt.BorderLayout.SOUTH);
       panel.getAccessibleContext().setAccessibleName(name);
       banner.add(promptLabel, java.awt.BorderLayout.CENTER);
-      var cancel = new JButton("Cancel");
-      cancel.addActionListener(event -> setPicking(false));
+      cancel.setEnabled(false);
+      cancel.addActionListener(event -> endPick());
       banner.add(cancel, java.awt.BorderLayout.EAST);
       banner.setVisible(false);
       panel.add(banner, java.awt.BorderLayout.NORTH);
       panel.add(message, java.awt.BorderLayout.WEST);
       add.addActionListener(event -> addCandidate());
       remove.addActionListener(event -> removeSelected());
-      pick.addActionListener(event -> setPicking(pick.isSelected()));
+      pick.addActionListener(event -> {
+        if (open.getAsBoolean()) setPicking(pick.isSelected());
+      });
+      updateEnabled();
     }
 
     @Override
@@ -878,6 +1073,7 @@ final class FakeControls implements Controls {
       this.candidates = List.copyOf(candidates);
       candidate.removeAllItems();
       this.candidates.forEach(candidate::addItem);
+      updateEnabled();
     }
 
     @Override
@@ -896,23 +1092,16 @@ final class FakeControls implements Controls {
     @Override
     public void setPicking(boolean picking) {
       requireUi.run();
-      this.picking = picking;
-      pick.setSelected(picking);
-      banner.setVisible(picking);
-      if (picking) startPick();
-      else closePick();
-      pickListener.accept(picking);
+      if (!picking) endPick();
+      else if (pick.isEnabled()) startPick();
+      else pick.setSelected(false);
     }
 
     @Override
     public void acceptPicked(Controls.Reference reference) {
       requireUi.run();
-      if (!picking || !accepts.test(reference)) return;
-      var next = new ArrayList<>(value);
-      next.add(reference);
-      setReferences(next);
-      commit.accept(value);
-      setPicking(false);
+      Objects.requireNonNull(reference);
+      if (viewPick != null) viewPick.picked(reference);
     }
 
     @Override
@@ -950,35 +1139,70 @@ final class FakeControls implements Controls {
     }
 
     private void startPick() {
+      if (viewPick != null) return;
+      var session = new ViewPick();
+      viewPick = session;
+      pick.setSelected(true);
+      cancel.setEnabled(true);
+      banner.setVisible(true);
       var request =
-          new Controls.PickRequest(
-              prompt,
-              reference -> disabled == null && !pending && accepts.test(reference),
-              this::acceptPicked,
-              () -> {
-                if (picking) setPicking(false);
-              });
-      Registration registration = Objects.requireNonNull(picker.apply(request));
-      if (picking) pickRegistration = registration;
-      else registration.close();
+          new Controls.PickRequest(prompt, session::accepts, session::picked, session::cancel);
+      session.registration = Objects.requireNonNull(picker.apply(request));
+      pickListener.accept(true);
     }
 
-    private void closePick() {
-      var registration = pickRegistration;
-      pickRegistration = null;
-      if (registration != null) registration.close();
+    private void endPick() {
+      var previous = viewPick;
+      viewPick = null;
+      pick.setSelected(false);
+      cancel.setEnabled(false);
+      banner.setVisible(false);
+      if (previous == null) return;
+      previous.registration.close();
+      if (open.getAsBoolean()) pickListener.accept(false);
+    }
+
+    private final class ViewPick {
+      private Registration registration;
+      private boolean delivering;
+
+      boolean accepts(Controls.Reference reference) {
+        return current() && !delivering && accepts.test(reference) && current();
+      }
+
+      private boolean current() {
+        return viewPick == this && open.getAsBoolean() && pick.isEnabled();
+      }
+
+      void picked(Controls.Reference reference) {
+        if (!accepts(reference)) return;
+        delivering = true;
+        try {
+          addReference(reference);
+        } finally {
+          cancel();
+        }
+      }
+
+      void cancel() {
+        if (viewPick == this) endPick();
+      }
     }
 
     private void addCandidate() {
-      if (disabled != null || pending || candidate.getSelectedItem() == null) return;
+      if (!open.getAsBoolean() || !add.isEnabled() || candidate.getSelectedIndex() < 0) return;
+      addReference(candidate.getItemAt(candidate.getSelectedIndex()));
+    }
+
+    private void addReference(Controls.Reference reference) {
       var next = new ArrayList<>(value);
-      next.add((Controls.Reference) candidate.getSelectedItem());
+      next.add(reference);
       setReferences(next);
       commit.accept(value);
     }
 
     private void removeSelected() {
-      if (disabled != null || pending || list.getSelectedIndex() < 0) return;
+      if (!open.getAsBoolean() || !remove.isEnabled() || list.getSelectedIndex() < 0) return;
       var next = new ArrayList<>(value);
       next.remove(list.getSelectedIndex());
       setReferences(next);
@@ -989,11 +1213,13 @@ final class FakeControls implements Controls {
       boolean enabled = disabled == null && !pending;
       list.setEnabled(enabled);
       candidate.setEnabled(enabled && !candidates.isEmpty());
+      if (!candidate.isEnabled()) candidate.hidePopup();
       add.setEnabled(enabled && !candidates.isEmpty());
       remove.setEnabled(enabled);
       pick.setEnabled(enabled && pickDisabled == null);
       add.setToolTipText(disabled);
       pick.setToolTipText(disabled == null ? pickDisabled : disabled);
+      if (!pick.isEnabled()) endPick();
     }
   }
 

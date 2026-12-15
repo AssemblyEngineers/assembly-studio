@@ -41,6 +41,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.ui.kit.ReferenceList;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
 import org.junit.jupiter.api.Test;
 
@@ -850,12 +851,13 @@ class MemberFormTest {
       field.setText("");
       field.postActionEvent();
       assertEquals(List.of(Map.of(), Map.of()), sent.getLast());
-      var refs =
-          named(form, "field-rows-1-face", org.assemblyengine.studio.ui.kit.ReferenceList.class);
-      refs.setPicking(true);
-      refs.acceptPicked(
-          new org.assemblyengine.studio.ui.kit.ReferenceList.Reference(
-              "outside_site", "", "", true));
+      form.onPickReference((picked, cancelled) -> {
+        picked.accept("outside_site");
+        return () -> {};
+      });
+      var refs = named(form, "field-rows-1-face", ReferenceList.class);
+      assertTrue(refs.canRunAction("inspector.pickReference"));
+      refs.runAction("inspector.pickReference");
       assertEquals(List.of(Map.of(), Map.of("face", "outside_site")), sent.getLast());
       var list = (javax.swing.JList<?>) refs.focusTarget();
       list.setSelectedIndex(0);

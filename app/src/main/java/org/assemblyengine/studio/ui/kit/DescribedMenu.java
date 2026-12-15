@@ -38,7 +38,7 @@ public final class DescribedMenu<T> extends StudioPanel {
   private String sourceDescription;
   private Option<T> beforeMixed;
   private boolean searchable;
-  private javax.swing.JPopupMenu activePopup;
+  private ChoicePopup<Option<T>> activePopup;
 
   public DescribedMenu(String name, List<Option<T>> options, T value) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
@@ -47,6 +47,11 @@ public final class DescribedMenu<T> extends StudioPanel {
     options.forEach(model::addElement);
     combo =
         new JComboBox<>(model) {
+          @Override
+          public void setSelectedItem(Object item) {
+            if (updating || isEnabled()) super.setSelectedItem(item);
+          }
+
           @Override
           public java.awt.Dimension getPreferredSize() {
             var size = super.getPreferredSize();
@@ -73,16 +78,7 @@ public final class DescribedMenu<T> extends StudioPanel {
     bind(combo, "ENTER", () -> combo.setPopupVisible(true));
     description.setFont(StudioTheme.font("ui-small"));
     description.setFocusable(false);
-    combo.addActionListener(e -> {
-      showDescription();
-      if (!updating && combo.getSelectedItem() instanceof Option<?> option) {
-        firePropertyChange("kit.edit", false, true);
-        beforeMixed = null;
-        @SuppressWarnings("unchecked")
-        T next = (T) option.value();
-        commit.accept(next);
-      }
-    });
+    combo.addActionListener(e -> selectionChanged());
     add(combo, BorderLayout.NORTH);
     error.setFont(StudioTheme.font("ui-small"));
     error.setIcon(
@@ -182,10 +178,21 @@ public final class DescribedMenu<T> extends StudioPanel {
 
   private void updateEnabled() {
     combo.setEnabled(disabledReason == null && !pending);
+    if (!combo.isEnabled()) combo.setPopupVisible(false);
     combo.setToolTipText(disabledReason);
     status.setText(disabledReason != null ? disabledReason : pending ? "Saving…" : "");
     status.setVisible(disabledReason != null || pending);
     revalidate();
+  }
+
+  private void selectionChanged() {
+    showDescription();
+    int index = combo.getSelectedIndex();
+    if (updating || !combo.isEnabled() || index < 0) return;
+    T next = combo.getItemAt(index).value();
+    firePropertyChange("kit.edit", false, true);
+    beforeMixed = null;
+    commit.accept(next);
   }
 
   public void setInvalidMessage(String message) {
@@ -220,24 +227,12 @@ public final class DescribedMenu<T> extends StudioPanel {
 
   private void openOptions() {
     var popup = createOptionsPopup();
-    activePopup = popup;
-    popup.addPopupMenuListener(
-        new javax.swing.event.PopupMenuListener() {
-          public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {}
-
-          public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
-            activePopup = null;
-          }
-
-          public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
-            activePopup = null;
-          }
-        });
     popup.show(combo, 0, combo.getHeight());
     ((javax.swing.JComponent) popup.getClientProperty("kit.focus")).requestFocusInWindow();
   }
 
   JPopupMenu createOptionsPopup() {
+    combo.setPopupVisible(false);
     var lines = new ArrayList<String>();
     for (int i = 0; i < combo.getItemCount(); i++) {
       lines.add(combo.getItemAt(i).label());
@@ -245,6 +240,7 @@ public final class DescribedMenu<T> extends StudioPanel {
     }
     int width = PopupText.width(combo, lines);
     var popup = new ChoicePopup<Option<T>>(width, searchable, new JLabel("No options match."));
+    activePopup = popup;
     var search = popup.search();
     var choices = popup.choices();
     search.getAccessibleContext().setAccessibleName("Find an option");
@@ -258,6 +254,7 @@ public final class DescribedMenu<T> extends StudioPanel {
     Runnable accept = () -> acceptOption(popup);
     Runnable close =
         () -> {
+          if (popup.dismissed()) return;
           popup.setVisible(false);
           combo.requestFocusInWindow();
         };
@@ -284,6 +281,7 @@ public final class DescribedMenu<T> extends StudioPanel {
   }
 
   private void acceptOption(ChoicePopup<Option<T>> popup) {
+    if (popup.dismissed() || !combo.isEnabled()) return;
     var selected = popup.choices().getSelectedValue();
     if (selected == null) return;
     popup.setVisible(false);
