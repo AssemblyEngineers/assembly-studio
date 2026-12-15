@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -35,6 +36,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -61,6 +63,7 @@ import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.ValueSource;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -241,8 +244,7 @@ class InspectorRoundTwoTest {
       FocusDelivery delivery, @TempDir Path site) throws Exception {
     var scenario = openOverride(site);
     try {
-      scenario.chooseOverride();
-      scenario.writeOverride();
+      scenario.write(scenario.chooseOverride(), 6L);
       var requested = scenario.focus.requested.get(5, TimeUnit.SECONDS);
       if (delivery == FocusDelivery.BEFORE_REFRESH)
         SwingUtilities.invokeAndWait(scenario.focus::deliver);
@@ -260,8 +262,7 @@ class InspectorRoundTwoTest {
     Files.writeString(site.resolve(ELEMENT.path()), "earthwork grade {\n}\n");
     var scenario = edt(() -> new InheritedSettingScenario(site, false));
     try {
-      scenario.chooseOverride();
-      scenario.writeOverride();
+      scenario.write(scenario.chooseOverride(), 6L);
       SwingUtilities.invokeAndWait(() -> {
         var field = scenario.interval();
         assertEquals("6", field.getSelectedText());
@@ -279,9 +280,9 @@ class InspectorRoundTwoTest {
     var scenario = openOverride(site);
     var elsewhere = edt(() -> new JTextField("Other work"));
     try {
-      scenario.chooseOverride();
+      var write = scenario.chooseOverride();
       SwingUtilities.invokeAndWait(() -> scenario.focus.grant(elsewhere));
-      scenario.writeOverride();
+      scenario.write(write, 6L);
       SwingUtilities.invokeAndWait(() -> {
         scenario.focus.deliver();
         assertSame(elsewhere, scenario.focus.getFocusOwner());
@@ -297,13 +298,13 @@ class InspectorRoundTwoTest {
   void switchingTabsSupersedesTheHandoffBeforeAwtMovesFocus(@TempDir Path site) throws Exception {
     var scenario = openOverride(site);
     try {
-      scenario.chooseOverride();
+      var write = scenario.chooseOverride();
       SwingUtilities.invokeAndWait(() -> {
         var tabs = (JTabbedPane) named(scenario.inspector, "inspectorTabs");
         tabs.setSelectedIndex(1);
         tabs.setSelectedIndex(0);
       });
-      scenario.writeOverride();
+      scenario.write(write, 6L);
       SwingUtilities.invokeAndWait(() -> assertFalse(scenario.focus.requested.isDone()));
       scenario.assertWritten();
     } finally {
@@ -312,7 +313,7 @@ class InspectorRoundTwoTest {
   }
 
   private enum Navigation {
-    STAYS_IN_FIELD,
+    STAYS_IN_INSPECTOR,
     MOVES_AWAY
   }
 
@@ -324,7 +325,7 @@ class InspectorRoundTwoTest {
     var elsewhere = edt(JTextField::new);
     boolean movedAway = navigation == Navigation.MOVES_AWAY;
     try {
-      scenario.chooseOverride();
+      var write = scenario.chooseOverride();
       SwingUtilities.invokeAndWait(() -> scenario.focus.grant(scenario.interval()));
       SwingUtilities.invokeAndWait(() -> {
         var field = scenario.interval();
@@ -333,16 +334,110 @@ class InspectorRoundTwoTest {
         assertEquals("86", field.getText());
         if (movedAway) scenario.focus.grant(elsewhere);
       });
-      scenario.writeOverride();
+      scenario.write(write, 6L);
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      var written = edt(scenario::interval);
+      scenario.changeGroup();
       SwingUtilities.invokeAndWait(scenario.focus::deliver);
       SwingUtilities.invokeAndWait(() -> {
         var field = scenario.interval();
+        assertNotSame(written, field);
         assertSame(movedAway ? elsewhere : field, scenario.focus.getFocusOwner());
         assertEquals("86", field.getText());
         assertEquals(1, field.getCaretPosition());
         assertNull(field.getSelectedText());
       });
       scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void undoingANewerOverrideKeepsItsValueFromSavingOnBlur(@TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
+    try {
+      scenario.write(scenario.chooseOverride(), 6L);
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      var original = edt(scenario::interval);
+      SwingUtilities.invokeAndWait(() -> {
+        scenario.focus.type('8');
+        original.postActionEvent();
+      });
+      var saved = scenario.write(scenario.awaitWrite(), 8L);
+      scenario.assertInterval("8", 2);
+      assertSame(original, edt(scenario::interval), "A compatible reply keeps the edited field");
+
+      assertTrue(saved.undo().isEmpty());
+      scenario.assertDesign(6L);
+      scenario.refreshInterval(6L);
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      var restored = edt(scenario::interval);
+      var source = edt(RSyntaxTextArea::new);
+      SwingUtilities.invokeAndWait(() -> {
+        assertSame(restored, scenario.focus.getFocusOwner());
+        scenario.focus.grant(source);
+      });
+      scenario.assertInterval("6", 2);
+
+      assertTrue(saved.redo().isEmpty());
+      scenario.assertDesign(8L);
+      scenario.refreshInterval(8L);
+      scenario.assertInterval("8", 2);
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void redoingThePickerWriteDoesNotCarryAnInheritedDraft(@TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
+    try {
+      var saved = scenario.write(scenario.chooseOverride(), 6L);
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      assertTrue(saved.undo().isEmpty());
+      scenario.refreshInterval(null);
+      SwingUtilities.invokeAndWait(() -> {
+        scenario.focus.deliver();
+        var field = scenario.interval();
+        assertSame(field, scenario.focus.getFocusOwner());
+        field.selectAll();
+        scenario.focus.type('8');
+        assertEquals("8", field.getText());
+      });
+
+      assertTrue(saved.redo().isEmpty());
+      scenario.refreshInterval(6L);
+      SwingUtilities.invokeAndWait(() -> {
+        scenario.focus.deliver();
+        scenario.focus.grant(new RSyntaxTextArea());
+      });
+      scenario.assertInterval("6", 1);
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Navigation.class)
+  void delayedResetReturnsFocusOnlyWithinTheInspector(Navigation navigation, @TempDir Path site)
+      throws Exception {
+    var scenario = openOverride(site);
+    try {
+      scenario.write(scenario.chooseOverride(), 6L);
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      var source = edt(RSyntaxTextArea::new);
+      var reset = scenario.resetOverride();
+      boolean movedAway = navigation == Navigation.MOVES_AWAY;
+      if (movedAway) SwingUtilities.invokeAndWait(() -> scenario.focus.grant(source));
+      scenario.write(reset, null);
+      scenario.assertDesign(null);
+      scenario.assertInterval("6", 2);
+      SwingUtilities.invokeAndWait(() -> {
+        if (movedAway) assertNull(scenario.focus.pending, "Reset requested focus after leaving");
+        scenario.focus.deliver();
+        assertSame(movedAway ? source : scenario.interval(), scenario.focus.getFocusOwner());
+      });
     } finally {
       SwingUtilities.invokeAndWait(scenario::dispose);
     }
@@ -358,7 +453,7 @@ class InspectorRoundTwoTest {
   private static final class InheritedSettingScenario {
     private final Path site;
     private final Recording channel;
-    private final CompletableFuture<PendingWrite> writer = new CompletableFuture<>();
+    private final LinkedBlockingQueue<PendingWrite> writes = new LinkedBlockingQueue<>();
     private final ElementInspector inspector;
     private final InspectorFocus focus;
 
@@ -366,7 +461,7 @@ class InspectorRoundTwoTest {
       this.site = site;
       StudioTheme.install(Theme.DARK);
       channel = new Recording(site);
-      inspector = inspector(channel, (edit, done) -> writer.complete(new PendingWrite(edit, done)));
+      inspector = inspector(channel, (edit, done) -> writes.add(new PendingWrite(edit, done)));
       focus = new InspectorFocus(inspector);
       if (deliverFocus) inspector.focusRequest(focus::request);
     }
@@ -375,7 +470,7 @@ class InspectorRoundTwoTest {
       return (JTextField) named(inspector, "field-interval");
     }
 
-    void chooseOverride() throws Exception {
+    PendingWrite chooseOverride() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         dock(inspector);
         assertEquals("6", interval().getText());
@@ -392,27 +487,71 @@ class InspectorRoundTwoTest {
             list,
             SwingUtilities.convertPoint(list, 16, cell.y + cell.height / 2, inspector));
       });
-      writer.get(5, TimeUnit.SECONDS);
+      return awaitWrite();
     }
 
-    void writeOverride() throws Exception {
-      var write = writer.get(5, TimeUnit.SECONDS);
-      var outcome =
-          new WorkspaceEditApplier(site, path -> Optional.empty()).applyPrinted(write.edit());
-      assertInstanceOf(WorkspaceEditApplier.Applied.class, outcome);
+    PendingWrite awaitWrite() throws InterruptedException {
+      var write = writes.poll(5, TimeUnit.SECONDS);
+      assertNotNull(write, "The Inspector submitted a design edit");
+      return write;
+    }
+
+    PendingWrite resetOverride() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
-        channel.overrideWritten = true;
-        inspector.refresh();
+        var control = (ValueSource) named(inspector, "source-interval--1-null");
+        for (var child : control.getComponents()) {
+          if (child instanceof AbstractButton reset) {
+            assertEquals("inspector.resetToSite", reset.getActionCommand());
+            focus.grant(reset);
+            reset.doClick(0);
+            return;
+          }
+        }
+        fail("The written setting offers Reset to site value");
+      });
+      return awaitWrite();
+    }
+
+    WorkspaceEditApplier.Applied write(PendingWrite write, Long interval) throws Exception {
+      var outcome =
+          assertInstanceOf(
+              WorkspaceEditApplier.Applied.class,
+              new WorkspaceEditApplier(site, path -> Optional.empty()).applyPrinted(write.edit()));
+      SwingUtilities.invokeAndWait(() -> {
+        publishInterval(interval);
         write.done().accept(outcome);
       });
+      return outcome;
     }
 
-    void replaceWrittenField(JComponent requested) throws Exception {
+    void refreshInterval(Long interval) throws Exception {
+      SwingUtilities.invokeAndWait(() -> publishInterval(interval));
+      // Installing the reply queues any focus request for the next turn.
+      SwingUtilities.invokeAndWait(() -> {});
+    }
+
+    private void publishInterval(Long interval) {
+      channel.override = interval;
+      inspector.refresh();
+    }
+
+    void assertInterval(String text, int prints) throws Exception {
+      SwingUtilities.invokeAndWait(() ->
+          assertAll(
+              () -> assertEquals(text, interval().getText()),
+              () -> assertEquals(prints, channel.prints.size(), "Number of print requests")));
+    }
+
+    void changeGroup() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         channel.newGroup = true;
         inspector.refresh();
       });
-      // The completed members reply is already ahead of this turn in the AWT queue.
+      SwingUtilities.invokeAndWait(() -> {});
+    }
+
+    void replaceWrittenField(JComponent requested) throws Exception {
+      changeGroup();
       SwingUtilities.invokeAndWait(() -> {
         assertNotSame(requested, interval());
         focus.grantIfMounted(requested);
@@ -447,9 +586,14 @@ class InspectorRoundTwoTest {
       });
     }
 
-    void assertWritten() throws Exception {
+    void assertDesign(Long interval) throws Exception {
+      var setting = interval == null ? "" : "  interval = " + interval + "\n";
       assertEquals(
-          "earthwork grade {\n  interval = 6\n}\n", Files.readString(site.resolve(ELEMENT.path())));
+          "earthwork grade {\n" + setting + "}\n", Files.readString(site.resolve(ELEMENT.path())));
+    }
+
+    void assertWritten() throws Exception {
+      assertDesign(6L);
       assertEquals(1, channel.prints.size());
       assertEquals("interval", channel.prints.getFirst().get("member"));
       assertEquals(6L, channel.prints.getFirst().get("value"));
@@ -810,7 +954,7 @@ class InspectorRoundTwoTest {
     final List<Map<String, Object>> prints = new ArrayList<>();
     boolean presentation = true;
     boolean requiresSetup;
-    boolean overrideWritten;
+    Long override;
     boolean newGroup;
     Object members =
         Json.parse(
@@ -834,7 +978,7 @@ class InspectorRoundTwoTest {
             case "ae/workspace/settings" -> settings(Files.exists(file));
             case "ae/workspace/print" -> {
               prints.add(params);
-              if ("interval".equals(params.get("member"))) yield printOverride();
+              if ("interval".equals(params.get("member"))) yield printOverride(params.get("value"));
               yield print(params.get("value"), params.containsKey("members"));
             }
             default -> throw new AssertionError(method);
@@ -842,7 +986,7 @@ class InspectorRoundTwoTest {
     }
 
     private Map<String, Object> memberReply() {
-      var reply = new LinkedHashMap<>(Json.object(overrideWritten ? writtenOverride() : members));
+      var reply = new LinkedHashMap<>(Json.object(override == null ? members : writtenOverride()));
       if (newGroup) reply.put("groups", List.of(Map.of("id", "slopes", "label", "Slopes")));
       reply.put(
           "element",
@@ -850,16 +994,16 @@ class InspectorRoundTwoTest {
       return reply;
     }
 
-    private static Object writtenOverride() {
+    private Object writtenOverride() {
       return Json.parse(
           """
           {"compile":1,"snapshot":"%s","versions":{},"stale":false,
            "members":[{"name":"interval","type":"INTEGER","presence":"optional","words":null,
-             "fields":null,"value":6,"range":{"start":{"line":1,"character":13},
+             "fields":null,"value":%d,"range":{"start":{"line":1,"character":13},
              "end":{"line":1,"character":14}},"label":"Bench interval","unit":"blocks",
              "inherits":"bench_every","inheritedValue":6}]}
           """
-              .formatted(SNAPSHOT));
+              .formatted(SNAPSHOT, override));
     }
 
     @Override
@@ -929,16 +1073,23 @@ class InspectorRoundTwoTest {
                   headings));
     }
 
-    private Object printOverride() {
+    private Object printOverride(Object value) {
       var uri = file.resolveSibling(ELEMENT.path()).toUri().toString();
+      var line = value == null ? "" : "  interval = " + value + "\\n";
+      int lines = override == null ? 2 : 3;
       return Json.parse(
           """
-          {"compile":1,"snapshot":"%s","versions":{},"stale":false,"text":"6",
+          {"compile":1,"snapshot":"%s","versions":{},"stale":false,"text":%s,
            "edit":{"documentChanges":[{"textDocument":{"uri":"%s","version":null},
-             "edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":0}},
-               "newText":"earthwork grade {\\n  interval = 6\\n}\\n"}]}]}}
+             "edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":%d,"character":0}},
+               "newText":"earthwork grade {\\n%s}\\n"}]}]}}
           """
-              .formatted(SNAPSHOT, uri));
+              .formatted(
+                  SNAPSHOT,
+                  Json.encode(value == null ? null : value.toString()),
+                  uri,
+                  lines,
+                  line));
     }
 
     private Object print(Object value, boolean batch) {

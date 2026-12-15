@@ -4,7 +4,6 @@ import static org.assemblyengine.studio.forms.FormGuidance.besideDescription;
 import static org.assemblyengine.studio.forms.FormGuidance.note;
 import static org.assemblyengine.studio.forms.MemberInputs.suffix;
 
-import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
@@ -302,97 +301,8 @@ public final class MemberForm extends StudioPanel {
 
   private record Draft(Member member, MemberValue initial) {}
 
-  /// The picker offers focus once. The override keeps its draft across compatible replies even
-  /// after focus is granted or the builder goes elsewhere.
-  private static final class InheritedSettingEdit {
-    final Member member;
-    final MemberValue value;
-    Component origin;
-    boolean wantsFocus = true;
-    private boolean retired;
-    private JTextField editor;
-    private TextBinding binding;
-    private String initialText;
-    private JTextField prepared;
-    private Object focusPolicy;
-
-    InheritedSettingEdit(Member member, MemberValue value, Component origin) {
-      this.member = member;
-      this.value = value;
-      this.origin = origin;
-    }
-
-    void leave() {
-      wantsFocus = false;
-      origin = null;
-      restoreFocusPolicy();
-    }
-
-    void retire() {
-      retired = true;
-      leave();
-      editor = null;
-    }
-
-    boolean canTakeFocus() {
-      if (wantsFocus && !canRestoreFocus(origin)) leave();
-      return wantsFocus;
-    }
-
-    boolean changesSource(TextBinding before, TextBinding after) {
-      return before.written() == null && before.sameControl(after) && value.equals(after.written());
-    }
-
-    void rebind(JComponent target, TextBinding next) {
-      if (retired) return;
-      if (next == null
-          || !member.sameDeclarationAs(next.member())
-          || next.written() != null && !value.equals(next.written())) {
-        retire();
-        return;
-      }
-      if (!(target instanceof JTextField field) || !field.isEditable()) return;
-      var previous = editor;
-      var before = binding;
-      var previousText = initialText;
-      editor = field;
-      binding = next;
-      initialText = field.getText();
-      if (previous == null || !(before.matches(next) || changesSource(before, next))) return;
-      // The draft belongs to the binding even if another control gained focus before the write.
-      // An untouched placeholder gives way to the written value.
-      var selection = new FieldSelection(previous);
-      if (!selection.spelling().equals(previousText) && !selection.matches(field))
-        field.setText(selection.spelling());
-      selection.apply(field);
-    }
-
-    boolean targets(Component component, JComponent target, MemberValue written) {
-      return !retired && component == target && value.equals(written);
-    }
-
-    void prepare(JTextField field) {
-      if (wantsFocus) field.selectAll();
-      if (field == prepared || field.isFocusOwner()) return;
-      restoreFocusPolicy();
-      prepared = field;
-      var policy = FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY;
-      focusPolicy = field.getClientProperty(policy);
-      // The caret is already set in this control. FlatLaf's select-all for formatted fields
-      // otherwise runs in a later event, which can land between the builder's keystrokes.
-      field.putClientProperty(policy, FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY_NEVER);
-    }
-
-    void restoreFocusPolicy() {
-      if (prepared == null) return;
-      prepared.putClientProperty(FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY, focusPolicy);
-      prepared = null;
-      focusPolicy = null;
-    }
-  }
-
   private Draft draft;
-  private InheritedSettingEdit inheritedEdit;
+  private InheritedSettingRequest inheritedRequest;
   private String requestedFocus;
 
   public MemberForm(
@@ -694,7 +604,7 @@ public final class MemberForm extends StudioPanel {
 
   /// A tab selection can change before AWT moves focus out of the old form.
   public void cancelInheritedSettingFocus() {
-    if (inheritedEdit != null) inheritedEdit.leave();
+    if (inheritedRequest != null) inheritedRequest.leave();
   }
 
   public void dispose() {
@@ -916,10 +826,11 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void render() {
-    render(null);
+    render(null, captureInheritedInput());
   }
 
-  private void render(SettingPicker.State disclosure) {
+  private void render(
+      SettingPicker.State disclosure, InheritedSettingRequest.Input inheritedInput) {
     if (disposed) return;
     resetRenderedForm();
     var unset =
@@ -931,6 +842,8 @@ public final class MemberForm extends StudioPanel {
     if (disclosure != null && editable() && !unset.isEmpty() && inlineAdoption == null)
       mountPicker(unset, disclosure);
     else renderSettings(unset);
+    restoreInheritedInput(inheritedInput);
+    if (picker == null && savingMember != null) mountSaveProgress();
     rendering = false;
     lastSelection = shapes.current().orElse(null);
     highlight();
@@ -955,11 +868,19 @@ public final class MemberForm extends StudioPanel {
         && focusDestination(submittedInput.target) instanceof JTextField field
         && field.isEnabled()
         && field.isEditable()) submittedInput.rebind(field);
-    if (inheritedEdit != null) {
-      var name = inheritedEdit.member.name();
-      inheritedEdit.rebind(focusTargets.get(name), textBinding(new ShapeId(name, -1, null)));
-    }
-    if (savingMember != null) mountSaveProgress();
+  }
+
+  private InheritedSettingRequest.Input captureInheritedInput() {
+    if (inheritedRequest == null) return null;
+    var address = inheritedRequest.address();
+    return inheritedRequest.capture(focusTargets.get(address.member()), textBinding(address));
+  }
+
+  private void restoreInheritedInput(InheritedSettingRequest.Input previous) {
+    if (inheritedRequest == null) return;
+    var address = inheritedRequest.address();
+    if (!inheritedRequest.bind(focusTargets.get(address.member()), textBinding(address), previous))
+      inheritedRequest = null;
   }
 
   private void resetRenderedForm() {
@@ -2605,10 +2526,8 @@ public final class MemberForm extends StudioPanel {
     if (currentNumber != null) currentNumber.setPending(false);
     MemberInputs.pending(kit, false);
     if (edit.unchecked() && result.applied()) uncheckedLevel.run();
-    if (!result.applied() && inheritedEdit != null && inheritedEdit.member == m) {
-      inheritedEdit.retire();
-      inheritedEdit = null;
-    }
+    if (inheritedRequest != null && !inheritedRequest.keepAfter(edit, result.applied()))
+      inheritedRequest = null;
     if (disposed) return;
     if (!result.applied()) {
       refuseChange(m, address, input, kit, currentNumber, current, result);
@@ -2619,12 +2538,11 @@ public final class MemberForm extends StudioPanel {
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
     // The existing controls are bound to the values before this save is applied.
-    var owner = structural ? focusOwner() : null;
-    var focused = captureFocus(owner);
+    var focus = structural ? captureStructuralFocus() : null;
     boolean removedPoints = shortenedPath(m, next);
     expireShortenedListTarget(m, next);
     acceptValue(m, address, next, input);
-    if (structural) refreshAfterStructuralChange(m, next, removedPoints, owner, focused);
+    if (focus != null) refreshAfterStructuralChange(m, next, removedPoints, focus);
   }
 
   private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
@@ -2665,15 +2583,32 @@ public final class MemberForm extends StudioPanel {
         && positions.points().size() < rowCount(member);
   }
 
+  private record StructuralFocus(
+      Component owner,
+      boolean insideForm,
+      FocusedControl control,
+      InheritedSettingRequest.Input inheritedInput) {}
+
+  private StructuralFocus captureStructuralFocus() {
+    var owner = focusOwner();
+    // Unnamed controls, including the reset button, can own focus without a matching destination.
+    return new StructuralFocus(
+        owner,
+        owner != null && ownsFocusTarget(owner),
+        captureFocus(owner),
+        captureInheritedInput());
+  }
+
   private void refreshAfterStructuralChange(
-      Member m, MemberValue next, boolean removedPoints, Component owner, FocusedControl focused) {
+      Member m, MemberValue next, boolean removedPoints, StructuralFocus focus) {
     if (localShapes) rebuildLocalShapes();
     if (removedPoints) resetPointSelection(m);
-    render();
-    var matching = structuralFocusDestination(m, removedPoints, focused);
+    render(null, focus.inheritedInput());
+    var matching = structuralFocusDestination(m, removedPoints, focus.control());
     var target = m.name().equals(requestedFocus) ? focusTargets.get(requestedFocus) : matching;
-    if (target == null && next == null) target = focusTargets.getOrDefault(m.name(), addSetting);
-    restoreFocus(focused, owner, matching, target);
+    if (target == null && next == null && focus.insideForm())
+      target = focusTargets.getOrDefault(m.name(), addSetting);
+    restoreFocus(focus.control(), focus.owner(), matching, target);
   }
 
   private JComponent structuralFocusDestination(
@@ -2725,9 +2660,9 @@ public final class MemberForm extends StudioPanel {
   private void focus(JComponent c, FieldSelection selection) {
     c.scrollRectToVisible(new Rectangle(0, 0, c.getWidth(), c.getHeight()));
     givenFocus = c;
-    var edit = inheritedEditAt(c);
+    var request = inheritedRequestAt(c);
     if (c instanceof JTextField field) {
-      if (edit != null && (edit.wantsFocus || selection != null)) edit.prepare(field);
+      if (request != null && (request.wantsFocus() || selection != null)) request.prepare(field);
       else if (selection != null) {
         var lifetime = inputs;
         selection.restoreOnFocus(field, () -> lifetime.isOpen() && ownsFocusTarget(field));
@@ -2735,27 +2670,28 @@ public final class MemberForm extends StudioPanel {
     }
     if (!requestFocus.test(c)) {
       givenFocus = null;
-      if (edit != null) edit.restoreFocusPolicy();
+      if (request != null) request.restoreFocusPolicy();
     } else if (c.isFocusOwner()) finishInheritedFocus(c);
   }
 
-  private InheritedSettingEdit inheritedEditAt(Component target) {
-    var edit = inheritedEdit;
-    return edit != null
-            && edit.targets(target, focusTargets.get(edit.member.name()), value(edit.member))
-        ? edit
+  private InheritedSettingRequest inheritedRequestAt(Component target) {
+    var request = inheritedRequest;
+    return request != null
+            && request.isWritten()
+            && target == focusTargets.get(request.address().member())
+        ? request
         : null;
   }
 
   private void finishInheritedFocus(Component target) {
-    var edit = inheritedEditAt(target);
-    if (edit != null) edit.leave();
+    var request = inheritedRequestAt(target);
+    if (request != null) request.leave();
   }
 
   private void releaseInheritedField() {
-    var edit = inheritedEdit;
-    if (edit != null && edit.prepared != null && ownsFocusTarget(edit.prepared))
-      edit.restoreFocusPolicy();
+    var request = inheritedRequest;
+    if (request != null && request.prepared() != null && ownsFocusTarget(request.prepared()))
+      request.restoreFocusPolicy();
   }
 
   private void focusAfterLayout(JComponent c) {
@@ -2857,9 +2793,11 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void writeInheritedSetting(Member member, MemberValue value) {
-    inheritedEdit = new InheritedSettingEdit(member, value, focusOwner());
+    if (inheritedRequest != null) inheritedRequest.retire();
+    var edit = MemberInputs.Edit.setting(member, value);
+    inheritedRequest = new InheritedSettingRequest(member, edit, focusOwner());
     render();
-    change(member, value, true);
+    submitEdit(member, edit, true);
   }
 
   private boolean canChooseSetting(Member member) {
@@ -3202,9 +3140,10 @@ public final class MemberForm extends StudioPanel {
     restoreDraft(previous);
     restoreActionTarget(previous);
     requestedFocus = previous.requestedFocus;
-    inheritedEdit = previous.inheritedEdit;
+    inheritedRequest = previous.inheritedRequest;
     lastInteraction = previous.lastInteraction;
-    render(previous.picker == null ? null : previous.picker.state());
+    render(
+        previous.picker == null ? null : previous.picker.state(), previous.captureInheritedInput());
     restoreFocus(focused, owner);
   }
 
@@ -3260,7 +3199,7 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private record TextBinding(
+  record TextBinding(
       Member member,
       MemberPresentation presentation,
       MemberValue written,
@@ -3337,28 +3276,25 @@ public final class MemberForm extends StudioPanel {
     if (revealInheritedSetting()) return;
     if (target == null || !target.isEnabled()) return;
     FieldSelection selection = null;
-    if (target == matching && target instanceof JTextField field)
+    if (target == matching && target instanceof JTextField field) {
       selection = restoreText(focused, field);
+      // The picker may have carried a draft into this field before restoring focus.
+      if (selection == null && inheritedRequestAt(field) != null)
+        selection = new FieldSelection(field);
+    }
     revealAfterLayout(target, true, () -> canRestoreFocus(previousOwner), selection);
   }
 
   private boolean revealInheritedSetting() {
-    var edit = inheritedEdit;
-    if (edit == null || !edit.canTakeFocus()) return false;
-    var member = matchingMember(edit.member);
-    if (member == null) {
-      edit.leave();
-      return false;
-    }
-    var written = value(member);
-    if (written == null) return false;
-    var target = focusTargets.get(member.name());
-    if (!written.equals(edit.value) || target == null || !target.isEnabled()) {
-      edit.leave();
+    var request = inheritedRequest;
+    if (request == null || !request.canTakeFocus() || !request.isWritten()) return false;
+    var target = focusTargets.get(request.address().member());
+    if (target == null || !target.isEnabled()) {
+      request.leave();
       return false;
     }
     // Keep the choice until AWT grants focus. A members reply can retire this target in between.
-    revealAfterLayout(target, true, edit::canTakeFocus, null);
+    revealAfterLayout(target, true, request::canTakeFocus, null);
     return true;
   }
 
@@ -3370,7 +3306,7 @@ public final class MemberForm extends StudioPanel {
     return focusDestination(target);
   }
 
-  private static boolean canRestoreFocus(Component previousOwner) {
+  static boolean canRestoreFocus(Component previousOwner) {
     var manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     var current = manager.getFocusOwner();
     // Removing the predecessor can temporarily clear focus. A new owner ends the handoff.
@@ -3395,14 +3331,7 @@ public final class MemberForm extends StudioPanel {
     var address = focused.target().address();
     var binding = focused.binding();
     if (binding != null) {
-      var next = textBinding(address);
-      if (!binding.matches(next)) {
-        var edit = inheritedEditAt(field);
-        // The inherited transition has already rebound its draft when the rows were mounted.
-        return edit != null && edit.changesSource(binding, next) && selection.apply(field)
-            ? selection
-            : null;
-      }
+      if (!binding.matches(textBinding(address))) return null;
       if (field.isEnabled() && field.isEditable()) {
         if (!selection.matches(field)) field.setText(selection.spelling());
         restoreRefusal(address, field, focused.refusal());
