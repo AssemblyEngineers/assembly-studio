@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.forms;
 
+import static org.assemblyengine.studio.forms.FormGuidance.besideDescription;
+import static org.assemblyengine.studio.forms.FormGuidance.note;
 import static org.assemblyengine.studio.forms.MemberInputs.suffix;
 
 import java.awt.BorderLayout;
@@ -230,9 +232,7 @@ public final class MemberForm extends StudioPanel {
   private ShapeId focusedShape;
   private ShapeSummary columns;
   private final List<Runnable> drawGates = new ArrayList<>();
-  private final java.util.Set<String> helpTexts = new java.util.LinkedHashSet<>();
-  private final JLabel help = Ui.small(" ", "text-secondary");
-  private Consumer<String> showHelp = s -> help.setText(s.isEmpty() ? " " : Html.literal(s));
+  private final FormGuidance guidance = new FormGuidance();
   private Runnable unsubscribe = () -> {};
   private final JPanel body = new StudioPanel(new BorderLayout());
 
@@ -401,8 +401,7 @@ public final class MemberForm extends StudioPanel {
     setName("memberForm");
     setOpaque(false);
     body.setOpaque(false);
-    help.setName("settingHelp");
-    add(Ui.column(StudioTheme.px("space-2"), body, help), BorderLayout.NORTH);
+    add(Ui.column(StudioTheme.px("space-2"), body, guidance.strip()), BorderLayout.NORTH);
   }
 
   public static MemberForm elementSettings(
@@ -675,14 +674,13 @@ public final class MemberForm extends StudioPanel {
   }
 
   public void onHelp(Consumer<String> listener) {
-    showHelp = listener;
-    help.setVisible(false);
+    guidance.showIn(listener);
   }
 
   /// Every help line hovering or focusing a row of this form can show, so the host can keep room
   /// for the longest and a hover never moves the form.
   public List<String> helpTexts() {
-    return List.copyOf(helpTexts);
+    return guidance.hints();
   }
 
   public interface CellControls {
@@ -697,8 +695,7 @@ public final class MemberForm extends StudioPanel {
     JComponent adoption(JButton toggle, boolean adopted);
 
     default JComponent adoptionStatus(boolean adopted) {
-      return settingNote(
-          adopted ? "Adoption is in place." : "Adoption is not set for this element.");
+      return note(adopted ? "Adoption is in place." : "Adoption is not set for this element.");
     }
   }
 
@@ -877,7 +874,7 @@ public final class MemberForm extends StudioPanel {
     errors.clear();
     addressTargets.clear();
     shapeRemoves.clear();
-    helpTexts.clear();
+    guidance.resetHints();
     focusTargets.clear();
     drawGates.clear();
     addSetting = null;
@@ -914,11 +911,10 @@ public final class MemberForm extends StudioPanel {
 
   private void addSettingControls(List<Component> rows, List<Member> unset, List<Member> set) {
     if (!editable()) {
-      rows.add(settingNote(readOnly));
+      rows.add(note(readOnly));
       if (readOnlyAction != null) rows.add(Ui.row(0, readOnlyAction));
     }
-    if (staging())
-      rows.add(settingNote("Fill in the required settings, then save them to settings.ae."));
+    if (staging()) rows.add(note("Fill in the required settings, then save them to settings.ae."));
     if (editable() && !unset.isEmpty()) {
       addSetting =
           Buttons.link(
@@ -967,7 +963,7 @@ public final class MemberForm extends StudioPanel {
 
   private void adoptionStatus(List<Component> rows, boolean adopted, String unavailable) {
     rows.add(cellControls.adoptionStatus(adopted));
-    if (readOnly == null && unavailable != null) rows.add(settingNote(unavailable));
+    if (readOnly == null && unavailable != null) rows.add(note(unavailable));
   }
 
   private void bindSetupCancel(JComponent page) {
@@ -1118,9 +1114,7 @@ public final class MemberForm extends StudioPanel {
     } else {
       scalarRows(rows, m, p, value, defaultValue, inactive);
     }
-    p.description()
-        .filter(description -> !description.isBlank())
-        .ifPresent(description -> rows.add(settingNote(description)));
+    FormGuidance.description(p).ifPresent(rows::add);
     if (!errors.containsKey(memberAddress)) rows.add(refusalRow(memberAddress, false));
     return Ui.column(0, rows.toArray(Component[]::new));
   }
@@ -1150,8 +1144,8 @@ public final class MemberForm extends StudioPanel {
     onRowAction(add, new ShapeId(m.name(), -1, null), "inspector.addRow");
     focusTargets.put(m.name(), add);
     var label = line(add, Ui.small("Required", "text-secondary"));
-    return p.description()
-        .map(description -> Ui.column(0, label, settingNote(description)))
+    return FormGuidance.description(p)
+        .map(description -> Ui.column(0, label, description))
         .orElse(label);
   }
 
@@ -1161,15 +1155,13 @@ public final class MemberForm extends StudioPanel {
     var title = Ui.label(Html.literal(p.label()), "text-primary");
     rows.add(canEditValues() && !m.required() ? line(title, remove(m, -1)) : line(title));
     if (value instanceof MemberValue.BoxValue || value instanceof MemberValue.PositionsValue) {
-      rows.add(settingNote(ShapeNumbers.summary(value)));
+      rows.add(note(ShapeNumbers.summary(value)));
     } else {
       inactiveRows(rows, m, value);
     }
-    rows.add(settingNote(inactive));
+    rows.add(note(inactive));
     rows.add(refusalRow(memberAddress, false));
-    p.description()
-        .filter(description -> !description.isBlank())
-        .ifPresent(description -> rows.add(settingNote(description)));
+    FormGuidance.description(p).ifPresent(rows::add);
     return Ui.column(0, rows.toArray(Component[]::new));
   }
 
@@ -1222,7 +1214,7 @@ public final class MemberForm extends StudioPanel {
     } else if (!hasShape) {
       fieldRows(rows::add, m, index, field, record.get(field.name()), inactiveField, true);
     } else {
-      fieldDescription(rows::add, p.field(field.name()));
+      FormGuidance.addFieldDescription(rows::add, p.field(field.name()));
     }
   }
 
@@ -1246,7 +1238,7 @@ public final class MemberForm extends StudioPanel {
       var reset =
           canEditValues() && !field.required() ? removeField(id, p(m).field(field.name())) : null;
       var inactiveGeometry = reset == null ? line(caption) : line(caption, reset);
-      rows.add(indented(Ui.column(0, inactiveGeometry, settingNote(inactiveField))));
+      rows.add(indented(Ui.column(0, inactiveGeometry, note(inactiveField))));
       return;
     }
     if (canEditValues() && !record.containsKey(field.name())) {
@@ -1285,7 +1277,7 @@ public final class MemberForm extends StudioPanel {
     parts.add(editor);
     focusTargets.put(m.name(), target);
     addressTargets.put(address, target);
-    track(target, m, -1, null, p.help());
+    track(target, m, -1, null, besideDescription(p));
     if (!(editor instanceof NumberField))
       p.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
     if (defaultValue.isPresent()) parts.add(Ui.small("Default", "text-muted"));
@@ -1387,12 +1379,12 @@ public final class MemberForm extends StudioPanel {
     // Tiles need the Inspector's full width, so the label sits above them as for a list.
     var heading = Ui.small(Html.literal(p.label()), "text-secondary");
     heading.setLabelFor(target);
-    track(heading, m, -1, null, p.help());
+    track(heading, m, -1, null, besideDescription(p));
     rows.add(reset != null ? line(heading, reset) : line(heading));
     if (reset != null) picker.onClear(() -> reset.doClick(0));
     rows.add(picker);
     rows.add(refusalRow(address, false));
-    if (inactive != null) rows.add(settingNote(inactive));
+    if (inactive != null) rows.add(note(inactive));
     if (repair != null) errors.get(address).show(repair.message());
   }
 
@@ -1414,14 +1406,14 @@ public final class MemberForm extends StudioPanel {
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     if (reset != null) {
       scalar.setFocusable(true);
-      track(scalar, m, -1, null, p.help());
+      track(scalar, m, -1, null, besideDescription(p));
       bind(scalar, "DELETE", removeSettingAction(m), () -> reset.doClick(0));
     }
-    track(scalar.label(), m, -1, null, p.help());
+    track(scalar.label(), m, -1, null, besideDescription(p));
     rows.add(scalar);
     rows.add(refusalRow(address, false));
     addLevelNote(rows::add, editor, field, false);
-    if (inactive != null) rows.add(settingNote(inactive));
+    if (inactive != null) rows.add(note(inactive));
     if (repair != null) errors.get(address).show(repair.message());
   }
 
@@ -1430,18 +1422,18 @@ public final class MemberForm extends StudioPanel {
     if (value instanceof MemberValue.RecordsValue records) {
       for (int i = 0; i < records.rows().size(); i++) {
         var row = records.rows().get(i);
-        rows.add(settingNote(display.rowName(i)));
+        rows.add(note(display.rowName(i)));
         for (var field : member.fields()) {
           var saved = row.get(field.name());
           if (saved == null) continue;
           var format = display.field(field.name());
-          rows.add(settingNote(format.label() + ": " + format.display(field.type(), saved)));
+          rows.add(note(format.label() + ": " + format.display(field.type(), saved)));
         }
       }
     } else if (value instanceof MemberValue.ElementsValue refs) {
       for (int i = 0; i < refs.names().size(); i++)
         rows.add(
-            settingNote(
+            note(
                 org.assemblyengine.studio.shapes.MemberNames.referenceRow(
                     refs.names().get(i), display.rowName(i), references.elements()::contains)));
     }
@@ -1449,12 +1441,6 @@ public final class MemberForm extends StudioPanel {
         ProblemDetails.disclosure(
             "inactive-" + member.name() + "-details",
             org.assemblyengine.studio.json.Json.encode(value.toJson())));
-  }
-
-  private static JComponent settingNote(String description) {
-    var note = org.assemblyengine.studio.ui.Prose.small(description, "text-secondary");
-    note.setFocusable(false);
-    return note;
   }
 
   private static void showPlaceholder(
@@ -1516,7 +1502,7 @@ public final class MemberForm extends StudioPanel {
       Member.Field field,
       MemberValue value,
       String inactive,
-      boolean includeDescription) {
+      boolean showDescriptionHere) {
     var fp = p(m).field(field.name());
     var binding = MemberInputs.Field.record(m, index, field, fp, value, inactive == null);
     var address = binding.address();
@@ -1527,13 +1513,14 @@ public final class MemberForm extends StudioPanel {
     var target = MemberInputs.focusTarget(control);
     addressTargets.put(address, target);
     target.putClientProperty("address", address);
-    track(target, m, index, shapeOf(m, index), fp.help());
+    String hint = besideDescription(fp);
+    track(target, m, index, shapeOf(m, index), hint);
     var inheritance = inherited(fp, value);
     if (inheritance.isPresent() && !(control instanceof NumberField))
       showPlaceholder(control, fp, field.type(), fp.inheritedValue().orElseThrow(), true);
     title.setLabelFor(control);
     title.putClientProperty("address", address);
-    track(title, m, index, shapeOf(m, index), fp.help());
+    track(title, m, index, shapeOf(m, index), hint);
     var parts = new ArrayList<Component>(List.of(title, control));
     if (!(control instanceof NumberField))
       fp.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
@@ -1547,24 +1534,13 @@ public final class MemberForm extends StudioPanel {
           Ui.row(
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     line.label().putClientProperty("address", address);
-    track(line.label(), m, index, shapeOf(m, index), fp.help());
-    var row = indented(inactive == null ? line : Ui.column(0, line, settingNote(inactive)));
+    track(line.label(), m, index, shapeOf(m, index), hint);
+    var row = indented(inactive == null ? line : Ui.column(0, line, note(inactive)));
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
     add.accept(row);
     add.accept(refusalRow(address, true));
     addLevelNote(add, control, binding, true);
-    if (includeDescription) fieldDescription(add, fp);
-  }
-
-  private void fieldDescription(Consumer<JComponent> add, MemberPresentation presentation) {
-    presentation
-        .description()
-        .filter(description -> !description.isBlank())
-        .ifPresent(description -> {
-          var note = settingNote(description);
-          note.setBorder(Ui.pad(0, StudioTheme.px("space-24"), 0, 0));
-          add.accept(note);
-        });
+    if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp);
   }
 
   private void addLevelNote(
@@ -1581,8 +1557,7 @@ public final class MemberForm extends StudioPanel {
         field.member(),
         row,
         shapeOf(field.member(), row),
-        field.presentation().help(),
-        null);
+        besideDescription(field.presentation()));
     inputs.references.trackTarget(reference, reference);
   }
 
@@ -1647,14 +1622,14 @@ public final class MemberForm extends StudioPanel {
 
   private JPanel recordHeader(Member m, int index) {
     var name = Ui.small(Html.literal(p(m).rowName(index)), "text-primary");
-    track(name, m, index, null, p(m).help());
+    track(name, m, index, null, besideDescription(p(m)));
     return canEditValues() ? line(name, remove(m, index)) : line(name);
   }
 
   private JPanel listHeading(Member m) {
     var parts = new ArrayList<Component>();
     var title = Ui.small(Html.literal(p(m).label()), "text-secondary");
-    track(title, m, -1, null, p(m).help());
+    track(title, m, -1, null, besideDescription(p(m)));
     parts.add(title);
     if (canEditValues()) {
       parts.add(listAdd(m));
@@ -1674,7 +1649,7 @@ public final class MemberForm extends StudioPanel {
         button, new ShapeId(m.name(), -1, null), draw ? "inspector.addShape" : "inspector.addRow");
     if (draw) drawGates.add(() -> gate(button, drawing.addReason(m.name()), label));
     focusTargets.putIfAbsent(m.name(), button);
-    track(button, m, -1, null, p(m).help());
+    track(button, m, -1, null, besideDescription(p(m)));
     return button;
   }
 
@@ -1706,7 +1681,7 @@ public final class MemberForm extends StudioPanel {
     button.setName("remove-" + m.name() + "-" + index);
     var shape = shapeOf(m, index);
     onRowAction(button, shape == null ? new ShapeId(m.name(), index, null) : shape, id);
-    track(button, m, index, shape, p(m).help());
+    track(button, m, index, shape, besideDescription(p(m)));
     bind(button, "DELETE", id, () -> button.doClick(0));
     return button;
   }
@@ -1835,7 +1810,7 @@ public final class MemberForm extends StudioPanel {
     inputs.trackEdits(editor, m);
     row.add(editor);
     row.add(refusalRow(id, true));
-    trackTree(row, m, id.row(), id, p(m).help(), null);
+    trackTree(row, m, id.row(), id, besideDescription(p(m)));
     addShapeRecordFields(row, m, id, record);
     shapeRows.put(id, row);
     addressTargets.put(id, row);
@@ -1845,6 +1820,7 @@ public final class MemberForm extends StudioPanel {
   private void addShapeRecordFields(
       JPanel row, Member member, ShapeId shape, Map<String, MemberValue> record) {
     if (shape.row() < 0) return;
+    // The record appends field descriptions once, even if its controls appear on several shapes.
     for (var field : member.fields()) {
       var inactive = unusedWhen(member, field, record);
       if (inactive != null && !record.containsKey(field.name())) continue;
@@ -2189,9 +2165,7 @@ public final class MemberForm extends StudioPanel {
     activeTarget = selection;
   }
 
-  private void trackTree(
-      Component c, Member m, int index, ShapeId id, String hint, JButton disclosure) {
-    if (c == disclosure) return;
+  private void trackTree(Component c, Member m, int index, ShapeId id, String hint) {
     track(
         c,
         m,
@@ -2202,11 +2176,11 @@ public final class MemberForm extends StudioPanel {
             ? description
             : hint);
     if (c instanceof Container container)
-      for (var child : container.getComponents()) trackTree(child, m, index, id, hint, disclosure);
+      for (var child : container.getComponents()) trackTree(child, m, index, id, hint);
   }
 
   private void track(Component c, Member m, int index, ShapeId id, String hint) {
-    if (hint != null && !hint.isBlank()) helpTexts.add(hint);
+    guidance.reserve(hint);
     var lifetime = inputs;
     c.addFocusListener(
         new FocusAdapter() {
@@ -2227,7 +2201,7 @@ public final class MemberForm extends StudioPanel {
                     };
             if (!restored && !returned) selectAddress(componentAddress(c, m, index, id));
             shapes.hover(id, MemberForm.this);
-            showHelp.accept(hint);
+            guidance.show(hint);
           }
 
           @Override
@@ -2244,7 +2218,7 @@ public final class MemberForm extends StudioPanel {
           @Override
           public void mouseEntered(MouseEvent e) {
             if (!lifetime.isOpen()) return;
-            showHelp.accept(hint);
+            guidance.show(hint);
             if (id != null) shapes.hover(id, MemberForm.this);
           }
 
@@ -2558,7 +2532,7 @@ public final class MemberForm extends StudioPanel {
       var refusal = refusalFor(address);
       if (refusal != null)
         refusal.show(result.inlineError(), input == null ? null : input.field, true);
-      showHelp.accept(result.inlineError());
+      guidance.show(result.inlineError());
     }
     if (m.name().equals(selectOnFocus)) {
       selectOnFocus = null;
@@ -2734,7 +2708,7 @@ public final class MemberForm extends StudioPanel {
       render();
       String reason = drawing.addReason(m.name());
       if (reason == null) drawing.add(m.name());
-      else showHelp.accept(reason);
+      else guidance.show(reason);
       return;
     }
     startDraft(m);
