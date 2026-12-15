@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.accessibility.AccessibleState;
 import javax.swing.JLabel;
@@ -26,6 +27,7 @@ import javax.swing.JTabbedPane;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -48,7 +50,8 @@ class SourceTabInteractionTest {
       throws Exception {
     write(SITE);
     write(GRADE);
-    var fixture = StandaloneEditorFixture.open(root, SITE, new SessionOperations(), withError());
+    var fixture =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), withError(SITE));
     var panel = fixture.panel();
     try {
       open(panel, GRADE);
@@ -60,7 +63,7 @@ class SourceTabInteractionTest {
       onEdt(() -> {
         var tabs = (JTabbedPane) panel.paneHeader();
         tabs.setSelectedIndex(0);
-        var firstPage = tabs.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
+        var firstPage = page(tabs, 0);
         assertEquals("Has errors", firstPage.getAccessibleDescription());
         fixture.source().append("\n# unsaved\n");
         assertEquals("Unsaved, has errors", firstPage.getAccessibleDescription());
@@ -71,9 +74,7 @@ class SourceTabInteractionTest {
         panel.addNotify();
         try {
           layout(panel);
-          var viewport =
-              (JViewport)
-                  SwingUtilities.getAncestorOfClass(JViewport.class, tabs.getTabComponentAt(0));
+          var viewport = tabViewport(tabs);
           assertEquals(extraFiles > 0, viewport.getViewSize().width > viewport.getWidth());
           checkHeaderParts(panel, tabs);
           if (extraFiles > 0) checkDragAfterAutoScroll(panel, tabs, viewport);
@@ -88,62 +89,134 @@ class SourceTabInteractionTest {
   }
 
   @Test
-  void duplicateFileLabelsKeepTheirPathsAndAccessibleStatus() throws Exception {
-    var first = Path.of("sections", "north", "grade.ae");
-    var second = Path.of("sections", "south", "grade.ae");
+  void overflowingDuplicateTabsKeepTheirFileIdentityWhenLabelsShorten() throws Exception {
+    var finding = Path.of("line_07", "sector_15", "piers.ae");
+    var draft = Path.of("line_07", "western_retaining_wall_sector_14", "piers.ae");
+    var closed = Path.of("line_06", "sector_15", "piers.ae");
+    var checkedText = SOURCE + "# North approach\n";
+    var savedDraft = SOURCE + "# Retaining wall\n";
+    var closedText = SOURCE + "# South approach\n";
+    var edit = "# Move the next pier\n";
     write(SITE);
-    write(first);
-    write(second);
+    write(finding, checkedText);
+    write(draft, savedDraft);
+    write(closed, closedText);
     var fixture =
-        StandaloneEditorFixture.open(
-            root, first, new SessionOperations(), new UnavailableLanguageServer());
+        StandaloneEditorFixture.open(root, finding, new SessionOperations(), withError(finding));
     var panel = fixture.panel();
     try {
-      open(panel, second);
+      open(panel, draft);
+      open(panel, closed);
+      var tabs = onEdt(() -> (JTabbedPane) panel.paneHeader());
       onEdt(() -> {
-        var tabs = (JTabbedPane) panel.paneHeader();
-        assertEquals("north/grade.ae", ((JLabel) name(tabs, 0)).getText());
-        assertEquals("south/grade.ae", ((JLabel) name(tabs, 1)).getText());
-        assertEquals(first.toString(), tabs.getToolTipTextAt(0));
-        assertEquals(second.toString(), tabs.getToolTipTextAt(1));
+        panel.setSize(320, 519);
+        panel.addNotify();
+        layout(panel);
+        var viewport = tabViewport(tabs);
+        assertTrue(viewport.getViewSize().width > viewport.getWidth());
+        assertTab(tabs, 0, finding, "line_07/sector_15/piers.ae", "Has errors");
+        assertTab(tabs, 2, closed, "line_06/sector_15/piers.ae", null);
+        assertEquals(closedText, panel.selectedEditor().area().getText());
 
-        var accessible = tabs.getAccessibleContext().getAccessibleChild(1).getAccessibleContext();
-        assertEquals(AccessibleRole.PAGE_TAB, accessible.getAccessibleRole());
-        assertEquals("sections/south/grade.ae", accessible.getAccessibleName());
-        assertTrue(accessible.getAccessibleStateSet().contains(AccessibleState.SELECTED));
-        panel.selectedEditor().area().append("\n# unsaved\n");
-        assertEquals("Unsaved", accessible.getAccessibleDescription());
+        selectPreviousTab(tabs);
+        assertEquals(draft, panel.currentFile());
+        assertEquals(savedDraft, panel.selectedEditor().area().getText());
+        panel.selectedEditor().area().append(edit);
+        assertTab(tabs, 1, draft, "western_retaining_wall_sector_14/piers.ae", "Unsaved");
+        var accessible = page(tabs, 1);
         panel.current().saving(true);
         assertEquals("Saving design file", accessible.getAccessibleDescription());
         panel.current().saving(false);
-        assertEquals("Unsaved", accessible.getAccessibleDescription());
-
-        var left = KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0);
-        var action = tabs.getActionMap().get(tabs.getInputMap().get(left));
-        var key =
-            new KeyEvent(
-                tabs, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_LEFT, KeyEvent.CHAR_UNDEFINED);
-        assertTrue(SwingUtilities.notifyAction(action, left, key, tabs, 0));
-        assertEquals(first, panel.currentFile());
-        assertFalse(accessible.getAccessibleStateSet().contains(AccessibleState.SELECTED));
         assertTrue(panel.goBack());
-        assertEquals(second, panel.currentFile());
+        assertEquals(closed, panel.currentFile());
+        assertTrue(panel.closeCurrent());
+        return null;
+      });
+
+      // Closing queues the caption update on the event thread before the next layout.
+      onEdt(() -> {
+        layout(panel);
+        assertEquals(2, tabs.getTabCount());
+        assertTab(tabs, 0, finding, "sector_15/piers.ae", "Has errors");
+        assertTab(tabs, 1, draft, "western_retaining_wall_sector_14/piers.ae", "Unsaved");
+        assertTrue(errorMark(tabs, 0).isVisible());
+        assertFalse(errorMark(tabs, 1).isVisible());
+        assertFalse(named((Container) tabs.getTabComponentAt(0), "unsavedDesignFile").isVisible());
+        assertTrue(named((Container) tabs.getTabComponentAt(1), "unsavedDesignFile").isVisible());
+
+        var draftPage = page(tabs, 1);
+        assertTrue(draftPage.getAccessibleStateSet().contains(AccessibleState.SELECTED));
+        var viewport = tabViewport(tabs);
+        assertFalse(tabFullyVisible(tabs, viewport, 0), "the inactive finding tab starts clipped");
+        selectPreviousTab(tabs);
+        assertEquals(finding, panel.currentFile());
+        return null;
+      });
+      onEdt(() -> {
+        assertTrue(
+            tabFullyVisible(tabs, tabViewport(tabs), 0), "selection reveals the finding tab");
+        assertEquals(checkedText, panel.selectedEditor().area().getText());
+        assertFalse(page(tabs, 1).getAccessibleStateSet().contains(AccessibleState.SELECTED));
+        assertTrue(page(tabs, 0).getAccessibleStateSet().contains(AccessibleState.SELECTED));
+        assertTrue(panel.goBack());
+        assertEquals(draft, panel.currentFile());
+        assertEquals(savedDraft + edit, panel.selectedEditor().area().getText());
         return null;
       });
     } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        if (panel.isDisplayable()) panel.removeNotify();
+      });
       fixture.close();
     }
+  }
+
+  private static void assertTab(
+      JTabbedPane tabs, int index, Path file, String caption, String status) {
+    assertEquals(caption, name(tabs, index).getText());
+    assertEquals(file.toString(), tabs.getToolTipTextAt(index));
+    var accessible = page(tabs, index);
+    assertEquals(AccessibleRole.PAGE_TAB, accessible.getAccessibleRole());
+    assertEquals(SitePath.slashed(file), accessible.getAccessibleName());
+    // Swing uses the path tooltip as the accessible description of a clean tab.
+    assertEquals(status == null ? file.toString() : status, accessible.getAccessibleDescription());
+  }
+
+  private static AccessibleContext page(JTabbedPane tabs, int index) {
+    return tabs.getAccessibleContext().getAccessibleChild(index).getAccessibleContext();
+  }
+
+  private static JViewport tabViewport(JTabbedPane tabs) {
+    return (JViewport)
+        SwingUtilities.getAncestorOfClass(JViewport.class, tabs.getTabComponentAt(0));
+  }
+
+  private static boolean tabFullyVisible(JTabbedPane tabs, JViewport viewport, int index) {
+    var bounds = tabs.getBoundsAt(index);
+    return SwingUtilities.convertRectangle(viewport.getParent(), viewport.getBounds(), tabs)
+        .contains(bounds);
+  }
+
+  private static void selectPreviousTab(JTabbedPane tabs) {
+    var left = KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0);
+    var action = tabs.getActionMap().get(tabs.getInputMap().get(left));
+    var key =
+        new KeyEvent(tabs, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_LEFT, KeyEvent.CHAR_UNDEFINED);
+    assertTrue(SwingUtilities.notifyAction(action, left, key, tabs, 0));
+  }
+
+  private static Component errorMark(JTabbedPane tabs, int index) {
+    return Arrays.stream(((Container) tabs.getTabComponentAt(index)).getComponents())
+        .filter(child -> child instanceof JLabel label && label.getIcon() != null)
+        .findFirst()
+        .orElseThrow();
   }
 
   private static void checkHeaderParts(EditorPanel panel, JTabbedPane tabs) {
     var header = (Container) tabs.getTabComponentAt(0);
     var mark = named(header, "unsavedDesignFile");
     var spinner = named(header, "savingDesignFile");
-    var error =
-        Arrays.stream(header.getComponents())
-            .filter(child -> child instanceof JLabel label && label.getIcon() != null)
-            .findFirst()
-            .orElseThrow();
+    var error = errorMark(tabs, 0);
     click(tabs, center(name(tabs, 0), tabs), MouseEvent.BUTTON2);
     click(tabs, center(name(tabs, 0), tabs), MouseEvent.BUTTON3);
     assertEquals(GRADE, panel.currentFile());
@@ -243,8 +316,8 @@ class SourceTabInteractionTest {
         component, component.getWidth() / 2, component.getHeight() / 2, tabs);
   }
 
-  private static Component name(JTabbedPane tabs, int index) {
-    return named((Container) tabs.getTabComponentAt(index), "tabTitleName");
+  private static JLabel name(JTabbedPane tabs, int index) {
+    return (JLabel) named((Container) tabs.getTabComponentAt(index), "tabTitleName");
   }
 
   private static Component named(Container header, String name) {
@@ -273,15 +346,19 @@ class SourceTabInteractionTest {
   }
 
   private void write(Path file) throws Exception {
-    var path = root.resolve(file);
-    Files.createDirectories(path.getParent());
-    Files.writeString(path, SOURCE);
+    write(file, SOURCE);
   }
 
-  private static LanguageServer withError() {
+  private void write(Path file, String text) throws Exception {
+    var path = root.resolve(file);
+    Files.createDirectories(path.getParent());
+    Files.writeString(path, text);
+  }
+
+  private static LanguageServer withError(Path file) {
     var offline = new UnavailableLanguageServer();
     var diagnostics =
-        List.of(new Diagnostic("site.ae", 0, 0, 1, 1, "AE1000", "", "", "Check the design."));
+        List.of(new Diagnostic(file.toString(), 0, 0, 1, 1, "AE1000", "", "", "Check the design."));
     return (LanguageServer)
         Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),
