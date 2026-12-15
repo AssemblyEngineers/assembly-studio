@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -18,6 +19,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class LevelGripTest {
   private static final LevelGrip.Footprint AREA = new LevelGrip.Footprint(0, 10, 0, 10);
@@ -85,6 +88,50 @@ class LevelGripTest {
     } finally {
       g.dispose();
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void refusalMutesAFocusedLevelAnchorWhileKeepingItsCaption(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
+    var grip = grip();
+    int x = 120, y = 110;
+    var before = new BufferedImage(CLIP.width, CLIP.height, BufferedImage.TYPE_INT_RGB);
+    var g = before.createGraphics();
+    LevelGrip.Mark mark;
+    try {
+      mark =
+          grip.mark(
+              AREA,
+              ViewMode.PLAN,
+              (wx, wy, wz) -> new double[] {x, y},
+              g.getFontMetrics(StudioTheme.font("ui-caption")),
+              CLIP,
+              0,
+              box -> false);
+      assertNotNull(mark);
+      grip.paint(g, mark, new GripPaint(true, GripPaint.Pointer.HOVERING, false, false));
+    } finally {
+      g.dispose();
+    }
+
+    var after = new BufferedImage(CLIP.width, CLIP.height, BufferedImage.TYPE_INT_RGB);
+    var refused = after.createGraphics();
+    try {
+      grip.paint(refused, mark, new GripPaint(true, GripPaint.Pointer.HOVERING, false, true));
+    } finally {
+      refused.dispose();
+    }
+    assertEquals(StudioTheme.color("cad-selection").getRGB(), before.getRGB(x, y));
+    assertEquals(StudioTheme.color("surface-canvas").getRGB(), after.getRGB(x, y));
+    int radius = StudioTheme.px("cad-handle") / 2;
+    assertEquals(StudioTheme.color("danger-text").getRGB(), after.getRGB(x, y - radius));
+    assertArrayEquals(pixels(before, mark.label()), pixels(after, mark.label()));
+    View3dPaneTest.write(after, "level-grip-refused-focus-" + theme.id());
+  }
+
+  private static int[] pixels(BufferedImage image, Rectangle bounds) {
+    return image.getRGB(bounds.x, bounds.y, bounds.width, bounds.height, null, 0, bounds.width);
   }
 
   private static LevelGrip grip() {

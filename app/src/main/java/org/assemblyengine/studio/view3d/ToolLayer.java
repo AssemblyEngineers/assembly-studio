@@ -1564,27 +1564,26 @@ public final class ToolLayer {
       int radius,
       int focusWidth,
       boolean unavailable) {
-    boolean focus = index == focused && pane.isFocusOwner();
-    boolean hover = index == hovered;
-    boolean activeDrag = index == dragging;
-    boolean refused = session.drawingError() != null;
+    // A worker drawing error belongs to the session, so every visible worker grip shows it.
+    var paint =
+        new GripPaint(
+            index == focused && pane.isFocusOwner(),
+            GripPaint.Pointer.at(index, hovered, dragging),
+            unavailable,
+            session.drawingError() != null);
     var marker = new Ellipse2D.Double(point[0] - radius, point[1] - radius, radius * 2, radius * 2);
-    g.setColor(StudioTheme.color(toolHandleFill(unavailable, focus || activeDrag, hover)));
+    g.setColor(StudioTheme.color(paint.fillToken()));
     g.fill(marker);
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-    g.setColor(
-        StudioTheme.color(
-            refused
-                ? "danger-text"
-                : unavailable ? "cad-plan-adopt" : hover ? "cad-hover" : "cad-selection"));
+    g.setColor(StudioTheme.color(paint.toolOutlineToken()));
     g.draw(marker);
-    if (focus) {
+    if (paint.focused()) {
       g.setStroke(new BasicStroke(focusWidth));
       g.setColor(StudioTheme.color("focus-ring"));
       int reach = radius + 2 * focusWidth;
       g.drawOval((int) point[0] - reach, (int) point[1] - reach, reach * 2, reach * 2);
     }
-    if (focus || hover || activeDrag || refused) {
+    if (paint.showsReadout()) {
       var p = handle.position();
       String value =
           "X "
@@ -1593,75 +1592,13 @@ public final class ToolLayer {
               + coordinate(p.y() / 1000.0)
               + ", Z "
               + coordinate(p.z() / 1000.0);
-      paintHandleLabel(
+      paint.paintReadout(
           g,
-          handle.handle() + " " + (handle.index() + 1),
-          value,
+          handle.handle() + " " + (handle.index() + 1) + "  " + value,
           point[0],
           point[1],
-          focus,
-          hover,
-          activeDrag,
-          unavailable,
-          refused);
+          pane.editBounds());
     }
-  }
-
-  private static String toolHandleFill(boolean unavailable, boolean active, boolean hover) {
-    if (unavailable) return "surface-canvas";
-    if (active) return "cad-selection";
-    return hover ? "cad-hover" : "surface-canvas";
-  }
-
-  private void paintHandleLabel(
-      Graphics2D g,
-      String name,
-      String value,
-      double x,
-      double y,
-      boolean focusedHandle,
-      boolean hoveredHandle,
-      boolean draggingHandle,
-      boolean unavailable,
-      boolean refused) {
-    String text = name + "  " + value;
-    g.setFont(StudioTheme.font("ui-caption"));
-    var metrics = g.getFontMetrics();
-    int pad = StudioTheme.px("space-4"), gap = StudioTheme.px("space-4");
-    var clip = pane.editBounds();
-    if (clip.isEmpty()) return;
-    int width = Math.min(clip.width, metrics.stringWidth(text) + 2 * pad);
-    int height = Math.min(clip.height, metrics.getHeight() + 2 * pad);
-    int left = (int) Math.round(x + gap);
-    if (left + width > clip.x + clip.width) left = (int) Math.round(x - gap - width);
-    var bounds =
-        new Rectangle(
-            Math.clamp(left, clip.x, clip.x + clip.width - width),
-            Math.clamp((int) Math.round(y - height - gap), clip.y, clip.y + clip.height - height),
-            width,
-            height);
-    int radius = StudioTheme.px("radius-sm");
-    g.setColor(StudioTheme.color("surface-raised"));
-    g.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, radius, radius);
-    g.setColor(
-        StudioTheme.color(
-            refused
-                ? "danger-text"
-                : focusedHandle
-                    ? "focus-ring"
-                    : unavailable
-                        ? "cad-plan-adopt"
-                        : draggingHandle
-                            ? "cad-selection"
-                            : hoveredHandle ? "cad-hover" : "border-subtle"));
-    g.setStroke(
-        new BasicStroke(StudioTheme.px(focusedHandle ? "stroke-focus" : "stroke-hairline")));
-    g.drawRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, radius, radius);
-    var oldClip = g.getClip();
-    g.clip(bounds);
-    g.setColor(StudioTheme.color(refused ? "danger-text" : "text-primary"));
-    g.drawString(text, bounds.x + pad, bounds.y + pad + metrics.getAscent());
-    g.setClip(oldClip);
   }
 
   private static String coordinate(double value) {

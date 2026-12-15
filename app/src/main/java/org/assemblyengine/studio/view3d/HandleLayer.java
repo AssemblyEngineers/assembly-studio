@@ -1464,53 +1464,38 @@ public final class HandleLayer {
     var screen = gripPixel(matrix, handle);
     if (screen == null) return;
     double x = screen[0], y = screen[1];
-    boolean focus = index == focused && canvas().isFocusOwner();
-    boolean hover = index == hovered;
-    boolean activeDrag = index == dragging;
-    boolean unavailable = readOnly || pending();
-    boolean refused = index == refusedIndex && refusedMessage != null;
-    var appearance = new GripAppearance(focus, hover, activeDrag, unavailable, refused);
-    int reach = radius + appearance.ringReach(ring);
+    var paint = gripPaint(index);
+    int reach = radius;
+    if (paint.focused()) reach += 3 * ring;
+    else if (paint.pointer() != GripPaint.Pointer.AWAY) reach += ring;
     paintedBounds.add((int) Math.floor(x) - reach, (int) Math.floor(y) - reach);
     paintedBounds.add((int) Math.ceil(x) + reach, (int) Math.ceil(y) + reach);
     Shape mark = handleShape(handle, x, y, radius);
-    g.setColor(StudioTheme.color(appearance.fillToken()));
+    g.setColor(StudioTheme.color(paint.fillToken()));
     g.fill(mark);
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-    g.setColor(StudioTheme.color(appearance.outlineToken(role)));
+    g.setColor(StudioTheme.color(paint.nativeOutlineToken(role)));
     g.draw(mark);
-    if (focus) {
+    if (paint.focused()) {
       g.setStroke(new BasicStroke(ring));
       g.setColor(StudioTheme.color("focus-ring"));
       g.draw(handleShape(handle, x, y, radius + 2 * ring));
     }
-    if (appearance.showsLabel())
-      paintedBounds.add(
-          paintHandleLabel(g, handle, x, y, focus, hover, activeDrag, unavailable, refused));
+    if (paint.showsReadout()) {
+      String readout = handle.label() + "  " + gripCoordinates(handle);
+      if (paint.refused()) readout += " · " + refusedMessage;
+      var clip = slice() ? pane.sliceView().drawingBounds() : pane.editBounds();
+      paintedBounds.add(paint.paintReadout(g, readout, x, y, clip));
+    }
   }
 
-  private record GripAppearance(
-      boolean focus, boolean hover, boolean dragging, boolean unavailable, boolean refused) {
-    int ringReach(int ring) {
-      return focus ? 3 * ring : hover || dragging ? ring : 0;
-    }
-
-    String fillToken() {
-      if (unavailable) return "surface-canvas";
-      if (focus || dragging) return "cad-selection";
-      return hover ? "cad-hover" : "surface-canvas";
-    }
-
-    String outlineToken(String role) {
-      if (refused) return "danger-text";
-      if (unavailable) return "cad-plan-adopt";
-      if (focus) return "cad-selection";
-      return hover ? "cad-hover" : role;
-    }
-
-    boolean showsLabel() {
-      return focus || hover || dragging || refused;
-    }
+  private GripPaint gripPaint(int index) {
+    // A native edit refusal belongs to the grip that initiated it.
+    return new GripPaint(
+        index == focused && canvas().isFocusOwner(),
+        GripPaint.Pointer.at(index, hovered, dragging),
+        readOnly || pending(),
+        index == refusedIndex && refusedMessage != null);
   }
 
   private void paintLevels(Graphics2D g, float[] matrix) {
@@ -1524,11 +1509,7 @@ public final class HandleLayer {
       if (mark.line() != null) paintedBounds.add(mark.line().getBounds());
       if (mark.bracket() != null) paintedBounds.add(mark.bracket().getBounds());
       for (var range : mark.rangeLabels()) paintedBounds.add(range.bounds());
-      boolean focus = focused == gripCount() + index && canvas().isFocusOwner();
-      boolean hover = hovered == gripCount() + index;
-      boolean activeDrag = dragging == gripCount() + index;
-      boolean refused = refusedIndex == gripCount() + index && refusedMessage != null;
-      levels.get(index).paint(g, mark, focus, hover, activeDrag, readOnly || pending(), refused);
+      levels.get(index).paint(g, mark, gripPaint(gripCount() + index));
     }
   }
 
@@ -1537,58 +1518,6 @@ public final class HandleLayer {
       case POINT, FACE -> new Ellipse2D.Double(x - radius, y - radius, radius * 2, radius * 2);
       case CORNER -> new Rectangle2D.Double(x - radius, y - radius, radius * 2, radius * 2);
     };
-  }
-
-  private Rectangle paintHandleLabel(
-      Graphics2D g,
-      TypedHandles.Handle handle,
-      double x,
-      double y,
-      boolean focusedHandle,
-      boolean hoveredHandle,
-      boolean draggingHandle,
-      boolean unavailable,
-      boolean refused) {
-    String value = handle.label() + "  " + gripCoordinates(handle);
-    if (refused) value += " · " + refusedMessage;
-    var clip = slice() ? pane.sliceView().drawingBounds() : pane.editBounds();
-    if (clip.isEmpty()) return new Rectangle();
-    g.setFont(StudioTheme.font("ui-caption"));
-    var metrics = g.getFontMetrics();
-    int pad = StudioTheme.px("space-4"), gap = StudioTheme.px("space-4");
-    int width = Math.min(clip.width, metrics.stringWidth(value) + 2 * pad);
-    int height = Math.min(clip.height, metrics.getHeight() + 2 * pad);
-    int left = (int) Math.round(x + gap);
-    if (left + width > clip.x + clip.width) left = (int) Math.round(x - gap - width);
-    var bounds =
-        new Rectangle(
-            Math.clamp(left, clip.x, clip.x + clip.width - width),
-            Math.clamp((int) Math.round(y - height - gap), clip.y, clip.y + clip.height - height),
-            width,
-            height);
-    int radius = StudioTheme.px("radius-sm");
-    g.setColor(StudioTheme.color("surface-raised"));
-    g.fillRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, radius, radius);
-    g.setColor(
-        StudioTheme.color(
-            refused
-                ? "danger-text"
-                : focusedHandle
-                    ? "focus-ring"
-                    : unavailable
-                        ? "cad-plan-adopt"
-                        : draggingHandle
-                            ? "cad-selection"
-                            : hoveredHandle ? "cad-hover" : "border-subtle"));
-    g.setStroke(
-        new BasicStroke(StudioTheme.px(focusedHandle ? "stroke-focus" : "stroke-hairline")));
-    g.drawRoundRect(bounds.x, bounds.y, bounds.width, bounds.height, radius, radius);
-    var oldClip = g.getClip();
-    g.clip(bounds);
-    g.setColor(StudioTheme.color(refused ? "danger-text" : "text-primary"));
-    g.drawString(value, bounds.x + pad, bounds.y + pad + metrics.getAscent());
-    g.setClip(oldClip);
-    return bounds;
   }
 
   private static String coordinate(double value) {

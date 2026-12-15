@@ -267,19 +267,8 @@ final class LevelGrip {
     }
   }
 
-  void paint(Graphics2D g, Mark mark, boolean focused) {
-    paint(g, mark, focused, false, false, false, false);
-  }
-
-  void paint(
-      Graphics2D g,
-      Mark mark,
-      boolean focused,
-      boolean hovered,
-      boolean dragging,
-      boolean unavailable,
-      boolean refused) {
-    String ink = outlineInk(focused, hovered, unavailable, refused);
+  void paint(Graphics2D g, Mark mark, GripPaint paint) {
+    String ink = paint.nativeOutlineToken("cad-selection");
     g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
     g.setColor(StudioTheme.color(ink));
     if (mark.plane != null) g.draw(mark.plane);
@@ -290,22 +279,10 @@ final class LevelGrip {
     }
     for (var range : mark.rangeLabels) paintChip(g, range.text(), range.bounds(), false, false);
 
-    boolean muted = unavailable || refused;
-    paintAnchor(g, mark, ink, fillInk(focused, hovered, dragging, muted), focused);
-    paintChip(g, label, mark.label, focused, muted);
-  }
-
-  private static String outlineInk(
-      boolean focused, boolean hovered, boolean unavailable, boolean refused) {
-    if (refused) return "danger-text";
-    if (unavailable) return "cad-plan-adopt";
-    return hovered && !focused ? "cad-hover" : "cad-selection";
-  }
-
-  private static String fillInk(boolean focused, boolean hovered, boolean dragging, boolean muted) {
-    if (muted) return "surface-canvas";
-    if (focused || dragging) return "cad-selection";
-    return hovered ? "cad-hover" : "surface-canvas";
+    // A refused level mutes the anchor fill and keeps its separate focus and range captions.
+    String fill = paint.refused() ? "surface-canvas" : paint.fillToken();
+    paintAnchor(g, mark, ink, fill, paint.focused());
+    paintChip(g, label, mark.label, paint.focused(), paint.unavailable() || paint.refused());
   }
 
   private static void paintAnchor(
