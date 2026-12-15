@@ -1117,7 +1117,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void bindWindowActions() {
     if (!site.isDemo()) this.engines.bindSettings(() -> run("engine.settings"));
-    operationVerification.restorePending();
+    var restored = operationVerification.restorePending();
+    if (startup != null)
+      startup.bindSavedOperation(restored, operationVerification::stagedSnapshot);
     registerComparisonCommand(PlanComparisonBrowser.SWAP, "Swap compared plans");
     registerComparisonCommand(PlanComparisonBrowser.RENDER, "Render the destination plan…");
     registerComparisonCommand(PlanComparisonBrowser.APPLY, "Review applying the destination plan…");

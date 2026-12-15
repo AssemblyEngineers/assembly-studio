@@ -84,6 +84,12 @@ final class SiteOperationVerification {
     return followThrough.state();
   }
 
+  /// A snapshot held for its block list is unavailable to automatic input discovery.
+  String stagedSnapshot() {
+    var current = state();
+    return current != null && current.waitingForRegistry() ? current.snapshot() : null;
+  }
+
   Checkpoint checkpoint() {
     return checkpoint;
   }
@@ -115,21 +121,28 @@ final class SiteOperationVerification {
     if (isCurrent(reviewed)) followThrough.resume();
   }
 
-  /// Loads progress without starting a read or letting an earlier session displace current work.
-  void restorePending() {
-    if (closed || progress == null) return;
-    progress
+  /// Completes after restored progress has been published on the event thread. Startup can then
+  /// distinguish a staged snapshot from a saved input without reading the record again.
+  CompletableFuture<Void> restorePending() {
+    if (closed || progress == null) return CompletableFuture.completedFuture(null);
+    return progress
         .load()
-        .whenCompleteAsync(
+        .handleAsync(
             (saved, failure) -> {
-              if (!isCurrent(null)) return;
-              if (failure != null) {
-                unreadable = true;
-                reportUnreadable.run();
-              } else if (saved != null && site.equals(saved.operation().site()))
-                followThrough.restore(saved);
+              if (isCurrent(null)) restoreLoaded(saved, failure);
+              return null;
             },
             SwingUtilities::invokeLater);
+  }
+
+  /// A saved operation must never displace work that this window has already accepted.
+  private void restoreLoaded(State saved, Throwable failure) {
+    if (failure != null) {
+      unreadable = true;
+      reportUnreadable.run();
+    } else if (saved != null && site.equals(saved.operation().site())) {
+      followThrough.restore(saved);
+    }
   }
 
   private void advanced(State state) {

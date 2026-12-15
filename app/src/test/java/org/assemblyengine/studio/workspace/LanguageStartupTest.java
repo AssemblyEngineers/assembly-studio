@@ -17,8 +17,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +38,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
@@ -405,7 +409,7 @@ class LanguageStartupTest {
 
   /// A pending lookup must not report an empty site before the saved snapshot is selected.
   @Test
-  void theSnapshotIsBeingChosenUntilTheSavedFilesAreReadAndTheEngineHasOne() throws Exception {
+  void initialDiscoveryWaitsForRestorationAndTheEngineToAcceptTheSelection() throws Exception {
     installRuntime("one");
     preferences.setSiteTrust(site, true);
     store("snapshots", NEW_SNAPSHOT, 200);
@@ -423,8 +427,17 @@ class LanguageStartupTest {
             messages::add);
     startups.add(startup);
 
+    var restored = new CompletableFuture<Void>();
+    onForeground(() -> startup.bindSavedOperation(restored, () -> null));
     begin(startup);
-    await(() -> running(session) && !held.isEmpty());
+    await(() -> running(session));
+    onForeground(() -> {
+      assertTrue(session.context().isEmpty());
+      assertTrue(held.isEmpty(), "Discovery must wait for verification progress");
+      assertTrue(startup.choosingSnapshot());
+    });
+    restored.complete(null);
+    await(() -> !held.isEmpty());
     onForeground(() -> {
       assertTrue(session.context().isEmpty());
       assertTrue(startup.choosingSnapshot(), "the saved files are still being read");
@@ -487,6 +500,28 @@ class LanguageStartupTest {
     await(() -> running(session));
     assertEquals("No world snapshot saved", waitForSummary(startup));
     onForeground(() -> assertFalse(startup.choosingSnapshot()));
+  }
+
+  @Test
+  void aSoleStagedSnapshotIsSavedWithoutBeingChosen() throws Exception {
+    installRuntime("one");
+    preferences.setSiteTrust(site, true);
+    store("snapshots", NEW_SNAPSHOT, 100);
+    var session = session();
+    var startup = startup(session);
+    var settled = new CountDownLatch(1);
+    startup.onChange(() -> {
+      if (running(session) && !startup.choosingSnapshot()) settled.countDown();
+    });
+    onForeground(() ->
+        startup.bindSavedOperation(CompletableFuture.completedFuture(null), () -> NEW_SNAPSHOT));
+
+    begin(startup);
+
+    assertTrue(settled.await(5, TimeUnit.SECONDS));
+    assertTrue(session.context().isEmpty());
+    assertTrue(contextRequests().isEmpty());
+    assertEquals("No world snapshot chosen", summary(startup));
   }
 
   @Test
@@ -742,6 +777,57 @@ class LanguageStartupTest {
     await(() -> OLD_SNAPSHOT.equals(selected(session, true)));
     onForeground(() -> {});
     assertTrue(preferences.siteContext(site).isEmpty());
+  }
+
+  @Test
+  void aCompletedPairSupersedesAnEarlierFollowNewestLookup() throws Exception {
+    installRuntime("one");
+    preferences.setSiteTrust(site, true);
+    store("snapshots", OLD_SNAPSHOT, 200);
+    store("registry", OLD_REGISTRY, 200);
+    var held = new LinkedBlockingQueue<Runnable>();
+    var holdRead = new AtomicBoolean();
+    var session = session();
+    var startup =
+        new LanguageStartup(
+            site,
+            session,
+            preferences,
+            engines(),
+            (path, reply) -> fail("This site already has a trust choice"),
+            task -> {
+              if (holdRead.getAndSet(false)) held.add(task);
+              else task.run();
+            },
+            foreground,
+            messages::add);
+    startups.add(startup);
+    begin(startup);
+    await(() -> OLD_REGISTRY.equals(selected(session, false)));
+    onForeground(() -> {
+      holdRead.set(true);
+      startup.followNewest(true, true);
+    });
+    var discovery = held.poll(5, TimeUnit.SECONDS);
+    assertNotNull(discovery);
+
+    // A fetch can reuse both files without writing them again or changing their dates.
+    store("snapshots", NEW_SNAPSHOT, 100);
+    store("registry", NEW_REGISTRY, 100);
+    onForeground(() -> startup.fetched(NEW_SNAPSHOT, NEW_REGISTRY));
+    await(() -> NEW_REGISTRY.equals(selected(session, false)));
+    discovery.run();
+
+    var expected = new SiteContext(NEW_SNAPSHOT, NEW_REGISTRY);
+    onForeground(() -> {
+      var current = new SiteContext(selected(session, true), selected(session, false));
+      assertEquals(expected, startup.afterPendingFetch(current));
+    });
+    assertEquals(
+        List.of(
+            Map.of("snapshot", OLD_SNAPSHOT, "registry", OLD_REGISTRY),
+            Map.of("snapshot", NEW_SNAPSHOT, "registry", NEW_REGISTRY)),
+        contextRequests());
   }
 
   @Test

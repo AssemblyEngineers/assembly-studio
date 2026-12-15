@@ -9,8 +9,10 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -24,9 +26,12 @@ import org.assemblyengine.studio.json.Json;
 /// Only names are read, and the small manifests for the tiles they name. The language service reads
 /// and checks the files when it is told to use one, so a file that is not what its name says is
 /// refused there and not trusted here.
-record StoredInputs(List<Stored> snapshots, List<Stored> registries) {
+record StoredInputs(
+    List<Stored> snapshots, List<Stored> registries, Map<String, Set<String>> manifestTiles) {
   private static final Pattern NAME = Pattern.compile("([0-9a-f]{64})\\.json");
   private static final int MANIFEST_LIMIT = 8 * 1024 * 1024;
+  private static final Comparator<Stored> BY_MODIFIED_AND_DIGEST =
+      Comparator.comparing(Stored::modified).thenComparing(Stored::digest);
 
   /// One stored file.
   ///
@@ -56,17 +61,30 @@ record StoredInputs(List<Stored> snapshots, List<Stored> registries) {
   StoredInputs {
     snapshots = List.copyOf(snapshots);
     registries = List.copyOf(registries);
+    manifestTiles = Map.copyOf(manifestTiles);
   }
 
-  /// Prefer a whole-site manifest over an individual snapshot tile. Within the chosen kind, use
-  /// modification time and then digest so filesystem listing order never decides the context.
   Optional<Stored> newestSnapshot() {
-    return newest(snapshots, "manifest").or(() -> newest(snapshots, "snapshot"));
+    return newestSnapshot(null);
+  }
+
+  /// Excludes the staged snapshot and any tiles it names when following stored files. [#snapshots]
+  /// still includes those files for explicit choices. Prefer a manifest over a tile, then use
+  /// modification time and digest so filesystem listing order never decides the context.
+  Optional<Stored> newestSnapshot(String staged) {
+    var stagedTiles =
+        staged == null ? Set.<String>of() : manifestTiles.getOrDefault(staged, Set.of());
+    return snapshots.stream()
+        .filter(file -> !file.digest().equals(staged))
+        .filter(file -> !file.kind().equals("snapshot") || !stagedTiles.contains(file.digest()))
+        .max(
+            Comparator.comparing((Stored file) -> file.kind().equals("manifest"))
+                .thenComparing(BY_MODIFIED_AND_DIGEST));
   }
 
   /// The most recently written registry dump.
   Optional<Stored> newestRegistry() {
-    return newest(registries, "registry dump");
+    return registries.stream().max(BY_MODIFIED_AND_DIGEST);
   }
 
   /// The snapshots a chooser offers: each fetch once, as its whole-site manifest, and a tile only
@@ -81,19 +99,18 @@ record StoredInputs(List<Stored> snapshots, List<Stored> registries) {
         .toList();
   }
 
-  private static Optional<Stored> newest(List<Stored> files, String kind) {
-    return files.stream()
-        .filter(file -> file.kind().equals(kind))
-        .max(Comparator.comparing(Stored::modified).thenComparing(Stored::digest));
-  }
-
   /// Lists a site's stored files. Blocks on the file system, so it belongs off the event thread.
   static StoredInputs list(Path site) throws IOException {
     var snapshots = new ArrayList<Stored>();
-    var manifests = names(site.resolve(".ae/manifests"), "manifest");
+    var directory = site.resolve(".ae/manifests");
+    var manifests = names(directory, "manifest");
+    var manifestTiles = new HashMap<String, Set<String>>();
     var named = new HashSet<String>();
-    for (var manifest : manifests)
-      named.addAll(tiles(site.resolve(".ae/manifests").resolve(manifest.digest() + ".json")));
+    for (var manifest : manifests) {
+      var members = tiles(directory.resolve(manifest.digest() + ".json"));
+      manifestTiles.put(manifest.digest(), members);
+      named.addAll(members);
+    }
     for (var tile : names(site.resolve(".ae/snapshots"), "snapshot"))
       snapshots.add(
           named.contains(tile.digest())
@@ -104,7 +121,8 @@ record StoredInputs(List<Stored> snapshots, List<Stored> registries) {
         Comparator.comparingInt((Stored file) -> file.kind().equals("manifest") ? 0 : 1)
             .thenComparing(Comparator.comparing(Stored::modified).reversed())
             .thenComparing(Stored::digest));
-    return new StoredInputs(snapshots, names(site.resolve(".ae/registry"), "registry dump"));
+    return new StoredInputs(
+        snapshots, names(site.resolve(".ae/registry"), "registry dump"), manifestTiles);
   }
 
   /// The digests of the tiles a manifest names, or none when it cannot be read. A manifest is a few
@@ -119,7 +137,7 @@ record StoredInputs(List<Stored> snapshots, List<Stored> registries) {
         for (var tile : listed)
           if (Json.object(tile).get("digest") instanceof String digest
               && SiteArtifacts.digest(digest) != null) found.add(SiteArtifacts.digest(digest));
-      return found;
+      return Set.copyOf(found);
     } catch (IOException | RuntimeException unreadable) {
       // A manifest that does not read names no tile, so its tiles stay on offer.
       return Set.of();

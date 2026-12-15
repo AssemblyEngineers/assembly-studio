@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -44,6 +45,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -62,6 +65,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 final class OperationReadRunnerTest {
   private static final String SNAPSHOT = "a".repeat(64);
   private static final String REGISTRY = "b".repeat(64);
+  private static final String STAGED_TILE = "c".repeat(64);
+  private static final String PRIOR_SNAPSHOT = "1".repeat(64);
+  private static final String PRIOR_REGISTRY = "2".repeat(64);
   private static final String REQUEST = "sha256:" + "d".repeat(64);
   private static final String PLAN = "p-1122334455667788";
   private static final String DIMENSION = "minecraft:overworld";
@@ -306,40 +312,81 @@ final class OperationReadRunnerTest {
     assertEquals(operation.receipts(), saved.unchecked());
   }
 
-  @Test
-  void reopenedWorkspaceRetriesOnlyTheBlockListAfterTheReviewedFileReturns(@TempDir Path folder)
-      throws Exception {
-    var fixture = install(folder);
-    installComparisonServer(folder.toRealPath());
+  @ParameterizedTest
+  @CsvSource({"true, false", "false, false", "true, true"})
+  void reopenedWorkspacePublishesOnlyAfterTheBlockListRetry(
+      boolean priorSnapshot, boolean pinnedWhilePending, @TempDir Path folder) throws Exception {
+    var fixture = installWorkspaceFixture(folder);
     var site = fixture.site();
-    Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.writeString(site.resolve("comparison-mode"), "compared");
     var clock = new ManualEngineTimer();
-    var preferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
-    preferences.setSiteTrust(site, true);
+    var preferences = trustedPreferences(folder, site);
+    var originalSnapshot = priorSnapshot ? PRIOR_SNAPSHOT : null;
+    if (priorSnapshot) storePriorInput(site, "snapshots", PRIOR_SNAPSHOT);
+    storePriorInput(site, "registry", PRIOR_REGISTRY);
+    var original = DemoSite.openLocal(site, clock.timers());
+    var first = openWorkspace(original, fixture.engine(), preferences);
+    try {
+      assertContext(original.lsp(), originalSnapshot, PRIOR_REGISTRY);
+      leaveBlockListPending(fixture, preferences, first);
+      assertContext(original.lsp(), originalSnapshot, PRIOR_REGISTRY);
+      assertTrue(
+          preferences.siteContext(site).isEmpty(), "Startup must choose inputs without a pin");
+      var staged = StoredInputs.list(site).newestSnapshot().orElseThrow();
+      assertEquals(SNAPSHOT, staged.digest());
+      assertTrue(Files.isRegularFile(site.resolve(".ae/snapshots/" + STAGED_TILE + ".json")));
+      if (pinnedWhilePending) {
+        SwingUtilities.invokeAndWait(() -> first.chooseSnapshot(staged));
+        awaitState(
+            () ->
+                preferences
+                    .siteContext(site)
+                    .filter(choice -> SNAPSHOT.equals(choice.snapshot()))
+                    .isPresent(),
+            "remembered explicit choice of the staged snapshot");
+      }
+    } finally {
+      closeWorkspace(first);
+    }
+
+    Files.delete(site.resolve("context-calls"));
+    var local = DemoSite.openLocal(site, clock.timers());
+    var reopened =
+        openWorkspace(
+            local,
+            fixture.engine(),
+            new StudioPreferences(folder.resolve("prefs/preferences.properties")));
+    try {
+      assertReopenedBlockListRetry(
+          fixture, reopened, local.lsp(), pinnedWhilePending ? SNAPSHOT : originalSnapshot);
+    } finally {
+      closeWorkspace(reopened);
+    }
+  }
+
+  private static void leaveBlockListPending(
+      Fixture fixture, StudioPreferences preferences, WorkspaceView first) throws Exception {
+    var site = fixture.site();
     var operation = fixture.operation();
-    var pending = PendingOperationStore.file(preferences.directory(), site, "site");
-    var calls = site.resolve("calls");
+    var pending = checkpointFile(preferences, site);
     var config = fixture.config();
     var offline = config.resolveSibling("servers-offline.json");
-    var first = openWorkspace(fixture, preferences, clock);
+    SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
+    awaitState(
+        () -> first.statusBar().message().contains("Retry the block list read."), "saved snapshot");
+    var partial = readCheckpoint(pending, site);
+    assertNotNull(partial);
+    assertEquals(SNAPSHOT, partial.snapshot());
+    Files.move(config, offline);
     try {
-      SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
-      awaitState(
-          () -> first.statusBar().message().contains("Retry the block list read."),
-          "saved snapshot");
-      var partial = PendingOperationStore.load(pending, site).get(5, TimeUnit.SECONDS);
-      assertNotNull(partial);
-      assertEquals(SNAPSHOT, partial.snapshot());
-      Files.move(config, offline);
       Files.createFile(site.resolve("ready"));
       confirmBlockList(first, operation);
       awaitState(
           () -> first.statusBar().message().startsWith("Rolled back on main."),
           "refusal while the reviewed file is unavailable");
-      assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
+      assertEquals(List.of("snapshot", "registry"), Files.readAllLines(site.resolve("calls")));
       assertFalse(Files.exists(site.resolve("comparison-calls")));
-      var saved = PendingOperationStore.load(pending, site).get(5, TimeUnit.SECONDS);
+      var saved = readCheckpoint(pending, site);
       assertNotNull(saved, "The refusal must leave the saved retry on disk");
       assertEquals(Phase.READ_FAILED, saved.phase());
       assertEquals(SNAPSHOT, saved.snapshot());
@@ -348,30 +395,69 @@ final class OperationReadRunnerTest {
           onEdt(() -> first.statusBar().message())
               .contains("couldn’t access the reviewed engine, site folder or servers file"));
     } finally {
-      closeWorkspace(first);
+      Files.move(offline, config);
     }
+  }
 
-    Files.move(offline, config);
-    var reopened = openWorkspace(fixture, preferences, clock);
-    try {
-      awaitState(
-          () -> reopened.statusBar().message().contains("Snapshot refresh is pending."),
-          "restored retry");
-      assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
-      assertFalse(Files.exists(site.resolve("comparison-calls")));
-      confirmBlockList(reopened, operation);
-      awaitState(
-          () ->
-              reopened.statusBar().message().contains("1 of 2 compared rollback positions differ"),
-          "completed comparison");
-      assertEquals(List.of("snapshot", "registry", "registry"), Files.readAllLines(calls));
-      assertEquals(
-          List.of(operation.reads().getLast().withReadTarget(operation.target())),
-          reopened.commandRuns().history(site, "fetchRegistry").getFirst().invocations);
-      assertEquals(List.of(expectedQuery()), comparisonCalls(site));
-    } finally {
-      closeWorkspace(reopened);
-    }
+  private static void assertReopenedBlockListRetry(
+      Fixture fixture, WorkspaceView reopened, LanguageServer server, String snapshotBeforeRetry)
+      throws Exception {
+    var site = fixture.site();
+    var operation = fixture.operation();
+    var calls = site.resolve("calls");
+    var contextLog = site.resolve("context-calls");
+    var original =
+        snapshotBeforeRetry == null
+            ? Map.of("registry", PRIOR_REGISTRY)
+            : Map.of("snapshot", snapshotBeforeRetry, "registry", PRIOR_REGISTRY);
+    awaitState(
+        () -> reopened.statusBar().message().contains("Snapshot refresh is pending."),
+        "restored retry");
+    assertContext(server, snapshotBeforeRetry, PRIOR_REGISTRY);
+    assertEquals(List.of(original), readCalls(contextLog));
+    assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
+    assertFalse(Files.exists(site.resolve("comparison-calls")));
+
+    confirmBlockList(reopened, operation);
+    awaitState(
+        () -> reopened.statusBar().message().contains("1 of 2 compared rollback positions differ"),
+        "completed comparison");
+    assertContext(server, SNAPSHOT, REGISTRY);
+    var replacement =
+        SNAPSHOT.equals(snapshotBeforeRetry)
+            ? Map.of("registry", REGISTRY)
+            : Map.of("snapshot", SNAPSHOT, "registry", REGISTRY);
+    assertEquals(List.of(original, replacement), readCalls(contextLog));
+    assertEquals(List.of("snapshot", "registry", "registry"), Files.readAllLines(calls));
+    assertEquals(
+        List.of(operation.reads().getLast().withReadTarget(operation.target())),
+        reopened.commandRuns().history(site, "fetchRegistry").getFirst().invocations);
+    assertEquals(List.of(expectedQuery()), comparisonCalls(site));
+  }
+
+  private static void assertContext(LanguageServer server, String snapshot, String registry)
+      throws Exception {
+    awaitState(
+        () ->
+            server
+                .context()
+                .map(LanguageContext::registry)
+                .map(LanguageContext.Input::selector)
+                .filter(registry::equals)
+                .isPresent(),
+        "accepted block list " + registry);
+    var context = server.context().orElseThrow();
+    assertEquals(
+        snapshot,
+        Optional.ofNullable(context.snapshot()).map(LanguageContext.Input::selector).orElse(null));
+    assertEquals(registry, context.registry().selector());
+  }
+
+  private static void storePriorInput(Path site, String directory, String digest)
+      throws IOException {
+    var store = Files.createDirectories(site.resolve(".ae").resolve(directory));
+    var file = Files.writeString(store.resolve(digest + ".json"), "{}");
+    Files.setLastModifiedTime(file, FileTime.fromMillis(1_000));
   }
 
   private static void confirmBlockList(WorkspaceView workspace, Operation operation)
@@ -847,7 +933,12 @@ final class OperationReadRunnerTest {
 
   private static WorkspaceView openWorkspace(
       Fixture fixture, StudioPreferences preferences, ManualEngineTimer clock) throws Exception {
-    var site = DemoSite.openLocal(fixture.site(), clock.timers());
+    return openWorkspace(
+        DemoSite.openLocal(fixture.site(), clock.timers()), fixture.engine(), preferences);
+  }
+
+  private static WorkspaceView openWorkspace(
+      DemoSite site, Engine engine, StudioPreferences preferences) throws Exception {
     var mutations = new MutationRuns();
     var workspace =
         onEdt(() -> {
@@ -862,7 +953,7 @@ final class OperationReadRunnerTest {
               new LocalCommandRuns(mutations.ownership()),
               new SessionOperations(),
               LanguageStartup::forWorkspace,
-              WorkspaceEngine.fixed(fixture.engine()));
+              WorkspaceEngine.fixed(engine));
         });
     try {
       awaitLoaded(workspace);
@@ -915,7 +1006,11 @@ final class OperationReadRunnerTest {
   }
 
   private static List<Map<String, Object>> comparisonCalls(Path site) throws Exception {
-    return Files.readAllLines(site.resolve("comparison-calls")).stream()
+    return readCalls(site.resolve("comparison-calls"));
+  }
+
+  private static List<Map<String, Object>> readCalls(Path file) throws IOException {
+    return Files.readAllLines(file).stream()
         .filter(line -> line.endsWith("}"))
         .map(Json::parse)
         .map(Json::object)
@@ -935,16 +1030,22 @@ final class OperationReadRunnerTest {
         fi
         echo "$3" >> calls
         case "$3" in
-          snapshot) path=.ae/manifests/%s.json ;;
+          snapshot)
+            path=.ae/manifests/%s.json
+            mkdir -p .ae/manifests .ae/snapshots
+            echo '{"dimension":"minecraft:overworld","height":384,"min_y":-64,"tick":88,"tiles":[{"box":{"count_x":10,"count_z":10,"cx":0,"cz":0},"digest":"%s"}]}' > "$path"
+            echo '{}' > .ae/snapshots/%s.json ;;
           registry)
             test -f ready || exit 1
-            path=.ae/registry/%s.json ;;
+            path=.ae/registry/%s.json
+            mkdir -p .ae/registry
+            echo '{}' > "$path" ;;
           *) exit 2 ;;
         esac
         echo "{\\"event\\":\\"started\\",\\"command\\":\\"fetch $3\\",\\"server\\":\\"main\\"}"
         echo "{\\"event\\":\\"finished\\",\\"path\\":\\"$path\\"}"
         """
-            .formatted(SNAPSHOT, REGISTRY));
+            .formatted(SNAPSHOT, STAGED_TILE, STAGED_TILE, REGISTRY));
     assertTrue(executable.toFile().setExecutable(true));
     return new Fixture(
         new Engine(executable), site, Files.writeString(root.resolve("servers.json"), "{}"));
@@ -980,6 +1081,8 @@ final class OperationReadRunnerTest {
           elif method == 'ae/elements':
             reply(request, {'elements': [], 'versions': {}, 'stale': True, 'snapshot': None})
           elif method == 'ae/setContext':
+            with open('context-calls', 'a') as calls:
+              calls.write(json.dumps(request['params']) + '\\n')
             for key, value in request['params'].items():
               context[key] = {'selector': value, 'origin': 'stored'} if value else None
             context['generation'] += 1

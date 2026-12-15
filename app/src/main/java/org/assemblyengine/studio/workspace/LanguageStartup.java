@@ -16,6 +16,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -100,19 +101,24 @@ final class LanguageStartup {
   private volatile boolean applyingDefaults;
   private boolean defaultReadFailed;
   private SiteContext failedDefaults;
-  private volatile boolean nothingStored;
+  private volatile String emptyDefaultsSummary;
   private String snapshotSummary = "Date unavailable";
   private long snapshotRequest;
   // After the first accepted context, the session restores it on reconnect. Choosing defaults
   // again would race with restoration.
   private boolean observedContext;
   private long defaultsFor = -1;
-  private volatile BackgroundRead<SiteContext> defaultsRead;
+  private volatile BackgroundRead<StoredInputs> defaultsRead;
+  private CompletableFuture<Void> restoredVerification = CompletableFuture.completedFuture(null);
+  private Supplier<String> stagedSnapshot = () -> null;
   private BackgroundRead<String> snapshotRead;
   // Remember the last accepted context so reconnecting with the same inputs skips the date read.
   private LanguageContext seen;
   // Fetched inputs wait here until the service is ready and any default or user choice settles.
   private FetchedInputs fetched = FetchedInputs.NONE;
+  // A published fetch or a later lookup takes precedence over earlier discovery for that input.
+  private long snapshotDiscoveryRevision;
+  private long registryDiscoveryRevision;
   // Count only explicit user choices. A fetch waits for them so it can honor any newly remembered
   // selection.
   private int userRequests;
@@ -175,6 +181,16 @@ final class LanguageStartup {
         BackgroundRead.readers(),
         SwingUtilities::invokeLater,
         report);
+  }
+
+  /// Bind before startup. The service may initialize during restoration, so discovery waits for the
+  /// workspace to publish saved progress. Selection asks for the current digest on the foreground
+  /// executor because an operation may advance while discovery reads the files.
+  void bindSavedOperation(CompletableFuture<Void> restored, Supplier<String> stagedSnapshot) {
+    this.stagedSnapshot = stagedSnapshot;
+    restoredVerification = restored;
+    if (!restored.isDone())
+      restored.whenCompleteAsync((nothing, failure) -> sessionChanged(), foreground);
   }
 
   /// Waits for saved preferences before deciding whether to start the service or prompt for trust.
@@ -437,14 +453,16 @@ final class LanguageStartup {
     return !observedContext
         && defaultsFor != connection
         && session.connected()
+        && restoredVerification.isDone()
+        && userRequests == 0
         && EngineReadiness.accepts(session.state());
   }
 
   private void acceptContext(LanguageContext context) {
     cancelDefaults();
     observedContext = true;
-    if (nothingStored || contextProblem != null) {
-      nothingStored = false;
+    if (emptyDefaultsSummary != null || contextProblem != null) {
+      emptyDefaultsSummary = null;
       clearContextProblem();
       changed();
     }
@@ -485,6 +503,11 @@ final class LanguageStartup {
       return CompletableFuture.failedFuture(refused);
     }
     userRequests++;
+    if (defaultsRead != null) {
+      // This choice must settle before discovery can send a context behind it.
+      cancelDefaults();
+      defaultsFor = -1;
+    }
     var result = new CompletableFuture<LanguageContext>();
     sent.whenComplete((accepted, failure) -> {
       Runnable settle =
@@ -504,6 +527,7 @@ final class LanguageStartup {
             }
             // Reconsider a waiting fetch after saving any accepted choice, even after a refusal.
             if (!fetched.empty()) selectFetched();
+            else if (needsDefaults(session.connectionGeneration())) sessionChanged();
           }
           settle.run();
         });
@@ -570,24 +594,30 @@ final class LanguageStartup {
     var memory = preferences.siteContext(site).orElse(null);
     if (memory != null)
       saveChoice(snapshot ? null : memory.snapshot(), registry ? null : memory.registry());
+    long snapshotRevision = snapshot ? ++snapshotDiscoveryRevision : -1;
+    long registryRevision = registry ? ++registryDiscoveryRevision : -1;
     var read =
         new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(site));
     read.result()
-        .whenComplete((stored, failure) -> {
-          if (failure != null) return;
-          try {
-            foreground.execute(() ->
-                fetched(
-                    snapshot
-                        ? stored.newestSnapshot().map(StoredInputs.Stored::digest).orElse(null)
-                        : null,
-                    registry
-                        ? stored.newestRegistry().map(StoredInputs.Stored::digest).orElse(null)
-                        : null));
-          } catch (RejectedExecutionException closing) {
-            // The window is closing.
-          }
-        });
+        .thenCombine(restoredVerification, (stored, restored) -> stored)
+        .thenAcceptAsync(
+            stored -> publishNewest(stored, snapshotRevision, registryRevision), foreground);
+  }
+
+  private void publishNewest(StoredInputs stored, long snapshotRevision, long registryRevision) {
+    if (closed) return;
+    var snapshot =
+        snapshotRevision == snapshotDiscoveryRevision
+            ? stored
+                .newestSnapshot(stagedSnapshot.get())
+                .map(StoredInputs.Stored::digest)
+                .orElse(null)
+            : null;
+    var registry =
+        registryRevision == registryDiscoveryRevision
+            ? stored.newestRegistry().map(StoredInputs.Stored::digest).orElse(null)
+            : null;
+    fetched(snapshot, registry);
   }
 
   private static SiteContext selection(LanguageContext context) {
@@ -631,6 +661,8 @@ final class LanguageStartup {
   /// @param registry the digest of the stored block list, or null if none was stored
   void fetched(String snapshot, String registry) {
     if (closed || snapshot == null && registry == null) return;
+    if (snapshot != null) snapshotDiscoveryRevision++;
+    if (registry != null) registryDiscoveryRevision++;
     fetched = new FetchedInputs(snapshot, registry).over(fetched);
     selectFetched();
     // A queued fetch can change plan freshness before the session has an update to publish.
@@ -700,6 +732,7 @@ final class LanguageStartup {
         || userRequests > 0) return;
     var context = session.context();
     if (context.isEmpty() && !observedContext) {
+      if (!restoredVerification.isDone()) return;
       // Include the fetch in initial selection so a remembered file can still take precedence.
       cancelDefaults();
       defaultsFor = connection;
@@ -781,34 +814,15 @@ final class LanguageStartup {
     changed();
   }
 
-  /// Selects initial inputs in priority order. For each input, prefer a remembered file still on
-  /// disk, then a fetched file still on disk, then the newest stored file.
   private void chooseDefaults(long connection) {
     var wanted = fetched;
     var attempt =
-        new BackgroundRead<>(
-            background,
-            Duration.ofSeconds(10),
-            () -> {
-              var stored = StoredInputs.list(site);
-              var memory = preferences.siteContext(site).orElse(null);
-              return new SiteContext(
-                  pick(
-                      memory == null ? null : memory.snapshot(),
-                      wanted.snapshot(),
-                      stored.snapshots(),
-                      stored.newestSnapshot()),
-                  pick(
-                      memory == null ? null : memory.registry(),
-                      wanted.registry(),
-                      stored.registries(),
-                      stored.newestRegistry()));
-            });
+        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(site));
     defaultsRead = attempt;
     if (contextProblem != null) changed();
     attempt
         .result()
-        .whenComplete((selected, failure) -> {
+        .whenComplete((stored, failure) -> {
           try {
             foreground.execute(() -> {
               // Cancellation can race with completion. Only the current read owns this result.
@@ -820,7 +834,7 @@ final class LanguageStartup {
               } else {
                 // A newer fetch still needs selecting after the defaults are applied.
                 if (fetched == wanted) fetched = FetchedInputs.NONE;
-                applyDefaults(connection, selected.snapshot(), selected.registry());
+                applyDiscoveredDefaults(connection, stored, wanted);
               }
             });
           } catch (RejectedExecutionException rejected) {
@@ -832,6 +846,30 @@ final class LanguageStartup {
         });
   }
 
+  /// Choose from the files still on disk. A pin or a fetch that published this input has priority
+  /// over discovery. Check the staged snapshot at selection time because verification may have
+  /// advanced during the disk read.
+  private void applyDiscoveredDefaults(long connection, StoredInputs stored, FetchedInputs wanted) {
+    var memory = preferences.siteContext(site).orElse(NO_SELECTION);
+    var snapshot =
+        pick(
+            memory.snapshot(),
+            wanted.snapshot(),
+            stored.snapshots(),
+            stored.newestSnapshot(stagedSnapshot.get()));
+    var registry =
+        pick(memory.registry(), wanted.registry(), stored.registries(), stored.newestRegistry());
+    if (snapshot != null || registry != null) {
+      applyDefaults(connection, snapshot, registry);
+    } else {
+      defaultReadFailed = false;
+      contextProblem = null;
+      emptyDefaultsSummary =
+          stored.snapshots().isEmpty() ? "No world snapshot saved" : "No world snapshot chosen";
+      changed();
+    }
+  }
+
   private void cancelDefaults() {
     var old = defaultsRead;
     defaultsRead = null;
@@ -839,7 +877,7 @@ final class LanguageStartup {
   }
 
   private void reportDefaultsFailure(Throwable failure) {
-    nothingStored = false;
+    emptyDefaultsSummary = null;
     defaultReadFailed = true;
     contextProblem =
         new WorkspaceEngine.Problem(
@@ -865,12 +903,6 @@ final class LanguageStartup {
   private void applyDefaults(long connection, String snapshot, String registry) {
     if (closed || observedContext || connection != session.connectionGeneration()) return;
     defaultReadFailed = false;
-    if (snapshot == null && registry == null) {
-      nothingStored = true;
-      contextProblem = null;
-      changed();
-      return;
-    }
     var selected = new SiteContext(snapshot, registry);
     applyingDefaults = true;
     if (contextProblem != null) changed();
@@ -972,13 +1004,14 @@ final class LanguageStartup {
     if (session.selectingSavedInputs()) return true;
     // A restarted engine that was refused the last one's files has none until a fetch is chosen.
     if (observedContext) return sendingSnapshot != null || sendingRegistry != null;
-    return !nothingStored;
+    return emptyDefaultsSummary == null;
   }
 
   String snapshotSummary() {
     if (session.context().filter(selection -> selection.snapshot() != null).isPresent()) {
       return snapshotSummary;
     }
-    return nothingStored ? "No world snapshot saved" : "No world snapshot chosen";
+    var empty = emptyDefaultsSummary;
+    return empty == null ? "No world snapshot chosen" : empty;
   }
 }
