@@ -10,20 +10,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.beans.PropertyChangeListener;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class PreviewNoticesTest {
   @Test
@@ -126,6 +133,143 @@ class PreviewNoticesTest {
     });
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void compactAssetStatusAndActionsFollowTheNoticeThroughRecoveryAndDismissal(Theme theme)
+      throws Exception {
+    onEdt(
+        theme,
+        fixture -> {
+          var notices = fixture.notices;
+          var choices = new AtomicInteger();
+          var dismissals = new AtomicInteger();
+          String choose = "Choose asset archive…";
+          String id = "scene.choose-assets";
+          notices.banner("Untextured preview", choose, id, choices::incrementAndGet, null);
+          notices.assetHint(true);
+          notices.dismissAssetWith(() -> {
+            dismissals.incrementAndGet();
+            notices.banner(null, null, null, () -> {}, null);
+            fixture.refresh(false);
+          });
+          fixture.refresh(false);
+          var banner = notices.slot();
+          var status = assertInstanceOf(JLabel.class, named(banner, "previewBannerText"));
+          var action = assertInstanceOf(JButton.class, named(banner, "previewBannerAction"));
+          var dismiss = assertInstanceOf(JButton.class, named(banner, "previewDismissAssetHint"));
+          var details = assertInstanceOf(JButton.class, named(banner, "previewBannerDetails"));
+          assertAssetWords(banner, status, action, 250, "No textures", "Add textures…");
+          int height = banner.getPreferredSize().height;
+          assertAssetWords(banner, status, action, 380, "Untextured preview", choose);
+          assertEquals(height, banner.getPreferredSize().height);
+          assertAssetWords(banner, status, action, 250, "No textures", "Add textures…");
+          assertEquals(choose, action.getAccessibleContext().getAccessibleName());
+          assertEquals("Untextured preview", status.getAccessibleContext().getAccessibleName());
+          assertEquals(id, action.getClientProperty("studio.actionId"));
+          assertFalse(details.isVisible());
+          assertStableAcrossWidths(banner, status, action, dismiss);
+          pressSpace(action);
+          assertEquals(1, choices.get());
+          pressSpace(dismiss);
+          assertEquals(1, dismissals.get());
+          assertFalse(notices.hasNotice());
+
+          String failed = "Could not check the asset archive.";
+          notices.banner(failed, choose, id, choices::incrementAndGet, "Invalid archive");
+          fixture.refresh(false);
+          assertAssetWords(banner, status, action, 250, "Archive error", "Choose…");
+          assertEquals(failed, status.getToolTipText());
+          assertEquals(failed, status.getAccessibleContext().getAccessibleName());
+          assertFalse(dismiss.isVisible());
+          assertNull(notices.progressUnavailable(ViewMode.SCENE, PreviewLoading.DETAILS));
+          assertAssetWords(banner, status, action, 480, failed, choose);
+          assertStableAcrossWidths(banner, status, action, details);
+          pressSpace(action);
+          assertEquals(2, choices.get());
+        });
+  }
+
+  @Test
+  void aDetailsOnlyBannerNeedsNoActionCopy() throws Exception {
+    onEdt(fixture -> {
+      var notices = fixture.notices;
+      String message = "Archive error";
+      notices.banner(message, null, "scene.choose-assets", () -> {}, "Invalid archive");
+      fixture.refresh(false);
+      var slot = notices.slot();
+      slot.setSize(250, slot.getPreferredSize().height);
+      layout(slot);
+      var status = assertInstanceOf(JLabel.class, named(slot, "previewBannerText"));
+      var action = assertInstanceOf(JButton.class, named(slot, "previewBannerAction"));
+      assertEquals(message, status.getText());
+      assertFits(status);
+      assertFalse(action.isVisible());
+      assertFits(assertInstanceOf(JButton.class, named(slot, "previewBannerDetails")));
+      assertNull(notices.progressUnavailable(ViewMode.SCENE, PreviewLoading.DETAILS));
+    });
+  }
+
+  private static void assertAssetWords(
+      JPanel banner, JLabel status, JButton action, int width, String message, String label) {
+    banner.setSize(width, banner.getPreferredSize().height);
+    layout(banner);
+    assertEquals(message, status.getText());
+    assertEquals(label, action.getText());
+    assertFits(status);
+    assertFits(action);
+  }
+
+  private static void assertStableAcrossWidths(
+      JPanel banner, JLabel status, JButton action, JButton trailing) {
+    var changes = new AtomicInteger();
+    PropertyChangeListener textChanged = event -> changes.incrementAndGet();
+    status.addPropertyChangeListener("text", textChanged);
+    action.addPropertyChangeListener("text", textChanged);
+    try {
+      for (int width = 250; width <= 480; width++) {
+        banner.setSize(width, banner.getHeight());
+        layout(banner);
+        assertFits(status);
+        assertFits(action);
+        assertFits(trailing);
+        changes.set(0);
+        layout(banner);
+        assertEquals(0, changes.get(), "Copy changed on a second layout at " + width);
+      }
+    } finally {
+      status.removePropertyChangeListener("text", textChanged);
+      action.removePropertyChangeListener("text", textChanged);
+    }
+  }
+
+  private static void assertFits(JComponent component) {
+    assertTrue(component.isVisible(), component.getName());
+    assertTrue(
+        component.getWidth() >= component.getPreferredSize().width,
+        () ->
+            component.getName()
+                + " in "
+                + component.getBounds()
+                + " needs "
+                + component.getPreferredSize().width);
+    assertEquals(new Rectangle(component.getSize()), component.getVisibleRect());
+  }
+
+  private static void layout(Container parent) {
+    parent.doLayout();
+    for (var child : parent.getComponents()) {
+      if (child instanceof Container nested) layout(nested);
+    }
+  }
+
+  private static void pressSpace(JComponent component) {
+    for (var key : List.of("pressed SPACE", "released SPACE")) {
+      var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
+      assertNotNull(binding);
+      component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
+    }
+  }
+
   @Test
   void graphicsAndSliceFailuresKeepTheirOwnActionsAcrossViewSwitches() {
     var loading = new PreviewLoading();
@@ -184,8 +328,12 @@ class PreviewNoticesTest {
   }
 
   private static void onEdt(Consumer<Fixture> test) throws Exception {
+    onEdt(Theme.DARK, test);
+  }
+
+  private static void onEdt(Theme theme, Consumer<Fixture> test) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
+      StudioTheme.install(theme);
       var fixture = new Fixture();
       try {
         test.accept(fixture);

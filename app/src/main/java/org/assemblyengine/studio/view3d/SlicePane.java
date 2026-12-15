@@ -22,7 +22,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSeparator;
-import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.border.AbstractBorder;
@@ -43,7 +42,6 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
-import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -78,9 +76,7 @@ final class SlicePane extends StudioPanel {
   private record Key(Mode mode, int at, boolean below) {}
 
   private final SchematicView view = new SchematicView();
-  private final JSlider slider = new JSlider();
-  private final JLabel axis = Ui.small("Layer Y", "text-secondary");
-  private final JLabel value = Ui.small("", "text-secondary");
+  private final SliceCutBar cutBar;
   private final JCheckBox world = new JCheckBox("World", true);
   private final JCheckBox outlinesBox = new JCheckBox("Outlines", true);
   private final JCheckBox below = new JCheckBox("Layer below");
@@ -185,7 +181,6 @@ final class SlicePane extends StudioPanel {
   private SliceSource source;
   private Key last;
   private boolean planShowing;
-  private boolean syncing;
   // True while several changes are made together, so they read the slice once at the end.
   private boolean batching;
   private boolean closed;
@@ -202,9 +197,12 @@ final class SlicePane extends StudioPanel {
     this.modeChanged = modeChanged;
     StudioTheme.bg(this, "surface-canvas");
     installFocusRing();
-    bindCutControls();
+    for (var role : Role.values()) {
+      if (!defaultShown(role)) view.setShown(role, false);
+    }
     filters = new Popover(filterChoices());
-    mountCutControls();
+    cutBar = new SliceCutBar(filters, world, this::moveCut);
+    add(cutBar, BorderLayout.NORTH);
     mountSliceCards();
     legend = buildLegend();
     add(legend, BorderLayout.SOUTH);
@@ -248,18 +246,9 @@ final class SlicePane extends StudioPanel {
         });
   }
 
-  private void bindCutControls() {
-    value.setFont(StudioTheme.font("numeric"));
-    slider.setOpaque(false);
-    axis.setLabelFor(slider);
-    for (var role : Role.values()) {
-      if (!defaultShown(role)) view.setShown(role, false);
-    }
-    slider.addChangeListener(event -> {
-      if (syncing) return;
-      if (view.mode() == Mode.PLAN) view.setLayerY(slider.getValue());
-      else view.setSectionZ(slider.getValue());
-    });
+  private void moveCut(int at) {
+    if (view.mode() == Mode.PLAN) view.setLayerY(at);
+    else view.setSectionZ(at);
   }
 
   private JComponent filterChoices() {
@@ -295,24 +284,6 @@ final class SlicePane extends StudioPanel {
     bindFilter(chooseArchive, "scene.choose-assets");
     addFilter(choices, chooseArchive);
     return choices;
-  }
-
-  private void mountCutControls() {
-    var show = Buttons.secondary("Layers", Buttons.Height.COMPACT);
-    show.setIcon(Icons.get("inspect", StudioTheme.px("icon-sm"), "text-secondary"));
-    show.setToolTipText("Choose which layers to show");
-    show.getAccessibleContext().setAccessibleName("Show or hide slice layers");
-    show.addActionListener(event -> filters.showAt(show, world));
-    var controls = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
-    controls.setOpaque(false);
-    controls.add(axis, BorderLayout.WEST);
-    controls.add(slider, BorderLayout.CENTER);
-    var sliceActions = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
-    sliceActions.setOpaque(false);
-    sliceActions.add(value, BorderLayout.WEST);
-    sliceActions.add(show, BorderLayout.EAST);
-    controls.add(sliceActions, BorderLayout.EAST);
-    add(StudioTheme.bg(PaneContent.bar(controls), "surface-header"), BorderLayout.NORTH);
   }
 
   private void mountSliceCards() {
@@ -1091,6 +1062,7 @@ final class SlicePane extends StudioPanel {
     closed = true;
     throttle.stop();
     filters.dismiss();
+    cutBar.close();
     source = null;
   }
 
@@ -1680,30 +1652,18 @@ final class SlicePane extends StudioPanel {
     return emptyReason;
   }
 
-  // Brings the controls in line with the view without them calling back into it.
   private void syncControls() {
-    syncing = true;
-    try {
-      boolean top = view.mode() == Mode.PLAN;
-      var range = top ? view.yRange() : view.zRange();
-      int at = top ? view.layerY() : view.sectionZ();
-      axis.setText(top ? "Layer Y" : "Section Z");
-      slider.getAccessibleContext().setAccessibleName(axis.getText());
-      // The design can shrink away from a cut the builder is still looking at.
-      slider.setMinimum(Math.min(range[0], at));
-      slider.setMaximum(Math.max(range[1], at));
-      slider.setValue(at);
-      value.setText(String.valueOf(at));
-      below.setSelected(view.layerBelow());
-      roleBoxes.forEach((role, box) -> box.setSelected(view.isShown(role)));
-      var adopt = roleBoxes.get(Role.ADOPT);
-      adopt.setToolTipText(
-          planShowing ? "Also shows cells where the plan keeps the existing block." : null);
-      view.getAccessibleContext()
-          .setAccessibleName((top ? ViewMode.PLAN : ViewMode.ELEVATION).label());
-      below.setVisible(top);
-    } finally {
-      syncing = false;
-    }
+    var mode = view.mode();
+    boolean top = mode == Mode.PLAN;
+    var range = top ? view.yRange() : view.zRange();
+    cutBar.sync(mode, range[0], range[1], top ? view.layerY() : view.sectionZ());
+    below.setSelected(view.layerBelow());
+    roleBoxes.forEach((role, box) -> box.setSelected(view.isShown(role)));
+    var adopt = roleBoxes.get(Role.ADOPT);
+    adopt.setToolTipText(
+        planShowing ? "Also shows cells where the plan keeps the existing block." : null);
+    view.getAccessibleContext()
+        .setAccessibleName((top ? ViewMode.PLAN : ViewMode.ELEVATION).label());
+    below.setVisible(top);
   }
 }

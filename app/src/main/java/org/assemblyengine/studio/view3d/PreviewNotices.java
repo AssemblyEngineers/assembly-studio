@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.FlowLayout;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -9,12 +10,14 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -32,6 +35,10 @@ import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 
 /// Owns the shared footer slot and the notices that compete for it on the event thread.
 final class PreviewNotices {
+  private static final String CHOOSE_ASSETS = "scene.choose-assets";
+
+  private record AssetCopy(String status, String action) {}
+
   record Context(
       ViewMode mode,
       boolean opening,
@@ -70,14 +77,15 @@ final class PreviewNotices {
   private long announcedAt;
   private final Timer announceLater = new Timer(0, event -> announceNow(announceClock.getAsLong()));
 
-  private final JLabel bannerText = Ui.small("Untextured preview", "text-secondary");
-  private final JButton bannerAction =
-      Buttons.quiet("Choose asset archive…", Buttons.Height.COMPACT);
+  private final JLabel bannerText = Ui.small("", "text-secondary");
+  private final JButton bannerAction = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JButton bannerDetails = Buttons.quiet("Details", Buttons.Height.COMPACT);
   private final JButton dismissAssetHint =
       Buttons.quiet(Icons.get("close"), "Dismiss asset archive hint", Buttons.Height.COMPACT);
-  private final JPanel banner = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+  private final JPanel bannerActions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+  private final JPanel banner = new BannerRow();
   private final PaneContent bannerBar = PaneContent.bar(banner);
+  private AssetCopy assetCopy;
   private PreviewProgress bannerDiagnostic;
   private Runnable bannerCallback = () -> {};
   private Runnable dismissAsset;
@@ -123,17 +131,27 @@ final class PreviewNotices {
 
   private void mountBanner() {
     banner.setOpaque(false);
+    bannerText.setName("previewBannerText");
     bannerText.putClientProperty("html.disable", true);
+    bannerAction.setName("previewBannerAction");
     bannerAction.setVisible(false);
     bannerAction.addActionListener(event -> bannerCallback.run());
     dismissAssetHint.setToolTipText("Dismiss this hint for this site");
+    dismissAssetHint.setName("previewDismissAssetHint");
+    dismissAssetHint.putClientProperty("studio.actionId", "scene.dismiss-asset-hint");
     dismissAssetHint.setFocusable(true);
     dismissAssetHint.addActionListener(event -> dismissAsset.run());
+    bannerDetails.setName("previewBannerDetails");
     bannerDetails.setVisible(false);
+    bannerActions.setOpaque(false);
+    int gap = StudioTheme.px("space-6");
+    bannerActions.add(bannerAction);
+    bannerActions.add(Box.createHorizontalStrut(gap));
+    bannerActions.add(bannerDetails);
+    bannerActions.add(Box.createHorizontalStrut(gap));
+    bannerActions.add(dismissAssetHint);
     banner.add(bannerText, BorderLayout.CENTER);
-    banner.add(
-        Ui.row(StudioTheme.px("space-6"), bannerAction, bannerDetails, dismissAssetHint),
-        BorderLayout.LINE_END);
+    banner.add(bannerActions, BorderLayout.LINE_END);
   }
 
   private void mountSelection() {
@@ -254,15 +272,63 @@ final class PreviewNotices {
     assetHint = false;
     bannerCallback = callback;
     dismissAssetHint.setVisible(false);
+    assetCopy =
+        CHOOSE_ASSETS.equals(id) && text != null && label != null
+            ? new AssetCopy(text, label)
+            : null;
     bannerText.setText(text);
     bannerText.setToolTipText(text);
     bannerAction.setText(label);
+    String accessibleAction = assetCopy == null ? null : assetCopy.action();
+    bannerAction.getAccessibleContext().setAccessibleName(accessibleAction);
+    bannerAction.setToolTipText(accessibleAction);
+    bannerText
+        .getAccessibleContext()
+        .setAccessibleName(assetCopy == null ? null : assetCopy.status());
     bannerAction.putClientProperty("studio.actionId", id);
     bannerDiagnostic =
         details == null ? null : new PreviewProgress(text, 0, 0, details, null, null);
     bannerAction.setVisible(label != null);
     bannerDetails.setVisible(details != null);
     banner.setVisible(label != null || details != null);
+  }
+
+  private final class BannerRow extends StudioPanel {
+    BannerRow() {
+      super(new BorderLayout(StudioTheme.px("space-8"), 0));
+    }
+
+    @Override
+    public void doLayout() {
+      if (assetCopy != null) {
+        if (assetHint) fitAssetCopy("No textures", "Add textures…");
+        else if (bannerDiagnostic != null) fitAssetCopy("Archive error", "Choose…");
+      }
+      super.doLayout();
+    }
+
+    private void fitAssetCopy(String compactStatus, String compactAction) {
+      // Measure the full copy and the other actions separately so the visible strings
+      // cannot move the breakpoint.
+      int otherActions =
+          bannerActions.getPreferredSize().width - bannerAction.getPreferredSize().width;
+      int fullWidth =
+          otherActions
+              + ((BorderLayout) getLayout()).getHgap()
+              + textControlWidth(bannerText, assetCopy.status())
+              + textControlWidth(bannerAction, assetCopy.action());
+      boolean full = fullWidth <= getWidth();
+      String status = full ? assetCopy.status() : compactStatus;
+      String action = full ? assetCopy.action() : compactAction;
+      if (!status.equals(bannerText.getText())) bannerText.setText(status);
+      if (!action.equals(bannerAction.getText())) bannerAction.setText(action);
+    }
+
+    private static int textControlWidth(JComponent component, String text) {
+      var font = component.getFontMetrics(component.getFont());
+      var insets = component.getInsets();
+      return SwingUtilities.computeStringWidth(font, text) + insets.left + insets.right;
+    }
   }
 
   boolean bannerRuns(String id) {

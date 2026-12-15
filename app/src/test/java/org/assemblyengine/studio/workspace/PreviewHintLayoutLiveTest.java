@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JTextArea;
@@ -29,6 +28,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,9 +36,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class PreviewHintLayoutLiveTest {
   private static final Dimension NARROW = new Dimension(250, 520);
+  private static final Dimension MEDIUM = new Dimension(320, 520);
+  private static final Dimension SHORT_WORKSPACE = new Dimension(960, 640);
+  private static final Dimension FULL_WORKSPACE = new Dimension(1440, 900);
   private static final ShapeId POINTS = new ShapeId("points", -1, null);
-  private static final Path SCREENSHOTS =
-      Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
 
   @TempDir Path temporary;
 
@@ -52,21 +53,98 @@ class PreviewHintLayoutLiveTest {
     try {
       openLandform(fixture, engine, view);
       for (boolean labeled : List.of(false, true)) {
-        SwingUtilities.invokeAndWait(() -> view.workspaceToolbar().previewLabels(labeled));
-        String name = labeled ? "landform-hint-labeled-rail" : "landform-hint-icon-rail";
-        ReviewScreenshotTest.shoot(name, theme, view.view3dPane(), NARROW);
-        var image = ImageIO.read(SCREENSHOTS.resolve(name + "-" + theme.id() + ".png").toFile());
-        onEdt(() -> {
-          checkNarrowPreview(view, image, labeled);
-          if (labeled) checkShortPreview(view);
-          assertPickerCancelFits(view);
-          return null;
-        });
+        checkLandformControls(view, theme, labeled);
       }
       captureCameraHintWithLabeledRail(view, theme);
+      checkAssetControls(view, theme);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void checkLandformControls(WorkspaceView view, Theme theme, boolean labeled)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.workspaceToolbar().previewLabels(labeled));
+    String name = labeled ? "landform-hint-labeled-rail" : "landform-hint-icon-rail";
+    var preview = view.view3dPane();
+    var image = captureCut(name, theme, preview, preview, NARROW, 0);
+    onEdt(() -> {
+      checkNarrowPreview(view, image, labeled);
+      if (labeled) checkShortPreview(view);
+      assertPickerCancelFits(view);
+      return null;
+    });
+    captureCut(name + "-320", theme, preview, preview, MEDIUM, 0);
+    captureCut(name + "-short-workspace", theme, view, preview, SHORT_WORKSPACE, 0);
+    captureCut(name + "-full-workspace", theme, view, preview, FULL_WORKSPACE, 0);
+    if (labeled) captureLongCut(view, theme, name);
+  }
+
+  private static void captureLongCut(WorkspaceView view, Theme theme, String name)
+      throws Exception {
+    var preview = view.view3dPane();
+    var slice = preview.sliceView();
+    int longCut = -1234567890;
+    var drawing =
+        onEdt(() -> {
+          preview.setSize(NARROW);
+          layout(preview);
+          var bounds = slice.drawingBounds();
+          slice.setLayerY(longCut);
+          return bounds;
+        });
+    try {
+      captureCut(name + "-long-value", theme, preview, preview, NARROW, longCut);
+      onEdt(() -> {
+        assertEquals(drawing, slice.drawingBounds());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> slice.setLayerY(0));
+    }
+  }
+
+  private static BufferedImage captureCut(
+      String name, Theme theme, Container root, View3dPane preview, Dimension size, int cut)
+      throws Exception {
+    // The slider UI positions its thumb on the resize event queued by this layout.
+    SwingUtilities.invokeAndWait(() -> {
+      root.setSize(size);
+      layout(root);
+    });
+    var image =
+        onEdt(() -> {
+          var capture = ReviewScreenshotTest.capture(root, size, () -> {});
+          PreviewControlPaintChecks.cut(root, preview, capture, cut);
+          return capture;
+        });
+    ReviewScreenshotTest.writeCapture(name, theme, image);
+    return image;
+  }
+
+  private static void checkAssetControls(WorkspaceView view, Theme theme) throws Exception {
+    var preview = view.view3dPane();
+    awaitState(() -> named(preview, "previewBannerText") != null, "the asset status");
+    for (boolean labeled : List.of(false, true)) {
+      SwingUtilities.invokeAndWait(() -> view.workspaceToolbar().previewLabels(labeled));
+      String name = labeled ? "asset-status-labeled-rail" : "asset-status-icon-rail";
+      captureAssets(name, theme, preview, preview, NARROW);
+      captureAssets(name + "-320", theme, preview, preview, MEDIUM);
+      captureAssets(name + "-short-workspace", theme, view, preview, SHORT_WORKSPACE);
+      captureAssets(name + "-full-workspace", theme, view, preview, FULL_WORKSPACE);
+    }
+  }
+
+  private static void captureAssets(
+      String name, Theme theme, Container root, View3dPane preview, Dimension size)
+      throws Exception {
+    var image =
+        onEdt(() -> {
+          var capture = ReviewScreenshotTest.capture(root, size, () -> {});
+          PreviewControlPaintChecks.assets(root, preview, capture);
+          return capture;
+        });
+    ReviewScreenshotTest.writeCapture(name, theme, image);
   }
 
   private static void openLandform(
@@ -77,7 +155,7 @@ class PreviewHintLayoutLiveTest {
     fixture.selectStoredInputs(engine);
     EarthworksWorkspaceFixture.awaitGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
-      view.setSize(1440, 900);
+      view.setSize(FULL_WORKSPACE);
       layout(view);
       view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN);
       view.dockHost().showPane("inspector");

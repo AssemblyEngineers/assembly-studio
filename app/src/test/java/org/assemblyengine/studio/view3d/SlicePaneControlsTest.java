@@ -8,15 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JSlider;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
@@ -30,6 +35,10 @@ import org.junit.jupiter.api.Test;
 
 class SlicePaneControlsTest {
   private static SliceSource source() {
+    return source(new SliceSource.Extent(0, 8, 3, 12, 8, 3));
+  }
+
+  private static SliceSource source(SliceSource.Extent extent) {
     return new SliceSource() {
       public Slice slice(Plane plane, int at, int limit) {
         var runs = new ArrayList<CellRun>();
@@ -39,7 +48,7 @@ class SlicePaneControlsTest {
       }
 
       public Optional<Extent> extent() {
-        return Optional.of(new Extent(0, 8, 3, 12, 8, 3));
+        return Optional.of(extent);
       }
 
       public int nearest(Plane plane, int middle) {
@@ -217,6 +226,125 @@ class SlicePaneControlsTest {
       for (var image : images.entrySet())
         View3dPaneTest.write(image.getValue(), image.getKey() + "-" + theme.id());
     }
+  }
+
+  @Test
+  void narrowCutRetainsExactValuesAndBothWaysToAdjust() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var pane = new SlicePane(ignored -> {}, ignored -> {});
+        try {
+          pane.useSource(
+              source(new SliceSource.Extent(0, Integer.MIN_VALUE, Integer.MIN_VALUE, 12, 8, 3)));
+          checkCutAtNarrowAndWideWidths(pane, Mode.PLAN);
+          checkCutAtNarrowAndWideWidths(pane, Mode.ELEVATION);
+        } finally {
+          pane.close();
+        }
+      }
+    });
+  }
+
+  private static void checkCutAtNarrowAndWideWidths(SlicePane pane, Mode mode) {
+    pane.enter(mode, 8, 3);
+    // The labeled rail leaves this width in a 250 px Preview.
+    pane.setSize(148, 320);
+    setCut(pane, mode, Integer.MIN_VALUE);
+    layout(pane);
+    var row = (SliceCutBar) pane.getComponent(0);
+    var adjust = (JComponent) row.getComponent(3);
+    var slider = (JSlider) row.getComponent(1);
+    var layers = (JButton) row.getComponent(4);
+    assertTrue(adjust.isVisible());
+    assertFalse(slider.isVisible());
+    assertEquals("", layers.getText());
+    assertEquals("Show or hide slice layers", layers.getAccessibleContext().getAccessibleName());
+    assertTrue(layers.isFocusable());
+    assertTrue(adjust.getWidth() >= adjust.getPreferredSize().width, adjust.getBounds().toString());
+    assertTrue(adjust.isFocusable());
+    assertContained(adjust, pane);
+    var drawing = pane.view().drawingBounds();
+
+    press(adjust, "RIGHT");
+    assertEquals(Integer.MIN_VALUE + 1, cut(pane, mode));
+    press(adjust, "LEFT");
+    assertEquals(Integer.MIN_VALUE, cut(pane, mode));
+    press(adjust, "LEFT");
+    assertEquals(Integer.MIN_VALUE, cut(pane, mode));
+    assertEquals(drawing, pane.view().drawingBounds());
+
+    setCut(pane, mode, Integer.MAX_VALUE);
+    layout(pane);
+    assertTrue(adjust.isVisible());
+    assertTrue(adjust.getWidth() >= adjust.getPreferredSize().width);
+    assertEquals(drawing, pane.view().drawingBounds());
+
+    pane.setSize(320, 320);
+    layout(pane);
+    assertFalse(adjust.isVisible());
+    assertTrue(slider.isVisible());
+    assertEquals(Integer.MAX_VALUE, slider.getValue());
+    assertTrue(slider.getWidth() >= slider.getMinimumSize().width);
+    var value = (JLabel) row.getComponent(2);
+    assertEquals(Integer.toString(Integer.MAX_VALUE), value.getText());
+    assertTrue(value.getWidth() >= value.getPreferredSize().width);
+    assertEquals(drawing.y, pane.view().drawingBounds().y);
+  }
+
+  @Test
+  void theInlineTrackStaysPutAcrossDigitBoundariesAndRespondsToTheMouse() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        pane.useSource(source(new SliceSource.Extent(0, 0, 3, 12, 80, 3)));
+        pane.enter(Mode.PLAN, 9, 3);
+        pane.setSize(218, 320);
+        layout(pane);
+        var row = (SliceCutBar) pane.getComponent(0);
+        var slider = (JSlider) row.getComponent(1);
+        assertTrue(slider.isVisible());
+        assertEquals(new Rectangle(slider.getSize()), slider.getVisibleRect());
+        var track = slider.getBounds();
+        press(slider, "RIGHT");
+        assertEquals(10, pane.view().layerY());
+        layout(pane);
+        assertEquals(track, slider.getBounds());
+        clickTrack(slider, slider.getWidth() - 1);
+        assertTrue(pane.view().layerY() > 10);
+        press(slider, "HOME");
+        assertEquals(slider.getMinimum(), pane.view().layerY());
+        layout(pane);
+        assertEquals(track, slider.getBounds());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static void clickTrack(JSlider slider, int x) {
+    int y = slider.getHeight() / 2;
+    slider.dispatchEvent(
+        new MouseEvent(slider, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+    slider.dispatchEvent(
+        new MouseEvent(
+            slider, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+  }
+
+  private static void press(JComponent control, String key) {
+    var binding = control.getInputMap().get(KeyStroke.getKeyStroke(key));
+    assertNotNull(binding, key);
+    control.getActionMap().get(binding).actionPerformed(new ActionEvent(control, 0, key));
+  }
+
+  private static int cut(SlicePane pane, Mode mode) {
+    return mode == Mode.PLAN ? pane.view().layerY() : pane.view().sectionZ();
+  }
+
+  private static void setCut(SlicePane pane, Mode mode, int at) {
+    if (mode == Mode.PLAN) pane.view().setLayerY(at);
+    else pane.view().setSectionZ(at);
   }
 
   @Test
@@ -425,9 +553,8 @@ class SlicePaneControlsTest {
       SlicePane pane, Mode mode, int width, java.util.Map<String, BufferedImage> images) {
     pane.setSize(width, 320);
     layout(pane);
-    var row = (PaneContent) pane.getComponent(0);
-    var controls = (Container) row.getComponent(0);
-    var axis = (JLabel) controls.getComponent(0);
+    var row = (SliceCutBar) pane.getComponent(0);
+    var axis = (JLabel) row.getComponent(0);
     var slider = (JSlider) axis.getLabelFor();
     var show = button(pane, "Layers");
     assertTrue(show.isFocusable());
