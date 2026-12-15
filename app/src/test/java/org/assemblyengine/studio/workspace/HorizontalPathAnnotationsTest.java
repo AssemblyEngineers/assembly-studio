@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -148,7 +149,14 @@ class HorizontalPathAnnotationsTest {
             draft.introText().getText());
         draft.primaryButton().doClick(0);
         assertFalse(draft.dismissed());
-        assertEquals("error", field(draft, 1).getClientProperty("JComponent.outline"));
+        var y = field(draft, 1);
+        assertEquals("error", y.getClientProperty("JComponent.outline"));
+        assertEquals(
+            "Enter a whole number for Y, such as 64.",
+            y.getAccessibleContext().getAccessibleDescription());
+        assertNull(field(draft, 0).getClientProperty("JComponent.outline"));
+        assertNull(field(draft, 2).getClientProperty("JComponent.outline"));
+        assertEquals(List.of("8", "", "8"), coordinates(draft));
         assertTrue(fixture.panel.notes().isEmpty());
       });
       ReviewScreenshotTest.shootEveryTheme(

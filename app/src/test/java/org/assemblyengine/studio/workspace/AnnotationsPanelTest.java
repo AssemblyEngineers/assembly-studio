@@ -594,25 +594,32 @@ class AnnotationsPanelTest {
   @EnumSource(Theme.class)
   void invalidAnnotationMarksItsFieldsWithoutClosingTheForm(Theme theme) throws Exception {
     open(theme);
-    var ready = new AtomicReference<org.assemblyengine.studio.ui.DialogScaffold>();
-    SwingUtilities.invokeAndWait(() -> {
-      var x = new javax.swing.JTextField("invalid");
-      var y = new javax.swing.JTextField("68");
-      var z = new javax.swing.JTextField("32");
-      var note = new JTextArea(4, 24);
-      var dialog = panel.annotationForm(List.of(x, y, z), note, Optional.empty(), null, true);
-      dialog.primaryButton().doClick();
-      assertFalse(dialog.dismissed());
-      assertEquals("error", x.getClientProperty("JComponent.outline"));
-      assertEquals(
-          "Enter a whole number for X from -2147483648 to 2147483647.",
-          x.getAccessibleContext().getAccessibleDescription());
-      assertNull(y.getClientProperty("JComponent.outline"));
-      assertEquals("Enter a note.", note.getAccessibleContext().getAccessibleDescription());
-      ready.set(dialog);
-    });
+    var dialog =
+        edt(() -> {
+          var note = new JTextArea(4, 24);
+          var draft = panel.addForm(null, note);
+          var form = find(draft, FormLayout.Form.class);
+          var x = (JTextField) form.fieldAt(0, 0);
+          var y = (JTextField) form.fieldAt(1, 0);
+          var z = (JTextField) form.fieldAt(2, 0);
+          x.setText("west");
+          z.setText("-2147483649");
+          assertEquals("annotations.add-at", draft.defaultButton().getActionCommand());
+          draft.defaultButton().doClick(0);
+          assertFalse(draft.dismissed());
+          assertEquals("error", x.getClientProperty("JComponent.outline"));
+          assertEquals(
+              "Enter a whole number for X, such as 64.",
+              x.getAccessibleContext().getAccessibleDescription());
+          assertNull(y.getClientProperty("JComponent.outline"));
+          assertEquals(
+              "Z is too low. The minimum is -2,147,483,648.",
+              z.getAccessibleContext().getAccessibleDescription());
+          assertEquals("Enter a note.", note.getAccessibleContext().getAccessibleDescription());
+          return draft;
+        });
     ReviewScreenshotTest.shoot(
-        "annotation-inline-errors", theme, ready.get(), ready.get().getPreferredSize());
+        "annotation-inline-errors", theme, dialog, edt(dialog::getPreferredSize));
   }
 
   @ParameterizedTest
@@ -697,7 +704,43 @@ class AnnotationsPanelTest {
           return view;
         });
     WorkspaceTestSupport.awaitLoaded(reopened);
-    assertEquals(Annotation.Status.DONE, edt(() -> panel.notes().getFirst().status()));
+    editReopenedAnnotation(site, annotation.id());
+  }
+
+  private void editReopenedAnnotation(Path site, String id) throws Exception {
+    var original = edt(() -> panel.notes().getFirst());
+    assertEquals(id, original.id());
+    assertEquals(Annotation.Status.DONE, original.status());
+    var dialog = edt(() -> panel.editForm(original, new JTextArea(original.note(), 4, 24)));
+    var x =
+        edt(() -> {
+          var form = find(dialog, FormLayout.Form.class);
+          var field = (JTextField) form.fieldAt(0, 0);
+          assertEquals("grade › Area 1", dialog.introText().getText());
+          assertEquals("6", field.getText());
+          assertEquals("annotations.edit", dialog.defaultButton().getActionCommand());
+          field.setText("-17.5");
+          dialog.defaultButton().doClick(0);
+          assertFalse(dialog.dismissed());
+          assertEquals(
+              "Enter a whole number for X, such as 64.",
+              field.getAccessibleContext().getAccessibleDescription());
+          return field;
+        });
+    assertEquals(List.of(original), Annotations.read(site));
+    SwingUtilities.invokeAndWait(() -> {
+      x.setText("-17");
+      dialog.defaultButton().doClick(0);
+    });
+    awaitAnnotation(() -> edtUnchecked(dialog::dismissed));
+    var saved = Annotations.read(site).getFirst();
+    assertEquals(Optional.of(new Annotation.Position(-17, -60, 7)), saved.at());
+    assertEquals(original.id(), saved.id());
+    assertEquals(original.element(), saved.element());
+    assertEquals(original.file(), saved.file());
+    assertEquals(original.memberAddress(), saved.memberAddress());
+    assertEquals(original.status(), saved.status());
+    assertEquals(original.note(), saved.note());
   }
 
   private Annotation addGradeAnnotation(Annotation.Position at) throws Exception {

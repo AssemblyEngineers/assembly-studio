@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -113,16 +114,35 @@ final class AnnotationForm {
     JTextField firstInvalid = null;
     for (int i = 0; i < values.length; i++) {
       var field = coordinates.get(i);
+      var text = field.getText().strip();
       String error = null;
       try {
-        values[i] = Integer.parseInt(field.getText().strip());
+        values[i] = Integer.parseInt(text);
       } catch (NumberFormatException invalid) {
-        error = "Enter a whole number for " + AXES.get(i) + " from -2147483648 to 2147483647.";
+        error = invalidCoordinateMessage(AXES.get(i), text);
         if (firstInvalid == null) firstInvalid = field;
       }
       fieldFeedback(field, form.hintAt(i, 0), COORDINATE_HINT, error);
     }
     return new CoordinateInput(values, firstInvalid);
+  }
+
+  private static String invalidCoordinateMessage(String axis, String text) {
+    if (!hasWholeNumberSyntax(text)) return "Enter a whole number for " + axis + ", such as 64.";
+    return text.charAt(0) == '-'
+        ? String.format(Locale.ROOT, "%s is too low. The minimum is %,d.", axis, Integer.MIN_VALUE)
+        : String.format(
+            Locale.ROOT, "%s is too high. The maximum is %,d.", axis, Integer.MAX_VALUE);
+  }
+
+  private static boolean hasWholeNumberSyntax(String text) {
+    // Match parseInt's sign and digit rules so a failed parse of this shape means overflow.
+    int start = text.startsWith("-") || text.startsWith("+") ? 1 : 0;
+    if (text.length() == start) return false;
+    for (int i = start; i < text.length(); i++) {
+      if (Character.digit(text.charAt(i), 10) < 0) return false;
+    }
+    return true;
   }
 
   private boolean validateNote() {
@@ -164,7 +184,9 @@ final class AnnotationForm {
     field.putClientProperty("JComponent.outline", error == null ? null : "error");
     field.getAccessibleContext().setAccessibleDescription(error);
     StudioTheme.fg(hint, error == null ? "text-muted" : "danger-text");
-    hint.setText(error == null ? example : error);
+    var message = error == null ? example : error;
+    hint.setText(message);
+    hint.getAccessibleContext().setAccessibleName(message);
   }
 
   private void outlineNote(boolean invalid) {

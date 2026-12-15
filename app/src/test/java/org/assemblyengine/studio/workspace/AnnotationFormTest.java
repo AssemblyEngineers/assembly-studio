@@ -2,8 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.Component;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -14,14 +17,151 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FormLayout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class AnnotationFormTest {
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          ''                                | Enter a whole number for %s, such as 64.
+          '   '                             | Enter a whole number for %s, such as 64.
+          west                              | Enter a whole number for %s, such as 64.
+          +                                 | Enter a whole number for %s, such as 64.
+          -                                 | Enter a whole number for %s, such as 64.
+          -64.5                             | Enter a whole number for %s, such as 64.
+          64.0                              | Enter a whole number for %s, such as 64.
+          2,147,483,647                     | Enter a whole number for %s, such as 64.
+          999999999999999999999999999999.5   | Enter a whole number for %s, such as 64.
+          +2147483648                       | %s is too high. The maximum is 2,147,483,647.
+          -2147483649                       | %s is too low. The minimum is -2,147,483,648.
+          999999999999999999999999999999     | %s is too high. The maximum is 2,147,483,647.
+          -999999999999999999999999999999    | %s is too low. The minimum is -2,147,483,648.
+          -٢١٤٧٤٨٣٦٤٩                       | %s is too low. The minimum is -2,147,483,648.
+          """)
+  void eachAxisExplainsInvalidInputAndPreservesTheDraft(String input, String message)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var axes = List.of("X", "Y", "Z");
+      var valid = List.of("\u2003-0000000000002147483648\u2003", "+٢١٤٧٤٨٣٦٤٧", "-00064");
+      var fields = valid.stream().map(JTextField::new).toList();
+      var drafts = new ArrayList<AnnotationForm.Draft>();
+      var note = new JTextArea("Check the corner.");
+      var dialog =
+          new AnnotationForm(
+                  fields,
+                  note,
+                  false,
+                  "",
+                  true,
+                  () -> true,
+                  draft -> {
+                    drafts.add(draft);
+                    return CompletableFuture.completedFuture(null);
+                  })
+              .scaffold();
+      var form = WorkspaceTestSupport.component(dialog, FormLayout.Form.class);
+      for (int axis = 0; axis < axes.size(); axis++) {
+        var field = fields.get(axis);
+        var axisName = axes.get(axis);
+        assertEquals(axisName, form.labelAt(axis, 0).getText());
+        assertSame(field, form.labelAt(axis, 0).getLabelFor());
+        field.setText(input);
+        dialog.primaryButton().doClick(0);
+        assertFalse(dialog.dismissed());
+        assertTrue(drafts.isEmpty());
+        for (int row = 0; row < axes.size(); row++) {
+          assertEquals(row == axis ? input : valid.get(row), fields.get(row).getText());
+          assertCoordinateFeedback(form, row, row == axis ? message.formatted(axisName) : null);
+        }
+        assertEquals("Check the corner.", note.getText());
+        field.setText(valid.get(axis));
+      }
+
+      dialog.primaryButton().doClick(0);
+      assertTrue(dialog.dismissed());
+      for (int row = 0; row < axes.size(); row++) assertCoordinateFeedback(form, row, null);
+      assertEquals(
+          List.of(
+              new AnnotationForm.Draft(
+                  Optional.of(new Annotation.Position(Integer.MIN_VALUE, Integer.MAX_VALUE, -64)),
+                  "Check the corner.")),
+          drafts);
+    });
+  }
+
+  private static void assertCoordinateFeedback(FormLayout.Form form, int row, String error) {
+    var field = form.fieldAt(row, 0);
+    var hint = form.hintAt(row, 0);
+    assertEquals(error == null ? null : "error", field.getClientProperty("JComponent.outline"));
+    assertEquals(error, field.getAccessibleContext().getAccessibleDescription());
+    assertEquals(error == null ? "Whole number, for example 64." : error, hint.getText());
+    assertEquals(hint.getText(), hint.getAccessibleContext().getAccessibleName());
+  }
+
+  @Test
+  void defaultSubmitRequestsFocusInCoordinateOrderThenTheNote() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var focusRequests = new ArrayList<Component>();
+      var x = new FocusField("west", focusRequests);
+      var y = new FocusField("", focusRequests);
+      var z = new FocusField("-1.5", focusRequests);
+      var note =
+          new JTextArea() {
+            @Override
+            public boolean requestFocusInWindow() {
+              return focusRequests.add(this);
+            }
+          };
+      var dialog =
+          new AnnotationForm(
+                  List.of(x, y, z),
+                  note,
+                  false,
+                  "",
+                  true,
+                  () -> true,
+                  draft -> fail("The note is still missing."))
+              .scaffold();
+      var submit = dialog.defaultButton();
+      assertSame(dialog.primaryButton(), submit);
+      submit.doClick(0);
+      x.setText("-1");
+      submit.doClick(0);
+      y.setText("-2");
+      submit.doClick(0);
+      z.setText("-3");
+      submit.doClick(0);
+      assertEquals(List.of(x, y, z, note), focusRequests);
+      assertFalse(dialog.dismissed());
+    });
+  }
+
+  private static final class FocusField extends JTextField {
+    private final List<Component> focusRequests;
+
+    FocusField(String text, List<Component> focusRequests) {
+      super(text);
+      this.focusRequests = focusRequests;
+    }
+
+    @Override
+    public boolean requestFocusInWindow() {
+      return focusRequests.add(this);
+    }
+  }
+
   @Test
   void aFailedSaveKeepsTheDraftEditableAndRetryUsesItsCurrentValues() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
