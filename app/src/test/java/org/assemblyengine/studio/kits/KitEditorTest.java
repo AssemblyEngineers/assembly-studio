@@ -28,10 +28,12 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.SpanTypesFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The grid editor: it paints a kit section from the keyboard and round-trips it to its file,
 /// through a kit format only the test extension knows.
@@ -41,6 +43,12 @@ class KitEditorTest {
   private static final String KIT = "kits/stone.testkit";
 
   @TempDir Path temporary;
+
+  private enum PromptChange {
+    BEFORE_ASKING,
+    WHILE_ASKING,
+    CLOSE_WHILE_ASKING
+  }
 
   @Test
   void paintsASectionAndRoundTripsItToItsFile() throws Exception {
@@ -275,7 +283,16 @@ class KitEditorTest {
       SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed()));
 
       answer[0] = KitEditor.RELOAD;
-      SwingUtilities.invokeAndWait(() -> saved.set(editor[0].save()));
+      SwingUtilities.invokeAndWait(() ->
+          saved.set(
+              editor[0]
+                  .save()
+                  .thenApply(outcome -> {
+                    assertTrue(SwingUtilities.isEventDispatchThread());
+                    assertFalse(editor[0].saving());
+                    assertTrue(reloaded[0], "the host reopens the file before completion");
+                    return outcome;
+                  })));
       assertEquals(
           Optional.of("Reloaded " + KIT + " from disk."), saved.get().get(10, TimeUnit.SECONDS));
       assertTrue(reloaded[0], "the host reopens the file");
@@ -291,7 +308,7 @@ class KitEditorTest {
     }
   }
 
-  @Test
+  @RepeatedTest(6)
   void overwriteMustNotReplaceASecondSaveDuringTheKitPrompt() throws Exception {
     try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
       var file = fixture.site.resolve(KIT);
@@ -325,6 +342,148 @@ class KitEditorTest {
       assertEquals(1, asked.size());
       assertTrue(result.orElseThrow().contains("changed again"));
       SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed()));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aFailingReloadFinishesTheSaveEvenIfTheHostClosesTheEditor(boolean closes) throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var document = StudioDocument.openInSite(fixture.site, Path.of(KIT));
+      var theirs = Files.readString(file) + "# disk edit\n";
+      Files.writeString(file, theirs);
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var unload = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var editor = new KitEditor(document, KIT, format(fixture));
+        editor.chooseFill("leg");
+        editor.paintCell();
+        editor.onConflict(
+            path -> KitEditor.RELOAD,
+            () -> {
+              assertEquals(Optional.of("The kit is still saving."), editor.save().getNow(null));
+              editor.moveTo(1, 0);
+              editor.paintCell();
+              unload.set(editor.saveOnUnload());
+              if (closes) editor.releaseFormat();
+              throw new IllegalStateException("Reopen failed");
+            });
+        saved.set(
+            editor
+                .save()
+                .thenApply(outcome -> {
+                  assertFalse(editor.saving());
+                  assertTrue(editor.changed());
+                  return outcome;
+                }));
+      });
+
+      var failure = Optional.of("Studio couldn't reload " + KIT + " from disk.");
+      assertEquals(failure, saved.get().get(10, TimeUnit.SECONDS));
+      assertEquals(failure, unload.get().get(10, TimeUnit.SECONDS));
+      assertEquals(theirs, Files.readString(file));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(PromptChange.class)
+  void aReloadAnswerCannotOutliveItsPrompt(PromptChange change) throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var document = StudioDocument.openInSite(fixture.site, Path.of(KIT));
+      var theirs = Files.readString(file) + "# disk edit\n";
+      Files.writeString(file, theirs);
+      var reloaded = new ArrayList<String>();
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var editor = new KitEditor(document, KIT, format(fixture));
+        editor.chooseFill("leg");
+        editor.paintCell();
+        Runnable replace =
+            () -> editor.onConflict(ignored -> KitEditor.RELOAD, () -> reloaded.add("replacement"));
+        editor.onConflict(
+            path -> {
+              if (change == PromptChange.CLOSE_WHILE_ASKING) editor.releaseFormat();
+              else replace.run();
+              return KitEditor.RELOAD;
+            },
+            () -> reloaded.add("original"));
+        saved.set(
+            editor
+                .save()
+                .thenApply(outcome -> {
+                  assertTrue(reloaded.isEmpty());
+                  assertFalse(editor.saving());
+                  assertTrue(editor.changed());
+                  return outcome;
+                }));
+        if (change == PromptChange.BEFORE_ASKING) replace.run();
+      });
+
+      var message =
+          change == PromptChange.CLOSE_WHILE_ASKING
+              ? "Reopen " + KIT + " once its extension is on."
+              : "Reopen " + KIT + " to read it from disk.";
+      assertEquals(Optional.of(message), saved.get().get(10, TimeUnit.SECONDS));
+      assertEquals(theirs, Files.readString(file));
+    }
+  }
+
+  @RepeatedTest(6)
+  void parallelConflictSavesUseOnlyTheirOwnDecisions() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var other = Files.copy(file, file.resolveSibling("brick.testkit"));
+      var keepDocument = StudioDocument.openInSite(fixture.site, Path.of(KIT));
+      var otherPath = fixture.site.relativize(other);
+      var overwriteDocument = StudioDocument.openInSite(fixture.site, otherPath);
+      var before = Files.readString(file);
+      var theirs = before + "# disk edit\n";
+      Files.writeString(file, theirs);
+      Files.writeString(other, before + "# another disk edit\n");
+      var kept = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var overwritten = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var format = format(fixture);
+        var keep = new KitEditor(keepDocument, KIT, format);
+        var overwrite = new KitEditor(overwriteDocument, "kits/brick.testkit", format);
+        keep.chooseFill("");
+        keep.paintCell();
+        overwrite.chooseFill("leg");
+        overwrite.paintCell();
+        keep.onConflict(path -> KitEditor.KEEP, () -> {});
+        overwrite.onConflict(path -> KitEditor.OVERWRITE, () -> {});
+        kept.set(
+            keep.save()
+                .thenApply(outcome -> {
+                  assertFalse(keep.saving());
+                  assertTrue(keep.changed());
+                  return outcome;
+                }));
+        overwritten.set(
+            overwrite
+                .save()
+                .thenApply(outcome -> {
+                  assertFalse(overwrite.saving());
+                  assertFalse(overwrite.changed());
+                  return outcome;
+                }));
+        assertTrue(keep.saving());
+        assertTrue(overwrite.saving());
+      });
+
+      assertEquals(
+          Optional.of(KIT + " changed on disk. Nothing saved; your painting is still open."),
+          kept.get().get(10, TimeUnit.SECONDS));
+      assertEquals(Optional.empty(), overwritten.get().get(10, TimeUnit.SECONDS));
+      assertEquals(theirs, Files.readString(file));
+      assertEquals(
+          before.replace("\nbarrier . . . . . barrier\n", "\nleg . . . . . barrier\n"),
+          Files.readString(other));
     }
   }
 

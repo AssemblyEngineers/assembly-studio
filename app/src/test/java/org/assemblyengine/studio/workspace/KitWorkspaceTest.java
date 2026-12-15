@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,10 +15,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.TestKitFormat;
+import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -358,6 +361,101 @@ class KitWorkspaceTest {
         return null;
       });
     }
+  }
+
+  @Test
+  void aConflictReloadRetiresTheOldPaneBeforeTheSaveContinues() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    var file = copyKit(opened);
+    var relative = opened.site().root().relativize(file);
+    var format = new TestKitFormat();
+    var offer =
+        ExtensionUiFixture.edt(
+            () -> view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
+    try {
+      ExtensionUiFixture.edt(() -> offer.open(relative)).get(10, TimeUnit.SECONDS);
+      var old = ExtensionUiFixture.edt(() -> view.kitPanes().editors().getFirst());
+      var pane =
+          ExtensionUiFixture.edt(() ->
+              view.extensionPanes().panes().stream()
+                  .filter(spec -> SwingUtilities.isDescendingFrom(old, spec.component()))
+                  .findFirst()
+                  .orElseThrow());
+      var theirs =
+          Files.readString(file)
+                  .replace("\nbarrier . . . . . barrier\n", "\nsurface . . . . . barrier\n")
+              + "# disk edit\n";
+      Files.writeString(file, theirs);
+
+      var reloaded = ExtensionUiFixture.edt(() -> nextKitMount(view.extensionPanes(), pane.id()));
+      var saved =
+          ExtensionUiFixture.edt(() -> {
+            old.chooseFill("leg");
+            old.paintCell();
+            view.conflictTestHook(path -> {
+              assertEquals(relative, path);
+              return KitEditor.RELOAD;
+            });
+            return view.kitPanes()
+                .save(old)
+                .thenApply(outcome -> {
+                  assertTrue(SwingUtilities.isEventDispatchThread());
+                  assertFalse(view.kitPanes().editors().contains(old));
+                  assertNull(view.extensionPanes().find(pane.id()));
+                  assertFalse(view.kitPanes().saving());
+                  assertEquals(Optional.of("The kit is closed."), old.save().getNow(null));
+                  return outcome;
+                });
+          });
+      assertEquals(
+          Optional.of("Reloaded " + old.shownPath() + " from disk."),
+          saved.get(10, TimeUnit.SECONDS));
+      var replacement = reloaded.get(10, TimeUnit.SECONDS);
+      assertEquals(theirs, Files.readString(file));
+
+      var resaved =
+          ExtensionUiFixture.edt(() -> {
+            var editor = view.kitPanes().editors().getFirst();
+            assertNotSame(old, editor);
+            assertTrue(SwingUtilities.isDescendingFrom(editor, replacement.component()));
+            assertEquals("surface", editor.kit().sections().getFirst().cell(0, 0));
+            assertFalse(editor.changed());
+            view.conflictTestHook(path -> {
+              throw new AssertionError("Reload must use the disk version");
+            });
+            editor.chooseFill("leg");
+            editor.paintCell();
+            return view.kitPanes().save(editor);
+          });
+      assertEquals(Optional.empty(), resaved.get(10, TimeUnit.SECONDS));
+      assertEquals(
+          theirs.replace("\nsurface . . . . . barrier\n", "\nleg . . . . . barrier\n"),
+          Files.readString(file));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        offer.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  private static CompletableFuture<PaneSpec> nextKitMount(PaneRegistry panes, String id) {
+    var mounted = new CompletableFuture<PaneSpec>();
+    var unsubscribe =
+        panes.subscribe(
+            new PaneRegistry.Listener() {
+              @Override
+              public void added(PaneSpec spec) {
+                if (spec.id().equals(id)) mounted.complete(spec);
+              }
+
+              @Override
+              public void removed(PaneSpec spec) {}
+            });
+    mounted.thenRun(unsubscribe);
+    return mounted;
   }
 
   @Test

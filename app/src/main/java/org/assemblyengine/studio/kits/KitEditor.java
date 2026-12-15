@@ -80,8 +80,7 @@ public final class KitEditor extends StudioPanel {
   private long revision;
   private Runnable saveAction = this::save;
   private Runnable onChange = () -> {};
-  private ToIntFunction<Path> conflict = path -> KEEP;
-  private Runnable reload = () -> {};
+  private ConflictPrompt conflict = new ConflictPrompt(path -> KEEP, () -> {});
 
   /// The answers to a kit file that changed on disk, as for a design file.
   public static final int OVERWRITE = 0;
@@ -230,8 +229,7 @@ public final class KitEditor extends StudioPanel {
   /// How a save asks about a kit file that changed on disk since it was opened: `decide` answers
   /// [#OVERWRITE], [#RELOAD] or [#KEEP], and `reload` reopens the file from disk for the second.
   public void onConflict(ToIntFunction<Path> decide, Runnable reload) {
-    conflict = Objects.requireNonNull(decide);
-    this.reload = Objects.requireNonNull(reload);
+    conflict = new ConflictPrompt(Objects.requireNonNull(decide), Objects.requireNonNull(reload));
   }
 
   public String shownPath() {
@@ -282,7 +280,7 @@ public final class KitEditor extends StudioPanel {
 
   /// Writes the painted kit through the extension's format and saves the file away from the event
   /// thread. Completes on the event thread with why it couldn't, or empty once the file holds a kit
-  /// that reads back as painted.
+  /// that reads back as painted. On reload, completion follows the host's request to reopen.
   public CompletableFuture<Optional<String>> save() {
     if (saving()) return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
     return saveAfter(null);
@@ -327,7 +325,7 @@ public final class KitEditor extends StudioPanel {
     } finally {
       serializing = false;
     }
-    var next = new SaveWrite(text, revision, new CompletableFuture<>());
+    var next = new SaveWrite(text, revision, conflict, new CompletableFuture<>());
     if (previous == null) return startWrite(next);
     return previous
         .done()
@@ -335,7 +333,13 @@ public final class KitEditor extends StudioPanel {
             outcome.isEmpty() ? startWrite(next) : CompletableFuture.completedFuture(outcome));
   }
 
-  private record SaveWrite(String text, long revision, CompletableFuture<Optional<String>> done) {}
+  private record SaveWrite(
+      String text,
+      long revision,
+      ConflictPrompt prompt,
+      CompletableFuture<Optional<String>> done) {}
+
+  private record ConflictPrompt(ToIntFunction<Path> decide, Runnable reload) {}
 
   private CompletableFuture<Optional<String>> startWrite(SaveWrite pending) {
     pendingWrite = pending;
@@ -368,37 +372,79 @@ public final class KitEditor extends StudioPanel {
   }
 
   private void written(SaveWrite pending, StudioDocument.SaveConflict blocked, boolean retry) {
-    var done = pending.done();
-    if (blocked != null && retry) {
-      pendingWrite = null;
-      done.complete(
-          failed(
-              shownPath
-                  + " changed again on disk. Your painting is still open. Save again to review the latest change."));
-    } else if (blocked != null) {
-      int choice = conflict.applyAsInt(file);
-      if (choice == OVERWRITE) {
-        write(pending, blocked);
-        return;
+    try {
+      if (blocked == null) {
+        saved(pending);
+      } else if (retry) {
+        finishConflict(
+            pending,
+            shownPath
+                + " changed again on disk. Your painting is still open. Save again to review the latest change.");
+      } else {
+        resolveConflict(pending, blocked);
       }
-      pendingWrite = null;
-      if (choice == RELOAD) {
-        updateStatus();
-        done.complete(Optional.of("Reloaded " + shownPath + " from disk."));
-        reload.run();
-        return;
-      }
-      done.complete(
-          failed(shownPath + " changed on disk. Nothing saved; your painting is still open."));
-    } else {
-      pendingWrite = null;
-      original = pending.text();
-      savedHere = true;
-      if (revision == pending.revision()) changed = false;
-      updateStatus();
-      onChange.run();
-      done.complete(Optional.empty());
+    } catch (RuntimeException | Error failure) {
+      if (pendingWrite == pending) pendingWrite = null;
+      pending.done().completeExceptionally(failure);
+      throw failure;
     }
+  }
+
+  private void saved(SaveWrite pending) {
+    pendingWrite = null;
+    original = pending.text();
+    savedHere = true;
+    if (revision == pending.revision()) changed = false;
+    updateStatus();
+    onChange.run();
+    pending.done().complete(Optional.empty());
+  }
+
+  private void resolveConflict(SaveWrite pending, StudioDocument.SaveConflict blocked) {
+    int choice;
+    try {
+      choice = conflict.decide().applyAsInt(file);
+    } catch (RuntimeException | LinkageError failure) {
+      finishConflict(
+          pending, "Studio couldn't ask what to do with " + shownPath + ". Nothing saved.");
+      return;
+    }
+    switch (choice) {
+      // Approval belongs to this disk version even if the serialized write outlives its pane.
+      case OVERWRITE -> write(pending, blocked);
+      case RELOAD -> reload(pending);
+      default ->
+          finishConflict(
+              pending, shownPath + " changed on disk. Nothing saved; your painting is still open.");
+    }
+  }
+
+  private void reload(SaveWrite pending) {
+    if (format == null) {
+      finishConflict(pending, "Reopen " + shownPath + " once its extension is on.");
+      return;
+    }
+    // Unload can replace the callbacks before the conflict is delivered or during its prompt.
+    if (pending.prompt() != conflict) {
+      finishConflict(pending, "Reopen " + shownPath + " to read it from disk.");
+      return;
+    }
+    // The host can close this editor. Keep the write pending through the handoff so reentrant saves
+    // cannot start on a retiring editor, and publish only after the host has handled the request.
+    try {
+      pending.prompt().reload().run();
+    } catch (RuntimeException | LinkageError failure) {
+      finishConflict(pending, "Studio couldn't reload " + shownPath + " from disk.");
+      return;
+    }
+    pendingWrite = null;
+    if (format != null) updateStatus();
+    pending.done().complete(Optional.of("Reloaded " + shownPath + " from disk."));
+  }
+
+  private void finishConflict(SaveWrite pending, String reason) {
+    pendingWrite = null;
+    pending.done().complete(format == null ? Optional.of(reason) : failed(reason));
   }
 
   private Optional<String> failed(String reason) {
