@@ -37,8 +37,7 @@ class InspectorSingleRenderLiveTest {
   @TempDir Path temporary;
 
   @Test
-  void refreshKeepsTheControlsAndGeometryChangesBuildOneSuccessorWithTheFocusedDraft()
-      throws Exception {
+  void aRefreshPreservesAFocusedDraftUntilItsWrittenValueChanges() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var model = DemoSite.openLocal(fixture.site());
     var priorManager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
@@ -73,6 +72,8 @@ class InspectorSingleRenderLiveTest {
             60);
         SwingUtilities.invokeAndWait(() -> assertRestored(view, focus));
         assertEquals(2, builds.get(), "One settings tree per binding");
+        writeSlopeInEditor(view, focus);
+        assertEquals(3, builds.get(), "One settings tree for the newly written slope");
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
       }
@@ -162,6 +163,28 @@ class InspectorSingleRenderLiveTest {
     assertEquals(PAD, inspector.currentAddress());
     assertNotNull(named(inspector, "source-cut_slope--1-null"));
     assertFalse(view.editorPanel().currentText().contains("3/8"));
+  }
+
+  private static void writeSlopeInEditor(WorkspaceView view, WindowFocus focus) throws Exception {
+    var previous = onEdt(focus::getFocusOwner);
+    SwingUtilities.invokeAndWait(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      var line = "fits = [berm]";
+      int start = source.getText().indexOf(line);
+      assertTrue(start >= 0);
+      int end = start + line.length();
+      source.insert("\n  cut_slope = 1/2", end);
+    });
+    var inspector = view.elementInspector();
+    awaitState(
+        () ->
+            named(inspector, SLOPE) instanceof JTextField field
+                && field != previous
+                && focus.getFocusOwner() == field
+                && "1/2".equals(field.getText()),
+        "the newly written slope in the focused Inspector field",
+        60);
+    assertEquals(PAD, onEdt(inspector::currentAddress));
   }
 
   private static void assertDraftSelection(JTextField field) {

@@ -11,7 +11,6 @@ import java.awt.Container;
 import java.awt.event.ActionEvent;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -58,7 +57,7 @@ final class MemberInputLifecycleTest {
         assertEquals(new MemberValue.NumberValue("2/6"), request.value());
         form.saveProgress("slope", EditSaveProgress.WAITING);
 
-        form.referenceDetails(Map.of());
+        form.pictures(MemberForm.SettingPictures.NONE);
         var replacement = named(form, "field-slope", JTextField.class);
         assertNotSame(original, replacement);
         assertEquals("2/6", replacement.getText());
@@ -135,8 +134,7 @@ final class MemberInputLifecycleTest {
         var original = named(form, "field-faces", ReferenceList.class);
         original.runAction("inspector.pickReference");
         var first = picks.getFirst();
-        form.referenceDetails(
-            Map.of("wall", new ReferenceList.Reference("wall", "Wall", "", false)));
+        form.pictures(MemberForm.SettingPictures.NONE);
         assertEquals(1, first.closes().get());
 
         var replacement = named(form, "field-faces", ReferenceList.class);

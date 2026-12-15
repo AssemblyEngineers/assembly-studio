@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -492,19 +493,7 @@ class MemberFormTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.LIGHT);
       var fixture = new EarthworkFixture(false);
-      var pad = fixture.members.get(1);
-      var original =
-          ((MemberValue.RecordsValue) pad.written().orElseThrow().value()).rows().getFirst();
-      var changed = new MemberValue.RecordsValue(List.of(original, original));
-      fixture.members.set(
-          1,
-          new Member(
-              pad.name(),
-              pad.type(),
-              false,
-              pad.words(),
-              pad.fields(),
-              Optional.of(EarthworkFixture.written(changed))));
+      var original = duplicatePad(fixture.members);
       var shapes = new ElementShapes();
       shapes.rebuild(
           fixture.members,
@@ -513,9 +502,9 @@ class MemberFormTest {
       var selectionStrips = new ArrayList<Boolean>();
       var ref = new AtomicReference<MemberForm>();
       var form =
-          new MemberForm(
+          MemberForm.elementSettings(
               fixture.members,
-              List.of(),
+              new MemberForm.References(List.of()),
               null,
               (name, next, current, done) -> {
                 assertEquals("pads", name);
@@ -525,8 +514,18 @@ class MemberFormTest {
               id -> ref.get().runAction(id),
               fixture,
               shapes,
+              null,
+              JComponent::requestFocusInWindow,
+              new MemberForm.ElementControls(
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  strip -> selectionStrips.add(strip != null),
+                  MemberForm.EditAvailability.ALL),
               null);
-      form.onSelectionStrip(strip -> selectionStrips.add(strip != null));
       ref.set(form);
       assertEquals(
           "7 × 9 × 7  from 4, -64, 4",
@@ -565,6 +564,23 @@ class MemberFormTest {
       assertNotNull(named(form, "Area 1 Max Z", JTextField.class));
       assertNotNull(named(form, "Pad 2 Max Z", JTextField.class));
     });
+  }
+
+  private static Map<String, MemberValue> duplicatePad(List<Member> members) {
+    var pad = members.get(1);
+    var original =
+        ((MemberValue.RecordsValue) pad.written().orElseThrow().value()).rows().getFirst();
+    var value = new MemberValue.RecordsValue(List.of(original, original));
+    members.set(
+        1,
+        new Member(
+            pad.name(),
+            pad.type(),
+            pad.required(),
+            pad.words(),
+            pad.fields(),
+            Optional.of(EarthworkFixture.written(value))));
+    return original;
   }
 
   @Test

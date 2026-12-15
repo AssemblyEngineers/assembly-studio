@@ -133,7 +133,7 @@ class MemberFormInitializationTest {
             written("width", MemberType.INTEGER, new MemberValue.IntegerValue(4)),
             unset("path_length"),
             unset("ramp_length")),
-        List.of(),
+        new MemberForm.References(List.of()),
         null,
         (name, value, current, done) -> {},
         id -> {},
@@ -141,7 +141,8 @@ class MemberFormInitializationTest {
         null,
         null,
         component -> {},
-        form -> {},
+        new MemberForm.ElementControls(
+            null, null, null, null, null, null, null, MemberForm.EditAvailability.ALL),
         previous);
   }
 
@@ -168,7 +169,8 @@ class MemberFormInitializationTest {
         null,
         null,
         component -> {},
-        new MemberForm.ElementControls(cells, null, null, null, null, button -> {}, null),
+        new MemberForm.ElementControls(
+            cells, null, null, null, null, button -> {}, null, MemberForm.EditAvailability.ALL),
         previous);
   }
 

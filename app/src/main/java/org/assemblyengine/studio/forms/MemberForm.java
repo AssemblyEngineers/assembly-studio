@@ -109,26 +109,7 @@ public final class MemberForm extends StudioPanel {
       Supplier<String> gripFocusReason,
       Consumer<JButton> headerAction,
       Consumer<JComponent> selectionStrip,
-      EditAvailability edits) {
-    public ElementControls(
-        CellControls cells,
-        JButton readOnlyAction,
-        ChoiceRepair choiceRepair,
-        Span siteBounds,
-        Supplier<String> gripFocusReason,
-        Consumer<JButton> headerAction,
-        Consumer<JComponent> selectionStrip) {
-      this(
-          cells,
-          readOnlyAction,
-          choiceRepair,
-          siteBounds,
-          gripFocusReason,
-          headerAction,
-          selectionStrip,
-          EditAvailability.ALL);
-    }
-  }
+      EditAvailability edits) {}
 
   /// The bound declaration may support setting and removing a value independently.
   @FunctionalInterface
@@ -178,10 +159,12 @@ public final class MemberForm extends StudioPanel {
 
   /// The submitted spelling identifies a save even when a relayout replaces its text field.
   private static final class SubmittedInput {
+    final FocusTarget target;
     final String text;
     JTextField field;
 
-    SubmittedInput(JTextField field) {
+    SubmittedInput(FocusTarget target, JTextField field) {
+      this.target = target;
       this.field = field;
       text = field.getText();
     }
@@ -195,9 +178,7 @@ public final class MemberForm extends StudioPanel {
     }
 
     NumberField number() {
-      return field.getClientProperty("studio.numberField") instanceof NumberField number
-          ? number
-          : null;
+      return numberOf(field);
     }
 
     boolean isCurrent() {
@@ -205,13 +186,38 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private record Refusal(JPanel row, Prose text) {
+  private static final class Refusal {
+    final JPanel row;
+    final Prose text;
+    private JTextField source;
+    private String spelling;
+    private boolean submission;
+
+    Refusal(JPanel row, Prose text) {
+      this.row = row;
+      this.text = text;
+    }
+
     void show(String message) {
+      show(message, null, false);
+    }
+
+    void show(String message, JTextField source, boolean submission) {
+      this.source = message == null ? null : source;
+      spelling = this.source == null ? null : source.getText();
+      this.submission = submission;
       text.setText(message);
       text.setToolTipText(message);
       text.getAccessibleContext().setAccessibleName(message);
       text.setVisible(message != null);
       row.setVisible(message != null);
+    }
+
+    RejectedText forField(JTextField field, Span bounds) {
+      // A refusal can share a row with other fields, but it belongs to one spelling.
+      return field == source && field.getText().equals(spelling)
+          ? new RejectedText(text.getText(), bounds, submission)
+          : null;
     }
   }
 
@@ -253,7 +259,7 @@ public final class MemberForm extends StudioPanel {
   private JButton addSetting;
   private Consumer<JButton> headerAction;
 
-  private record Draft(Member member, MemberPresentation presentation, MemberValue initial) {}
+  private record Draft(Member member, MemberValue initial) {}
 
   private Draft draft;
   private String selectOnFocus;
@@ -361,37 +367,6 @@ public final class MemberForm extends StudioPanel {
     add(Ui.column(StudioTheme.px("space-2"), body, help), BorderLayout.NORTH);
   }
 
-  /// Lets hosts that configure through setters install their options before the same first render.
-  public static MemberForm elementSettings(
-      List<Member> members,
-      List<String> elements,
-      String readOnly,
-      Submit submit,
-      Consumer<String> actions,
-      MemberPresentation.Provider presentation,
-      ElementShapes shapes,
-      ShapeDrawing drawing,
-      Consumer<JComponent> requestFocus,
-      Consumer<MemberForm> configure,
-      MemberForm previous) {
-    var form =
-        new MemberForm(
-            members,
-            new References(elements),
-            readOnly,
-            submit,
-            actions,
-            presentation,
-            shapes,
-            drawing,
-            requestFocus,
-            null,
-            null);
-    configure.accept(form);
-    form.initialize(previous);
-    return form;
-  }
-
   public static MemberForm elementSettings(
       List<Member> members,
       References references,
@@ -429,10 +404,10 @@ public final class MemberForm extends StudioPanel {
     return form;
   }
 
-  /// The constructor sets up the model and shell. Each entry point installs its render inputs and
-  /// restores the view state before building the visible tree synchronously.
+  /// Install staged values before building the visible tree, then listen for shape changes.
   private void initialize(MemberForm previous) {
-    restore(previous == null ? null : previous.viewState());
+    if (previous == null) render();
+    else restore(previous);
     unsubscribe = shapes.listen(this::shapeChanged);
   }
 
@@ -518,13 +493,7 @@ public final class MemberForm extends StudioPanel {
   public void choiceRepair(ChoiceRepair repair) {
     if (Objects.equals(choiceRepair, repair)) return;
     choiceRepair = repair;
-    refreshControls();
-  }
-
-  public void onReadOnlyAction(JButton action) {
-    if (action == null) return;
-    readOnlyAction = action;
-    refreshControls();
+    render();
   }
 
   public void onInputChanged(Runnable listener) {
@@ -534,7 +503,7 @@ public final class MemberForm extends StudioPanel {
   public void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
     references =
         new References(references.elements(), references.details(), references.pictures(), picker);
-    refreshControls();
+    render();
   }
 
   /// Finds an extension's pictures for one of this form's element settings, by the setting's name.
@@ -554,13 +523,7 @@ public final class MemberForm extends StudioPanel {
   public void pictures(SettingPictures source) {
     references =
         new References(references.elements(), references.details(), source, references.picker());
-    refreshControls();
-  }
-
-  public void referenceDetails(Map<String, ReferenceList.Reference> details) {
-    references =
-        new References(references.elements(), details, references.pictures(), references.picker());
-    refreshControls();
+    render();
   }
 
   private Runnable uncheckedLevel = () -> {};
@@ -659,7 +622,7 @@ public final class MemberForm extends StudioPanel {
             : changeAddress != null && changeAddress.member().equals(savingMember)
                 ? refusalFor(changeAddress)
                 : errors.get(new ShapeId(savingMember, -1, null));
-    var row = refusal == null ? null : refusal.row();
+    var row = refusal == null ? null : refusal.row;
     var target = row == null ? null : row.getParent();
     var previous = saveRow.getParent();
     if (previous == target
@@ -713,15 +676,6 @@ public final class MemberForm extends StudioPanel {
   private EditAvailability editAvailability = EditAvailability.ALL;
   private Member inlineAdoption;
 
-  public void cellControls(CellControls controls) {
-    cellControls = controls;
-  }
-
-  public void onHeaderAction(Consumer<JButton> mount) {
-    headerAction = mount;
-    refreshControls();
-  }
-
   public void refreshDrawingAvailability() {
     drawGates.forEach(Runnable::run);
   }
@@ -729,16 +683,6 @@ public final class MemberForm extends StudioPanel {
   public void setSiteBounds(Span bounds) {
     siteBounds = bounds;
     refreshDrawingAvailability();
-  }
-
-  public void onSelectionStrip(Consumer<JComponent> mount) {
-    mountSelection = mount;
-    if (inputs != null) refreshSelectionStrip();
-  }
-
-  private void refreshControls() {
-    // Legacy configuration setters also serve live forms.
-    if (inputs != null) render();
   }
 
   private MemberPresentation p(Member member) {
@@ -887,8 +831,9 @@ public final class MemberForm extends StudioPanel {
     bindSetupCancel(page);
     body.add(page, BorderLayout.NORTH);
     if (submittedInput != null
-        && named(page, submittedInput.field.getName()) instanceof JTextField field)
-      submittedInput.rebind(field);
+        && focusDestination(submittedInput.target) instanceof JTextField field
+        && field.isEnabled()
+        && field.isEditable()) submittedInput.rebind(field);
     if (savingMember != null) mountSaveProgress();
   }
 
@@ -2345,7 +2290,9 @@ public final class MemberForm extends StudioPanel {
 
   private void error(ShapeId address, String message) {
     var error = refusalFor(address);
-    if (error != null) error.show(message);
+    if (error != null)
+      error.show(
+          message, addressTargets.get(address) instanceof JTextField field ? field : null, false);
   }
 
   /// The refusal row under the address's own field, or the setting's own when that field is not
@@ -2388,20 +2335,23 @@ public final class MemberForm extends StudioPanel {
     }
     pending = true;
     changeAddress = address;
-    var input = edit.text() == null ? null : new SubmittedInput(edit.text());
+    var input =
+        edit.text() == null ? null : new SubmittedInput(focusTarget(edit.text()), edit.text());
     var number = input == null ? null : input.number();
     if (number != null) number.setPending(true);
     MemberInputs.pending(edit.kit(), true);
     submittedInput = input;
     int version = inputChanges.getOrDefault(m.name(), 0);
-    submit.change(
-        m.name(),
-        Optional.ofNullable(next),
+    BooleanSupplier current =
         () ->
             !disposed
                 && inputChanges.getOrDefault(m.name(), 0) == version
-                && (input == null || input.isCurrent()),
-        result -> finishChange(m, edit, structural, input, result));
+                && (input == null || ownsFocusTarget(input.field) && input.isCurrent());
+    submit.change(
+        m.name(),
+        Optional.ofNullable(next),
+        current,
+        result -> finishChange(m, edit, structural, input, current.getAsBoolean(), result));
   }
 
   private boolean unchanged(Member member, MemberValue next) {
@@ -2426,6 +2376,7 @@ public final class MemberForm extends StudioPanel {
       MemberInputs.Edit edit,
       boolean structural,
       SubmittedInput input,
+      boolean current,
       Submission result) {
     pending = false;
     var address = edit.address();
@@ -2437,7 +2388,7 @@ public final class MemberForm extends StudioPanel {
     if (edit.unchecked() && result.applied()) uncheckedLevel.run();
     if (disposed) return;
     if (!result.applied()) {
-      refuseChange(m, address, input, kit, currentNumber, result);
+      refuseChange(m, address, input, kit, currentNumber, current, result);
       return;
     }
     if (currentNumber != null) currentNumber.acceptInput();
@@ -2464,15 +2415,18 @@ public final class MemberForm extends StudioPanel {
       SubmittedInput input,
       JComponent kit,
       NumberField currentNumber,
+      boolean current,
       Submission result) {
     if (input != null && (result.inlineError() != null || cellBlock(m)))
       ValueControl.refused(input.field);
-    if (result.inlineError() != null) {
+    if (result.inlineError() != null && (input == null || current)) {
       if (currentNumber != null) currentNumber.setInvalidMessage(result.inlineError());
       if (kit instanceof DescribedMenu<?> menu) menu.setInvalidMessage(result.inlineError());
       if (kit instanceof ReferenceList references)
         references.setInvalidMessage(result.inlineError());
-      error(address, result.inlineError());
+      var refusal = refusalFor(address);
+      if (refusal != null)
+        refusal.show(result.inlineError(), input == null ? null : input.field, true);
       showHelp.accept(result.inlineError());
     }
     if (m.name().equals(selectOnFocus)) {
@@ -2523,11 +2477,21 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void revealAfterLayout(JComponent c, boolean takeFocus) {
+    revealAfterLayout(c, takeFocus, () -> true, null);
+  }
+
+  private void revealAfterLayout(
+      JComponent c, boolean takeFocus, BooleanSupplier focusAvailable, FieldSelection selection) {
     if (c == null) return;
     SwingUtilities.invokeLater(() -> {
       if (disposed || !ownsFocusTarget(c)) return;
-      if (takeFocus) focus(c);
-      else c.scrollRectToVisible(new Rectangle(c.getSize()));
+      if (takeFocus) {
+        if (!focusAvailable.getAsBoolean()) return;
+        var lifetime = inputs;
+        if (selection != null && c instanceof JTextField field)
+          selection.restoreOnFocus(field, () -> lifetime.isOpen() && ownsFocusTarget(field));
+        focus(c);
+      } else c.scrollRectToVisible(new Rectangle(c.getSize()));
       if (c.getWidth() == 0 || c.getHeight() == 0) {
         c.addComponentListener(
             new java.awt.event.ComponentAdapter() {
@@ -2619,7 +2583,7 @@ public final class MemberForm extends StudioPanel {
         siteSettings() && scalar(member.type())
             ? null
             : p(member).initial(member.type(), member.words());
-    draft = new Draft(member, p(member), initial);
+    draft = new Draft(member, initial);
     render();
     if (initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty())
       focusAfterLayout(focusTargets.get(member.name()));
@@ -2890,141 +2854,52 @@ public final class MemberForm extends StudioPanel {
     return null;
   }
 
-  /// Engine replies replace the form, but not the builder's keyboard destination.
-  public void restoreFrom(MemberForm previous) {
-    restore(previous.viewState());
+  private void restore(MemberForm previous) {
+    var owner = focusOwner();
+    var focused = previous.captureFocus(owner);
+    restoreSetup(previous);
+    restoreDraft(previous);
+    restoreActiveRow(previous);
+    requestedFocus = previous.requestedFocus;
+    selectOnFocus = previous.selectOnFocus;
+    lastInteraction = previous.lastInteraction;
+    render(previous.picker == null ? null : previous.picker.state());
+    restoreFocus(focused, owner);
   }
 
-  private record StagedSetup(Map<String, MemberValue> values, Set<String> invalid) {}
-
-  private record ActiveRow(Member member, int index, ShapeId shape, LevelId level) {}
-
-  private record FocusedDraft(
-      Member member,
-      MemberPresentation presentation,
-      MemberValue value,
-      String text,
-      Map<ShapeId, String> refusals,
-      Span bounds) {}
-
-  private record TextSelection(int mark, int dot) {
-    TextSelection(JTextField field) {
-      this(field.getCaret().getMark(), field.getCaret().getDot());
-    }
-
-    void apply(JTextField field) {
-      int length = field.getDocument().getLength();
-      field.setCaretPosition(Math.min(mark, length));
-      field.moveCaretPosition(Math.min(dot, length));
-    }
-  }
-
-  private record FocusedControl(
-      String name, ShapeId shapeRow, TextSelection selection, FocusedDraft draft) {}
-
-  private record Restoration(
-      StagedSetup setup,
-      Draft draft,
-      ActiveRow active,
-      SettingPicker.State picker,
-      FocusedControl focus,
-      String requestedFocus,
-      String selectOnFocus,
-      long lastInteraction) {}
-
-  private Restoration viewState() {
-    return new Restoration(
-        staging() ? new StagedSetup(Map.copyOf(values), Set.copyOf(setup.invalid)) : null,
-        draft,
-        active == null ? null : new ActiveRow(active, activeRow, activeShape, activeLevel),
-        picker == null ? null : picker.state(),
-        focusedControl(),
-        requestedFocus,
-        selectOnFocus,
-        lastInteraction);
-  }
-
-  private FocusedControl focusedControl() {
-    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    if (owner == null || owner.getName() == null || !ownsFocusTarget(owner)) return null;
-    var scope =
-        shapeRows.entrySet().stream()
-            .filter(entry -> SwingUtilities.isDescendingFrom(owner, entry.getValue()))
-            .map(Map.Entry::getKey)
-            .findFirst()
-            .orElse(null);
-    if (owner instanceof JTextField field)
-      return new FocusedControl(
-          owner.getName(), scope, new TextSelection(field), focusedDraft(field, scope));
-    return new FocusedControl(owner.getName(), scope, null, null);
-  }
-
-  private FocusedDraft focusedDraft(JTextField field, ShapeId scope) {
-    var address =
-        addressTargets.entrySet().stream()
-            .filter(entry -> field == entry.getValue())
-            .map(Map.Entry::getKey)
-            .findFirst()
-            .orElse(scope);
-    var member = member(address);
-    if (member == null) return null;
-    var refusals = new HashMap<ShapeId, String>();
-    errors.forEach((id, refusal) -> {
-      if (id.member().equals(member.name()) && refusal.row().isVisible())
-        refusals.put(id, refusal.text().getText());
-    });
-    return new FocusedDraft(
-        member, p(member), value(member), field.getText(), refusals, siteBounds);
-  }
-
-  private void restore(Restoration state) {
-    if (disposed) return;
-    if (state == null) {
-      render();
-      return;
-    }
-    restoreSetup(state.setup());
-    restoreDraft(state.draft());
-    restoreActiveRow(state.active());
-    requestedFocus = state.requestedFocus();
-    selectOnFocus = state.selectOnFocus();
-    lastInteraction = state.lastInteraction();
-    render(state.picker());
-    restoreFocus(state.focus());
-  }
-
-  private void restoreSetup(StagedSetup staged) {
-    if (staged == null || !editable() || !needsSetup()) return;
+  private void restoreSetup(MemberForm previous) {
+    if (!previous.staging() || !editable() || !needsSetup()) return;
     setup.open = true;
     for (var member : setup.required) {
-      var value = staged.values().get(member.name());
+      var value = previous.values.get(member.name());
       if (value != null) values.put(member.name(), value);
     }
-    setup.invalid.addAll(staged.invalid());
+    setup.invalid.addAll(previous.setup.invalid);
     rebuildLocalShapes();
   }
 
-  private void restoreDraft(Draft previous) {
-    if (previous == null || !canEditValues()) return;
-    var member = matchingMember(previous.member());
+  private void restoreDraft(MemberForm previous) {
+    var addition = previous.draft;
+    if (addition == null || !canEditValues()) return;
+    var member = matchingMember(addition.member());
     // An engine reply that now writes the setting takes precedence over a local addition.
     if (member != null
         && value(member) == null
         && applies(member)
-        && p(member).equals(previous.presentation()))
-      draft = new Draft(member, previous.presentation(), previous.initial());
+        && p(member).equals(previous.p(addition.member())))
+      draft = new Draft(member, addition.initial());
   }
 
-  private void restoreActiveRow(ActiveRow previous) {
-    if (previous == null) return;
-    var member = matchingMember(previous.member());
+  private void restoreActiveRow(MemberForm previous) {
+    if (previous.active == null) return;
+    var member = matchingMember(previous.active);
     if (member == null || !(visible(member) || staging() && setup.required.contains(member)))
       return;
     active = member;
-    if (previous.index() >= rowCount(member)) return;
-    activeRow = previous.index();
-    activeShape = previous.shape();
-    var level = previous.level();
+    if (previous.activeRow >= rowCount(member)) return;
+    activeRow = previous.activeRow;
+    activeShape = previous.activeShape;
+    var level = previous.activeLevel;
     if (level != null && levelAt(level.address()) != null) activeLevel = level;
   }
 
@@ -3035,61 +2910,135 @@ public final class MemberForm extends StudioPanel {
         .orElse(null);
   }
 
-  private void restoreFocus(FocusedControl focused) {
-    var destination = focusDestination(focused);
+  private static Component focusOwner() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+  }
+
+  /// A name locates the control within its row. The address prevents a matching name elsewhere from
+  /// inheriting either an edit or a queued save.
+  private record FocusTarget(String name, ShapeId row, ShapeId address) {}
+
+  private record TextBinding(
+      Member member,
+      MemberPresentation presentation,
+      MemberValue written,
+      Optional<MemberValue> siteDefault) {
+    boolean matches(TextBinding next) {
+      // Row indexes are positional, so a record edit also depends on the rest of its written list.
+      return next != null
+          && sameDeclaration(member, next.member)
+          && presentation.equals(next.presentation)
+          && Objects.equals(written, next.written)
+          && siteDefault.equals(next.siteDefault);
+    }
+  }
+
+  private record RejectedText(String message, Span bounds, boolean submission) {}
+
+  private record FocusedControl(
+      FocusTarget target, FieldSelection selection, TextBinding binding, RejectedText refusal) {}
+
+  private FocusTarget focusTarget(Component component) {
+    if (component == null || component.getName() == null || !ownsFocusTarget(component))
+      return null;
+    var row =
+        shapeRows.entrySet().stream()
+            .filter(entry -> SwingUtilities.isDescendingFrom(component, entry.getValue()))
+            .map(Map.Entry::getKey)
+            .findFirst()
+            .orElse(null);
+    var address =
+        addressTargets.entrySet().stream()
+            .filter(entry -> component == entry.getValue())
+            .map(Map.Entry::getKey)
+            .findFirst()
+            .orElse(row);
+    return new FocusTarget(component.getName(), row, address);
+  }
+
+  private FocusedControl captureFocus(Component owner) {
+    var target = focusTarget(owner);
+    if (target == null) return null;
+    if (!(owner instanceof JTextField field)) return new FocusedControl(target, null, null, null);
+    var error = target.address() == null ? null : refusalFor(target.address());
+    return new FocusedControl(
+        target,
+        new FieldSelection(field),
+        textBinding(target.address()),
+        error == null ? null : error.forField(field, siteBounds));
+  }
+
+  private TextBinding textBinding(ShapeId address) {
+    var member = member(address);
+    return member == null
+        ? null
+        : new TextBinding(member, p(member), values.get(member.name()), siteDefault(member));
+  }
+
+  private void restoreFocus(FocusedControl focused, Component previousOwner) {
+    var destination = focused == null ? null : focusDestination(focused.target());
     var target = destination;
     if (picker == null
         && requestedFocus != null
         && (selectOnFocus == null || values.containsKey(selectOnFocus)))
       target = focusTargets.getOrDefault(requestedFocus, destination);
+    if (target == null || !target.isEnabled()) return;
+    FieldSelection selection = null;
     if (target == destination && target instanceof JTextField field && selectOnFocus == null)
-      restoreText(focused, field);
-    focusAfterLayout(target);
+      selection = restoreText(focused, field);
+    revealAfterLayout(target, true, () -> canRestoreFocus(previousOwner), selection);
   }
 
-  private JComponent focusDestination(FocusedControl focused) {
-    if (focused == null) return null;
-    if (addSetting != null && focused.name().equals(addSetting.getName())) return addSetting;
-    var scope = focused.shapeRow() == null ? this : shapeRows.get(focused.shapeRow());
+  private static boolean canRestoreFocus(Component previousOwner) {
+    var manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var current = manager.getFocusOwner();
+    // Removing the predecessor can temporarily clear focus. A new owner ends the handoff.
+    if (current == null) current = manager.getPermanentFocusOwner();
+    return current == null || current == previousOwner;
+  }
+
+  private JComponent focusDestination(FocusTarget target) {
+    if (target == null) return null;
+    if (target.equals(focusTarget(addSetting))) return addSetting;
+    var exact = addressTargets.get(target.address());
+    if (target.equals(focusTarget(exact))) return exact;
+    var scope = target.row() == null ? this : shapeRows.get(target.row());
     if (scope == null) return null;
-    return focused.name().equals(scope.getName()) ? scope : named(scope, focused.name());
+    var found = target.name().equals(scope.getName()) ? scope : named(scope, target.name());
+    return target.equals(focusTarget(found)) ? found : null;
   }
 
-  private void restoreText(FocusedControl focused, JTextField field) {
-    var saved = focused.draft();
-    if (saved != null && field.isEditable()) {
-      var member = matchingMember(saved.member());
-      if (member != null
-          && p(member).equals(saved.presentation())
-          && Objects.equals(value(member), saved.value())) {
-        if (!field.getText().equals(saved.text())) field.setText(saved.text());
-        if (Objects.equals(siteBounds, saved.bounds())) {
-          saved
-              .refusals()
-              .forEach((id, message) -> {
-                var refusal = errors.get(id);
-                if (refusal != null) refusal.show(message);
-              });
-        }
+  private FieldSelection restoreText(FocusedControl focused, JTextField field) {
+    var selection = focused.selection();
+    if (selection == null) return null;
+    var address = focused.target().address();
+    var binding = focused.binding();
+    if (binding != null) {
+      if (!binding.matches(textBinding(address))) return null;
+      if (field.isEnabled() && field.isEditable()) {
+        if (!selection.matches(field)) field.setText(selection.spelling());
+        restoreRefusal(address, field, focused.refusal());
       }
     }
-    if (focused.selection() != null) restoreSelection(field, focused.selection());
+    return selection.apply(field) ? selection : null;
   }
 
-  private void restoreSelection(JTextField field, TextSelection selection) {
-    selection.apply(field);
-    field.addFocusListener(
-        new FocusAdapter() {
-          @Override
-          public void focusGained(FocusEvent event) {
-            field.removeFocusListener(this);
-            var spelling = field.getText();
-            // FlatLaf's first-focus selection can run after Swing has delivered the focus event.
-            SwingUtilities.invokeLater(() -> {
-              if (!disposed && field.isFocusOwner() && field.getText().equals(spelling))
-                selection.apply(field);
-            });
-          }
-        });
+  private void restoreRefusal(ShapeId address, JTextField field, RejectedText saved) {
+    if (saved == null || !Objects.equals(siteBounds, saved.bounds())) return;
+    var refusal = refusalFor(address);
+    var number = numberOf(field);
+    if (number != null) {
+      // A level's live range runs when its text is restored, using the successor's reachability.
+      if ((!saved.submission() && levelAt(address) != null) || number.invalidMessage() != null)
+        return;
+      number.setInvalidMessage(saved.message());
+    }
+    if (refusal != null) refusal.show(saved.message(), field, saved.submission());
+  }
+
+  private static NumberField numberOf(JTextField field) {
+    return field.getClientProperty("studio.numberField") instanceof NumberField number
+        ? number
+        : null;
   }
 }
