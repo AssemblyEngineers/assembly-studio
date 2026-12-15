@@ -1193,7 +1193,7 @@ class AgentChangesReviewTest {
     selectReviewFile(path);
     var diff = ui(controller.pane().proposalFiles::diff);
     SwingUtilities.invokeAndWait(button("proposal.accept-file")::doClick);
-    until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
+    awaitFileDecision(path, FileDecision.KEPT);
     assertFileHelp(
         "Undo keep clears your decision. You’ll need to review this file again. " + diskHelp);
     var undoKeep = button(ProposalController.UNDO_KEEP);
@@ -1202,7 +1202,7 @@ class AgentChangesReviewTest {
       assertTrue(undoKeep.isVisible() && undoKeep.isEnabled());
       undoKeep.doClick();
     });
-    until(() -> !controller.busy() && !controller.proposal().decidedFiles().containsKey(path));
+    awaitFileDecision(path, null);
     assertSame(diff, ui(controller.pane().proposalFiles::diff));
     assertFileHelp("This file needs review again. " + diskHelp + " " + undoHelp);
     assertFileOnDisk(path, saved);
@@ -1210,17 +1210,46 @@ class AgentChangesReviewTest {
     selectReviewFile("gate.ae");
     assertFileHelp("Keep leaves the saved file in place. Undo restores the checkpoint copy.");
     selectReviewFile(path);
-    var redoKeep = button(ProposalController.REDO_KEEP);
-    SwingUtilities.invokeAndWait(() -> {
-      assertFileButtonTarget(redoKeep, "Redo keep", path);
-      assertTrue(redoKeep.isVisible() && redoKeep.isEnabled());
-      redoKeep.doClick();
-    });
-    until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
+    redoKeepWithRefreshHeld(path, saved.isPresent() ? "Added" : "Removed");
+    awaitFileDecision(path, FileDecision.KEPT);
     assertSelectedFile(path + ", Kept");
     assertFileHelp(
         "Undo keep clears your decision. You’ll need to review this file again. " + diskHelp);
     assertFileOnDisk(path, saved);
+  }
+
+  private void redoKeepWithRefreshHeld(String path, String pendingStanding) throws Exception {
+    var controller = view.proposals();
+    var redoKeep = button(ProposalController.REDO_KEEP);
+    var release = new CompletableFuture<Void>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertFileButtonTarget(redoKeep, "Redo keep", path);
+        assertTrue(redoKeep.isVisible() && redoKeep.isEnabled());
+        redoKeep.doClick();
+        // Preparation is queued. The editor commits separately, so this holds the next read.
+        controller.holdWorkerForTest(release);
+      });
+      until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
+      assertSelectedFile(path + ", " + pendingStanding);
+      assertFalse(ui(redoKeep::isEnabled));
+      assertEquals(
+          ReviewDecisions.Block.REFRESHING_COMPARISON.reason(),
+          ui(() -> view.unavailableReason(ProposalController.UNDO_KEEP)));
+    } finally {
+      release.complete(null);
+    }
+  }
+
+  private void awaitFileDecision(String path, FileDecision decision) throws Exception {
+    var controller = view.proposals();
+    var files = controller.pane().proposalFiles;
+    // The ledger can advance before the comparison and its selected row are published on the EDT.
+    until(() -> {
+      boolean pending = files.pending().stream().anyMatch(file -> file.path().equals(path));
+      return !controller.busy() && pending == (decision == null);
+    });
+    assertEquals(decision, ui(() -> controller.proposal().decidedFiles().get(path)));
   }
 
   private void assertFileOnDisk(String path, Optional<String> saved) throws IOException {
