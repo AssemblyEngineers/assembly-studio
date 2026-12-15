@@ -23,6 +23,8 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class OperationFollowThroughTest {
   private static final String SNAPSHOT = "ab".repeat(32);
@@ -131,8 +133,9 @@ class OperationFollowThroughTest {
         .formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
   }
 
-  @Test
-  void anApplyIsReadAgainAndEachOfItsReceiptsCheckedAgainstThatRead() {
+  @ParameterizedTest(name = "refresh automatically: {0}")
+  @ValueSource(booleans = {true, false})
+  void anApplyIsReadAgainAndEachOfItsReceiptsCheckedAgainstThatRead(boolean automatic) {
     var runner = new Scripted();
     var phases = new ArrayList<OperationFollowThrough.Phase>();
     var follow = new OperationFollowThrough(runner, state -> phases.add(state.phase()));
@@ -140,7 +143,16 @@ class OperationFollowThroughTest {
     runner.checks.add(new CheckEvents.Landed("p-1", null, null));
     runner.checks.add(new CheckEvents.Landed("p-1", null, null));
 
-    follow.completed(apply("r-000000000001", "r-000000000002"), true);
+    follow.completed(apply("r-000000000001", "r-000000000002"), automatic);
+    if (!automatic) {
+      assertEquals(List.of(OperationFollowThrough.Phase.DEFERRED), phases);
+      assertEquals(List.of(READS.getFirst(), READS.getLast()), follow.state().outstandingReads());
+      assertEquals(List.of("r-000000000001", "r-000000000002"), follow.state().unchecked());
+      assertTrue(runner.reads.isEmpty());
+      assertTrue(runner.checked.isEmpty());
+      phases.clear();
+      follow.resume();
+    }
 
     assertEquals(List.of(READS), runner.reads);
     assertEquals(

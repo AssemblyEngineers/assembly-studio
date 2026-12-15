@@ -1,0 +1,358 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.json.Json;
+
+/// Uses the recorded floor plan's cell and block list shapes, with smaller disposable scopes.
+final class StagedOperationFixture {
+  static final String DIMENSION = "minecraft:overworld";
+  static final String SERVER = "sandbox";
+  static final String FIRST = "r-000000000001";
+  static final String SECOND = "r-000000000002";
+  static final String THIRD = "r-000000000003";
+  static final String FOURTH = "r-000000000004";
+  static final String FIFTH = "r-000000000005";
+  static final String REVERSAL = "r-000000000006";
+  private static final String CHUNK = "cells/c.0.0.json";
+  private static final Path FLOOR =
+      Path.of("src/test/resources/contracts/plan-directory/staged/.ae/plans/p-e97e74ba688be2ce");
+  private static final String INDEX = "index/manifest.json";
+
+  final Path root;
+  final Path site;
+  final Path config;
+  final WorkspaceEngine engines;
+
+  StagedOperationFixture(Path temporary) throws IOException {
+    root = temporary.toRealPath();
+    site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    config =
+        Files.writeString(
+            root.resolve("servers.json"),
+            Json.encode(
+                Map.of(
+                    SERVER,
+                    Map.of(
+                        "key",
+                        "fixture-only",
+                        "port",
+                        1,
+                        "sandbox",
+                        true,
+                        "sites",
+                        List.of(site.toString())))));
+    var executable =
+        Files.writeString(
+            root.resolve("ae"),
+            """
+            #!/bin/sh
+            set -eu
+            root=${0%/*}
+            [ "$PWD" = "$root/site" ] && [ "$1" = --json ] || exit 2
+            printf '%s\\n' "$@" >> "$root/arguments"
+            case "$2:$3:$4" in
+              apply:p-*:--dry-run|check:r-*:--snapshot) ;;
+              rollback:r-000000000003:--servers|rollback:--stage:r-000000000003)
+                [ -d "$root/reversed" ] || exit 2
+                /bin/cp -R "$root/reversed/receipts" "$root/reversed/index" . ;;
+              fetch:snapshot:--servers|fetch:registry:--servers)
+                [ -f "$root/$3.reply" ] || exit 2
+                /bin/cp -R "$root/$3/." .ae
+                /bin/cat "$root/$3.reply"
+                exit ;;
+              *) exit 2 ;;
+            esac
+            /bin/cat "$root/reply"
+            """);
+    assertTrue(executable.toFile().setExecutable(true));
+    engines = WorkspaceEngine.fixed(new Engine(executable));
+  }
+
+  record Plan(String id, List<List<Map<String, Object>>> units) {}
+
+  Plan savePlan(int count, Integer... stages) throws IOException {
+    var cells =
+        Json.array(Json.read(FLOOR.resolve(CHUNK))).subList(0, count).stream()
+            .map(Json::object)
+            .toList();
+    int grouped = count - List.of(stages).stream().mapToInt(Integer::intValue).sum() + 1;
+    var units = new ArrayList<List<Map<String, Object>>>();
+    units.add(cells.subList(0, grouped));
+    cells.subList(grouped, count).forEach(cell -> units.add(List.of(cell)));
+    var files = new TreeMap<String, String>();
+    files.put(CHUNK, Json.encode(cells));
+    files.put(
+        "order.json",
+        Json.encode(
+            Map.of(
+                "units",
+                units.stream()
+                    .map(unit -> unit.stream().map(cell -> cell.get("at")).toList())
+                    .toList())));
+    files.put("registry.json", Files.readString(FLOOR.resolve("registry.json")));
+    files.put(
+        "stages.json",
+        Json.encode(
+            new TreeMap<>(
+                Map.of(
+                    "max_cells",
+                        Math.max(
+                            stages[0] + grouped - 1,
+                            List.of(stages).stream().max(Integer::compareTo).orElseThrow()),
+                    "stages", List.of(stages)))));
+    var manifest = new TreeMap<>(Json.object(Json.read(FLOOR.resolve("manifest.json"))));
+    var info = manifest.remove("info");
+    manifest.remove("plan_id");
+    var hashes = new TreeMap<String, String>();
+    files.forEach((name, contents) -> hashes.put(name, fingerprint(contents)));
+    manifest.put("files", hashes);
+    String id = "p-" + fingerprint(Json.encode(manifest)).substring(7, 23);
+    manifest.put("plan_id", id);
+    manifest.put("info", info);
+    var plan = site.resolve(".ae/plans").resolve(id);
+    for (var file : files.entrySet()) write(plan.resolve(file.getKey()), file.getValue());
+    write(plan.resolve("manifest.json"), Json.encode(manifest));
+    return new Plan(id, List.copyOf(units));
+  }
+
+  void saveApplied(Plan plan, int... counts) throws IOException {
+    saveIndex(site, List.of(FIRST, SECOND, THIRD).get(counts.length - 1));
+    int offset = 0;
+    for (int stage = 0; stage < counts.length; stage++) {
+      var units = plan.units().subList(offset, offset + counts[stage]);
+      saveReceipt(
+          site, plan.id(), List.of(FIRST, SECOND, THIRD).get(stage), units, "done", stage, null);
+      offset += counts[stage];
+    }
+  }
+
+  void replaceMiddleWithAnotherPlansReceipt(Plan other) throws IOException {
+    saveReceipt(site, other.id(), SECOND, other.units(), "done", 0, null);
+  }
+
+  void prepareReversal(Plan plan, boolean all) throws IOException {
+    var after = Files.createDirectory(root.resolve("reversed"));
+    saveIndex(after, all ? REVERSAL : FOURTH);
+    prepareStageReversal(after, plan, THIRD, FOURTH, 20, 27);
+    if (all) {
+      prepareStageReversal(after, plan, SECOND, FIFTH, 10, 20);
+      prepareStageReversal(after, plan, FIRST, REVERSAL, 0, 10);
+    }
+  }
+
+  private void prepareStageReversal(
+      Path after, Plan plan, String apply, String rollback, int first, int end) throws IOException {
+    var record = Path.of("receipts", apply, "receipt.json");
+    var original = new TreeMap<>(Json.object(Json.read(site.resolve(record))));
+    original.put("state", "rolled_back");
+    write(after.resolve(record), Json.encode(original));
+    var units = plan.units().subList(first, end).reversed().stream().map(List::reversed).toList();
+    saveReceipt(after, plan.id(), rollback, units, "done", null, apply);
+  }
+
+  private static void saveIndex(Path store, String receipt) throws IOException {
+    // Review needs a manifest bound to the current receipt. These cases have no index chunks.
+    write(
+        store.resolve(INDEX),
+        "{\"elements\":{},\"files\":{},\"next_element\":1,\"next_role\":1,\"receipt\":\"%s\",\"roles\":{}}"
+            .formatted(receipt));
+  }
+
+  private static void saveReceipt(
+      Path store,
+      String plan,
+      String id,
+      List<List<Map<String, Object>>> ordered,
+      String state,
+      Integer stage,
+      String reverses)
+      throws IOException {
+    var key = plan + ":" + id;
+    var units =
+        ordered.stream()
+            .map(unit -> unit.stream().map(cell -> requestCell(cell, reverses != null)).toList())
+            .toList();
+    int cells = ordered.stream().mapToInt(List::size).sum();
+    var request =
+        canonical(
+            Map.of(
+                "dimension",
+                DIMENSION,
+                "key",
+                key,
+                "masks",
+                Map.of(),
+                "not_after_tick",
+                100,
+                "units",
+                units));
+    var hash = fingerprint(request);
+    var result =
+        new TreeMap<>(
+            Map.of(
+                "cells",
+                cells,
+                "finished_tick",
+                reverses == null ? 10 : 30,
+                "id",
+                "tx-" + fingerprint(key).substring(7),
+                "key",
+                key,
+                "request",
+                hash,
+                "state",
+                "done",
+                "written",
+                cells));
+    var receipt =
+        new TreeMap<>(
+            Map.of(
+                "index",
+                Map.of("after", fingerprint(Files.readString(store.resolve(INDEX)))),
+                "kind",
+                reverses == null ? "apply" : "rollback",
+                "plan_id",
+                plan,
+                "receipt_id",
+                id,
+                "request",
+                hash,
+                "result",
+                result,
+                "server",
+                SERVER,
+                "state",
+                state));
+    if (stage != null) receipt.put("stage", stage);
+    if (reverses != null) receipt.put("rolls_back", reverses);
+    Path directory = store.resolve("receipts").resolve(id);
+    write(directory.resolve("request.json"), request);
+    write(directory.resolve("receipt.json"), Json.encode(receipt));
+  }
+
+  private static Map<String, Object> requestCell(Map<String, Object> cell, boolean reversing) {
+    return new TreeMap<>(
+        Map.of(
+            "at",
+            cell.get("at"),
+            "expect",
+            cell.get(reversing ? "to" : "from"),
+            "write",
+            cell.get(reversing ? "from" : "to")));
+  }
+
+  void reply(String events) throws IOException {
+    Files.writeString(root.resolve("reply"), events);
+    Files.deleteIfExists(root.resolve("arguments"));
+  }
+
+  record Snapshot(String digest, Path tile) {}
+
+  Snapshot saveAppliedSnapshot() throws IOException {
+    // The 27 contiguous writes extend the stone run through the chest and 26 air cells.
+    return saveSnapshot(site.resolve(".ae"), 20, List.of(0, 256, 1, 16155, 3, 81893));
+  }
+
+  Snapshot saveOriginalSnapshot() throws IOException {
+    return saveSnapshot(site.resolve(".ae"), 5, List.of());
+  }
+
+  Snapshot allowRefresh() throws IOException {
+    var snapshot = saveSnapshot(root.resolve("snapshot"), 40, List.of());
+    var box = new TreeMap<>(Map.of("count_x", 1, "count_z", 1, "cx", 0, "cz", 0));
+    String manifest =
+        Json.encode(
+            new TreeMap<>(
+                Map.of(
+                    "dimension",
+                    DIMENSION,
+                    "height",
+                    384,
+                    "min_y",
+                    -64,
+                    "tick",
+                    40,
+                    "tiles",
+                    List.of(new TreeMap<>(Map.of("box", box, "digest", snapshot.digest()))))));
+    String manifestId = fingerprint(manifest).substring(7);
+    write(root.resolve("snapshot/manifests/" + manifestId + ".json"), manifest);
+    String registry = Files.readString(FLOOR.resolve("registry.json"));
+    String registryId = fingerprint(registry).substring(7);
+    write(root.resolve("registry/registry/" + registryId + ".json"), registry);
+    Files.writeString(
+        root.resolve("snapshot.reply"),
+        """
+        {"event":"started","command":"fetch snapshot","server":"sandbox"}
+        {"event":"finished","path":".ae/manifests/%s.json"}
+        """
+            .formatted(manifestId));
+    Files.writeString(
+        root.resolve("registry.reply"),
+        """
+        {"event":"started","command":"fetch registry","server":"sandbox"}
+        {"event":"finished","path":".ae/registry/%s.json"}
+        """
+            .formatted(registryId));
+    return new Snapshot(
+        snapshot.digest(), site.resolve(".ae/snapshots").resolve(snapshot.tile().getFileName()));
+  }
+
+  private Snapshot saveSnapshot(Path store, int tick, List<Integer> runs) throws IOException {
+    var baseline =
+        FLOOR.resolve(
+            "../../snapshots/bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7.json");
+    var snapshot = new TreeMap<>(Json.object(Json.read(baseline)));
+    var chunk = new TreeMap<>(Json.object(Json.array(snapshot.get("chunks")).getFirst()));
+    var box = new TreeMap<>(Json.object(snapshot.get("box")));
+    box.put("count_x", 1);
+    snapshot.put("box", box);
+    if (!runs.isEmpty()) chunk.put("runs", runs);
+    snapshot.put("chunks", List.of(chunk));
+    snapshot.put("tick", tick);
+    String json = Json.encode(snapshot);
+    String digest = fingerprint(json).substring(7);
+    var tile = store.resolve("snapshots/" + digest + ".json");
+    write(tile, json);
+    return new Snapshot(digest, tile);
+  }
+
+  List<String> arguments() throws IOException {
+    var log = root.resolve("arguments");
+    return Files.exists(log) ? Files.readAllLines(log) : List.of();
+  }
+
+  private static void write(Path path, String content) throws IOException {
+    Files.createDirectories(path.getParent());
+    Files.writeString(path, content);
+  }
+
+  private static String canonical(Map<String, ?> fields) {
+    return Json.encode(new TreeMap<>(fields));
+  }
+
+  private static String fingerprint(String json) {
+    try {
+      return "sha256:"
+          + HexFormat.of()
+              .formatHex(
+                  MessageDigest.getInstance("SHA-256")
+                      .digest(json.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
+  }
+}
