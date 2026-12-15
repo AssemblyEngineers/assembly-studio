@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.ComponentOrientation;
 import java.awt.Container;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -33,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
+import javax.swing.JRootPane;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -391,6 +394,48 @@ class RunPaneTest {
   }
 
   @Test
+  void returningToStopWithSpaceHeldDoesNotCancelTheNewlySelectedRun() throws Exception {
+    onEventThread(() -> {
+      var first = log.start("First run", "ae fetch", () -> {});
+      var second = log.start("Second run", "ae fetch", () -> {});
+      var pane = new RunPane(log);
+      try {
+        var root = new JRootPane();
+        root.getContentPane().add(pane);
+        var stop = (JButton) find(pane, "runCancel");
+        var runs = (JList<?>) find(pane, "runList");
+        runs.setSelectedIndex(1);
+        pane.flush();
+        assertSame(first, log.selected());
+
+        var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        dispatchSpace(focus, stop, KEY_PRESSED);
+        assertTrue(stop.getModel().isArmed());
+        focus.redispatchEvent(stop, new FocusEvent(stop, FocusEvent.FOCUS_LOST, false, runs));
+        focus.redispatchEvent(runs, new FocusEvent(runs, FocusEvent.FOCUS_GAINED, false, stop));
+        runs.setSelectedIndex(0);
+        pane.flush();
+        assertSame(second, log.selected());
+        assertFalse(stop.getModel().isArmed());
+        focus.redispatchEvent(runs, new FocusEvent(runs, FocusEvent.FOCUS_LOST, false, stop));
+        focus.redispatchEvent(stop, new FocusEvent(stop, FocusEvent.FOCUS_GAINED, false, runs));
+
+        dispatchSpace(focus, stop, KEY_PRESSED);
+        assertFalse(stop.getModel().isArmed());
+        dispatchSpace(focus, stop, KEY_RELEASED);
+        assertFalse(first.cancelRequested());
+        assertFalse(second.cancelRequested());
+
+        dispatchSpace(focus, stop, KEY_PRESSED);
+        dispatchSpace(focus, stop, KEY_RELEASED);
+        assertTrue(second.cancelRequested());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
   void registeredCancelShortcutStopsTheSelectedRun() throws Exception {
     var root = Path.of(System.getProperty("studio.root", "."));
     onEventThread(() -> {
@@ -678,6 +723,10 @@ class RunPaneTest {
     assertTrue(
         SwingUtilities.processKeyBindings(
             new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
+  }
+
+  private static void dispatchSpace(KeyboardFocusManager focus, JButton button, int event) {
+    focus.redispatchEvent(button, new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' '));
   }
 
   private static final class RunActions implements ActionContext {

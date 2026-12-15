@@ -25,6 +25,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButton;
+import javax.swing.JRootPane;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -567,6 +568,39 @@ final class KitControlsTest {
   }
 
   @Test
+  void movingFocusWhileSpaceIsHeldDoesNotCommitTheNewSegmentAfterSaving() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var choice = clearChoice();
+      var root = new JRootPane();
+      root.getContentPane().add(choice);
+      var first = choice.focusTarget();
+      var second = (JRadioButton) first.getParent().getComponent(1);
+      var submissions = new ArrayList<String>();
+      choice.onCommit(submissions::add);
+      var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+
+      dispatchSpace(focus, first, KeyEvent.KEY_PRESSED);
+      assertTrue(first.getModel().isArmed());
+      choice.setPending(true);
+      choice.setValue("all");
+      focus.redispatchEvent(first, new FocusEvent(first, FocusEvent.FOCUS_LOST, false, second));
+      focus.redispatchEvent(second, new FocusEvent(second, FocusEvent.FOCUS_GAINED, false, first));
+      choice.setPending(false);
+
+      dispatchSpace(focus, second, KeyEvent.KEY_PRESSED);
+      assertFalse(second.getModel().isArmed());
+      dispatchSpace(focus, second, KeyEvent.KEY_RELEASED);
+      assertEquals("all", choice.value());
+      assertTrue(submissions.isEmpty());
+
+      dispatchSpace(focus, second, KeyEvent.KEY_PRESSED);
+      dispatchSpace(focus, second, KeyEvent.KEY_RELEASED);
+      assertEquals(List.of("all"), submissions);
+    });
+  }
+
+  @Test
   void losingFocusCancelsAPressedSegmentBeforeSwingReleasesIt() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -609,6 +643,10 @@ final class KitControlsTest {
     assertTrue(
         SwingUtilities.processKeyBindings(
             new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
+  }
+
+  private static void dispatchSpace(KeyboardFocusManager focus, JToggleButton button, int event) {
+    focus.redispatchEvent(button, new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' '));
   }
 
   @Test

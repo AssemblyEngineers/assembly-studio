@@ -270,7 +270,7 @@ public final class Buttons {
   /// Cancels a pending mouse or keyboard activation and preserves the button's selection.
   ///
   /// Call on the event dispatch thread before changing the button's target. Studio buttons ignore
-  /// repeated Space presses until key-up or focus loss ends the gesture.
+  /// repeated Space presses until key-up, even if focus moves within the window.
   public static void cancelPress(AbstractButton button) {
     if (button instanceof PushButton push) push.gesture.cancelSpace();
     else if (button instanceof ToggleButton toggle) toggle.gesture.cancelSpace();

@@ -3,18 +3,20 @@ package org.assemblyengine.studio.ui;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.io.Serializable;
+import java.lang.ref.WeakReference;
 import javax.swing.AbstractButton;
+import javax.swing.JRootPane;
 import javax.swing.KeyStroke;
 
-/// Owns the focused Space gesture across changes to a button's model or target.
+/// Owns the button's Space activation while it has focus.
 final class ButtonGesture implements Serializable {
   private enum Space {
-    UP,
     HELD,
     CANCELLED
   }
 
-  private Space space = Space.UP;
+  private transient Space space;
+  private transient WeakReference<JRootPane> spaceRoot;
 
   void cancelSpace() {
     if (space == Space.HELD) space = Space.CANCELLED;
@@ -35,12 +37,14 @@ final class ButtonGesture implements Serializable {
     if (pressed) {
       if (!"pressed".equals(binding) || !button.isEnabled()) return false;
       // The model can be disarmed while Space is still down. A repeat cannot start a new gesture.
-      if (space != Space.UP) return true;
+      var root = HeldSpace.rootOf(button);
+      if (space != null || HeldSpace.awaitingRelease(root)) return true;
       space = Space.HELD;
+      if (root != null) spaceRoot = new WeakReference<>(root);
       return false;
     }
     var released = space;
-    space = Space.UP;
+    clearSpace();
     boolean swingRelease = "released".equals(binding) && button.isEnabled();
     // Modifiers can change before key-up, leaving no matching Swing release binding.
     if (released == Space.HELD && !swingRelease) disarm(button);
@@ -50,8 +54,14 @@ final class ButtonGesture implements Serializable {
 
   void beforeFocusEvent(AbstractButton button, FocusEvent event) {
     if (event.getID() != FocusEvent.FOCUS_LOST) return;
-    // Key-up can go elsewhere. End local tracking before the UI releases the model.
-    space = Space.UP;
+    // The button can be detached before focus loss arrives. Use the root of the original press.
+    if (spaceRoot != null) HeldSpace.followFocus(spaceRoot.get(), event.getOppositeComponent());
+    clearSpace();
     disarm(button);
+  }
+
+  private void clearSpace() {
+    space = null;
+    spaceRoot = null;
   }
 }
