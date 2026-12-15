@@ -16,6 +16,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -52,7 +53,11 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -205,6 +210,73 @@ class SelectionRevealTest {
         assertEquals(framed, fixture.pane().camera());
       });
     }
+  }
+
+  @Test
+  @EnabledOnOs(OS.MAC)
+  void revealingOnlyTheHiddenDesignLayerDrawsTheSelectedFaceAndRestoresTheView() throws Exception {
+    try (var fixture = open(BOX)) {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      fixture.showGround();
+      awaitState(
+          () ->
+              !view.sceneLayers().meshes().isEmpty()
+                  && !view.sceneLayers().designMeshes().isEmpty(),
+          "the saved ground face and the selected design face");
+      SwingUtilities.invokeAndWait(() -> {
+        view.run("scene.toggle-design");
+        assertFalse(view.localScene().designShown());
+        assertNull(pane.cutLevel());
+        layout(view);
+        View3dPaneTest.startHeadless(pane);
+      });
+      View3dPaneTest.awaitFrame(pane);
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      int original = centerPixel(View3dPaneTest.paint(pane));
+
+      var framed =
+          onEdt(() -> {
+            viewMenuItem(view, SHOW).doClick(0);
+            assertFalse(view.localScene().designShown());
+            assertNotEquals(AWAY, pane.camera());
+            layout(view);
+            return pane.camera();
+          });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      int hidden = centerPixel(View3dPaneTest.paint(pane));
+      SwingUtilities.invokeAndWait(() -> {
+        pressSpace(assertInlineAction(pane, REVEAL, "Show design layer"));
+        assertTrue(view.localScene().designShown());
+        assertEquals(framed, pane.camera());
+        assertNull(pane.cutLevel());
+        layout(view);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      var face = WorldCellPick.pick(framed.targetRay(), null, view.sceneLayers().designMeshes());
+      assertNotNull(face, "Show in view points at the selected design face");
+      assertEquals(new Point(7, Terrain.SAVED_FACE, 7), face.cell());
+      var revealed = View3dPaneTest.paint(pane);
+      assertNotEquals(hidden, centerPixel(revealed), "the design face reaches the center ray");
+      ReviewScreenshotTest.writeCapture("selection-layer-revealed", Theme.DARK, revealed);
+
+      SwingUtilities.invokeAndWait(() -> {
+        pressSpace(assertInlineAction(pane, RESTORE, "Restore view"));
+        assertEquals(AWAY, pane.camera());
+        assertNull(pane.cutLevel());
+        assertFalse(view.localScene().designShown());
+        assertTrue(view.sceneLayers().designMeshes().isEmpty());
+        assertEquals(BOX, view.selectedElementForTest());
+        layout(view);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      assertEquals(
+          original, centerPixel(View3dPaneTest.paint(pane)), "the original view is drawn again");
+    }
+  }
+
+  private static int centerPixel(BufferedImage image) {
+    return image.getRGB(image.getWidth() / 2, image.getHeight() / 2);
   }
 
   @ParameterizedTest

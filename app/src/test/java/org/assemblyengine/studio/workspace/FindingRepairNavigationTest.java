@@ -5,12 +5,13 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -37,14 +38,18 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.WorkspaceEdit.FileEdit;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
+import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -52,6 +57,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class FindingRepairNavigationTest {
   private static final String TYPO = "\"minecraft:stnoe\"";
   private static final String CORRECTED = "\"minecraft:stone\"";
+  private static final String MALFORMED_BLOCK = "@";
   private static final Path EAST = Path.of("a-east.ae");
   private static final Path MID = Path.of("c-middle.ae");
   private static final Path WEST = Path.of("d-west.ae");
@@ -95,7 +101,7 @@ class FindingRepairNavigationTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "Install the pinned Engine runtime");
     var root = makeSiteInputs();
-    writePier(root.resolve(EAST), "east", 1, "", "minecraft:stone");
+    writePier(root.resolve(EAST), "east", 1, 0, "", "minecraft:stone");
     var site = DemoSite.openLocal(root);
     var view = openWorkspace(site, engine, theme, 960, 640);
     try {
@@ -103,6 +109,9 @@ class FindingRepairNavigationTest {
       SwingUtilities.invokeAndWait(() -> {
         view.editorPanel().open(EAST);
         view.run("view.findings");
+        // The one-box snapshot has a stone floor at Y -1. Look down at it beside the pier.
+        view.view3dPane().moveTo(new Camera(2.5, 0, 2.5, 0, Math.toRadians(78), 7));
+        layout(view);
         View3dPaneTest.startHeadless(view.view3dPane());
       });
       View3dPaneTest.awaitFrame(view.view3dPane());
@@ -110,12 +119,19 @@ class FindingRepairNavigationTest {
           () ->
               EAST.equals(view.editorPanel().currentFile())
                   && view.localScene().offeringAssets()
+                  && !view.sceneLayers().meshes().isEmpty()
                   && view.sceneLayers().designCells() == DesignCells.CURRENT
                   && site.lsp().designCurrent(),
           "The checked design is visible before the edit");
+      int ground = drawnGround(view);
+      var checkedMeshes = drawnDesignTiles(view);
       long firstCompile = site.lsp().completedDesignCheck().orElseThrow().compile();
       var original = edt(view.editorPanel()::currentText);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append("\n@"));
+      SwingUtilities.invokeAndWait(() ->
+          view.editorPanel()
+              .selectedEditor()
+              .area()
+              .setText(original.replace(CORRECTED, MALFORMED_BLOCK)));
       var bar = edt(() -> assertInstanceOf(JComponent.class, named(view, "previewOlderBar")));
       await(
           () ->
@@ -124,13 +140,15 @@ class FindingRepairNavigationTest {
                   && warningCaption(bar).getText().startsWith("Shapes and cells ")
                   && view.view3dPane().blockingFindingUnavailable() == null,
           "The retained drawing has a blocking finding");
+      assertEquals(checkedMeshes, drawnDesignTiles(view), "the checked design tiles are retained");
       assertTrue(edt(() -> checkWarningLayout(view, bar, 960, 640)));
-      capture(view, "older-preview-compact-" + theme.id());
+      captureWarning(view, bar, ground, "older-preview-compact-" + theme.id());
       assertFalse(edt(() -> checkWarningLayout(view, bar, 1440, 900)));
-      capture(view, "older-preview-wide-" + theme.id());
+      captureWarning(view, bar, ground, "older-preview-wide-" + theme.id());
       SwingUtilities.invokeAndWait(() -> checkWarningLayout(view, bar, 960, 640));
+      openPreviewFindingSource(view);
       openWarningFindingWithKeyboard(view, bar);
-      String revised = original.replace("max = [1, 1, 1]", "max = [1, 2, 1]");
+      String revised = original.replace("max = [1, 0, 1]", "max = [1, 1, 1]");
       SwingUtilities.invokeAndWait(
           () -> view.editorPanel().selectedEditor().area().setText(revised));
       await(
@@ -140,11 +158,50 @@ class FindingRepairNavigationTest {
           "The revised design passes a new Engine check");
       await(
           () -> view.sceneLayers().designCells() == DesignCells.CURRENT && !bar.isVisible(),
-          "The warning clears when the current cells arrive");
+          "The warning clears with the checked design current");
+      View3dPaneTest.awaitCurrentSceneFrame(view.view3dPane());
       capture(view, "older-preview-current-" + theme.id());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static List<String> drawnDesignTiles(WorkspaceView view) {
+    return view.sceneLayers().designMeshes().stream()
+        .filter(mesh -> mesh.quadCount() != 0)
+        .map(TileMesh::key)
+        .toList();
+  }
+
+  private static int drawnGround(WorkspaceView view) throws Exception {
+    var pane = view.view3dPane();
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    SwingUtilities.invokeAndWait(() -> {
+      var hit =
+          WorldCellPick.pick(
+              pane.camera().targetRay(), pane.cutLevel(), view.sceneLayers().meshes());
+      assertNotNull(hit);
+      assertEquals(new Point(2, -1, 2), hit.cell());
+    });
+    var image = View3dPaneTest.paint(pane);
+    int ground = image.getRGB(image.getWidth() / 2, image.getHeight() / 2);
+    assertNotEquals(StudioTheme.color("surface-canvas").getRGB(), ground, "the floor is drawn");
+    return ground;
+  }
+
+  private static void captureWarning(WorkspaceView view, JComponent bar, int ground, String name)
+      throws Exception {
+    var pane = view.view3dPane();
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+    var image = capture(view, name);
+    SwingUtilities.invokeAndWait(() -> {
+      var center =
+          SwingUtilities.convertPoint(pane, pane.getWidth() / 2, pane.getHeight() / 2, view);
+      assertEquals(ground, image.getRGB(center.x, center.y), "the snapshot floor remains visible");
+      var padding = SwingUtilities.convertPoint(bar, bar.getWidth() / 2, bar.getHeight() - 1, view);
+      assertEquals(bar.getBackground().getRGB(), image.getRGB(padding.x, padding.y));
+      assertEquals(ground, image.getRGB(padding.x, padding.y + 1), "terrain meets the warning");
+    });
   }
 
   private WorkspaceView openWorkspace(
@@ -183,12 +240,23 @@ class FindingRepairNavigationTest {
     assertTrue(bar.isOpaque());
     assertEquals(StudioTheme.color("warning-bg"), bar.getBackground());
     assertEquals(StudioTheme.color("warning-text"), caption.getForeground());
+    assertEquals(StudioTheme.color("accent-text"), action.getForeground());
     var preview = view.view3dPane();
     int warningBottom = SwingUtilities.convertPoint(bar, 0, bar.getHeight(), preview).y;
     assertEquals(warningBottom, preview.editBounds().y);
     assertTrue(preview.editBounds().height > bar.getHeight());
     assertTrue(view.allFindings().surface().getHeight() > 0);
     return wrapsWithoutClipping(caption);
+  }
+
+  private static void openPreviewFindingSource(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var action = assertInstanceOf(JButton.class, named(view.view3dPane(), "designMessageAction"));
+      assertEquals("Go to source", action.getText());
+      view.editorPanel().selectedEditor().area().setCaretPosition(0);
+      action.doClick(0);
+    });
+    await(() -> atBadBlock(view), "Go to source reaches the invalid block value");
   }
 
   private static JTextArea warningCaption(JComponent bar) {
@@ -222,19 +290,21 @@ class FindingRepairNavigationTest {
             SwingUtilities.notifyAction(button.getActionMap().get(binding), key, event, button, 0));
       }
     });
-    await(
-        () ->
-            view.editorPanel().selectedEditor().area().getCaretPosition()
-                == view.editorPanel().currentText().lastIndexOf('@'),
-        "The warning's focused button goes to the blocking finding");
+    await(() -> atBadBlock(view), "The warning's focused button goes to the invalid block value");
+  }
+
+  private static boolean atBadBlock(WorkspaceView view) {
+    return EAST.equals(view.editorPanel().currentFile())
+        && view.editorPanel().selectedEditor().area().getCaretPosition()
+            == view.editorPanel().currentText().indexOf(MALFORMED_BLOCK);
   }
 
   private Path makeSite() throws Exception {
     var root = makeSiteInputs();
-    writePier(root.resolve(EAST), "east", 1, "# 🌉\n", "minecraft:stnoe");
-    writePier(root.resolve("b-other.ae"), "other", 2, "", "minecraft:drit");
-    writePier(root.resolve(MID), "middle", 3, "# 🌉\n\n\n", "minecraft:stnoe");
-    writePier(root.resolve(WEST), "west", 4, "", "minecraft:stnoe");
+    writePier(root.resolve(EAST), "east", 1, 1, "# 🌉\n", "minecraft:stnoe");
+    writePier(root.resolve("b-other.ae"), "other", 2, 1, "", "minecraft:drit");
+    writePier(root.resolve(MID), "middle", 3, 1, "# 🌉\n\n\n", "minecraft:stnoe");
+    writePier(root.resolve(WEST), "west", 4, 1, "", "minecraft:stnoe");
     return root;
   }
 
@@ -250,17 +320,17 @@ class FindingRepairNavigationTest {
     return root;
   }
 
-  private static void writePier(Path file, String name, int x, String prefix, String block)
+  private static void writePier(Path file, String name, int x, int y, String prefix, String block)
       throws Exception {
     String source =
         prefix
             + """
             cells %s {
-              box = { min = [%d, 1, 1] max = [%d, 1, 1] }
+              box = { min = [%d, %d, 1] max = [%d, %d, 1] }
               block = "%s"
             }
             """
-                .formatted(name, x, x, block);
+                .formatted(name, x, y, x, y, block);
     Files.writeString(file, source.replace("\n", "\r\n"));
   }
 
@@ -429,7 +499,7 @@ class FindingRepairNavigationTest {
         .orElse(null);
   }
 
-  private static void capture(WorkspaceView view, String name) throws Exception {
+  private static BufferedImage capture(WorkspaceView view, String name) throws Exception {
     var image =
         edt(() -> {
           layout(view);
@@ -437,7 +507,7 @@ class FindingRepairNavigationTest {
               .selectedEditor()
               .component()
               .getViewport()
-              .setViewPosition(new Point());
+              .setViewPosition(new java.awt.Point());
           var frame =
               new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_RGB);
           var graphics = frame.createGraphics();
@@ -450,6 +520,7 @@ class FindingRepairNavigationTest {
         });
     var output = Files.createDirectories(Path.of(System.getProperty("studio.screenshots")));
     ImageIO.write(image, "png", output.resolve(name + ".png").toFile());
+    return image;
   }
 
   private static void layout(Component component) {
