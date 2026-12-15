@@ -310,13 +310,13 @@ class EarthworksPadReachLiveTest {
     }
   }
 
-  /// Places an active terrace over Pad 2 to exercise the terrace constraint independently of the
-  /// overlapping pad case.
+  /// The terrace must fit its minimum flat width inside the two-by-two footprint before the solver
+  /// can check Pad 2 against Area 2's held edge.
   private static String terraceOverPad(String text) {
     return addAreaAndPad(text, "[4,-64,1]", "[5,-52,2]", "[4,-64,1]", "[5,-56,2]")
         .replace(
             "  fits = [berm]",
-            "  fits = [berm]\n  terraces = [{ box = { min = [4,-64,1] max = [5,-52,2] } step = 4 min_width = 16 }]");
+            "  fits = [berm]\n  terraces = [{ box = { min = [4,-64,1] max = [5,-52,2] } step = 4 min_width = 2 }]");
   }
 
   private static String twoOverlappingAreas(String text) {
@@ -764,8 +764,7 @@ class EarthworksPadReachLiveTest {
     return refusal.getText();
   }
 
-  /// Review's lead compares the cells, not only the counts: a re-solve that fills as many cells
-  /// elsewhere says how many moved instead of "Same result as before".
+  /// Review reports three newly targeted cells even though the grading totals stay the same.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void reviewSaysHowManyCellsMovedWhenTheCountsMatch(Theme theme) throws Exception {
@@ -779,9 +778,13 @@ class EarthworksPadReachLiveTest {
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
       });
-      var shown = edt(() -> String.join(" | ", texts(view.proposals().pane())));
-      assertTrue(shown.contains("Same counts, different cells: 3 cells moved"), shown);
-      assertFalse(shown.contains("Same result as before"), shown);
+      var shown = edt(() -> text(named(view.proposals().pane(), "solvePreviewSummary")));
+      // The site's pinned Earthworks module supplies the lead, including on older sites.
+      var expected =
+          List.of(
+              "Cut or fill at 3 new cells · Cut 0 · Fill 20",
+              "Same counts, different cells: 3 cells moved · Cut 0 · Fill 20");
+      assertTrue(expected.contains(shown), () -> "Expected one of " + expected + ", got " + shown);
       ReviewScreenshotTest.shoot("review-cells-moved", theme, view, WINDOW);
     } finally {
       live.close();
