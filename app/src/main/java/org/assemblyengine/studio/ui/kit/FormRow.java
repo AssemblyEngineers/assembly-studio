@@ -14,10 +14,12 @@ import org.assemblyengine.studio.ui.StudioPanel;
 
 /// A label, value and optional meta and message, aligned with other inspector rows.
 public final class FormRow extends StudioPanel {
+  private static final String LIMITS_APPLY = "Limits apply";
+
   private final JLabel label;
   private final JComponent field;
   private final JLabel message = new JLabel();
-  private final boolean scrubLabel;
+  private final JLabel rangeHint;
   private final boolean stackedChoice;
   private final javax.swing.Icon errorIcon =
       org.assemblyengine.studio.ui.Icons.get("error", StudioTheme.px("icon-sm"), "danger-text");
@@ -38,11 +40,10 @@ public final class FormRow extends StudioPanel {
     this.field = field;
     stackedChoice = field instanceof SegmentedChoice<?> || field instanceof DescribedMenu<?>;
     label = StudioTheme.fg(new JLabel(title), "text-secondary");
-    scrubLabel = field instanceof NumberField;
-    setLabelWidth(
-        label.getPreferredSize().width
-            + (scrubLabel ? StudioTheme.px("icon-sm") + StudioTheme.px("space-4") : 0));
-    var target = field instanceof NumberField number ? number.input() : field;
+    var number = field instanceof NumberField editor ? editor : null;
+    rangeHint = number == null ? null : StudioTheme.fg(new JLabel(""), "text-muted");
+    setLabelWidth(label.getPreferredSize().width + scrubAdornment());
+    var target = number == null ? field : number.input();
     label.setLabelFor(target);
     if (target.getAccessibleContext().getAccessibleName() == null)
       target.getAccessibleContext().setAccessibleName(title);
@@ -75,14 +76,22 @@ public final class FormRow extends StudioPanel {
     c.fill = GridBagConstraints.HORIZONTAL;
     c.insets = new Insets(0, 0, 0, 0);
     add(meta, c);
-    if (field instanceof NumberField number) bindNumber(number, reportInvalid);
+    if (number != null) bindNumber(number, reportInvalid);
   }
 
   private void bindNumber(NumberField number, Consumer<String> reportInvalid) {
     number.setScrubHandle(label);
-    var range = StudioTheme.fg(new JLabel(number.rangeText()), "text-muted");
-    range.setFont(StudioTheme.font("ui-small"));
-    setMeta(range);
+    rangeHint.setFont(StudioTheme.font("ui-small"));
+    rangeHint.setVisible(false);
+    setMeta(rangeHint);
+    rangeHint.setToolTipText(number.input().getToolTipText());
+    number
+        .input()
+        .addPropertyChangeListener(
+            JComponent.TOOL_TIP_TEXT_KEY,
+            e -> rangeHint.setToolTipText(number.input().getToolTipText()));
+    number.addPropertyChangeListener("kit.rangeText", e -> fitNumberRow(number));
+    fitNumberRow(number);
     Runnable refreshMessage =
         () -> {
           String invalid = reportInvalid == null ? number.invalidMessage() : null;
@@ -96,7 +105,6 @@ public final class FormRow extends StudioPanel {
           message.setIcon(invalid == null ? null : errorIcon);
         };
     refreshMessage.run();
-    number.addPropertyChangeListener("kit.rangeText", e -> range.setText(number.rangeText()));
     number.addPropertyChangeListener(
         "kit.invalidMessage",
         e -> {
@@ -112,13 +120,16 @@ public final class FormRow extends StudioPanel {
     int width = 0;
     for (var row : rows) {
       row.label.setPreferredSize(null);
-      int adornment =
-          row.scrubLabel && row.label.getIcon() == null
-              ? StudioTheme.px("icon-sm") + StudioTheme.px("space-4")
-              : 0;
-      width = Math.max(width, row.label.getPreferredSize().width + adornment);
+      width = Math.max(width, row.label.getPreferredSize().width + row.scrubAdornment());
     }
     for (var row : rows) row.setLabelWidth(width);
+  }
+
+  private int scrubAdornment() {
+    // Reserve the grab icon even before hover so it cannot displace the hint during a drag.
+    return rangeHint != null && label.getIcon() == null
+        ? StudioTheme.px("icon-sm") + StudioTheme.px("space-4")
+        : 0;
   }
 
   /// Sets the common column width, bounded by the inspector's label token.
@@ -151,26 +162,59 @@ public final class FormRow extends StudioPanel {
 
   @Override
   public void doLayout() {
-    if (scrubLabel && getWidth() > 0) {
-      // Give back unused label padding before clipping a signed value or its unit.
-      int room =
-          getWidth()
-              - getInsets().left
-              - getInsets().right
-              - field.getPreferredSize().width
-              - meta.getPreferredSize().width
-              - 2 * StudioTheme.px("space-8");
-      var size = label.getPreferredSize();
-      int width =
-          Math.clamp(room, Math.min(alignedWidth, label.getMinimumSize().width), alignedWidth);
-      if (width != size.width) {
-        size.width = width;
-        label.setPreferredSize(size);
+    if (field instanceof NumberField number) fitNumberRow(number);
+    super.doLayout();
+    setFieldWidthHint(getWidth());
+  }
+
+  private void fitNumberRow(NumberField number) {
+    int width = getWidth() > 0 ? getWidth() : StudioTheme.px("dock-properties-min-width");
+    var insets = getInsets();
+    int room =
+        width
+            - insets.left
+            - insets.right
+            - number.getPreferredSize().width
+            - 2 * StudioTheme.px("space-8");
+    // The hint can use spare label padding. The editable value and unit get their space first.
+    if (rangeHint.getParent() == meta) {
+      int labelWidth = Math.min(alignedWidth, label.getMinimumSize().width + scrubAdornment());
+      String hint = fittingRangeHint(number, room - labelWidth);
+      if (!hint.equals(rangeHint.getText())) {
+        rangeHint.setText(hint);
+        rangeHint.setVisible(!hint.isEmpty());
         ((GridBagLayout) getLayout()).invalidateLayout(this);
       }
     }
-    super.doLayout();
-    setFieldWidthHint(getWidth());
+    var size = label.getPreferredSize();
+    int labelWidth = Math.clamp(room - meta.getPreferredSize().width, 0, alignedWidth);
+    if (labelWidth != size.width) {
+      size.width = labelWidth;
+      label.setPreferredSize(size);
+      ((GridBagLayout) getLayout()).invalidateLayout(this);
+    }
+  }
+
+  private String fittingRangeHint(NumberField number, int width) {
+    String hint = rangeHintText(number);
+    if (hint.isEmpty()) return hint;
+    var metrics = rangeHint.getFontMetrics(rangeHint.getFont());
+    if (metrics.stringWidth(hint) <= width) return hint;
+    return metrics.stringWidth(LIMITS_APPLY) <= width ? LIMITS_APPLY : "";
+  }
+
+  private static String rangeHintText(NumberField number) {
+    var range = number.wholeRange();
+    if (range == null) return number.rangeText();
+    // Signed integer endpoints may describe storage limits. The tooltip keeps both exact bounds.
+    boolean minimumAtLimit =
+        range.minimum() == Integer.MIN_VALUE || range.minimum() == Long.MIN_VALUE;
+    boolean maximumAtLimit =
+        range.maximum() == Integer.MAX_VALUE || range.maximum() == Long.MAX_VALUE;
+    if (minimumAtLimit && maximumAtLimit) return LIMITS_APPLY;
+    if (minimumAtLimit) return "At most " + range.maximum();
+    if (maximumAtLimit) return "At least " + range.minimum();
+    return number.rangeText();
   }
 
   private static void setWidthHint(Component component, int width) {

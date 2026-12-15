@@ -10,6 +10,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigInteger;
 import java.util.Objects;
+import java.util.StringJoiner;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
@@ -25,6 +26,7 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// An exact number editor. The owner accepts a submitted value or reports a refusal.
@@ -50,6 +52,7 @@ public final class NumberField extends StudioPanel {
   private int startX;
   private long startValue;
   private Refusal refusal;
+  private String disabledReason;
   private String sourceDescription;
   private boolean commitOnFocusLost = true;
   private boolean selectOnFocus;
@@ -226,6 +229,7 @@ public final class NumberField extends StudioPanel {
 
   public void setRatio(String value) {
     parseRatio(value);
+    String previousRange = wholeRange() == null ? null : rangeText();
     acceptedRatio = value.strip();
     unset = false;
     editing = false;
@@ -234,6 +238,7 @@ public final class NumberField extends StudioPanel {
     input.putClientProperty("JTextField.placeholderText", null);
     setInputText(acceptedRatio);
     setInvalidMessage(null);
+    if (previousRange != null) rangeChanged(previousRange);
     firePropertyChange("kit.accepted", false, true);
   }
 
@@ -351,6 +356,7 @@ public final class NumberField extends StudioPanel {
   }
 
   private void rangeChanged(String previousRange) {
+    if (!previousRange.equals(rangeText())) updateTooltip();
     String previousInvalid = invalidMessage();
     // Only range refusals depend on the published bounds. Parse and save errors belong to the
     // draft or submission that produced them.
@@ -389,6 +395,10 @@ public final class NumberField extends StudioPanel {
     return wholeRange == null ? "" : wholeRange.minimum() + " to " + wholeRange.maximum();
   }
 
+  WholeRange wholeRange() {
+    return acceptedRatio == null ? wholeRange : null;
+  }
+
   public void setInvalidMessage(String message) {
     setRefusal(message == null ? null : new Refusal(message, false));
   }
@@ -422,10 +432,11 @@ public final class NumberField extends StudioPanel {
   }
 
   public void setDisabledReason(String reason) {
-    String previous = input.getToolTipText();
+    String previous = disabledReason;
     if (reason != null) cancelScrub();
     input.setEnabled(reason == null);
-    input.setToolTipText(reason);
+    disabledReason = reason;
+    updateTooltip();
     updateDescription();
     firePropertyChange("kit.disabledReason", previous, reason);
   }
@@ -460,7 +471,7 @@ public final class NumberField extends StudioPanel {
   }
 
   public String disabledReason() {
-    return input.getToolTipText();
+    return disabledReason;
   }
 
   public void setMixed(boolean value) {
@@ -494,15 +505,39 @@ public final class NumberField extends StudioPanel {
     updateDescription();
   }
 
+  private String rangeDescription() {
+    String range = rangeText();
+    return range.isEmpty() ? null : "Allowed range: " + range + ".";
+  }
+
+  private void updateTooltip() {
+    String range = rangeDescription();
+    if (range == null) {
+      input.setToolTipText(disabledReason);
+    } else {
+      input.setToolTipText(
+          tooltipText(disabledReason == null ? range : disabledReason + " " + range));
+    }
+  }
+
+  private String tooltipText(String text) {
+    var metrics = input.getFontMetrics(StudioTheme.font("ui-body"));
+    int width = StudioTheme.px("dialog-width-compact");
+    return metrics.stringWidth(text) <= width
+        ? Html.literal(text)
+        : "<html>" + PopupText.wrap(text, metrics, width) + "</html>";
+  }
+
   private void updateDescription() {
-    var parts = new java.util.StringJoiner(" ");
+    var parts = new StringJoiner(" ");
     if (!unit.getText().isEmpty()) parts.add("Unit: " + unit.getText() + ".");
-    if (!rangeText().isEmpty()) parts.add("Allowed range: " + rangeText() + ".");
+    String range = rangeDescription();
+    if (range != null) parts.add(range);
     if (sourceDescription != null) parts.add(sourceDescription);
     if (mixed) parts.add("Mixed values.");
     if (unset) parts.add("Not set.");
     if (pending) parts.add("Saving.");
-    if (input.getToolTipText() != null) parts.add(input.getToolTipText());
+    if (disabledReason != null) parts.add(disabledReason);
     if (invalidMessage() != null) parts.add(invalidMessage());
     input
         .getAccessibleContext()
