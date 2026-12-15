@@ -4,29 +4,31 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.LongSupplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.serve.JobClient;
 
-/// The commands one workspace has run that stream their events, newest first, for the Run pane.
+/// The commands and reports in one workspace's Run pane, in order of when they started.
 ///
 /// State changes on the event thread only. [#start] is the one call a command's own thread may
 /// make: it hands back the run at once and the log adds it on the event thread, ahead of every
 /// event the run will deliver there.
 ///
-/// Memory is bounded twice. A run keeps its last [#MAX_EVENTS] events and counts the rest, and the
-/// log keeps its last [#MAX_RUNS] runs by dropping the oldest finished one. A command's own output
-/// limit bounds the bytes behind each run.
+/// The log owns up to [#MAX_RUNS] event and report rows, plus any that still need to finish. Local
+/// rows reference the site's retained results, so their count and output limits come from
+/// [LocalCommandRuns].
 public final class RunLog {
-  /// A well-formed plan refusal waiting on a solve is a next step, not a failed run.
-
   public enum State {
     RUNNING("Running"),
     FINISHED("Finished"),
+    // The next step for a well-formed plan refusal that requires a solve.
     NEEDS_SOLVE("Needs solve"),
     FAILED("Failed"),
     CANCELLED("Cancelled");
@@ -52,19 +54,24 @@ public final class RunLog {
   /// watching a long run needs.
   public static final int MAX_EVENTS = 1000;
 
-  /// Runs kept. Running ones are never dropped, so a busy log can exceed this by what is running.
+  /// Event and report rows kept by this log. Running rows can exceed this limit.
   public static final int MAX_RUNS = 20;
 
   /// The most characters of one line shown. The process result keeps the whole line.
   static final int MAX_LINE = 4000;
 
+  private static final Comparator<Run> NEWEST_FIRST =
+      Comparator.comparingLong((Run run) -> run.startNanos).thenComparingInt(Run::id).reversed();
+
   private final List<Run> runs = new ArrayList<>();
+  // Clear finished hides retained results in this workspace without keeping their evidence alive.
+  private final Set<LocalCommandRuns.Entry> clearedLocal =
+      Collections.newSetFromMap(new WeakHashMap<>());
   private final List<Runnable> listeners = new ArrayList<>();
   private final LongSupplier clock;
   private Run selected;
   private boolean disposed;
   private int nextId = 1;
-  private long lastBackgroundEntry;
 
   public RunLog() {
     this(System::nanoTime);
@@ -84,6 +91,7 @@ public final class RunLog {
     private final LocalCommandRuns.Entry local;
     private State lastLocalState;
     private boolean lastLocalCancellation;
+    private boolean lastLocalWaiting;
     private final long startNanos;
     private final Deque<Line> lines = new ArrayDeque<>();
     private int dropped;
@@ -123,7 +131,7 @@ public final class RunLog {
 
     /// The command as [org.assemblyengine.studio.cli.Invocation#preview] shows it.
     public String command() {
-      return command;
+      return local == null ? command : local.preview();
     }
 
     public State state() {
@@ -132,7 +140,7 @@ public final class RunLog {
         if (local.releaseBlocked()) return State.FAILED;
         if (local.cancellationRequested()) return State.CANCELLED;
         if (local.planNeedsSolve()) return State.NEEDS_SOLVE;
-        return local.succeeded() ? State.FINISHED : State.FAILED;
+        return local.succeeded() || local.hasReportOnlyResult() ? State.FINISHED : State.FAILED;
       }
       return state;
     }
@@ -165,6 +173,14 @@ public final class RunLog {
       return cancelRequested;
     }
 
+    boolean waitingToStart() {
+      return local != null && !local.launched() && local.running();
+    }
+
+    boolean reportOnly() {
+      return local != null && local.hasReportOnlyResult() && state() == State.FINISHED;
+    }
+
     /// Asks the command to stop. The state changes to cancelled when the process reports its end,
     /// not before, so the pane never says a process stopped that has not.
     public void cancel() {
@@ -187,9 +203,14 @@ public final class RunLog {
     private boolean refreshLocalState() {
       var state = state();
       boolean cancellation = cancelRequested();
-      boolean changed = state != lastLocalState || cancellation != lastLocalCancellation;
+      boolean waiting = waitingToStart();
+      boolean changed =
+          state != lastLocalState
+              || cancellation != lastLocalCancellation
+              || waiting != lastLocalWaiting;
       lastLocalState = state;
       lastLocalCancellation = cancellation;
+      lastLocalWaiting = waiting;
       return changed;
     }
 
@@ -262,8 +283,9 @@ public final class RunLog {
         run.cancel();
         return;
       }
-      runs.addFirst(run);
-      if (selected == null || selected.state() != State.RUNNING) selected = run;
+      addInStartOrder(run);
+      if (selected == null || (runs.getFirst() == run && selected.state() != State.RUNNING))
+        selected = run;
       trim();
       changed();
     });
@@ -278,7 +300,7 @@ public final class RunLog {
     }
     for (var line : recordedLines) run.add(RunEventText.describe(StreamingRunner.parse(line)));
     run.end(State.FINISHED);
-    runs.addFirst(run);
+    addInStartOrder(run);
     selected = run;
     trim();
     changed();
@@ -294,7 +316,7 @@ public final class RunLog {
     }
     for (var line : report.lines()) run.add(new Line(null, line));
     if (!report.reason().isEmpty()) run.add(new Line(null, report.reason()));
-    runs.addFirst(run);
+    addInStartOrder(run);
     selected = run;
     trim();
     run.end(
@@ -313,7 +335,7 @@ public final class RunLog {
     run.add(
         new Line(
             null, file == null ? "Checking the design…" : "Checking changes to " + file + "…"));
-    runs.addFirst(run);
+    addInStartOrder(run);
     trim();
     select(run);
     return run;
@@ -326,27 +348,30 @@ public final class RunLog {
   void refreshLocalRuns(List<LocalCommandRuns.Entry> newestFirst) {
     if (disposed) return;
     boolean updated = runs.removeIf(run -> run.local != null && !run.local.retained());
-    if (selected != null && !runs.contains(selected)) {
-      selected = runs.isEmpty() ? null : runs.getFirst();
-    }
+    Run newestAdded = null;
+    // An older foreground command can become visible after a newer result was already listed.
     for (var entry : newestFirst.reversed()) {
-      if (entry.id <= lastBackgroundEntry) continue;
-      if (findLocal(entry) == null) addLocal(entry);
-      lastBackgroundEntry = entry.id;
-      updated = true;
+      if (clearedLocal.contains(entry) || findLocal(entry) != null || !entry.retained()) continue;
+      newestAdded = addLocal(entry);
     }
+    restoreSelection();
+    if (newestAdded != null
+        && newestAdded == runs.getFirst()
+        && (selected == null || selected.state() != State.RUNNING)) selected = newestAdded;
     for (var run : runs) {
       if (run.local != null) updated |= run.refreshLocalState();
     }
-    if (updated) changed();
+    if (updated || newestAdded != null) changed();
   }
 
   void selectLocal(LocalCommandRuns.Entry entry) {
-    if (disposed || !entry.retained()) return;
+    if (disposed || !entry.visibleInRunHistory() || !entry.retained()) return;
     var run = findLocal(entry);
     if (run == null) {
+      // An explicit request from Findings can open a result hidden by Clear finished.
+      clearedLocal.remove(entry);
       run = addLocal(entry);
-      changed();
+      run.refreshLocalState();
     }
     select(run);
   }
@@ -359,12 +384,15 @@ public final class RunLog {
   private Run addLocal(LocalCommandRuns.Entry entry) {
     Run run;
     synchronized (this) {
-      run = new Run(nextId++, entry.taskTitle(), entry.preview(), null, false, 0, entry);
+      run = new Run(nextId++, entry.historyTitle(), "", null, false, entry.startedAt(), entry);
     }
-    runs.addFirst(run);
-    if (selected == null || selected.state() != State.RUNNING) selected = run;
-    trim();
+    addInStartOrder(run);
     return run;
+  }
+
+  private void addInStartOrder(Run run) {
+    int insertion = Collections.binarySearch(runs, run, NEWEST_FIRST);
+    runs.add(-insertion - 1, run);
   }
 
   /// The runs, newest first.
@@ -398,10 +426,16 @@ public final class RunLog {
 
   /// Removes every run that is no longer running.
   public void clearFinished() {
-    runs.removeIf(run -> run.state() != State.RUNNING);
-    if (selected != null && !runs.contains(selected))
-      selected = runs.isEmpty() ? null : runs.get(0);
-    changed();
+    boolean removed =
+        runs.removeIf(run -> {
+          if (run.state() == State.RUNNING) return false;
+          if (run.local != null) clearedLocal.add(run.local);
+          return true;
+        });
+    if (removed) {
+      restoreSelection();
+      changed();
+    }
   }
 
   public boolean anyRunning() {
@@ -425,15 +459,19 @@ public final class RunLog {
   }
 
   private void trim() {
-    while (runs.size() > MAX_RUNS) {
-      Run oldest = null;
-      for (int i = runs.size() - 1; i >= 0 && oldest == null; i--) {
-        if (runs.get(i).state() != State.RUNNING) oldest = runs.get(i);
-      }
-      if (oldest == null) return;
-      runs.remove(oldest);
-      if (oldest == selected) selected = runs.getFirst();
+    long excess = runs.stream().filter(run -> run.local == null).count() - MAX_RUNS;
+    for (int i = runs.size() - 1; i >= 0 && excess > 0; i--) {
+      var run = runs.get(i);
+      if (run.local != null || run.state() == State.RUNNING) continue;
+      runs.remove(i);
+      excess--;
     }
+    restoreSelection();
+  }
+
+  private void restoreSelection() {
+    if (selected != null && !runs.contains(selected))
+      selected = runs.isEmpty() ? null : runs.getFirst();
   }
 
   private void changed() {
@@ -457,10 +495,14 @@ public final class RunLog {
   /// A one-line summary of a state and time for a run's row.
   static String summary(Run run) {
     String time = run.recorded() ? "recorded" : format(run.elapsed());
-    String state =
-        run.local != null && !run.local.running() && run.local.releaseBlocked()
-            ? "May still be running"
-            : run.state().label();
-    return state + " · " + time;
+    return stateLabel(run) + " · " + time;
+  }
+
+  private static String stateLabel(Run run) {
+    if (run.waitingToStart() && !run.cancelRequested()) return "Waiting to start";
+    if (run.reportOnly()) return "Result available";
+    if (run.local != null && !run.local.running() && run.local.processTerminationUnconfirmed())
+      return "May still be running";
+    return run.state().label();
   }
 }

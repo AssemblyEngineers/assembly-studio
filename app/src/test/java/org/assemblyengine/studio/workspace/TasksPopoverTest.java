@@ -12,6 +12,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -31,13 +32,20 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Ui;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TasksPopoverTest {
-  @TempDir Path site;
+  private Path site;
+
+  @BeforeEach
+  void openSite(@TempDir Path directory) throws IOException {
+    site = directory.toRealPath();
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
@@ -211,7 +219,7 @@ class TasksPopoverTest {
           check.lines().getLast().text());
       tasks.refresh(false, null, false);
       assertFalse(tasks.available());
-      pane.refreshLocalRuns(runs.backgroundRuns(site));
+      pane.refreshLocalRuns(runs.runHistoryForCanonical(site));
       pane.flush();
       assertSame(entry, log.selected().localEntry());
       assertEquals(RunLog.State.CANCELLED, log.selected().state());
@@ -220,7 +228,7 @@ class TasksPopoverTest {
               .getText()
               .contains("exact first view output"));
       log.clearFinished();
-      pane.refreshLocalRuns(runs.backgroundRuns(site));
+      pane.refreshLocalRuns(runs.runHistoryForCanonical(site));
       assertTrue(log.runs().stream().noneMatch(run -> run.localEntry() == entry));
     }
 
@@ -275,37 +283,38 @@ class TasksPopoverTest {
     assertFalse(entry.launched());
   }
 
-  @Test
-  void serverWritesNeverDetachEvenUnderThePlanOperation() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"apply", "rollback", "planGeneration"})
+  void serverWritesNeverDetachEvenUnderThePlanOperation(String operation) throws Exception {
     var runs = new LocalCommandRuns();
-    for (String operation : List.of("apply", "rollback", "planGeneration")) {
-      var finish = new CountDownLatch(1);
-      var invocation =
-          new Invocation(
-              site.resolve("ae"),
-              site,
-              List.of("--json", operation.equals("rollback") ? "rollback" : "apply"));
-      var entry =
-          runs.submit(
-              operation,
-              invocation,
-              new LocalCommandPanel.Run() {
-                public CommandReport run(Invocation ignored) {
-                  await(finish);
-                  return new CommandReport("Done", "", "");
-                }
+    var finish = new CountDownLatch(1);
+    var invocation =
+        new Invocation(
+            site.resolve("ae"),
+            site,
+            List.of("--json", operation.equals("rollback") ? "rollback" : "apply"));
+    var entry =
+        runs.submit(
+            operation,
+            invocation,
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation ignored) {
+                await(finish);
+                return new CommandReport("Done", "", "");
+              }
 
-                public void cancel() {}
-              },
-              20_000);
-      try {
-        assertFalse(entry.background());
-        assertTrue(runs.backgroundRuns(site).isEmpty());
-      } finally {
-        finish.countDown();
-      }
-      awaitCompletion(entry);
+              public void cancel() {}
+            },
+            20_000);
+    try {
+      assertFalse(entry.background());
+      assertTrue(runs.runHistoryForCanonical(site).isEmpty());
+    } finally {
+      finish.countDown();
     }
+    awaitCompletion(entry);
+    assertFalse(entry.backgrounded());
+    assertEquals(List.of(entry), runs.runHistoryForCanonical(site));
   }
 
   private List<Invocation> renderCommands(String... views) {

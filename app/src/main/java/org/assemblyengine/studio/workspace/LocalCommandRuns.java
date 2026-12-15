@@ -167,6 +167,12 @@ public final class LocalCommandRuns {
       return backgrounded;
     }
 
+    /// An active command appears in Run after it detaches from its original controls. A settled
+    /// result is visible regardless of whether the command detached.
+    synchronized boolean visibleInRunHistory() {
+      return backgrounded || !running;
+    }
+
     boolean retained() {
       synchronized (LocalCommandRuns.this) {
         return entries.contains(this);
@@ -198,6 +204,22 @@ public final class LocalCommandRuns {
         case "planGeneration" -> "Creating plan";
         case "renderAll" -> invocations.size() == 1 ? "Rendering view" : "Rendering views";
         default -> "Running command";
+      };
+    }
+
+    String historyTitle() {
+      return switch (operation) {
+        case "fetchWorld" -> "Fetch world";
+        case "fetchRegistry" -> "Fetch block list";
+        case "planGeneration" -> "Create plan";
+        case "renderAll", "renderGeneration" ->
+            invocations.size() == 1 ? "Render view" : "Render views";
+        case "applyDryRun" -> "Apply dry run";
+        case "checkEvidence" -> "Check receipt";
+        case "receiptNote" -> "Note inspected renders";
+        case "formatCheck" -> "Check formatting";
+        case "formatRewrite" -> "Format site";
+        default -> "Run command";
       };
     }
 
@@ -258,6 +280,10 @@ public final class LocalCommandRuns {
       return (running ? System.nanoTime() : endedAt) - startedAt;
     }
 
+    long startedAt() {
+      return startedAt;
+    }
+
     synchronized boolean succeeded() {
       if (running || cancellation || releaseBlocked()) return false;
       if (batchReport != null)
@@ -272,6 +298,18 @@ public final class LocalCommandRuns {
             check.result() instanceof CheckEvents.Landed
                 || check.result() instanceof CheckEvents.Differs;
         case null, default -> false;
+      };
+    }
+
+    /// Formatting and inspection adapters explain their outcome in the report text. An observed
+    /// exit makes that result available without assigning a success or failure to the report.
+    synchronized boolean hasReportOnlyResult() {
+      return switch (operation) {
+        case "formatCheck", "formatRewrite", "receiptNote" ->
+            report != null
+                && report.observation() == null
+                && report.lifecycle().direct() == ProcessRunner.DirectTermination.EXIT_OBSERVED;
+        default -> false;
       };
     }
 
@@ -338,9 +376,11 @@ public final class LocalCommandRuns {
     }
 
     synchronized boolean releaseBlocked() {
-      return running
-          || reconciliationBlocked
-          || (report != null && report.lifecycle().releaseBlocked())
+      return running || reconciliationBlocked || processTerminationUnconfirmed();
+    }
+
+    synchronized boolean processTerminationUnconfirmed() {
+      return (report != null && report.lifecycle().releaseBlocked())
           || (batchReport != null && batchReport.releaseBlocked());
     }
 
@@ -944,10 +984,10 @@ public final class LocalCommandRuns {
         .toList();
   }
 
-  synchronized List<Entry> backgroundRuns(Path site) {
-    Path normalized = site.toAbsolutePath().normalize();
+  /// Projects retained results and detached work for the site, newest submission first.
+  synchronized List<Entry> runHistoryForCanonical(Path canonicalSite) {
     return entries.reversed().stream()
-        .filter(e -> e.matchesSubmittedOrResolvedSite(normalized) && e.backgrounded())
+        .filter(e -> e.belongsTo(canonicalSite) && e.visibleInRunHistory())
         .toList();
   }
 

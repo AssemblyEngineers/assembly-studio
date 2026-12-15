@@ -2772,7 +2772,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void refreshLocalRunViews() {
     refreshTasks();
-    runPane.refreshLocalRuns(localCommandRuns.backgroundRuns(site.root()));
+    runPane.refreshLocalRuns(localCommandRuns.runHistoryForCanonical(site.root()));
     planPane
         .renders()
         .activeRun(

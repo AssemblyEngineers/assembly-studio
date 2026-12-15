@@ -131,6 +131,9 @@ class WorkspaceCommandSitesTest {
       release.countDown();
       await(completed);
       assertFalse(command.succeeded());
+      assertEquals(List.of(command), commands.runHistoryForCanonical(root));
+      assertTrue(commands.runHistoryForCanonical(other).isEmpty());
+      assertTrue(commands.runHistoryForCanonical(alias).isEmpty());
       if (writes) assertEquals(root, reads.poll(5, TimeUnit.SECONDS));
       else assertNull(reads.poll(750, TimeUnit.MILLISECONDS), "The check only reads saved files");
     } finally {

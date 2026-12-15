@@ -98,6 +98,120 @@ class PlanStagingWorkspaceTest {
   private static final Path TEMPLATE = ONE_BOX.resolve(".ae/plans/p-49bcd844612d72ac");
   @TempDir Path temporary;
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void runShowsTheCompletedCreatePlanAndOpensItsSavedResult(Theme theme) throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(theme);
+    try {
+      var panel = site.form(view, () -> MenuBars.dispatch(view, CommandFlow.PLAN));
+      try {
+        assertTrue(view.commandRuns().history(site.root(), "planGeneration").isEmpty());
+        site.submit(view, panel, LIMIT);
+        awaitState(panel::dismissed, "Create plan to close after opening its result");
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+      site.awaitCurrent(view, LIMIT);
+      openPlanRow(view, site.id(SINGLE));
+
+      SwingUtilities.invokeAndWait(() -> view.run("view.runs"));
+      var entry = view.commandRuns().history(site.root(), "planGeneration").getFirst();
+      onEdt(() -> {
+        assertFalse(entry.backgrounded());
+        assertEquals(1, view.runLog().runs().size());
+        var run = view.runLog().selected();
+        assertEquals(entry, run.localEntry());
+        assertEquals("Create plan", run.title());
+        assertEquals(RunLog.State.FINISHED, run.state());
+        assertFalse(run.recorded());
+        var command = (JTextArea) named(view, "runCommand");
+        assertEquals(entry.invocation.preview(), command.getText());
+        assertTrue(((JTextArea) named(view, "runLocalOutput")).getText().contains("Plan created."));
+        var show = (JButton) named(view, "runLocalResultAction");
+        assertTrue(show.isVisible());
+        assertEquals("Show plan", show.getText());
+        var runPane = (RunPane) SwingUtilities.getAncestorOfClass(RunPane.class, command);
+        screenshot(runPane, "run-completed-plan-" + theme.id(), 1150, 220);
+        show.doClick(0);
+        return null;
+      });
+      awaitState(
+          () -> site.id(LIMIT).equals(view.planPane().selectedPlanId()),
+          "the result of Create plan");
+      assertTrue(site.runs().isEmpty(), "Opening the result must not launch another command.");
+      assertEquals(List.of(entry), view.commandRuns().history(site.root(), "planGeneration"));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aFailedPlanOnlyAppearsAfterTheReviewedCommandIsApproved() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    var attempts = new LinkedBlockingQueue<Invocation>();
+    var stopped = new CommandReport.Stopped(23);
+    var report =
+        new CommandReport(
+            CommandReport.Stopped.FACT + "\nExit code 23.",
+            "",
+            "The fixture engine could not start planning.",
+            new ProcessRunner.Lifecycle(
+                ProcessRunner.Launch.LAUNCHED,
+                ProcessRunner.DirectTermination.EXIT_OBSERVED,
+                ProcessRunner.Descendants.NONE_OBSERVED,
+                true),
+            stopped);
+    try {
+      var panel =
+          site.form(
+              view,
+              () -> MenuBars.dispatch(view, CommandFlow.PLAN),
+              () ->
+                  new PlanGenerationPanel.Run() {
+                    public CommandReport run(Invocation invocation) {
+                      attempts.add(invocation);
+                      return report;
+                    }
+
+                    public void cancel() {}
+                  });
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          view.run("view.runs");
+          assertTrue(view.runLog().runs().isEmpty());
+          assertTrue(attempts.isEmpty());
+          assertTrue(
+              ((JTextArea) named(panel, "planGenerationPreview"))
+                  .getText()
+                  .contains("--json plan"));
+          button(panel, "Run").doClick(0);
+        });
+        var approved = attempts.poll(10, TimeUnit.SECONDS);
+        assertNotNull(approved);
+        awaitState(
+            () -> view.runLog().runs().stream().anyMatch(run -> run.state() == RunLog.State.FAILED),
+            "the approved failure to reach Run");
+        onEdt(() -> {
+          assertFalse(panel.dismissed());
+          assertEquals(1, view.runLog().runs().size());
+          assertEquals(approved.preview(), ((JTextArea) named(view, "runCommand")).getText());
+          var output = ((JTextArea) named(view, "runLocalOutput")).getText();
+          assertTrue(output.contains("Exit code 23."), output);
+          assertTrue(output.contains(report.stderr()), output);
+          assertFalse(((JButton) named(view, "runLocalResultAction")).isVisible());
+          assertFalse(view.runLog().cancellable());
+          return null;
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   @Test
   void aFailedDefaultsReadRequiresAnotherRequestToRepeat() throws Exception {
     var site = Site.create(temporary);
@@ -1177,10 +1291,16 @@ class PlanStagingWorkspaceTest {
     }
 
     PlanGenerationPanel form(WorkspaceView view, Runnable action) throws Exception {
+      return form(view, action, this::adapter);
+    }
+
+    PlanGenerationPanel form(
+        WorkspaceView view, Runnable action, Supplier<PlanGenerationPanel.Run> worker)
+        throws Exception {
       var panels = new LinkedBlockingQueue<PlanGenerationPanel>();
       SwingUtilities.invokeAndWait(() -> {
         view.configurePlanPanel(path -> {
-          var panel = new PlanGenerationPanel(path, this::adapter, () -> {});
+          var panel = new PlanGenerationPanel(path, worker, () -> {});
           panels.add(panel);
           return panel;
         });

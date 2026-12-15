@@ -43,8 +43,7 @@ import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
-/// The Run pane: the commands that stream their events, newest first, with the selected run's
-/// command and its events as they arrive.
+/// Shows the selected command with its reviewed invocation, live events or retained result.
 ///
 /// Everything here is on the event thread. The log reports each change and the pane redraws once
 /// for a burst of them, and a one-second-ish timer repaints the elapsed times while a run is going.
@@ -96,6 +95,7 @@ final class RunPane extends ToolWindow {
   private final Runnable progressChanged = this::queueProgress;
   private LocalCommandRuns.Entry progressSource;
   private boolean shownCancellation;
+  private boolean shownWaiting;
   private boolean checkingDesign;
   private long checkStartedAt;
   private String checkedFile;
@@ -225,8 +225,8 @@ final class RunPane extends ToolWindow {
     var empty =
         new EmptyState(
             "command",
-            Ui.heading("No commands have run"),
-            Ui.small("Commands and their output appear here as they run.", "text-secondary"),
+            Ui.heading("No runs to show"),
+            Ui.small("Background commands and finished results appear here.", "text-secondary"),
             next);
     // One pane inset leaves room for the action in the short bottom dock.
     empty.setBorder(null);
@@ -406,12 +406,13 @@ final class RunPane extends ToolWindow {
       return;
     }
     if (switched) {
-      commandScroll.setVisible(!run.command().isEmpty());
-      command.setText(run.command());
+      var preview = run.command();
+      commandScroll.setVisible(!preview.isEmpty());
+      command.setText(preview);
       command.setCaretPosition(0);
     }
     if (local != null) {
-      showLocalOutput(local, run.state(), run.cancelRequested(), switched);
+      showLocalOutput(run, switched);
       resultCards.show(result, LOCAL_RESULT_CARD);
       return;
     }
@@ -442,37 +443,44 @@ final class RunPane extends ToolWindow {
             >= bar.getMaximum() - StudioTheme.px("row-height-compact");
   }
 
-  private void showLocalOutput(
-      LocalCommandRuns.Entry entry, RunLog.State state, boolean cancellation, boolean switched) {
+  private void showLocalOutput(RunLog.Run run, boolean switched) {
+    var entry = run.localEntry();
+    var state = run.state();
     var progress = state == RunLog.State.RUNNING ? entry.progress() : null;
+    boolean cancellation = run.cancelRequested();
+    boolean waiting = run.waitingToStart();
     if (!switched
         && shownLocalState == state
         && shownCancellation == cancellation
+        && shownWaiting == waiting
         && shownProgress == progress) return;
     shownLocalState = state;
     shownCancellation = cancellation;
+    shownWaiting = waiting;
     shownProgress = progress;
     localProgress.setVisible(progress != null);
-    String text;
-    if (progress != null) {
-      localProgress.setCount(
-          progress.completed(),
-          progress.total() == 0 ? OptionalLong.empty() : OptionalLong.of(progress.total()),
-          progress.unit());
-      text =
-          cancellation
-              ? "Cancellation requested. Waiting for the command to finish…"
-              : progress.title() + (progress.detail().isEmpty() ? "…" : "\n" + progress.detail());
-    } else {
-      text = entry.resultText();
-      if (entry.releaseBlocked()) {
-        text =
-            "The command may still be running. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.\n\n"
-                + text;
-      }
-    }
-    localOutput.setText(text);
+    localOutput.setText(
+        progress == null
+            ? localResultText(entry)
+            : showLocalProgress(progress, waiting, cancellation));
     localOutput.setCaretPosition(0);
+  }
+
+  private String showLocalProgress(
+      LocalCommandRuns.TaskProgress progress, boolean waiting, boolean cancellation) {
+    localProgress.setCount(
+        progress.completed(),
+        progress.total() == 0 ? OptionalLong.empty() : OptionalLong.of(progress.total()),
+        progress.unit());
+    if (cancellation) return "Cancellation requested. Waiting for the command to finish…";
+    if (waiting) return "Waiting to start…";
+    return progress.title() + (progress.detail().isEmpty() ? "…" : "\n" + progress.detail());
+  }
+
+  private static String localResultText(LocalCommandRuns.Entry entry) {
+    if (!entry.processTerminationUnconfirmed()) return entry.resultText();
+    return "The command may still be running. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.\n\n"
+        + entry.resultText();
   }
 
   private void queueProgress() {
@@ -567,8 +575,10 @@ final class RunPane extends ToolWindow {
             RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         if (selected) ListRows.paintSelection(g2, getWidth(), getHeight(), focused);
         int inset = StudioTheme.px("space-8");
-        String token = stateColor(run.state());
-        var icon = Icons.get(stateIcon(run.state()), StudioTheme.px("icon-md"), token);
+        boolean reportOnly = run.reportOnly();
+        String token = reportOnly ? "text-secondary" : stateColor(run.state());
+        String glyph = reportOnly ? "info" : stateIcon(run.state());
+        var icon = Icons.get(glyph, StudioTheme.px("icon-md"), token);
         icon.paintIcon(this, g2, inset, (getHeight() - icon.getIconHeight()) / 2);
         int x = inset + icon.getIconWidth() + inset;
         var titleFont = StudioTheme.font("ui-body");
