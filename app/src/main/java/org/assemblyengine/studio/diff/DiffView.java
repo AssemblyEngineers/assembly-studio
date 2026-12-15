@@ -100,6 +100,7 @@ public final class DiffView extends StudioPanel {
   private final String fileName;
   private final boolean designFile;
   private final RSyntaxTextArea area;
+  private final DiffViewport viewport;
   private final JScrollPane scroll;
   private final DiffGutter gutter;
   private final JPanel leading = strip();
@@ -140,7 +141,9 @@ public final class DiffView extends StudioPanel {
     area.getAccessibleContext().setAccessibleName("Changes to " + fileName);
 
     gutter = new DiffGutter(area, this::entryAt, this::onCurrentChange);
-    scroll = new JScrollPane(area);
+    viewport = new DiffViewport(area, this::readingAnchor);
+    scroll = new JScrollPane();
+    scroll.setViewport(viewport);
     scroll.setBorder(null);
     scroll.setRowHeaderView(gutter);
 
@@ -363,6 +366,7 @@ public final class DiffView extends StudioPanel {
       if (!rebuilding) {
         touched = true;
         updatePosition();
+        viewport.revealCaret();
       }
     });
 
@@ -424,9 +428,7 @@ public final class DiffView extends StudioPanel {
   }
 
   private int lineAt(MouseEvent event) {
-    // The gutter paints its lines at the area's own heights, so one sum serves both.
-    int y = event.getY() - area.getInsets().top;
-    return y < 0 ? -1 : y / area.getLineHeight();
+    return DiffViewport.LineMetrics.of(area).lineAt(event.getY());
   }
 
   private int caretLine() {
@@ -511,6 +513,8 @@ public final class DiffView extends StudioPanel {
   ///
   /// @param anchorRow the row to put the caret on, or -1 to start at the top with no position
   private void rebuild(int anchorRow) {
+    int oldLine = anchorRow < 0 ? -1 : lineOfRow[anchorRow];
+    var oldItem = oldLine < 0 ? null : items.get(oldLine);
     rebuilding = true;
     try {
       items.clear();
@@ -564,6 +568,11 @@ public final class DiffView extends StudioPanel {
     gutter.setDigits(Integer.toString(widest).length());
     restyle();
     refreshHeader();
+    if (anchorRow < 0) {
+      viewport.reset();
+    } else if (oldItem instanceof FoldItem fold) {
+      viewport.foldExpanded(oldLine, fold.fold().size());
+    }
   }
 
   private void append(StringBuilder text, Item item, String line) {
@@ -632,6 +641,16 @@ public final class DiffView extends StudioPanel {
 
   private static Color color(String token) {
     return StudioTheme.color(token);
+  }
+
+  private DiffViewport.Anchor readingAnchor() {
+    int line = position();
+    if (line < 0) {
+      return null;
+    }
+    return currentChange < 0
+        ? new DiffViewport.Anchor(line, line, line)
+        : new DiffViewport.Anchor(line, startLine(currentChange), endLine(currentChange));
   }
 
   private DiffGutter.Entry entryAt(int line) {

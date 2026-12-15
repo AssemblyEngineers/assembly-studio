@@ -59,17 +59,15 @@ final class DiffGutter extends JComponent {
 
   @Override
   public Dimension getPreferredSize() {
-    var metrics = getFontMetrics(font());
+    var metrics = getFontMetrics(area.getFont());
     int cell = metrics.charWidth('0');
     int pad = StudioTheme.px("space-8");
     // The bar, the old numbers, the new numbers, the sign, and the line at the right edge, each
     // after a gap.
     int width = BAR_WIDTH + pad + digits * cell + pad + digits * cell + pad + cell + pad + 1;
-    return new Dimension(width, 1);
-  }
-
-  private static Font font() {
-    return StudioTheme.font("code");
+    // The row-header viewport clamps its own scroll offset during layout. Its view needs the
+    // same preferred height as the text for the scroll pane's shared vertical origin to survive.
+    return new Dimension(width, area.getPreferredSize().height);
   }
 
   @Override
@@ -78,9 +76,9 @@ final class DiffGutter extends JComponent {
     g2.setRenderingHint(
         RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
     var clip = g2.getClipBounds();
-    int top = area.getInsets().top;
-    int height = area.getLineHeight();
-    var font = font();
+    var rows = DiffViewport.LineMetrics.of(area);
+    int height = rows.height();
+    var font = area.getFont();
     g2.setFont(font);
     var metrics = g2.getFontMetrics();
     int cell = metrics.charWidth('0');
@@ -92,10 +90,10 @@ final class DiffGutter extends JComponent {
     g2.setColor(StudioTheme.color("surface-editor"));
     g2.fillRect(clip.x, clip.y, clip.width, clip.height);
 
-    int first = Math.max(0, (clip.y - top) / height);
-    int last = Math.min(area.getLineCount() - 1, (clip.y + clip.height - top) / height);
+    int first = Math.max(0, rows.lineAt(clip.y));
+    int last = Math.min(area.getLineCount() - 1, rows.lineAt(clip.y + clip.height - 1));
     for (int line = first; line <= last; line++) {
-      int y = top + line * height;
+      int y = rows.yAt(line);
       var entry = entries.apply(line);
       var ground = ground(entry);
       if (ground != null) {
@@ -128,7 +126,7 @@ final class DiffGutter extends JComponent {
     g2.setColor(StudioTheme.color("accent"));
     for (int line = first; line <= last; line++) {
       if (onCurrentChange.test(line)) {
-        g2.fillRect(0, top + line * height, BAR_WIDTH, height);
+        g2.fillRect(0, rows.yAt(line), BAR_WIDTH, height);
       }
     }
 
