@@ -31,9 +31,10 @@ final class ShapeNumbers {
       return new Parts(size(box.span()), "from " + position(box.span().min()));
     var points = ((MemberValue.PositionsValue) value).points();
     if (points.isEmpty()) return new Parts("0 points", "");
+    var first = points.getFirst();
     return new Parts(
         points.size() + (points.size() == 1 ? " point" : " points"),
-        "from " + position(points.getFirst()));
+        "from " + (footprint ? first.x() + ", " + first.z() : position(first)));
   }
 
   private static String position(Point p) {

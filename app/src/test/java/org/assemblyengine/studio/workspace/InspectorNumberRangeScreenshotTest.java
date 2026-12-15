@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -15,6 +16,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.nio.file.Path;
+import java.util.List;
 import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
@@ -23,8 +25,12 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.CoordinateField;
 import org.assemblyengine.studio.ui.kit.FormRow;
 import org.junit.jupiter.api.io.TempDir;
@@ -57,11 +63,77 @@ final class InspectorNumberRangeScreenshotTest {
           "inspector-number-range",
           theme,
           inspector,
-          new Dimension(StudioTheme.px("dock-properties-min-width"), 640));
-      SwingUtilities.invokeAndWait(() -> assertHeightRow(inspector));
+          new Dimension(StudioTheme.px("dock-properties-min-width"), 640),
+          () -> {
+            assertEquals(300, inspector.getWidth());
+            assertFootprint(inspector);
+            assertHeightRow(inspector);
+          });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void assertFootprint(ElementInspector inspector) {
+    var selected = inspector.currentMembers();
+    assertNotNull(selected);
+    var reply = selected.members();
+    assertEquals("berm", reply.element().name());
+    var member =
+        reply.members().stream().filter(m -> m.name().equals("points")).findFirst().orElseThrow();
+    assertEquals(MemberType.POSITIONS, member.type());
+    var facts = reply.presentation().get(member.name());
+    assertNotNull(facts);
+    assertTrue(facts.footprint(), "Earthworks must declare landform points as a footprint");
+    var points =
+        assertInstanceOf(MemberValue.PositionsValue.class, member.written().orElseThrow().value())
+            .points();
+    assertEquals(3, points.size());
+    for (int index = 0; index < points.size(); index++) {
+      assertPointRow(inspector, index, points.get(index));
+    }
+    var helpText = facts.description().orElseThrow();
+    assertTrue(helpText.contains("Only X and Z are used."));
+    assertHelpFits(inspector, helpText);
+  }
+
+  private static void assertPointRow(ElementInspector inspector, int index, Point written) {
+    var sourceY = assertInstanceOf(Prose.class, named(inspector, "source-y-points-" + index));
+    assertEquals("Y " + written.y() + " in file", sourceY.getText());
+    assertFalse(sourceY.isEditable());
+    assertFalse(sourceY.isFocusable());
+    assertTrue(sourceY.getToolTipText().contains("Y stays as written."));
+    assertFitsInDock(sourceY);
+    var row =
+        assertInstanceOf(FormRow.class, SwingUtilities.getAncestorOfClass(FormRow.class, sourceY));
+    var point = WorkspaceTestSupport.component(row, CoordinateField.class);
+    assertNull(point.axis(1).getParent());
+    for (int axis : List.of(0, 2)) {
+      var input = point.axis(axis).input();
+      var caption =
+          assertInstanceOf(JLabel.class, input.getClientProperty("JTextField.leadingComponent"));
+      assertEquals(String.valueOf("XYZ".charAt(axis)), caption.getText());
+      assertEquals(Long.toString(axis == 0 ? written.x() : written.z()), input.getText());
+      assertTrue(input.isEditable() && input.isEnabled() && input.isFocusable(), input.getName());
+      assertTrue(input.getWidth() >= input.getPreferredSize().width, input.getName());
+      assertFitsInDock(input);
+    }
+  }
+
+  private static void assertFitsInDock(Component component) {
+    assertTrue(component.isVisible());
+    assertTrue(component.getWidth() > 0 && component.getHeight() > 0);
+    var scroll =
+        assertInstanceOf(
+            JScrollPane.class, SwingUtilities.getAncestorOfClass(JScrollPane.class, component));
+    assertFalse(scroll.getHorizontalScrollBar().isVisible());
+    var viewport = scroll.getViewport();
+    assertTrue(
+        new Rectangle(viewport.getExtentSize())
+            .contains(
+                SwingUtilities.convertRectangle(
+                    component.getParent(), component.getBounds(), viewport)),
+        () -> component.getName() + " fits in the dock");
   }
 
   private static void assertHeightRow(ElementInspector inspector) {
@@ -69,39 +141,29 @@ final class InspectorNumberRangeScreenshotTest {
     var row =
         assertInstanceOf(FormRow.class, SwingUtilities.getAncestorOfClass(FormRow.class, input));
     assertEquals("1", input.getText());
+    assertTrue(input.isEditable() && input.isEnabled());
     assertTrue(input.getWidth() >= input.getPreferredSize().width);
-    var hint = findLabel(row, "At least 1");
-    assertNotNull(hint);
+    var hint = assertInstanceOf(JLabel.class, findText(row, "At least 1"));
     assertEquals(hint.getPreferredSize().width, hint.getWidth());
     assertTrue(input.getToolTipText().contains("1 to 2147483647"));
-    var scroll =
-        assertInstanceOf(
-            JScrollPane.class, SwingUtilities.getAncestorOfClass(JScrollPane.class, row));
-    assertFalse(scroll.getHorizontalScrollBar().isVisible());
-    var viewport = scroll.getViewport();
-    var visible = new Rectangle(viewport.getExtentSize());
-    assertTrue(
-        visible.contains(
-            SwingUtilities.convertRectangle(input.getParent(), input.getBounds(), viewport)));
-    assertTrue(
-        visible.contains(
-            SwingUtilities.convertRectangle(hint.getParent(), hint.getBounds(), viewport)));
-    var point = WorkspaceTestSupport.component(inspector, CoordinateField.class);
-    for (int axis = 0; axis < 3; axis++) {
-      var coordinate = point.axis(axis).input();
-      var caption =
-          assertInstanceOf(
-              JLabel.class, coordinate.getClientProperty("JTextField.leadingComponent"));
-      assertEquals(String.valueOf("XYZ".charAt(axis)), caption.getText());
-      assertTrue(coordinate.getWidth() > caption.getWidth());
-    }
+    assertFitsInDock(input);
+    assertFitsInDock(hint);
+    var height = inspector.currentMembers().members().presentation().get("height");
+    assertHelpFits(inspector, height.description().orElseThrow());
   }
 
-  private static JLabel findLabel(Component component, String text) {
-    if (component instanceof JLabel label && text.equals(label.getText())) return label;
+  private static void assertHelpFits(ElementInspector inspector, String text) {
+    var help = assertInstanceOf(Prose.class, findText(inspector, text));
+    assertTrue(help.getHeight() >= help.getPreferredSize().height, text);
+    assertFitsInDock(help);
+  }
+
+  private static Component findText(Component component, String text) {
+    if (component instanceof JLabel label && text.equals(label.getText())
+        || component instanceof Prose prose && text.equals(prose.getText())) return component;
     if (component instanceof Container container)
       for (var child : container.getComponents()) {
-        var found = findLabel(child, text);
+        var found = findText(child, text);
         if (found != null) return found;
       }
     return null;

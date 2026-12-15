@@ -35,6 +35,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient.SettingValue;
 import org.assemblyengine.studio.serve.WorkspaceClient.ValueSource;
@@ -1769,7 +1770,8 @@ public final class MemberForm extends StudioPanel {
     var shape = shapes.shapes().stream().filter(s -> s.id().equals(id)).findFirst();
     String name = shape.map(ElementShapes.Shape::name).orElse(fallbackName);
     int role = shape.map(ElementShapes.Shape::role).orElse(1);
-    boolean footprint = footprint(m, id);
+    boolean footprint =
+        geometry instanceof MemberValue.BoxValue ? boxFootprint(m, id) : horizontalPath(m);
 
     var summary = ShapeNumbers.parts(geometry, footprint);
     var record = record(m, id.row());
@@ -1857,41 +1859,66 @@ public final class MemberForm extends StudioPanel {
       MemberValue geometry,
       boolean footprint,
       MemberInputs lifetime) {
-    if (geometry instanceof MemberValue.BoxValue box) {
-      var lo = box.span().min();
-      var hi = box.span().max();
-      var editor =
-          new BoxField(
-              name,
-              new BoxField.Point(lo.x(), lo.y(), lo.z()),
-              new BoxField.Point(hi.x(), hi.y(), hi.z()));
-      configureCoordinates(editor.minimum(), name + " Min", footprint, setUnavailable(member));
-      configureCoordinates(editor.maximum(), name + " Max", footprint, setUnavailable(member));
-      editor.onCommit((min, max) -> {
-        var low = new org.assemblyengine.studio.serve.Point(min.x(), min.y(), min.z());
-        var high = new org.assemblyengine.studio.serve.Point(max.x(), max.y(), max.z());
-        var changed = !low.equals(lo) ? editor.minimum() : editor.maximum();
-        var old = !low.equals(lo) ? lo : hi;
-        var next = !low.equals(lo) ? low : high;
-        int axis = old.x() != next.x() ? 0 : old.y() != next.y() ? 1 : 2;
-        submitShape(
-            member,
-            id,
-            lifetime,
-            changed.axis(axis).input(),
-            new MemberValue.BoxValue(new Span(low, high)));
-      });
-      return editor;
-    }
-    var points = ((MemberValue.PositionsValue) geometry).points();
+    return switch (geometry) {
+      case MemberValue.BoxValue box -> boxEditor(member, id, name, box, footprint, lifetime);
+      case MemberValue.PositionsValue positions ->
+          positionsEditor(member, id, name, positions.points(), footprint, lifetime);
+      default -> throw new IllegalArgumentException("Not a shape");
+    };
+  }
+
+  private BoxField boxEditor(
+      Member member,
+      ShapeId id,
+      String name,
+      MemberValue.BoxValue box,
+      boolean footprint,
+      MemberInputs lifetime) {
+    var lo = box.span().min();
+    var hi = box.span().max();
+    var editor =
+        new BoxField(
+            name,
+            new BoxField.Point(lo.x(), lo.y(), lo.z()),
+            new BoxField.Point(hi.x(), hi.y(), hi.z()));
+    configureCoordinates(editor.minimum(), name + " Min", footprint, setUnavailable(member));
+    configureCoordinates(editor.maximum(), name + " Max", footprint, setUnavailable(member));
+    editor.onCommit((min, max) -> {
+      var low = new Point(min.x(), min.y(), min.z());
+      var high = new Point(max.x(), max.y(), max.z());
+      var changed = !low.equals(lo) ? editor.minimum() : editor.maximum();
+      var old = !low.equals(lo) ? lo : hi;
+      var next = !low.equals(lo) ? low : high;
+      int axis = old.x() != next.x() ? 0 : old.y() != next.y() ? 1 : 2;
+      submitShape(
+          member,
+          id,
+          lifetime,
+          changed.axis(axis).input(),
+          new MemberValue.BoxValue(new Span(low, high)));
+    });
+    return editor;
+  }
+
+  private JComponent positionsEditor(
+      Member member,
+      ShapeId id,
+      String name,
+      List<Point> points,
+      boolean horizontal,
+      MemberInputs lifetime) {
     var rows = new ArrayList<Component>();
     for (int i = 0; i < points.size(); i++) {
       int index = i;
       var point = points.get(i);
-      String title = name + " Point " + (i + 1);
+      String label = "Point " + (i + 1);
+      String title = name + " " + label;
       var editor = new CoordinateField(title, point.x(), point.y(), point.z());
-      configureCoordinates(editor, title, footprint, setUnavailable(member));
+      var pointAddress = horizontal ? new ShapeId(member.name(), index, null) : null;
+      configureCoordinates(editor, title, horizontal, setUnavailable(member));
       editor.onCommit((axis, value) -> {
+        // A horizontal edit replaces one coordinate in the full authored point.
+        if (horizontal && axis == 1) return;
         submitShape(
             member,
             id,
@@ -1899,22 +1926,55 @@ public final class MemberForm extends StudioPanel {
             editor.axis(axis).input(),
             MemberCollections.setCoordinate(points, index, axis, value));
       });
-      var line = new FormRow("Point " + (i + 1), editor);
-      if (canEditValues() && id.row() < 0) {
-        var remove = Buttons.quiet(Icons.get("close"), "Remove point", Buttons.Height.COMPACT);
-        remove.addActionListener(e -> {
-          activate(member, index, id);
-          actions.accept("inspector.removeRow");
-        });
-        line.setMeta(remove);
-      }
+      var field = horizontal ? horizontalPoint(editor, pointAddress, title, point.y()) : editor;
+      var line = new FormRow(label, field);
+      if (canEditValues() && id.row() < 0)
+        line.setMeta(removePoint(member, id, index, pointAddress));
       rows.add(line);
     }
     return Ui.column(StudioTheme.px("space-4"), rows.toArray(Component[]::new));
   }
 
+  private JComponent horizontalPoint(
+      CoordinateField editor, ShapeId address, String title, long y) {
+    var x = editor.axis(0).input();
+    x.putClientProperty("address", address);
+    editor.axis(2).input().putClientProperty("address", address);
+    addressTargets.put(address, x);
+    var sourceY = Prose.small("Y " + y + " in file", "text-secondary");
+    sourceY.setName("source-y-" + address.member() + "-" + address.row());
+    sourceY.setFocusable(false);
+    sourceY.getAccessibleContext().setAccessibleName(title + " Y in file, " + y);
+    String reason = "Only X and Z shape the path. Y stays as written.";
+    sourceY.getAccessibleContext().setAccessibleDescription(reason);
+    sourceY.setToolTipText(reason);
+    return Ui.column(StudioTheme.px("space-2"), editor, sourceY);
+  }
+
+  private JButton removePoint(Member member, ShapeId path, int index, ShapeId pointAddress) {
+    var lifetime = inputs;
+    String title = pointAddress == null ? "Remove point" : "Remove point " + (index + 1);
+    var button = Buttons.quiet(Icons.get("close"), title, Buttons.Height.COMPACT);
+    String action = "inspector.removeRow";
+    button.addActionListener(e -> {
+      if (!lifetime.isOpen()) return;
+      if (pointAddress != null) runAddressAction(pointAddress, action);
+      else {
+        activate(member, index, path);
+        actions.accept(action);
+      }
+    });
+    if (pointAddress != null) {
+      button.setFocusable(true);
+      button.putClientProperty("address", pointAddress);
+      button.setName("remove-point-" + pointAddress.member() + "-" + index);
+      bind(button, "DELETE", action, () -> button.doClick(0));
+    }
+    return button;
+  }
+
   private void configureCoordinates(
-      CoordinateField coordinates, String title, boolean footprint, String disabled) {
+      CoordinateField coordinates, String title, boolean hideY, String disabled) {
     for (int axis = 0; axis < 3; axis++) {
       int index = axis;
       NumberField number = coordinates.axis(axis);
@@ -1923,7 +1983,7 @@ public final class MemberForm extends StudioPanel {
       input.setName(title + " " + "XYZ".charAt(axis));
       String written = input.getText();
       ValueControl.designUndo(input, () -> written, actions);
-      if (footprint && axis == 1) coordinates.setAxisVisible(axis, false);
+      if (hideY && axis == 1) coordinates.setAxisVisible(axis, false);
       if (disabled != null) number.setDisabledReason(disabled);
       Runnable bounds =
           () -> {
@@ -2054,8 +2114,20 @@ public final class MemberForm extends StudioPanel {
     mountSelection.accept(null);
   }
 
-  private boolean footprint(Member m, ShapeId id) {
+  private boolean boxFootprint(Member m, ShapeId id) {
     return (id.field() == null ? p(m) : p(m).field(id.field())).footprint();
+  }
+
+  private boolean horizontalPath(Member member) {
+    return !siteSettings() && member.type() == MemberType.POSITIONS && p(member).footprint();
+  }
+
+  private boolean pathPoint(Member member, ShapeId address) {
+    return address != null
+        && address.row() >= 0
+        && address.field() == null
+        && address.member().equals(member.name())
+        && horizontalPath(member);
   }
 
   private static void gate(JButton button, String reason, String label) {
@@ -2241,7 +2313,7 @@ public final class MemberForm extends StudioPanel {
 
   private boolean selectAddress(ShapeId id) {
     var member = member(id);
-    if (member == null) return false;
+    if (member == null || pathPoint(member, id) && id.row() >= rowCount(member)) return false;
     var geometry = geometryAt(id);
     target(member, id.row(), geometry == null ? id : geometry.id());
     var level = levelAt(id);
@@ -2395,8 +2467,9 @@ public final class MemberForm extends StudioPanel {
     if (kit instanceof ReferenceList references
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
+    boolean removedPoints = shortenedPath(m, next);
     acceptValue(m, address, next, input);
-    if (structural) refreshAfterStructuralChange(m, next);
+    if (structural) refreshAfterStructuralChange(m, next, removedPoints);
   }
 
   private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
@@ -2435,16 +2508,36 @@ public final class MemberForm extends StudioPanel {
     }
   }
 
-  private void refreshAfterStructuralChange(Member m, MemberValue next) {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+  private boolean shortenedPath(Member member, MemberValue next) {
+    return horizontalPath(member)
+        && next instanceof MemberValue.PositionsValue positions
+        && positions.points().size() < rowCount(member);
+  }
+
+  private void refreshAfterStructuralChange(Member m, MemberValue next, boolean removedPoints) {
+    var focus = focusOwner();
+    var target = focusTarget(focus);
     String prior =
         focus == null || !SwingUtilities.isDescendingFrom(focus, this) ? null : focus.getName();
     if (localShapes) rebuildLocalShapes();
+    if (removedPoints) resetPointSelection(m);
     render();
     JComponent field = prior == null ? null : named(this, prior);
+    if (target != null && target.pointInPath())
+      field =
+          removedPoints && pathPoint(m, target.address())
+              ? addressTargets.get(target.row())
+              : focusDestination(target);
     if (m.name().equals(requestedFocus)) field = focusTargets.get(requestedFocus);
     if (field == null && next == null) field = focusTargets.getOrDefault(m.name(), addSetting);
     if (field != null) focusAfterLayout(field);
+  }
+
+  private void resetPointSelection(Member member) {
+    // Removing a point can reuse its index. Require a new selection before another row command.
+    var path = new ShapeId(member.name(), -1, null);
+    if (active == member && activeRow >= 0) target(member, -1, path);
+    shapes.current().filter(id -> pathPoint(member, id)).ifPresent(id -> shapes.select(path, this));
   }
 
   private void rebuildLocalShapes() {
@@ -2732,13 +2825,18 @@ public final class MemberForm extends StudioPanel {
     if (geometry == null) return "Select a shape in the view or in the list";
     return switch (action) {
       case "inspector.redraw" -> drawing.pickReason(geometry.id());
-      case "inspector.changeHeight" ->
-          footprint(member(geometry.id()), geometry.id())
-              ? "This box has no height to change."
-              : drawing.changeHeightReason(geometry.id());
+      case "inspector.changeHeight" -> changeHeightReason(geometry);
       case "inspector.addPoint" -> drawing.addPointReason(geometry.id());
       default -> throw new IllegalArgumentException(action);
     };
+  }
+
+  private String changeHeightReason(ElementShapes.Shape geometry) {
+    var member = member(geometry.id());
+    if (geometry.kind() == ElementShapes.ShapeKind.BOX && boxFootprint(member, geometry.id()))
+      return "This box has no height to change.";
+    if (horizontalPath(member)) return "Only X and Z shape the path.";
+    return drawing.changeHeightReason(geometry.id());
   }
 
   private int rowCount(Member m) {
@@ -2896,6 +2994,14 @@ public final class MemberForm extends StudioPanel {
     if (member == null || !(visible(member) || staging() && setup.required.contains(member)))
       return;
     active = member;
+    if (previous.activeRow >= 0
+        && (horizontalPath(member) || previous.horizontalPath(previous.active))) {
+      var path = new ShapeId(member.name(), -1, null);
+      if (!previous.textBinding(path).matches(textBinding(path))) {
+        activeShape = path;
+        return;
+      }
+    }
     if (previous.activeRow >= rowCount(member)) return;
     activeRow = previous.activeRow;
     activeShape = previous.activeShape;
@@ -2916,7 +3022,11 @@ public final class MemberForm extends StudioPanel {
 
   /// A name locates the control within its row. The address prevents a matching name elsewhere from
   /// inheriting either an edit or a queued save.
-  private record FocusTarget(String name, ShapeId row, ShapeId address) {}
+  private record FocusTarget(String name, ShapeId row, ShapeId address) {
+    boolean pointInPath() {
+      return row != null && row.row() < 0 && address.row() >= 0 && address.field() == null;
+    }
+  }
 
   private record TextBinding(
       Member member,
@@ -2924,7 +3034,7 @@ public final class MemberForm extends StudioPanel {
       MemberValue written,
       Optional<MemberValue> siteDefault) {
     boolean matches(TextBinding next) {
-      // Row indexes are positional, so a record edit also depends on the rest of its written list.
+      // Row indexes are positional. A row edit depends on the complete written list.
       return next != null
           && sameDeclaration(member, next.member)
           && presentation.equals(next.presentation)
@@ -2953,18 +3063,22 @@ public final class MemberForm extends StudioPanel {
             .map(Map.Entry::getKey)
             .findFirst()
             .orElse(row);
+    if (component instanceof JComponent c && c.getClientProperty("address") instanceof ShapeId id)
+      address = id;
     return new FocusTarget(component.getName(), row, address);
   }
 
   private FocusedControl captureFocus(Component owner) {
     var target = focusTarget(owner);
     if (target == null) return null;
-    if (!(owner instanceof JTextField field)) return new FocusedControl(target, null, null, null);
+    var binding = textBinding(target.address());
+    if (!(owner instanceof JTextField field))
+      return new FocusedControl(target, null, binding, null);
     var error = target.address() == null ? null : refusalFor(target.address());
     return new FocusedControl(
         target,
         new FieldSelection(field),
-        textBinding(target.address()),
+        binding,
         error == null ? null : error.forField(field, siteBounds));
   }
 
@@ -2976,7 +3090,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void restoreFocus(FocusedControl focused, Component previousOwner) {
-    var destination = focused == null ? null : focusDestination(focused.target());
+    var destination = restoredDestination(focused);
     var target = destination;
     if (picker == null
         && requestedFocus != null
@@ -2987,6 +3101,14 @@ public final class MemberForm extends StudioPanel {
     if (target == destination && target instanceof JTextField field && selectOnFocus == null)
       selection = restoreText(focused, field);
     revealAfterLayout(target, true, () -> canRestoreFocus(previousOwner), selection);
+  }
+
+  private JComponent restoredDestination(FocusedControl focused) {
+    if (focused == null) return null;
+    var target = focused.target();
+    if (target.pointInPath() && !focused.binding().matches(textBinding(target.address())))
+      return addressTargets.get(target.row());
+    return focusDestination(target);
   }
 
   private static boolean canRestoreFocus(Component previousOwner) {

@@ -11,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -27,7 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.JButton;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
+import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -205,6 +209,61 @@ class InspectorFormTest {
                                 Map.of("line", original.lines().count(), "character", 0L)),
                             "newText",
                             next))))));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void ordinaryPositionsAndPostHeightFitAtMinimumDockWidth(Theme theme) throws Exception {
+    // The recording predates footprint declarations and its points have an editable Y.
+    var fixture = inspector(new Channel(), "piece.ae", outcome -> fail(), id -> fail(id), theme);
+    var panel = fixture.inspector();
+    try {
+      ReviewScreenshotTest.shoot(
+          "inspector-ordinary-xyz",
+          theme,
+          panel,
+          new Dimension(StudioTheme.px("dock-properties-min-width"), 1000),
+          () -> {
+            assertOrdinaryPoint(panel, 1, List.of("2", "4", "4"));
+            assertOrdinaryPoint(panel, 2, List.of("6", "4", "8"));
+            assertDockedNumber(panel, "field-supports-0-height", "2");
+            assertDockedNumber(panel, "field-supports-1-height", "4");
+          });
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+    }
+  }
+
+  private static void assertOrdinaryPoint(ElementInspector panel, int point, List<String> written) {
+    for (int axis = 0; axis < written.size(); axis++) {
+      String letter = String.valueOf("XYZ".charAt(axis));
+      var input =
+          assertDockedNumber(panel, "Points Point " + point + " " + letter, written.get(axis));
+      var caption =
+          assertInstanceOf(JLabel.class, input.getClientProperty("JTextField.leadingComponent"));
+      assertEquals(letter, caption.getText());
+      assertTrue(input.getWidth() > caption.getWidth(), input.getName());
+    }
+    assertNull(ExtensionUiFixture.named(panel, "source-y-points-" + (point - 1)));
+  }
+
+  private static JFormattedTextField assertDockedNumber(
+      ElementInspector panel, String name, String written) {
+    var input =
+        assertInstanceOf(JFormattedTextField.class, ExtensionUiFixture.named(panel, name), name);
+    assertEquals(written, input.getText(), name);
+    assertTrue(input.isVisible() && input.isEnabled() && input.isEditable(), name);
+    var scroll =
+        assertInstanceOf(
+            JScrollPane.class, SwingUtilities.getAncestorOfClass(JScrollPane.class, input));
+    assertFalse(scroll.getHorizontalScrollBar().isVisible(), name);
+    var viewport = scroll.getViewport();
+    assertTrue(
+        new Rectangle(viewport.getExtentSize())
+            .contains(
+                SwingUtilities.convertRectangle(input.getParent(), input.getBounds(), viewport)),
+        name);
+    return input;
   }
 
   @Test
