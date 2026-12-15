@@ -27,18 +27,36 @@ import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.ToolProvider;
 
-/// Syntax-based token checks shared by Studio and extension tests. Requires a full JDK. As in
-/// Studio's own check, aliases, constants and indirect/computed values still need review.
+/// Checks Java source for recognized uses of literal colors, sizes and font sizes, and checks
+/// literal token names against the bundled Studio catalog. Requires a full JDK. The check parses
+/// source without type resolution, so aliases, constants and computed values need separate review.
 public final class TokenLint {
   private static final ThemeTokens CATALOG = new ThemeTokens("dark", ignored -> () -> {});
 
   private TokenLint() {}
 
+  /// Fails a test with the diagnostics from [#scan(Path...)].
+  ///
+  /// @param roots one or more directories containing production Java sources
+  /// @throws IOException if a directory cannot be walked or a source cannot be read or inspected
+  /// @throws java.io.UncheckedIOException if an I/O failure occurs during traversal
+  /// @throws AssertionError if no roots are supplied, a root is not a directory or has no Java
+  ///   files, or the scan reports diagnostics
   public static void assertUsesTokens(Path... roots) throws IOException {
     var errors = scan(roots);
     assertTrue(errors.isEmpty(), () -> String.join("\n", errors));
   }
 
+  /// Recursively checks UTF-8 Java sources in the order of the supplied roots, sorting files within
+  /// each root by path.
+  ///
+  /// @param roots one or more directories containing production Java sources
+  /// @return immutable parse errors and token diagnostics with source paths and line numbers, empty
+  ///   if the inspected sources pass
+  /// @throws IOException if a directory cannot be walked or a source cannot be read or inspected
+  /// @throws java.io.UncheckedIOException if an I/O failure occurs during traversal
+  /// @throws AssertionError if no roots are supplied or any root has no Java files or is not a
+  ///   directory
   public static List<String> scan(Path... roots) throws IOException {
     assertTrue(roots.length > 0, "At least one production source root is required");
     var errors = new ArrayList<String>();
@@ -49,6 +67,14 @@ public final class TokenLint {
     return List.copyOf(errors);
   }
 
+  /// Lists regular files ending in `.java` beneath a source root, without descending into linked
+  /// directories.
+  ///
+  /// @param root directory to search recursively
+  /// @return an immutable list of source paths in natural path order
+  /// @throws IOException if opening the directory walk fails
+  /// @throws java.io.UncheckedIOException if an I/O failure occurs during traversal
+  /// @throws AssertionError if the path is not a directory or contains no Java sources
   public static List<Path> sources(Path root) throws IOException {
     assertTrue(Files.isDirectory(root), "production source root is missing: " + root);
     try (var files = Files.walk(root)) {
@@ -63,6 +89,17 @@ public final class TokenLint {
     }
   }
 
+  /// Checks one Java compilation unit from memory. Reports syntax errors alongside any token
+  /// diagnostics that can be found in the parsed source.
+  ///
+  /// @param name source path or file name used in diagnostics. The final segment is used as a URI
+  ///   path, so use a name such as `SelectionPane.java`
+  /// @param source complete Java source text, which may refer to types outside the unit
+  /// @return an immutable list of diagnostics with the supplied name and one-based line numbers,
+  ///   with syntax errors first
+  /// @throws IOException if the compiler encounters an I/O failure
+  /// @throws IllegalStateException if no system Java compiler is available
+  /// @throws IllegalArgumentException if the file name is invalid as a source URI path
   public static List<String> inspect(String name, String source) throws IOException {
     var compiler = ToolProvider.getSystemJavaCompiler();
     if (compiler == null) throw new IllegalStateException("Token lint requires a full JDK");

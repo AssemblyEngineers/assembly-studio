@@ -5,6 +5,12 @@ group = 'org.assemblyengine'
 java.withSourcesJar()
 java.withJavadocJar()
 
+// Extension authors get the same documentation that passed verification.
+tasks.named('javadoc', Javadoc) {
+    options.addBooleanOption('Werror', true)
+}
+tasks.named('check') { dependsOn tasks.named('javadoc') }
+
 tasks.withType(Jar).configureEach {
     from(rootProject.file(rootProject.name == 'assembly-engine' ? '../LICENSE' : 'LICENSE')) {
         into 'META-INF'

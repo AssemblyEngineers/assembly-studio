@@ -2,102 +2,161 @@ package org.assemblyengine.studio.api;
 
 import java.util.function.Supplier;
 
-/// Services and contributions scoped to one module in one site. IDs are module-local; Studio
-/// namespaces them and rejects duplicates. IDs are lower-case dotted words, with digits and hyphens
-/// inside words. Close is idempotent and releases all contributed UI, callbacks, owned jobs and
-/// tasks. Calls after close are rejected with IllegalStateException.
+/// Services and contributions scoped to one module in one site. Use the context on the EDT. Site
+/// reads and background work have their own thread rules.
+///
+/// Use module-local contribution IDs matching `[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*`. Studio
+/// qualifies them and rejects duplicate registrations within a module. References to contributed
+/// actions, such as toolbar entries, use the local action IDs.
 public interface StudioContext extends AutoCloseable {
+  /// Adds a pane to the workspace.
+  ///
+  /// @param pane the pane's title, location and content factory
+  /// @return a registration that removes the pane
   Registration pane(Contributions.Pane pane);
 
-  /// One group per module, after Studio's fixed commands; inactive groups appear in overflow.
+  /// Adds this module's single toolbar group after Studio's fixed commands. Inactive groups appear
+  /// in overflow.
+  ///
+  /// @param group the group with its actions in display order
+  /// @return a registration that removes the group while leaving its actions registered
+  /// @throws IllegalArgumentException if the module already has a toolbar group
   Registration toolbar(Contributions.ToolbarGroup group);
 
-  /// Sections appear below Studio's own, labelled by Studio with the extension's name.
+  /// Adds an Inspector section below Studio's own sections, labelled with the extension's name.
+  ///
+  /// @param section the contribution describing the section and its content
+  /// @return a registration that removes the section
   Registration inspector(Contributions.InspectorSection section);
 
-  /// Every action is available in the palette. Actions cannot change a world or launch arbitrary
-  /// ae.
+  /// Publishes a command in the action registry so the palette and toolbar can share it.
+  ///
+  /// @param action the command and its availability and invocation callbacks
+  /// @return a registration that removes the action
   Registration action(Contributions.Action action);
 
-  /// Signals Studio on the EDT to reread registered actions' unavailable reasons for the current
-  /// toolbar, independently of any change to the drawing.
+  /// Asks Studio to reread action availability for the current toolbar. Call when a condition used
+  /// by an availability callback changes independently of the drawing.
   void refreshActionAvailability();
 
-  /// Shares the same selected element state with the title toolbar. Publish on the EDT before
-  /// calling [#refreshActionAvailability]. An empty status means this module has no selected solve.
+  /// Reports this module's solve status for the selected element to the title toolbar. Call
+  /// [#refreshActionAvailability()] after publishing so the toolbar rereads it.
+  ///
+  /// @param status the selected element's solve status, or empty to clear this module's report
   default void publishSolveStatus(java.util.Optional<Contributions.SolveStatus> status) {}
 
-  /// Sets the names shown for the built-in cell roles when this module's element is selected.
-  /// Unlisted roles keep Studio's defaults. Call on the event thread.
+  /// Replaces the cell role names shown when an element of this module's component is selected.
+  ///
+  /// @param names a map of overrides. Studio copies it and uses default names for omitted roles.
+  /// @throws IllegalArgumentException if an override is blank
   default void cellRoleNames(java.util.Map<Viewport.CellRole, String> names) {}
 
-  /// Supplies the reachable range for level settings such as a pad's level, one source per module.
-  /// Call on the event thread. Closing the registration, or registering another source, ends this
-  /// one.
+  /// Installs or replaces this module's provider of reachable levels for drawing and picking.
+  ///
+  /// @param ranges the source Studio consults for the setting being edited
+  /// @return a registration that removes this source if it is still installed
   default Registration levelRanges(Contributions.LevelRanges ranges) {
     return () -> {};
   }
 
-  /// Supplies pictures for the element settings this module chooses, shown as tiles when a builder
-  /// picks an element name for one of them. Call on the event thread. Closing the registration, or
-  /// registering again, ends this one.
+  /// Installs or replaces this module's picture provider for element pickers.
+  ///
+  /// @param pictures the source of tiles for the settings the module chooses to illustrate
+  /// @return a registration that removes this source if it is still installed
   default Registration pictures(Contributions.ElementPictures pictures) {
     return () -> {};
   }
 
-  /// Supplies the kit file format this module reads and writes, so Studio's grid editor can paint
-  /// the sections of a kit file. Call on the event thread. Closing the registration, or registering
-  /// again, ends this one.
+  /// Installs or replaces the format Studio's grid editor uses to read and edit this module's kit
+  /// files.
+  ///
+  /// @param format the module's kit reader and writer
+  /// @return a registration that removes this format if it is still installed
   default Registration kitFormat(Contributions.KitFormat format) {
     return () -> {};
   }
 
-  /// Registers a member shape tool on the event thread. It uses Studio's Inspector drawing flow for
-  /// the named member when one of the declared element kinds is selected.
+  /// Registers an action that opens Studio's Inspector drawing flow for a particular member when an
+  /// element of an eligible kind is selected.
+  ///
+  /// @param tool the action, eligible element kinds and member to draw
+  /// @return a registration that removes the action
   Registration shapeTool(Contributions.ShapeTool tool);
 
+  /// Registers a viewport drawing tool and its action.
+  ///
+  /// @param tool the declaration of the component's published drawing tool to use
+  /// @return a registration for requesting activation, observing finished drawings and removal
   Viewport.ToolRegistration tool(Viewport.Tool tool);
 
-  /// Supplies an immutable drawing and key on the event thread, outside painting, at most once per
-  /// change. Return a prepared snapshot quickly; do not read files or wait. If a supplier stops
-  /// responding, Studio turns it off for the session and offers Turn on again.
+  /// Adds a viewport overlay. Studio reads the supplier on the EDT outside painting, coalesces
+  /// refreshes and reuses the last snapshot between them. If the supplier fails or is too slow,
+  /// Studio can keep the last snapshot marked out of date and offer to retry.
+  ///
+  /// @param id a unique module-local contribution ID
+  /// @param overlay a supplier of prepared immutable snapshots. Return quickly without waiting or
+  ///   reading files. Use an empty overlay to clear the geometry.
+  /// @return a registration that removes the overlay and stops future reads
   Registration overlay(String id, Supplier<Viewport.Overlay> overlay);
 
   /// Draws the source's lines on the shared profile chart. Closing the registration removes its
   /// lines and releases the source listener.
+  ///
+  /// @param id a unique module-local contribution ID
+  /// @param source the snapshot and change feed for this section
+  /// @return a registration for removing this feed
   Registration profile(String id, ProfileSource source);
 
-  /// EDT. Opens the shared Profile view after a builder explicitly draws or requests a section.
+  /// Opens the shared Profile view if this module has registered a source. Call after a builder
+  /// explicitly draws or requests a section.
   void showProfile();
 
-  /// Includes a component-owned directory in future checkpoints for this site, including all
-  /// regular files below it. Use a site-relative path such as `.ae/earthworks`, without a trailing
-  /// slash. The components directory and symbolic links are not checkpointable. Register on the EDT
-  /// before the checkpoint is taken; closing does not change checkpoints already taken. This does
-  /// not grant write access or widen the allowed targets for proposed edits.
+  /// Includes the regular files beneath a component-owned directory in future checkpoints. Symbolic
+  /// links within the tree cause checkpoint creation to fail. This registration controls checkpoint
+  /// coverage only.
+  ///
+  /// @param directory a canonical site-relative path with no trailing slash, such as
+  ///   `data/stores/earthworks` or `.ae/earthworks`. The `.ae/components` directory is excluded.
+  /// @return a registration that removes this declaration from future checkpoints. Saved
+  ///   checkpoints keep their original contents.
+  /// @throws IllegalArgumentException if the path is outside the supported store locations or is
+  ///   malformed
   Registration checkpointStore(String directory);
 
+  /// {@return the site's read-only selection and its change notifications}
   Workspace.Selection selection();
 
-  /// Live compile diagnostics, independent of Problems filters and recorded plan results.
+  /// {@return live compile findings by element, independent of Problems filters and recorded plan
+  /// results}
   Workspace.Findings findings();
 
+  /// {@return access to the viewport camera and requests to move it}
   Workspace.Camera camera();
 
+  /// {@return the site's read-only file and receipt services}
   SiteFiles siteFiles();
 
+  /// {@return the service for starting and observing this component's published solvers}
   Jobs jobs();
 
+  /// {@return the service for submitting guarded local file changes}
   ProposedEdits proposedEdits();
 
+  /// {@return the current theme's color, typography and size lookups}
   Tokens tokens();
 
-  /// Creates controls from Studio's shared, theme-aware Inspector kit. Create and update them on
-  /// the EDT; their components may be placed in any contributed Swing surface.
+  /// Controls created here can be placed in any contributed Swing surface. Create and update them
+  /// on the EDT.
+  ///
+  /// @return Studio's shared, theme-aware Inspector controls
   Controls controls();
 
+  /// {@return the context-owned executor for background tasks with EDT completion callbacks}
   Background background();
 
+  /// Releases contributed UI and subscriptions, requests cancellation of jobs and background tasks,
+  /// and suppresses their later callbacks. Repeated close is harmless. Subsequent calls to obtain a
+  /// service or add a contribution throw [IllegalStateException].
   @Override
   void close();
 }

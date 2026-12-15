@@ -8,5 +8,13 @@ import java.util.function.Consumer;
 /// releases callbacks and suppresses late results. Work must cooperate with interruption and must
 /// not touch Swing. Failures must remain failures, never synthetic successful results.
 public interface Background {
+  /// Schedules work from the event dispatch thread. A caller that no longer needs the result can
+  /// close the returned registration on that thread, even while the work is running.
+  ///
+  /// @param <T> the result type
+  /// @param work the computation to run off the event dispatch thread
+  /// @param success receives the value returned by the computation
+  /// @param failure receives the exception or error thrown by the computation
+  /// @return a handle that requests cancellation and suppresses any pending callback
   <T> Registration submit(Callable<T> work, Consumer<T> success, Consumer<Throwable> failure);
 }

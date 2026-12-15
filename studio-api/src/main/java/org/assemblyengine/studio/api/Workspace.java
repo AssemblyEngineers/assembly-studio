@@ -5,7 +5,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-/// Read-only workspace snapshots and requests to navigate, never Engine implementation objects.
+/// Workspace selection, compile findings and camera navigation. Snapshots can be retained after
+/// delivery. Read them again or subscribe for later observations.
 public interface Workspace {
   /// The engine's state for one solved member in a retained design.
   enum SolveState {
@@ -19,42 +20,76 @@ public interface Workspace {
     INVALID
   }
 
-  /// An element's stable identity, optional site-relative source file and solved facts.
+  /// A selected element and the solved member states Studio has observed for it.
   ///
-  /// @param solved state by declared solved member name, never text or paths; empty when there are
-  ///   no solved members or the engine has not supplied facts for this selection
+  /// @param id the exact element name in the design
+  /// @param file the slash-separated site-relative design file, if known
+  /// @param solved immutable map by declared solved member name. An empty map can mean Studio is
+  ///   still waiting for the engine's reply or the element has no solved members.
   record Element(String id, Optional<String> file, Map<String, SolveState> solved) {
+    /// Captures the solved member states for this observation.
+    ///
+    /// @param id the exact element name in the design
+    /// @param file the source file, if known
+    /// @param solved the states received for the element's solved members
+    /// @throws NullPointerException if the map, a key or a state is null
     public Element {
       solved = Map.copyOf(solved);
     }
 
+    /// Creates an element snapshot without solved member information.
+    ///
+    /// @param id the exact element name in the design
+    /// @param file the site-relative design file, if known
     public Element(String id, Optional<String> file) {
       this(id, file, Map.of());
     }
   }
 
-  /// A selection snapshot. The list does not change after delivery.
+  /// An immutable selection snapshot.
+  ///
+  /// @param elements the selected elements, or an empty list if nothing is selected
   record Selected(List<Element> elements) {
+    /// Copies the selected elements so the snapshot can be retained after the selection changes.
+    ///
+    /// @param elements the selected elements at the time of observation
+    /// @throws NullPointerException if the list or an element is null
     public Selected {
       elements = List.copyOf(elements);
     }
   }
 
-  /// Selection reads and context-owned change notifications; no selection mutation authority.
+  /// Read access to Studio's selection on the EDT.
   interface Selection {
+    /// {@return the current selection and the solved member states available for it}
     Selected current();
 
-    /// Notifies on selection changes and subsequent changes to the selected elements' solved facts.
+    /// Subscribes to subsequent changes to the selection or its solved member states. Read
+    /// [#current()] separately for the initial state.
+    ///
+    /// @param listener receives the replacement selection snapshot
+    /// @return a registration that removes this subscription
     Registration listen(Consumer<Selected> listener);
   }
 
-  /// A source range in a site-relative file, in zero-based UTF-16 coordinates, end exclusive.
+  /// A source range with zero-based lines and UTF-16 columns.
+  ///
+  /// @param file the slash-separated design file path relative to the site
+  /// @param startLine the line containing the inclusive start
+  /// @param startCharacter the UTF-16 offset from the start of that line
+  /// @param endLine the line containing the exclusive end
+  /// @param endCharacter the UTF-16 offset from the start of the end line
   record Range(String file, int startLine, int startCharacter, int endLine, int endCharacter) {}
 
-  /// A compile finding attributed to an element. Severity is the engine's `"error"`, `"warning"` or
-  /// `"info"`; `pendingSolve` is independent of that severity. For example, older engines report an
-  /// out-of-date solve as an error. The message is verbatim, and a finding without a source
-  /// position has no range.
+  /// A compile finding attributed to an element in the latest available diagnostic data.
+  ///
+  /// @param code the engine's diagnostic code
+  /// @param severity Studio's severity label, `error`, `warning` or `info`
+  /// @param message the verbatim diagnostic text
+  /// @param element the exact name of the element Studio attributed the finding to
+  /// @param range the location reported with the diagnostic, or empty if none was supplied
+  /// @param pendingSolve whether the finding indicates a solve is needed, independently of
+  ///   severity. For example, an older engine can report an out-of-date solve as an error.
   record Finding(
       String code,
       String severity,
@@ -62,6 +97,13 @@ public interface Workspace {
       String element,
       Optional<Range> range,
       boolean pendingSolve) {
+    /// Creates a finding with no pending-solve classification.
+    ///
+    /// @param code the engine's diagnostic code
+    /// @param severity the displayed severity
+    /// @param message the verbatim diagnostic text
+    /// @param element the exact name of the element that owns the finding
+    /// @param range the reported location, if available
     public Finding(
         String code, String severity, String message, String element, Optional<Range> range) {
       this(code, severity, message, element, range, false);
@@ -70,26 +112,54 @@ public interface Workspace {
 
   /// Reads and subscriptions are EDT operations. Snapshots are immutable.
   interface Findings {
-    /// Returns current findings attributed to the exact element name; unknown names yield none.
+    /// Uses the latest diagnostic data Studio has received. Locations can refer to an earlier
+    /// version while the engine checks edited text.
+    ///
+    /// @param element the exact element name in the design
+    /// @return the available findings for the element, or an empty list if the name does not
+    ///   resolve uniquely or no findings can be attributed to it
     List<Finding> current(String element);
 
     /// Notifies on subsequent live data updates, including an empty replacement. Read current
     /// separately for the initial state. Unchanged snapshots may also be delivered.
+    ///
+    /// @param element the exact name to look up on each update
+    /// @param listener receives the full list currently attributed to that element
+    /// @return a registration that removes this subscription
     Registration listen(String element, Consumer<List<Finding>> listener);
   }
 
-  /// A position in the viewport's world-coordinate system, not a cell or cell collection.
+  /// A position in the viewport's world coordinates, measured in blocks.
+  ///
+  /// @param x the coordinate along the world's X axis
+  /// @param y the vertical coordinate, increasing upward
+  /// @param z the coordinate along the world's Z axis
   record Point(double x, double y, double z) {}
 
-  /// Camera eye and target positions.
+  /// The position and aim of the viewport camera.
+  ///
+  /// @param eye the world position the camera looks from
+  /// @param target the world position the camera looks toward
   record CameraPlace(Point eye, Point target) {}
 
-  /// Camera reads, notifications and a navigation request the host may constrain or refuse.
+  /// Camera reads, notifications and navigation requests on the EDT.
   interface Camera {
+    /// {@return the camera's actual position and aim at the time of the call}
     CameraPlace current();
 
+    /// Subscribes to subsequent camera moves, including moves initiated by Studio. Read
+    /// [#current()] separately for the starting pose.
+    ///
+    /// @param listener receives the actual camera pose after each reported move
+    /// @return a registration that removes this subscription
     Registration listen(Consumer<CameraPlace> listener);
 
+    /// Requests a camera move. Studio can constrain the eye's distance and pitch relative to the
+    /// target. Read [#current()] or use a listener for the resulting pose.
+    ///
+    /// @param place the desired eye and target in world coordinates
+    /// @throws IllegalArgumentException if coordinates are nonfinite or the separation is zero or
+    ///   nonfinite
     void requestMove(CameraPlace place);
   }
 }

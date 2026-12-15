@@ -14,16 +14,46 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import org.assemblyengine.studio.api.StudioModule;
 
-/// Paints contributed Swing content without a window, with Studio's dark, light and high-contrast
-/// tokens. Uses the JDK look and feel and logical fonts, not Studio's FlatLaf runtime dependencies.
+/// Paints contributed Swing content offscreen with Studio's dark, light and high contrast tokens.
+/// It uses the active Swing look and feel and supplies shared defaults for common controls using
+/// token colors and JDK logical fonts.
 public final class PaneScreenshots {
   private PaneScreenshots() {}
 
+  /// Paints a pane at 640 by 480 pixels using [#paint(StudioModule, String, Path, int, int)].
+  ///
+  /// @param module fresh module that registers the pane during startup
+  /// @param paneId module-local pane ID made of ASCII letters, digits, underscores, dots or hyphens
+  /// @param directory output directory, created if necessary
+  /// @return immutable paths to the dark, light and high contrast PNGs, in that order
+  /// @throws IOException if the directory cannot be created or a PNG cannot be written
+  /// @throws IllegalArgumentException if the pane ID is empty, uses other characters or is absent
+  ///   after module startup
+  /// @throws IllegalStateException if the pane factory returns `null`
   public static List<Path> paint(StudioModule module, String paneId, Path directory)
       throws IOException {
     return paint(module, paneId, directory, 640, 480);
   }
 
+  /// Starts the module with an empty dark context and calls the pane factory once. On the EDT it
+  /// reuses the component across themes, updating its Swing UI and laying it out before printing.
+  /// For custom styling, use token change listeners to update an already mounted component.
+  ///
+  /// Writes `<paneId>-dark.png`, `<paneId>-light.png` and `<paneId>-hc.png`. A later failure can
+  /// leave earlier images in the output directory. The helper closes the module after attempted
+  /// startup and closes the context afterward. It restores the prior Swing defaults after context
+  /// cleanup completes. Use [StudioModuleChecks] to assert module cleanup.
+  ///
+  /// @param module fresh module that registers the pane during startup
+  /// @param paneId module-local pane ID made of ASCII letters, digits, underscores, dots or hyphens
+  /// @param directory output directory, created if necessary
+  /// @param width positive image width in pixels
+  /// @param height positive image height in pixels
+  /// @return immutable paths to the dark, light and high contrast PNGs, in that order
+  /// @throws IOException if the directory cannot be created or a PNG cannot be written
+  /// @throws IllegalArgumentException if either dimension is nonpositive or the pane ID is empty,
+  ///   uses other characters or is absent after module startup
+  /// @throws IllegalStateException if the pane factory returns `null`
   public static List<Path> paint(
       StudioModule module, String paneId, Path directory, int width, int height)
       throws IOException {

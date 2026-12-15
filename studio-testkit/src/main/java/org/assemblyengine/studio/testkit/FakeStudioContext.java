@@ -27,9 +27,13 @@ import org.assemblyengine.studio.api.Tokens;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 
-/// A recording host, not an Engine emulator. UI calls belong on the EDT. Background work is queued
-/// until runBackgroundTasks is called off the EDT, making cancellation checks deterministic. A
-/// module may release individual handles or close this context, just as in Studio.
+/// A recording host for testing a module with supplied site and workspace state. Make UI calls and
+/// change fixtures on the Swing event dispatch thread (EDT). The fake enforces the EDT rule for
+/// selected operations only. Use [#runBackgroundTasks()] off the EDT to deliver queued work.
+///
+/// The fake has no Engine or editor and reads site content from memory. It records contributions
+/// without mounting them and skips Studio's full contribution and site path validation. Use
+/// [#outstandingRegistrations()] to inspect ownership before context cleanup.
 public final class FakeStudioContext implements StudioContext {
   private final Map<Handle, String> live = new LinkedHashMap<>();
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
@@ -86,37 +90,61 @@ public final class FakeStudioContext implements StudioContext {
   private int profileRequests;
   private volatile boolean closed;
 
+  /// Creates a dark context with no site files or selected elements.
   public FakeStudioContext() {
     this("dark", Map.of());
   }
 
+  /// Creates a context with a fixed snapshot of the supplied text files and an empty selection.
+  ///
+  /// @param theme `dark`, `light` or `hc` for high contrast
+  /// @param siteFiles file text keyed by slash-separated, site-relative path
+  /// @throws IllegalArgumentException if the theme is unknown
   public FakeStudioContext(String theme, Map<String, String> siteFiles) {
     themeTokens = new ThemeTokens(theme, tokens::listen);
     files = Map.copyOf(siteFiles);
   }
 
+  /// Changes token values before synchronously notifying token listeners, even when reusing the
+  /// current theme. Call on the EDT.
+  ///
+  /// @param theme `dark`, `light` or `hc` for high contrast
+  /// @throws IllegalArgumentException if the theme is unknown
   public void useTheme(String theme) {
     requireOpen();
     themeTokens = new ThemeTokens(theme, tokens::listen);
     for (var listener : List.copyOf(themeListeners)) listener.run();
   }
 
-  /// Supplies recorded receipt evidence for an element.
+  /// Replaces the receipt evidence that a background lookup will return. An unseeded element yields
+  /// [SiteFiles.Unknown].
+  ///
+  /// @param element exact element ID used for the lookup
+  /// @param state recorded outcome to return, including an explicit unknown or not-applied state
   public void receiptState(String element, SiteFiles.AppliedReceipt state) {
     requireOpen();
     receiptStates.put(element, state);
   }
 
+  /// {@return an immutable snapshot of successful receipt-open requests in call order, including
+  /// repeats} A request succeeds only for an ID in the current applied receipt fixtures.
   public List<String> openedReceipts() {
     requireOpen();
     return List.copyOf(openedReceipts);
   }
 
-  /// Descriptions of resources still owned after module.close, before host cleanup.
+  /// Use after module shutdown and before closing the fake to detect unreleased resources.
+  ///
+  /// @return an immutable list of live registration descriptions in registration order
   public List<String> outstandingRegistrations() {
     return List.copyOf(live.values());
   }
 
+  /// Looks up a registered pane without calling its content factory.
+  ///
+  /// @param id module-local pane ID
+  /// @return the current pane declaration
+  /// @throws IllegalArgumentException if no pane with that ID is registered
   public Contributions.Pane contributedPane(String id) {
     requireOpen();
     var pane = panes.get(id);
@@ -124,24 +152,37 @@ public final class FakeStudioContext implements StudioContext {
     return pane;
   }
 
+  /// {@return an immutable snapshot of proposals in submission order} Both the review and one undo
+  /// step routes record requests without validating or applying edits.
   public List<ProposedEdits.Proposal> proposedChanges() {
     return List.copyOf(proposals);
   }
 
+  /// Sets the current selection and synchronously notifies selection listeners. Call on the EDT.
+  ///
+  /// @param value complete selection snapshot, with an empty list to clear the selection
   public void select(Workspace.Selected value) {
     requireOpen();
     selected = value;
     for (var listener : List.copyOf(selections)) listener.accept(value);
   }
 
-  /// Supplies the contents of a readable binary fixture, including a module's own store.
+  /// Adds or replaces a fixture for byte reads, such as an entry in the module's store. The fixture
+  /// takes precedence over a text fixture at the same path for byte reads only.
+  ///
+  /// @param file site-relative path to use in byte reads
+  /// @param bytes file contents, copied before returning
   public void setBinaryFile(String file, byte[] bytes) {
     requireOpen();
     binaryFiles.put(file, bytes.clone());
   }
 
-  /// Sets the current editor text, including unsaved changes. Null closes the file and exposes its
-  /// disk fixture again. Background design reads prefer this text while the file stays open.
+  /// Replaces the effective design text and synchronously invalidates design listeners. Call on the
+  /// EDT. Background design reads prefer the buffer over the original fixture and fail if the
+  /// buffer exceeds the read limit.
+  ///
+  /// @param file site-relative `.ae` path used for effective design reads
+  /// @param text current editor contents, or `null` to remove the buffer and expose the fixture
   public void setDesignBuffer(String file, String text) {
     requireOpen();
     if (text == null) buffers.remove(file);
@@ -149,12 +190,19 @@ public final class FakeStudioContext implements StudioContext {
     for (var listener : List.copyOf(designListeners)) listener.run();
   }
 
+  /// Replaces the findings and synchronously notifies each listener with the new findings for its
+  /// element. Call on the EDT.
+  ///
+  /// @param snapshot complete set of findings across elements, copied before notification
   public void setFindings(List<Workspace.Finding> snapshot) {
     requireOpen();
     findings = List.copyOf(snapshot);
     for (var listener : List.copyOf(findingListeners)) listener.run();
   }
 
+  /// Provides element-scoped findings from the latest [#setFindings] snapshot.
+  ///
+  /// @return a service for reading current findings and subscribing to later replacements
   @Override
   public Workspace.Findings findings() {
     requireOpen();
@@ -173,7 +221,12 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
-  /// Runs the queued snapshot outside the EDT and delivers each uncancelled result on the EDT.
+  /// Runs the queued batch serially on the calling thread. Work queued during the batch waits for
+  /// the next call. Closing a task skips pending work and suppresses late delivery without
+  /// interrupting work in progress. Results and [Exception] failures from work still owned by the
+  /// context are delivered synchronously on the EDT. An [Error] from work escapes to the caller.
+  ///
+  /// @throws IllegalStateException if called on the EDT
   public void runBackgroundTasks() {
     if (javax.swing.SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Background work must run off the EDT");
@@ -186,6 +239,11 @@ public final class FakeStudioContext implements StudioContext {
     batch.forEach(Runnable::run);
   }
 
+  /// Stores a pane declaration for lookup through [#contributedPane(String)].
+  ///
+  /// @param pane declaration with an ID unique among the current panes
+  /// @return the handle that removes the declaration when closed
+  /// @throws IllegalArgumentException if a pane with that ID is already registered
   @Override
   public Registration pane(Contributions.Pane pane) {
     requireOpen();
@@ -194,21 +252,38 @@ public final class FakeStudioContext implements StudioContext {
     return register("pane " + pane.id(), () -> panes.remove(pane.id()));
   }
 
+  /// Tracks toolbar group ownership without building a toolbar or enforcing a group limit.
+  ///
+  /// @param group declaration whose ID appears in the ownership records
+  /// @return the handle for releasing the group record
   @Override
   public Registration toolbar(Contributions.ToolbarGroup group) {
     return register("toolbar " + group.id(), () -> {});
   }
 
+  /// Tracks Inspector section ownership without calling the content factory.
+  ///
+  /// @param section declaration whose ID appears in the ownership records
+  /// @return the handle for releasing the section record
   @Override
   public Registration inspector(Contributions.InspectorSection section) {
     return register("inspector " + section.id(), () -> {});
   }
 
+  /// Tracks action ownership without installing keyboard shortcuts or calling action handlers.
+  ///
+  /// @param action declaration whose ID appears in the ownership records
+  /// @return the handle for releasing the action record
   @Override
   public Registration action(Contributions.Action action) {
     return register("action " + action.id(), () -> {});
   }
 
+  /// Stores a shape member tool declaration on the EDT for inspection through [#shapeTools()].
+  ///
+  /// @param tool declaration with an ID unique among the current shape member tools
+  /// @return the handle that removes the declaration when closed
+  /// @throws IllegalArgumentException if a shape member tool with that ID is already registered
   @Override
   public Registration shapeTool(Contributions.ShapeTool tool) {
     requireUi();
@@ -217,6 +292,7 @@ public final class FakeStudioContext implements StudioContext {
     return register("shape tool " + tool.id(), () -> shapeTools.remove(tool.id(), tool));
   }
 
+  /// Records a refresh request for [#actionAvailabilityRefreshes()]. Call on the EDT.
   @Override
   public void refreshActionAvailability() {
     requireOpen();
@@ -225,19 +301,25 @@ public final class FakeStudioContext implements StudioContext {
     actionAvailabilityRefreshes++;
   }
 
-  /// Shape member tools currently registered with the fake host.
+  /// {@return an immutable snapshot of the registered shape member tools in registration order}
+  /// Registering a shape tool here does not start Studio's drawing flow.
   public List<Contributions.ShapeTool> shapeTools() {
     requireOpen();
     return List.copyOf(shapeTools.values());
   }
 
-  /// View picks waiting for a reference list to accept or cancel them.
+  /// Reads pending reference-list pick requests on the EDT.
+  ///
+  /// @return an immutable snapshot of open pick requests in the order they were started
   public List<Controls.PickRequest> pendingPicks() {
     requireUi();
     return List.copyOf(picks);
   }
 
-  /// Completes the first matching simulated view pick.
+  /// On the EDT, offers a reference to the first pending pick whose filter accepts it.
+  ///
+  /// @param reference the element the builder would pick in the viewport
+  /// @return whether a matching request received the reference
   public boolean pickElement(Controls.Reference reference) {
     requireUi();
     for (var request : List.copyOf(picks)) {
@@ -249,17 +331,19 @@ public final class FakeStudioContext implements StudioContext {
     return false;
   }
 
-  /// Cancels each simulated view pick that is waiting for an element.
+  /// Invokes the cancellation callback of each currently pending reference pick on the EDT.
   public void cancelPicks() {
     requireUi();
     for (var request : List.copyOf(picks)) request.cancelled().run();
   }
 
-  /// Number of module requests to reread action availability.
+  /// {@return the number of availability refresh requests} The fake counts them without evaluating
+  /// actions.
   public int actionAvailabilityRefreshes() {
     return actionAvailabilityRefreshes;
   }
 
+  /// Records a request for [#profileRequests()]. Call on the EDT.
   @Override
   public void showProfile() {
     requireOpen();
@@ -268,11 +352,18 @@ public final class FakeStudioContext implements StudioContext {
     profileRequests++;
   }
 
-  /// Number of explicit requests to open the shared Profile.
+  /// {@return the number of requests to open Profile, including requests without a registered
+  /// source}
   public int profileRequests() {
     return profileRequests;
   }
 
+  /// Registers a simulated viewport tool for use with [#finishTool]. The fake forwards availability
+  /// queries to the tool, but activation requests do not start a drawing session.
+  ///
+  /// @param tool declaration with a unique viewport tool ID in this context
+  /// @return a handle that also releases all finish listeners when closed
+  /// @throws IllegalArgumentException if a viewport tool with that ID is already registered
   @Override
   public Viewport.ToolRegistration tool(Viewport.Tool tool) {
     var listeners = new ArrayList<Consumer<Viewport.Finished>>();
@@ -315,7 +406,14 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
-  /// Delivers a finished drawing to its registered listeners just as the viewport does.
+  /// Publishes the event's resulting selection and, when present, its design buffer before running
+  /// the tool's finish listeners on the EDT. This updates what those listeners can read without
+  /// separately notifying selection or design listeners. No tool activation is required.
+  ///
+  /// @param id module-local ID of the registered viewport tool
+  /// @param event simulated viewport result, including the selection after the drawing
+  /// @throws IllegalArgumentException if no tool with that ID is registered
+  /// @throws IllegalStateException if the context is closed or the caller is off the EDT
   public void finishTool(String id, Viewport.Finished event) {
     requireOpen();
     if (!javax.swing.SwingUtilities.isEventDispatchThread())
@@ -327,11 +425,22 @@ public final class FakeStudioContext implements StudioContext {
     List.copyOf(listeners).forEach(listener -> listener.accept(event));
   }
 
+  /// Tracks overlay ownership without requesting or painting a snapshot.
+  ///
+  /// @param id module-local ID shown in the ownership records
+  /// @param overlay snapshot supplier supplied to Studio. The fake does not invoke it
+  /// @return the handle for releasing the overlay record
   @Override
   public Registration overlay(String id, Supplier<Viewport.Overlay> overlay) {
     return register("overlay " + id, () -> {});
   }
 
+  /// Subscribes to the source so tests can check listener cleanup. The fake leaves the profile data
+  /// unread.
+  ///
+  /// @param id module-local ID shown in the ownership records
+  /// @param source provider that creates the subscription
+  /// @return the handle that closes the source subscription
   @Override
   public Registration profile(String id, ProfileSource source) {
     requireOpen();
@@ -342,6 +451,10 @@ public final class FakeStudioContext implements StudioContext {
   private Contributions.ElementPictures pictures;
   private Contributions.KitFormat kitFormat;
 
+  /// Installs the source used by [#pictures(String, String)] and [#picture(String)].
+  ///
+  /// @param source provider for reference settings and pictures of their elements
+  /// @return the handle that clears this source if it is still current when closed
   @Override
   public Registration pictures(Contributions.ElementPictures source) {
     requireOpen();
@@ -353,16 +466,29 @@ public final class FakeStudioContext implements StudioContext {
         });
   }
 
-  /// Whether the module pictures the setting `member` of a `kind` element, as Studio asks.
+  /// Asks the current picture source whether a reference setting offers pictures. Exceptions from
+  /// the source propagate to the caller.
+  ///
+  /// @param kind kind of the element that owns the setting
+  /// @param member name of the reference setting on that element
+  /// @return whether a source is registered and supports that setting
   public boolean pictures(String kind, String member) {
     return pictures != null && pictures.pictures(kind, member);
   }
 
-  /// The picture the module supplies for `element`, as Studio's picker would ask for it.
+  /// Calls the current picture source directly, without checking a setting first. Exceptions from
+  /// the source propagate to the caller.
+  ///
+  /// @param element ID of the referenced element to draw
+  /// @return the source's result, or empty if no source is registered
   public Optional<Contributions.Picture> picture(String element) {
     return pictures == null ? Optional.empty() : pictures.picture(element);
   }
 
+  /// Installs the declaration returned by [#kitFormat()] without opening a kit editor.
+  ///
+  /// @param format module's format for reading and writing kit files
+  /// @return the handle that clears this format if it is still current when closed
   @Override
   public Registration kitFormat(Contributions.KitFormat format) {
     requireOpen();
@@ -374,11 +500,16 @@ public final class FakeStudioContext implements StudioContext {
         });
   }
 
-  /// The kit format the module registered, if any.
+  /// {@return the current kit format declaration, or empty if none is registered}
   public Optional<Contributions.KitFormat> kitFormat() {
     return Optional.ofNullable(kitFormat);
   }
 
+  /// Tracks ownership of a checkpoint directory declaration without taking checkpoints.
+  ///
+  /// @param directory site-relative directory. The fake compares the string as supplied
+  /// @return the handle that releases this directory so it can be registered again
+  /// @throws IllegalArgumentException if the same directory string is already registered
   @Override
   public Registration checkpointStore(String directory) {
     requireOpen();
@@ -387,6 +518,8 @@ public final class FakeStudioContext implements StudioContext {
     return register("checkpoint store " + directory, () -> checkpointStores.remove(directory));
   }
 
+  /// {@return the current selection service} Subscriptions observe later [#select] calls. Read
+  /// current state separately, including the selection published by a finished tool.
   @Override
   public Workspace.Selection selection() {
     requireOpen();
@@ -406,6 +539,8 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// {@return a camera service that accepts each requested position and synchronously notifies
+  /// listeners} The initial eye and target are both at the origin.
   @Override
   public Workspace.Camera camera() {
     requireOpen();
@@ -432,6 +567,11 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// Provides in-memory site reads. Directory listings return sorted text fixture paths under the
+  /// requested prefix, including descendants. Binary fixtures and editor buffers do not add list
+  /// entries. This service does not check filesystem permissions or verify receipt records.
+  ///
+  /// @return the fixture-backed site service
   @Override
   public SiteFiles siteFiles() {
     requireOpen();
@@ -509,6 +649,10 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// Provides jobs that start in `running` and can report `cancelled` to their followers. Starting
+  /// a job here does not run a solver or produce job output or a preview.
+  ///
+  /// @return the service for creating simulated jobs owned by this context
   @Override
   public Jobs jobs() {
     requireOpen();
@@ -553,6 +697,7 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// {@return an edit service whose only effect is adding proposals to [#proposedChanges()]}
   @Override
   public ProposedEdits proposedEdits() {
     requireOpen();
@@ -571,18 +716,29 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// Resolves current values from the bundled Studio tokens. Fonts use JDK logical families and
+  /// sizes are unscaled. Missing token names fail with [NullPointerException].
+  ///
+  /// @return a token service that follows [#useTheme(String)] changes
   @Override
   public Tokens tokens() {
     requireOpen();
     return tokens;
   }
 
+  /// Creates lightweight Swing controls on the EDT for exercising value commits and reference picks
+  /// in tests.
+  ///
+  /// @return the fake context's shared control factory
   @Override
   public Controls controls() {
     requireUi();
     return controls;
   }
 
+  /// Queues work until the test calls [#runBackgroundTasks()].
+  ///
+  /// @return the context-owned queue for background work
   @Override
   public Background background() {
     requireOpen();
@@ -625,6 +781,8 @@ public final class FakeStudioContext implements StudioContext {
     };
   }
 
+  /// Closes the context's live registrations and clears queued work. Call on the EDT. A repeated
+  /// call has no effect.
   @Override
   public void close() {
     if (closed) return;
