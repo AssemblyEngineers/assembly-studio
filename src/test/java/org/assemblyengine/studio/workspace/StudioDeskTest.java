@@ -1079,6 +1079,7 @@ class StudioDeskTest {
       named = "java.awt.headless",
       matches = "false")
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
   void editAndUndo(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
     Path fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
     Path site = directory.toRealPath();

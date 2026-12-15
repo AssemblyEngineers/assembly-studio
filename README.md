@@ -61,7 +61,35 @@ For a candidate and test extension update, add `--runtime "$installed_runtime" -
 
 Review the patch, then run `git apply --check engine-pin.patch` and `git apply engine-pin.patch`. Run the test extension lifecycle with `AE_TEST_RUNTIME` set to the verified installation and `./gradlew :app:test --tests '*RealToolSessionTest' -PrealTerrain=absent`. Use the strict candidate builder for independent verification of the reviewed candidate profile.
 
-For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`, then run `./gradlew check` from a desktop session. Use `-PskipDisplayTests=true` on a headless machine and `-PrealTerrain=absent` when the optional terrain captures are unavailable. Screenshots go to `app/build/screenshots/`. See [the test extension fixture](fixtures/test-extension/README.md) for its independently pinned runtime.
+For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`.
+The app's `:app:shellScreenshots` suite and workspace responsiveness benchmark both need the
+generated Earthworks fixture. Run `./gradlew fixtureSite` in a sibling `assembly-earthworks`
+checkout to generate the site with `grade.ae`. Studio finds `../assembly-earthworks/build/fixture`
+automatically. Set `AE_EARTHWORKS_FIXTURE` to use a generated fixture in another directory.
+For Earthworks build and runtime setup, see
+[Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks#offline-integration-checks).
+
+From a macOS desktop session with keyboard focus available, run `./gradlew check -PstudioDisplay`.
+The root `:test` suite defaults to headless even in a desktop session. `-PstudioDisplay` enables
+its window tests. Tests that require environment variables can still skip. Optional root
+Earthworks tests read `STUDIO_NEXT_EARTHWORKS` for the fixture directory and `AE_TEST_RUNTIME`
+for the Engine runtime directory. The app's `:app:test` runs headless, and `check` runs the app's
+window tests separately through `:app:shellScreenshots`. Screenshots go to `app/build/screenshots/`.
+
+On a headless machine, run `./gradlew check -PskipDisplayTests=true`. This keeps `:test` headless
+and skips `:app:shellScreenshots`. If the optional saved terrain captures are unavailable, add
+`-PrealTerrain=absent` to either `check` command to skip and report tests with missing captures.
+The `:app:test` task still schedules terrain asset preparation, which can download the Minecraft
+client on a cold cache. See [the test extension fixture](fixtures/test-extension/README.md) for its
+independently pinned runtime.
+
+Run the opt-in workspace responsiveness benchmark separately from `check` in the Studio checkout.
+
+```sh
+./gradlew :app:workspaceResponsiveness
+```
+
+The benchmark measures Swing event dispatch latency offscreen on a temporary copy of the fixture.
 
 ## Project layout
 
