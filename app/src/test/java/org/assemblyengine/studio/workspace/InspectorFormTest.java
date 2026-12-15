@@ -58,9 +58,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class InspectorFormTest {
   private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final WorkspaceClient.ElementRef TEST_PIECE =
+      new WorkspaceClient.ElementRef("sample", "test_piece", "fixture.test");
+  private static final WorkspaceClient.ElementRef LANDFORM =
+      new WorkspaceClient.ElementRef("sample", "landform", "earthworks");
   @TempDir Path directory;
 
   private static final class Channel implements ServeChannel {
+    final WorkspaceClient.ElementRef element;
     final RecordedServe recorded =
         new RecordedServe(ROOT.resolve("fixtures/test-extension/recordings"));
     final AtomicInteger prints = new AtomicInteger();
@@ -71,6 +76,14 @@ class InspectorFormTest {
     boolean failSettings;
     final AtomicInteger settingsLoads = new AtomicInteger();
     final AtomicInteger memberLoads = new AtomicInteger();
+
+    Channel() {
+      this(TEST_PIECE);
+    }
+
+    Channel(WorkspaceClient.ElementRef element) {
+      this.element = element;
+    }
 
     @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
@@ -136,8 +149,9 @@ class InspectorFormTest {
     var result = new CompletableFuture<Fixture>();
     var loaded = new CompletableFuture<Void>();
     var fallback = new UnavailableLanguageServer();
+    var ref = channel.element;
     var element =
-        new LanguageServer.Element("sample", "test_piece", "fixture.test", path, 0, 12, null);
+        new LanguageServer.Element(ref.name(), ref.kind(), ref.component(), path, 0, 12, null);
     var lsp =
         (LanguageServer)
             Proxy.newProxyInstance(
@@ -307,7 +321,7 @@ class InspectorFormTest {
       Files.writeString(
           directory.resolve("piece.ae"),
           "landform sample { shape = \"" + shape + "\"" + (bowl ? " floor = -64" : "") + " }");
-      var channel = new Channel();
+      var channel = new Channel(LANDFORM);
       channel.members =
           () ->
               Json.parse(
@@ -392,7 +406,7 @@ class InspectorFormTest {
     String next = original.replace("-60", "-61");
     Files.writeString(file, original);
     var level = new AtomicInteger(-60);
-    var channel = new Channel();
+    var channel = new Channel(LANDFORM);
     channel.members =
         () ->
             Json.parse(

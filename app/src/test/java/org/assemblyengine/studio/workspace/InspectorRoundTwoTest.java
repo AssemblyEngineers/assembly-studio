@@ -563,7 +563,6 @@ class InspectorRoundTwoTest {
         Json.parse(
             """
             {"compile":1,"snapshot":"%s","versions":{},"stale":false,
-             "element":{"name":"grade","kind":"earthwork","component":"earthworks"},
              "members":[{"name":"interval","type":"INTEGER","presence":"optional","words":null,
                "fields":null,"value":null,"range":null,"label":"Bench interval","unit":"blocks",
                "inherits":"bench_every","inheritedValue":6}]}
@@ -578,19 +577,7 @@ class InspectorRoundTwoTest {
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       return CompletableFuture.completedFuture(
           switch (method) {
-            case "ae/workspace/members" -> {
-              if (!overrideWritten) yield members;
-              yield Json.parse(
-                  """
-                  {"compile":1,"snapshot":"%s","versions":{},"stale":false,
-                   "element":{"name":"grade","kind":"earthwork","component":"earthworks"},
-                   "members":[{"name":"interval","type":"INTEGER","presence":"optional","words":null,
-                     "fields":null,"value":6,"range":{"start":{"line":1,"character":13},
-                     "end":{"line":1,"character":14}},"label":"Bench interval","unit":"blocks",
-                     "inherits":"bench_every","inheritedValue":6}]}
-                  """
-                      .formatted(SNAPSHOT));
-            }
+            case "ae/workspace/members" -> memberReply();
             case "ae/workspace/settings" -> settings(Files.exists(file));
             case "ae/workspace/print" -> {
               prints.add(params);
@@ -602,6 +589,26 @@ class InspectorRoundTwoTest {
             }
             default -> throw new AssertionError(method);
           });
+    }
+
+    private Map<String, Object> memberReply() {
+      var reply = new LinkedHashMap<>(Json.object(overrideWritten ? writtenOverride() : members));
+      reply.put(
+          "element",
+          Map.of("name", ELEMENT.name(), "kind", ELEMENT.kind(), "component", ELEMENT.component()));
+      return reply;
+    }
+
+    private static Object writtenOverride() {
+      return Json.parse(
+          """
+          {"compile":1,"snapshot":"%s","versions":{},"stale":false,
+           "members":[{"name":"interval","type":"INTEGER","presence":"optional","words":null,
+             "fields":null,"value":6,"range":{"start":{"line":1,"character":13},
+             "end":{"line":1,"character":14}},"label":"Bench interval","unit":"blocks",
+             "inherits":"bench_every","inheritedValue":6}]}
+          """
+              .formatted(SNAPSHOT));
     }
 
     @Override

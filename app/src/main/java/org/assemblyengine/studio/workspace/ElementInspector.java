@@ -81,6 +81,11 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
+import org.assemblyengine.studio.workspace.ElementFormState.Binding;
+import org.assemblyengine.studio.workspace.ElementFormState.Declaration;
+import org.assemblyengine.studio.workspace.ElementFormState.Form;
+import org.assemblyengine.studio.workspace.ElementFormState.FormChange;
+import org.assemblyengine.studio.workspace.ElementFormState.Read;
 
 /// The selected element's facts, findings and editable members.
 ///
@@ -129,8 +134,6 @@ final class ElementInspector extends ToolWindow {
   private String stateNoteText;
   private final PaneContent emptyContent = PaneContent.fill(emptyPage);
   private String emptyActionId = "go.element";
-  private String scrollElement;
-  private Path scrollFile;
   private String shown;
   private boolean disposed;
   private final JLabel name = Ui.label("", "text-primary");
@@ -155,6 +158,7 @@ final class ElementInspector extends ToolWindow {
   private Consumer<MemberChange> memberWritten = edit -> {};
   private Consumer<EditSaveProgress> previewSaving = progress -> {};
   private ShapeId currentAddress;
+  private EditSource completingShapeWrite;
   private Consumer<JComponent> focusRequest = JComponent::requestFocusInWindow;
   private Span siteBounds;
   private ElementShapes shapes;
@@ -163,27 +167,16 @@ final class ElementInspector extends ToolWindow {
   private BiFunction<Consumer<String>, Runnable, Registration> pickReference;
   private MemberPresentation.Provider presentations = MemberPresentation::fallback;
   private MemberPresentation.Provider presentationOverride;
+  private final ElementFormState formState = new ElementFormState();
   private MemberForm elementForm;
+  private MemberForm retiredForm;
   MemberForm.CellControls cellControls;
-  private FormBinding formBinding;
-
-  private record FormBinding(
-      MemberSelection selected,
-      EditSource source,
-      String readOnly,
-      List<String> elements,
-      MemberPresentation.Provider override) {}
-
-  private String formElement;
-  private String formPath;
   private final Prose settingHelp = Prose.small("", "text-secondary");
-  private ShapeId pendingShape;
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
   private final EditNotice memberEditNotice = new EditNotice();
   private DesignMessage.Action memberLoadRecovery;
   private SiteSettingsPage siteSettings;
   private RecoveryNavigation navigation = RecoveryNavigation.NONE;
-  private ShapeId pendingMemberSetting;
   private MemberForm.ChoiceRepair choiceRepair;
 
   record RecoveryNavigation(
@@ -198,8 +191,6 @@ final class ElementInspector extends ToolWindow {
   private final JTabbedPane tabs = Tabs.create();
   private final JPanel extensionSections = new StudioPanel();
   private final Map<String, JComponent> contributedSections = new LinkedHashMap<>();
-  private long generation;
-  private long selectionGeneration;
   private EditInProgress activeEdit;
   private SaveClock saveClock = SaveClock.WALL;
   private SaveClock.Alarm saveFeedback = saveClock.alarm(this::updateSaveProgress);
@@ -217,8 +208,6 @@ final class ElementInspector extends ToolWindow {
     }
   }
 
-  private MemberSelection members;
-  private EditSource memberSource;
   private Consumer<MemberSelection> membersChanged = value -> {};
   private Runnable levelSettingsListener = () -> {};
   private SolveSource solveSource;
@@ -249,6 +238,10 @@ final class ElementInspector extends ToolWindow {
     EditSource siteSource() {
       return new EditSource(SITE_SCOPE, connection, snapshot, versions);
     }
+
+    EditSource elementSource(long session) {
+      return new EditSource(session, connection, snapshot, versions);
+    }
   }
 
   private ReadState lastRead;
@@ -275,18 +268,17 @@ final class ElementInspector extends ToolWindow {
 
   private static final long SITE_SCOPE = -1;
 
-  private EditSource editSource() {
-    return new EditSource(
-        selectionGeneration,
-        lsp.connectionGeneration(),
-        lsp.elementsSnapshot(),
-        lsp.fileVersions());
-  }
-
   private boolean editable(EditSource source) {
     return !disposed
-        && (source.selection() == SITE_SCOPE || source.selection() == selectionGeneration)
-        && source.current(lsp);
+        && source.current(lsp)
+        && (source.selection() == SITE_SCOPE || formState.owns(source) && currentDeclaration());
+  }
+
+  private boolean currentDeclaration() {
+    if (!trusted.getAsBoolean()) return false;
+    var element = formState.resolve(lsp.elements()).element();
+    return element != null
+        && formState.refersTo(Declaration.of(element, lsp.connectionGeneration()));
   }
 
   record MemberSelection(
@@ -504,12 +496,12 @@ final class ElementInspector extends ToolWindow {
 
   void onMembers(Consumer<MemberSelection> listener) {
     membersChanged = listener;
-    listener.accept(members);
+    listener.accept(currentMembers());
   }
 
   void commit(
       ShapeId address, MemberValue value, BooleanSupplier unchanged, Consumer<String> done) {
-    var selected = members;
+    var selected = currentMembers();
     if (selected == null) {
       done.accept("No element selected");
       return;
@@ -558,26 +550,39 @@ final class ElementInspector extends ToolWindow {
       String act,
       BooleanSupplier unchanged,
       Consumer<String> done) {
-    var selected = members;
-    if (selected == null) {
+    var publication = formState.publication();
+    if (publication == null) {
       done.accept("No element selected");
       return;
     }
+    var selected = publication.members();
     var member = address.member();
     var label = memberEditName(selected.members(), address);
     var request = memberRequest(selected, member, Optional.of(value));
     print(
         () -> printMember(workspace, request, selected.members().members()),
-        editSource(),
+        publication.source(),
         editUnavailable(selected, request),
         act + " " + label,
         label,
-        unchanged,
+        () -> formState.ownsInput(publication) && unchanged.getAsBoolean(),
         previewSaving,
         failure -> {
           if (failure == null) memberWritten(selected.members(), member, value);
-          done.accept(failure == null ? null : failure.message());
+          finishShapeWrite(publication.source(), done, failure);
         });
+  }
+
+  private void finishShapeWrite(EditSource source, Consumer<String> done, EditFailure failure) {
+    // The drawing can reveal a bare address synchronously from its completion callback. Scope
+    // that address to the declaration that owned the edit, even if the write outlives selection.
+    var previous = completingShapeWrite;
+    completingShapeWrite = source;
+    try {
+      done.accept(failure == null ? null : failure.message());
+    } finally {
+      completingShapeWrite = previous;
+    }
   }
 
   MemberPresentation presentation(Member member) {
@@ -619,8 +624,12 @@ final class ElementInspector extends ToolWindow {
   }
 
   Optional<LevelSettings> levelSettings(String component, String element) {
-    if (siteSettings == null || members == null || lsp.checkingDesign() || !editable(memberSource))
-      return Optional.empty();
+    var publication = formState.publication();
+    if (siteSettings == null
+        || publication == null
+        || lsp.checkingDesign()
+        || !editable(publication.source())) return Optional.empty();
+    var members = publication.members();
     var source = members.members().retained();
     if (!source.versions().equals(lsp.fileVersions())
         || lsp.elementsSnapshot().filter(source.snapshot()::equals).isEmpty()) {
@@ -630,16 +639,19 @@ final class ElementInspector extends ToolWindow {
   }
 
   MemberSelection currentMembers() {
-    return members;
+    var publication = formState.publication();
+    return publication == null ? null : publication.members();
   }
 
   /// The controls can rebuild while a check has temporarily withdrawn the latest selection.
   MemberSelection formMembers() {
-    return formBinding == null ? null : formBinding.selected();
+    var form = formState.form();
+    return form == null ? null : form.binding().selected();
   }
 
   String shapePrintUnavailable() {
     var address = currentAddress();
+    var members = currentMembers();
     return members == null || address == null
         ? null
         : members.printUnavailable(address.member(), false);
@@ -799,14 +811,18 @@ final class ElementInspector extends ToolWindow {
   }
 
   void revealShape(ShapeId id) {
-    pendingShape = id;
+    if (completingShapeWrite != null && !formState.owns(completingShapeWrite)) return;
+    formState.pendingShape(id);
     revealPendingShape();
   }
 
   private void revealPendingShape() {
-    if (pendingShape == null || elementForm == null || !elementForm.revealShape(pendingShape))
-      return;
-    pendingShape = null;
+    var pendingShape = formState.pendingShape();
+    if (pendingShape == null
+        || elementForm == null
+        || !currentDeclaration()
+        || !elementForm.revealShape(pendingShape)) return;
+    formState.pendingShape(null);
     showElementTab();
   }
 
@@ -817,6 +833,7 @@ final class ElementInspector extends ToolWindow {
 
   String formActionUnavailable(String id) {
     if (canRunFormAction(id)) return null;
+    var members = currentMembers();
     if (!siteTabSelected() && members != null) {
       var reason =
           switch (id) {
@@ -840,7 +857,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   private MemberForm activeForm() {
-    return siteTabSelected() ? siteSettings.activeForm() : findForm(memberArea);
+    return siteTabSelected() ? siteSettings.activeForm() : elementForm;
   }
 
   private boolean siteTabSelected() {
@@ -1002,6 +1019,7 @@ final class ElementInspector extends ToolWindow {
   /// Stops following the selection. Late server and view changes then leave the pane alone.
   void dispose() {
     disposed = true;
+    formState.invalidateRead();
     if (activeEdit != null) endSaveProgress();
     if (elementForm != null) elementForm.dispose();
     if (siteSettings != null) siteSettings.dispose();
@@ -1083,40 +1101,43 @@ final class ElementInspector extends ToolWindow {
       cachedAt = read;
       cachedMembers.clear();
     }
-    boolean selectionChanged = resetElementSelection(element);
-    generation++;
+    formState.invalidateRead();
+    boolean selectionChanged = formState.select(element, selection.file());
+    if (selectionChanged) {
+      resetDeclaration();
+      elementScroll.getViewport().setViewPosition(new Point());
+    }
     firstFinding = null;
-    if (members != null && !editable(memberSource)) clearMembers();
+    var publication = formState.publication();
+    if (publication != null && !editable(publication.source())) clearMembers();
     var snapshot = workspace == null ? Optional.<String>empty() : read.snapshot();
     var source = new SolveSource(element, snapshot, read.connection());
     if (snapshot.isEmpty() || !source.equals(solveSource)) clearSolved();
     if (siteSettings != null) siteSettings.refresh(read, force);
     memberEditNotice.refresh();
     var selected = elementForDisplay(element, read);
-    if (selected == null) return;
+    if (selected != null) showDeclaration(selected, read, force, selectionChanged);
+  }
+
+  private void showDeclaration(
+      Element selected, ReadState read, boolean force, boolean selectionChanged) {
+    boolean declarationChanged = formState.follow(Declaration.of(selected, read.connection()));
+    if (declarationChanged) {
+      resetDeclaration();
+      clearSolved();
+    }
     showElementFacts(selected);
     if (force || !read.checking()) {
-      loadMembers(selected, source, selectionChanged);
-    } else if (selectionChanged) {
+      loadMembers(read.elementSource(formState.session()), selectionChanged || declarationChanged);
+    } else if (selectionChanged || declarationChanged) {
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     }
   }
 
-  /// Scroll and form state belong to the selected element in its source file.
-  private boolean resetElementSelection(String element) {
-    var selectedFile = selection.file();
-    if (Objects.equals(element, scrollElement) && Objects.equals(selectedFile, scrollFile))
-      return false;
+  private void resetDeclaration() {
     memberEditNotice.clear();
-    pendingMemberSetting = null;
-    clearMemberForm();
+    clearMemberForm(false);
     showDesignMessage(null, false);
-    pendingShape = null;
-    selectionGeneration++;
-    scrollElement = element;
-    scrollFile = selectedFile;
-    elementScroll.getViewport().setViewPosition(new Point());
-    return true;
   }
 
   /// Reports why details cannot be shown before treating an absent element as missing.
@@ -1146,19 +1167,26 @@ final class ElementInspector extends ToolWindow {
       addressChanged.run();
       return null;
     }
-    var found = lsp.elements().stream().filter(el -> el.name().equals(element)).findFirst();
-    if (found.isEmpty() && lsp.state() == LanguageServer.State.RELOADING) {
+    var resolution = formState.resolve(lsp.elements());
+    if (resolution.ambiguous()) {
+      showEmpty(
+          "Element name is ambiguous",
+          "The engine lists more than one element named " + element + ".");
+      return null;
+    }
+    var found = resolution.element();
+    if (found == null && lsp.state() == LanguageServer.State.RELOADING) {
       // A starting engine has listed nothing yet; the element is not missing from the design.
       showEmpty(
           "Element details loading",
           "The engine is starting. " + element + " shows when it is ready.");
       return null;
     }
-    if (found.isEmpty()) {
+    if (found == null) {
       showEmpty("Element not found", "The engine does not list " + element + ".");
       return null;
     }
-    return found.orElseThrow();
+    return found;
   }
 
   /// Publishes the address after its visible facts and placement belong to the same element.
@@ -1184,7 +1212,7 @@ final class ElementInspector extends ToolWindow {
 
   private void showEmpty(String title, String text) {
     shown = null;
-    clearMemberForm();
+    clearMemberForm(true);
     settingHelp.setVisible(false);
     clearSolved();
     emptyTitle.setText(title);
@@ -1219,127 +1247,128 @@ final class ElementInspector extends ToolWindow {
   }
 
   private void clearMembers() {
-    if (members == null) return;
-    members = null;
+    if (!formState.withdraw()) return;
     if (siteSettings != null) siteSettings.clearLevelSettings();
-    memberSource = null;
     membersChanged.accept(null);
     addressChanged.run();
   }
 
-  private void clearMemberForm() {
+  private void clearMemberForm(boolean retain) {
     if (memberLoadRecovery != null) {
       memberLoadRecovery = null;
       replace(memberArea, null);
     }
-    clearMembers();
     // A recompile may briefly leave the selected element without members. Retire its controls,
     // but keep their disclosure state until we know which declaration replaces them.
-    if (elementForm != null) elementForm.dispose();
-    formBinding = null;
+    formState.retireForm();
+    var previous = elementForm;
+    elementForm = null;
+    if (!retain) retiredForm = null;
+    else if (previous != null) retiredForm = previous;
+    if (previous != null) previous.dispose();
+    clearMembers();
     mountSelectionStrip(Ui.small("Select a shape in the view or in the list", "text-secondary"));
     replace(settingAction, null);
     settingHelp.setText(" ");
     settingHelp.setToolTipText(null);
   }
 
-  /// A member reply can only replace controls for the selection, buffer and snapshot it read.
-  private record MemberRead(
-      long ticket,
-      Element element,
-      SolveSource source,
-      EditSource editSource,
-      WorkspaceClient.ElementTarget target) {}
-
-  private void loadMembers(Element element, SolveSource source, boolean selectionChanged) {
+  private void loadMembers(EditSource source, boolean selectionChanged) {
     if (workspace == null) return;
-    var ticket = generation;
-    var snapshot = source.snapshot();
     // Keep the old extent while a refresh is in flight so the viewport is not clamped.
-    var editSource = editSource();
     if (memberLoadRecovery != null) {
       memberLoadRecovery = null;
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     }
     if (selectionChanged || memberArea.getComponentCount() == 0)
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
-    var target =
-        new WorkspaceClient.ElementTarget(
-            element.path(), new WorkspaceEdit.Position(element.first(), element.firstCharacter()));
+    var read = formState.beginRead(source);
+    var target = read.declaration().target();
     var cached = cachedMembers.get(target);
     var request =
         cached == null
-            ? workspace.members(target.path(), target.start(), snapshot.orElse(null))
+            ? workspace.members(
+                target.path(), target.start(), read.source().snapshot().orElse(null))
             : CompletableFuture.completedFuture(cached);
-    var read = new MemberRead(ticket, element, source, editSource, target);
     request.whenComplete(
         (reply, failure) -> SwingUtilities.invokeLater(() -> deliverMembers(read, reply, failure)));
   }
 
   /// Checks freshness on the event thread before caching a reply or replacing a live form.
-  private void deliverMembers(MemberRead read, WorkspaceClient.Members reply, Throwable failure) {
-    var snapshot = read.source().snapshot();
-    if (!current(read.ticket(), read.source().connection())
-        || !snapshot.equals(lsp.elementsSnapshot())
-        || !read.editSource().versions().equals(lsp.fileVersions())) return;
+  private void deliverMembers(Read read, WorkspaceClient.Members reply, Throwable failure) {
+    if (!current(read)) return;
     if (failure != null) {
-      clearSolved();
-      clearMemberForm();
-      var problem =
+      memberReadFailed(
+          read,
           loadProblem(
               failure,
-              "Studio couldn't load the settings for " + read.element().name() + ".",
-              () -> retryMembers(read.element(), read.source()));
-      memberLoadRecovery = problem == null ? null : problem.action();
-      replace(memberArea, problem == null ? null : new DesignMessagePanel(problem));
+              "Studio couldn't load the settings for " + read.declaration().element().name() + ".",
+              () -> retryMembers(read)));
+      return;
+    }
+    if (!read.matches(reply)) {
+      memberReadFailed(
+          read,
+          new DesignMessage(
+              DesignMessage.Kind.PROBLEM,
+              "The engine returned settings for a different element or design.",
+              "",
+              new DesignMessage.Action(RETRY_SETTINGS, "Retry", () -> retryMembers(read))));
       return;
     }
     if (reply.retained().stale() && lsp.checkingDesign()) {
-      clearSolved();
-      clearMemberForm();
-      replace(memberArea, null);
+      memberReadFailed(read, null);
       return;
-    }
-    if (snapshot.isPresent() && !reply.retained().stale()) {
-      cachedMembers.put(read.target(), reply);
-      if (cachedMembers.size() > 32) cachedMembers.pollFirstEntry();
     }
     installMembers(read, reply);
   }
 
-  /// Identical settings can keep a draft or its form while the solve state is refreshed.
-  private void installMembers(MemberRead read, WorkspaceClient.Members reply) {
-    memberLoadRecovery = null;
-    var target = read.target();
-    var element = read.element();
-    var editSource = read.editSource();
-    var source = read.source();
+  private void memberReadFailed(Read read, DesignMessage problem) {
+    clearSolved();
+    if (!current(read)) return;
+    clearMemberForm(true);
+    if (!current(read)) return;
+    memberLoadRecovery = problem == null ? null : problem.action();
+    replace(memberArea, problem == null ? null : new DesignMessagePanel(problem));
+  }
+
+  private void cacheMembers(Read read, WorkspaceClient.Members reply) {
+    if (read.source().snapshot().isEmpty() || reply.retained().stale()) return;
+    cachedMembers.put(read.declaration().target(), reply);
+    if (cachedMembers.size() > 32) cachedMembers.pollFirstEntry();
+  }
+
+  private void installMembers(Read read, WorkspaceClient.Members reply) {
+    var target = read.declaration().target();
     boolean locked = locked(target.path());
     boolean outdated = outdated(lsp, reply.retained());
+    var next = new MemberSelection(target, reply, locked || outdated, memberPrints(target, reply));
+    var binding =
+        new Binding(
+            next,
+            read.source(),
+            formReadOnly(next),
+            lsp.elements().stream().map(Element::name).toList(),
+            presentationOverride);
+    boolean displays = elementForm != null && elementForm.displays(reply.members());
+    if (formState.repeatsAcceptedInput(read, binding, displays)) return;
+    cacheMembers(read, reply);
+    memberLoadRecovery = null;
     presentations =
         presentationOverride == null ? MemberPresentation.from(reply) : presentationOverride;
-    var next = new MemberSelection(target, reply, locked || outdated, memberPrints(target, reply));
-    boolean changed = !next.equals(members);
-    if (keepMemberDraft(editSource, next, changed)) {
-      members = next;
-      if (changed) membersChanged.accept(next);
-      solveSource = source;
-      selection.solved(reply.solved());
-      return;
+    var precedingShapes =
+        shapes != null && (elementForm != null || retiredForm != null) ? shapes.shapes() : null;
+    boolean changed = !next.equals(currentMembers());
+    formState.publish(read, next);
+    // The host updates geometry before the controls restore their address against it.
+    if (changed) membersChanged.accept(next);
+    if (!current(read)) return;
+    var change = formState.install(binding, displays);
+    if (change != FormChange.KEEP) {
+      var previous = change == FormChange.RESTORE ? predecessorForm() : null;
+      replaceElementForm(formState.form(), outdated && !locked, previous);
     }
-    var precedingShapes = shapes != null && sameFormElement(element) ? shapes.shapes() : null;
-    members = next;
-    memberSource = editSource;
-    if (changed) membersChanged.accept(members);
-    var reason = formReadOnly(next);
-    var elementNames = lsp.elements().stream().map(Element::name).toList();
-    var binding = new FormBinding(next, editSource, reason, elementNames, presentationOverride);
-    if (!canKeepForm(element, binding)) {
-      replaceElementForm(element, reply, binding, outdated && !locked);
-    } else {
-      formBinding = binding;
-    }
-    finishMembers(source, changed, precedingShapes);
+    finishMembers(read, next, changed, precedingShapes);
   }
 
   private MemberPrints memberPrints(
@@ -1397,36 +1426,26 @@ final class ElementInspector extends ToolWindow {
     return !workspace.canPrint(request) ? DEMO_VALUE_UNAVAILABLE : null;
   }
 
-  /// A refresh can preserve a draft only while it still edits the same settings and source text.
-  private boolean keepMemberDraft(EditSource source, MemberSelection next, boolean changed) {
-    return (activeEdit != null || memberEditNotice.hasRecovery())
-        && pendingMemberSetting == null
-        && source.equals(memberSource)
-        && (!changed || sameMemberSettings(members, next));
-  }
-
-  private boolean sameFormElement(Element element) {
-    return element.name().equals(formElement) && element.path().equals(formPath);
+  private MemberForm predecessorForm() {
+    return elementForm == null ? retiredForm : elementForm;
   }
 
   /// Gives the successor form its predecessor's state before disposing the old controls.
-  private void replaceElementForm(
-      Element element, WorkspaceClient.Members reply, FormBinding binding, boolean repairable) {
-    var previous = sameFormElement(element) ? elementForm : null;
+  private void replaceElementForm(Form owner, boolean repairable, MemberForm previous) {
+    var binding = owner.binding();
     var references =
         new MemberForm.References(
             binding.elements(),
             referenceDetails(lsp.elements()),
-            settingPictures(element.kind()),
+            settingPictures(owner.kind()),
             pickReference);
-    // Cell controls get their draft identity from the binding that supplied their written value.
-    formBinding = binding;
     var form =
         MemberForm.elementSettings(
-            reply.members(),
+            binding.selected().members().members(),
             references,
             binding.readOnly(),
-            this::setMember,
+            (member, value, inputCurrent, done) ->
+                setMember(owner, member, value, inputCurrent, done),
             actions,
             presentations,
             shapes,
@@ -1437,9 +1456,7 @@ final class ElementInspector extends ToolWindow {
     observeForm(form);
     if (elementForm != null) elementForm.dispose();
     elementForm = form;
-    formElement = element.name();
-    formPath = element.path();
-    formKind = element.kind();
+    retiredForm = null;
     replace(memberArea, formContent(form));
   }
 
@@ -1450,12 +1467,12 @@ final class ElementInspector extends ToolWindow {
   }
 
   private SettingPictureSource pictures = (kind, member) -> Optional.empty();
-  private String formKind;
 
   /// Reads extension pictures for element settings in the forms built from now on.
   void elementPictures(SettingPictureSource source) {
     pictures = Objects.requireNonNull(source);
-    if (elementForm != null) elementForm.pictures(settingPictures(formKind));
+    var form = formState.form();
+    if (elementForm != null && form != null) elementForm.pictures(settingPictures(form.kind()));
   }
 
   private MemberForm.SettingPictures settingPictures(String kind) {
@@ -1513,40 +1530,33 @@ final class ElementInspector extends ToolWindow {
     return Map.copyOf(details);
   }
 
-  private boolean canKeepForm(Element element, FormBinding next) {
-    if (formBinding == null
-        || pendingMemberSetting != null
-        || formBinding.readOnly() != null
-        || next.readOnly() != null
-        || !element.name().equals(formElement)
-        || !element.path().equals(formPath)
-        || !formBinding.elements().equals(next.elements())
-        || !formBinding.selected().prints().equals(next.selected().prints())
-        || formBinding.override() != next.override()) return false;
-    var previous = formBinding.selected().members();
-    var reply = next.selected().members();
-    return previous.element().equals(reply.element())
-        && previous.presentation().equals(reply.presentation())
-        && previous.groups().equals(reply.groups())
-        && elementForm.displays(reply.members());
-  }
-
-  private void finishMembers(SolveSource source, boolean changed, List<Shape> precedingShapes) {
+  private void finishMembers(
+      Read read, MemberSelection selected, boolean changed, List<Shape> precedingShapes) {
     if (precedingShapes != null) revealSingleAddedShape(precedingShapes);
     revealPendingShape();
-    if (pendingMemberSetting != null && elementForm.revealAddress(pendingMemberSetting))
-      pendingMemberSetting = null;
-    solveSource = source;
-    selection.solved(members.members().solved());
+    var pendingSetting = formState.pendingSetting();
+    if (pendingSetting != null && elementForm.revealAddress(pendingSetting))
+      formState.pendingSetting(null);
+    solveSource =
+        new SolveSource(
+            read.declaration().element().name(),
+            read.source().snapshot(),
+            read.source().connection());
+    selection.solved(selected.members().solved());
     if (changed) addressChanged.run();
   }
 
   private void setMember(
+      Form owner,
       String member,
       Optional<MemberValue> value,
       BooleanSupplier inputCurrent,
       Consumer<MemberForm.Submission> done) {
-    var binding = formBinding;
+    if (!formState.owns(owner)) {
+      done.accept(MemberForm.Submission.NOT_APPLIED);
+      return;
+    }
+    var binding = owner.binding();
     var selected = binding.selected();
     var reply = selected.members();
     var label = memberEditName(reply, member);
@@ -1564,6 +1574,7 @@ final class ElementInspector extends ToolWindow {
                 .filter(m -> m.name().equals(member))
                 .anyMatch(m -> presentation(m).inherits().isPresent());
     var inputForm = elementForm;
+    if (activeEdit == null) formState.retainDraft(owner);
     editSetting(
         memberEditNotice,
         () -> printMember(workspace, request, reply.members()),
@@ -1574,27 +1585,16 @@ final class ElementInspector extends ToolWindow {
         useSiteValue ? "Use site value for " + label : "Set " + label,
         label,
         useSiteValue ? label + " uses the site value again." : label + " updated.",
-        inputCurrent,
+        () -> formState.ownsInput(owner, binding) && inputCurrent.getAsBoolean(),
         progress -> inputForm.saveProgress(member, progress),
         () -> recoverMemberSetting(address),
         result -> {
-          if (result == MemberForm.Submission.APPLIED)
+          if (result == MemberForm.Submission.APPLIED) {
+            formState.accepted(owner, binding);
             memberWritten(reply, member, value.orElse(null));
+          }
           done.accept(result);
         });
-  }
-
-  private static boolean sameMemberSettings(MemberSelection before, MemberSelection after) {
-    if (before == null
-        || before.readOnly() != after.readOnly()
-        || !before.prints().equals(after.prints())
-        || !before.target().equals(after.target())) return false;
-    var old = before.members();
-    var now = after.members();
-    return old.retained().snapshot().equals(now.retained().snapshot())
-        && old.members().equals(now.members())
-        && old.presentation().equals(now.presentation())
-        && old.groups().equals(now.groups());
   }
 
   private String memberEditName(WorkspaceClient.Members reply, String member) {
@@ -1616,19 +1616,20 @@ final class ElementInspector extends ToolWindow {
 
   private void recoverMemberSetting(ShapeId address) {
     showElementTab();
-    pendingMemberSetting = address;
+    formState.pendingSetting(address);
     refresh();
   }
 
-  private void retryMembers(Element element, SolveSource source) {
+  private void retryMembers(Read read) {
+    if (!current(read)) return;
     cachedMembers.clear();
     memberLoadRecovery = null;
     replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
-    loadMembers(element, source, false);
+    loadMembers(read.source(), false);
   }
 
   private void revealSingleAddedShape(List<Shape> preceding) {
-    if (pendingShape != null) return;
+    if (formState.pendingShape() != null) return;
     var current = shapes.shapes();
     if (current.size() != preceding.size() + 1) return;
     ShapeId added = null;
@@ -1736,10 +1737,6 @@ final class ElementInspector extends ToolWindow {
       replace(this, null);
     }
 
-    boolean hasRecovery() {
-      return update != null;
-    }
-
     void refresh() {
       if (update != null) update.run();
     }
@@ -1830,17 +1827,16 @@ final class ElementInspector extends ToolWindow {
         progress,
         failure -> {
           if (failure == null) {
-            notice.clear();
+            if (ownsNotice(notice, source)) notice.clear();
             done.accept(MemberForm.Submission.APPLIED);
             designEdited.accept(success + " " + Actions.designUndoHint());
             return;
           }
           done.accept(MemberForm.Submission.NOT_APPLIED);
-          if (disposed
-              || failure == EDIT_BUSY
-              || notice == memberEditNotice && source.selection() != selectionGeneration) return;
+          if (failure == EDIT_BUSY || !ownsNotice(notice, source)) return;
           Runnable go =
               () -> {
+                if (!ownsNotice(notice, source)) return;
                 notice.clear();
                 goToSetting.run();
               };
@@ -1863,6 +1859,11 @@ final class ElementInspector extends ToolWindow {
               };
           notice.recover(failure, matching, retry, go);
         });
+  }
+
+  private boolean ownsNotice(EditNotice notice, EditSource source) {
+    return !disposed
+        && (notice != memberEditNotice || formState.owns(source) && currentDeclaration());
   }
 
   private void print(
@@ -1920,6 +1921,7 @@ final class ElementInspector extends ToolWindow {
             edit.waitingForEngine = false;
             if (saveAge(edit) >= SHOW_SAVING_MILLIS) updateSaveProgress();
             else edit.show.accept(EditSaveProgress.DONE);
+            // The editor now owns the write. Its outcome remains valid if the selection moves.
             apply.apply(
                 result.edit(),
                 historyName,
@@ -1990,8 +1992,8 @@ final class ElementInspector extends ToolWindow {
         label + " wasn't updated because the value changed during the edit.", "", false);
   }
 
-  private boolean current(long ticket, long connection) {
-    return !disposed && generation == ticket && lsp.connectionGeneration() == connection;
+  private boolean current(Read read) {
+    return formState.owns(read) && editable(read.source());
   }
 
   /// Whether a reply comes from text other than what the editor last sent. The engine marks every
