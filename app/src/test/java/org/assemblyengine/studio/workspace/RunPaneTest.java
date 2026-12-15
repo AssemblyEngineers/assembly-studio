@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -9,20 +11,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
 import javax.swing.JList;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -30,6 +43,7 @@ import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class RunPaneTest {
   private final AtomicLong now = new AtomicLong();
@@ -333,45 +347,166 @@ class RunPaneTest {
   }
 
   @Test
-  void anEmptyRunPaneOpensFetchWithoutStartingACommand() throws Exception {
-    var requested = new java.util.ArrayList<String>();
+  void anEmptyRunDrawerOpensFetchReviewWithoutStartingACommand(@TempDir Path site)
+      throws Exception {
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var model =
+        DemoSiteFixture.localWithFakeLanguage(
+            site, new UnavailableLanguageServer(), DemoSite.scanFiles(site));
+    var mutations = new MutationRuns();
+    var view =
+        onEdt(() ->
+            new WorkspaceView(
+                model,
+                path -> {},
+                theme -> {},
+                null,
+                null,
+                mutations,
+                new LocalCommandRuns(mutations.ownership()),
+                new SessionOperations(),
+                LanguageStartup::forWorkspace,
+                WorkspaceEngine.fixed(new Engine(site.resolve("ae")))));
+    var review = new CompletableFuture<CommandForm>();
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitState(() -> view.toolbarCommands().contains(CommandFlow.FETCH), "Fetch world step");
+      onEventThread(() -> {
+        view.configureLocalCommand((form, defaults) -> review.complete(form));
+        view.run("view.runs");
+        assertEquals("run", view.dockHost().selectedDrawerPane());
+        var fetch = (JButton) find(view, "runNext");
+        assertTrue(fetch.isVisible() && fetch.isEnabled() && fetch.isFocusable());
+        assertEquals("Fetch world…", fetch.getAccessibleContext().getAccessibleName());
+        assertFalse(review.isDone());
+        space(fetch, "pressed SPACE");
+        space(fetch, "released SPACE");
+      });
+      assertEquals(CommandForm.FETCH, review.get(5, TimeUnit.SECONDS));
+      onEventThread(() -> {
+        assertTrue(view.runLog().runs().isEmpty());
+        assertTrue(view.commandRuns().history(site, "fetchWorld").isEmpty());
+      });
+    } finally {
+      onEventThread(view::dispose);
+    }
+  }
+
+  @Test
+  void anEmptyRunPaneUsesOnlyKnownAvailableSteps() throws Exception {
     onEventThread(() -> {
       var pane = new RunPane(log);
       try {
-        pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
-              public void run(String id) {
-                requested.add(id);
-              }
-
-              public String commandLine(String id) {
-                return null;
-              }
-
-              public void status(String text) {}
-
-              public List<String> toolbarCommands() {
-                return List.of("server.fetch-world");
-              }
-            });
-        pane.hideTitle();
-        pane.setSize(900, 214);
-        layout(pane);
-        var fetch = (JButton) find(pane, "runNext");
-        assertTrue(fetch.isVisible() && fetch.isEnabled());
-        assertEquals(Buttons.Role.SECONDARY, Buttons.role(fetch));
-        assertEquals(Buttons.Height.COMPACT.pixels(), fetch.getPreferredSize().height);
-        assertEquals(Buttons.Height.COMPACT.pixels(), fetch.getHeight());
-        var buttonBottom = SwingUtilities.convertPoint(fetch, 0, fetch.getHeight(), pane).y;
-        assertTrue(buttonBottom <= pane.getHeight() - PaneContent.inset());
-        assertTrue(log.runs().isEmpty());
-        fetch.doClick();
-        assertEquals(List.of("server.fetch-world"), requested);
-        assertTrue(log.runs().isEmpty());
+        var actions = new RunActions();
+        pane.attachActions(actions);
+        var next = (JButton) find(pane, "runNext");
+        assertFalse(next.isVisible(), "No step is ready while the design is being checked");
+        actions.show("engine.settings", "server.rollback");
+        assertFalse(next.isVisible(), "Other toolbar actions are not suggestions");
+        actions.show(CommandFlow.NEW_DESIGN, CommandFlow.EXAMPLE_DESIGN);
+        assertEquals("New design file…", next.getText());
+        assertTrue(next.isVisible());
+        actions.show(CommandFlow.PLAN);
+        assertEquals("Create plan…", next.getText());
+        actions.blocked = CommandFlow.PLAN;
+        actions.show(CommandFlow.PLAN);
+        assertFalse(next.isVisible(), "Create plan is waiting");
+        actions.show(CommandFlow.RENDER);
+        assertEquals("Open preferred plan", next.getText());
+        actions.blocked = CommandFlow.APPLY;
+        actions.show(CommandFlow.APPLY);
+        assertEquals("Open preferred plan", next.getText());
+        assertTrue(next.isVisible());
+        assertTrue(actions.requested.isEmpty());
       } finally {
         pane.close();
       }
     });
+  }
+
+  @Test
+  void changingTheEmptyActionCancelsAnActivationInProgress() throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      try {
+        var actions = new RunActions();
+        pane.attachActions(actions);
+        actions.show(CommandFlow.FETCH);
+        var next = (JButton) find(pane, "runNext");
+        var button = next.getModel();
+        button.setArmed(true);
+        button.setPressed(true);
+        actions.show(CommandFlow.PLAN);
+        button.setPressed(false);
+        button.setArmed(false);
+        assertTrue(actions.requested.isEmpty(), "Mouse release must not run Create plan");
+
+        space(next, "pressed SPACE");
+        actions.show(CommandFlow.FETCH);
+        actions.show(CommandFlow.PLAN);
+        space(next, "released SPACE");
+        assertTrue(actions.requested.isEmpty(), "A returning action needs a fresh press");
+
+        space(next, "pressed SPACE");
+        actions.commands = List.of(CommandFlow.FETCH);
+        space(next, "released SPACE");
+        assertTrue(actions.requested.isEmpty(), "The visible action is no longer current");
+
+        actions.show(CommandFlow.FETCH);
+        space(next, "pressed SPACE");
+        space(next, "released SPACE");
+        assertEquals(List.of(CommandFlow.FETCH), actions.requested);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static void space(JButton button, String key) {
+    var binding = button.getInputMap().get(KeyStroke.getKeyStroke(key));
+    assertNotNull(binding, key);
+    button.getActionMap().get(binding).actionPerformed(new ActionEvent(button, 0, key));
+  }
+
+  private static final class RunActions implements ActionContext {
+    final List<String> requested = new ArrayList<>();
+    List<String> commands = List.of();
+    String blocked;
+    Runnable changed;
+
+    void show(String... ids) {
+      commands = List.of(ids);
+      changed.run();
+    }
+
+    @Override
+    public void run(String id) {
+      requested.add(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {}
+
+    @Override
+    public String unavailableReason(String id) {
+      return id.equals(blocked) ? "Waiting" : null;
+    }
+
+    @Override
+    public List<String> toolbarCommands() {
+      return commands;
+    }
+
+    @Override
+    public Runnable onAvailabilityChanged(Runnable listener) {
+      changed = listener;
+      return () -> changed = null;
+    }
   }
 
   @Test
@@ -391,6 +526,17 @@ class RunPaneTest {
         assertNull(view.unavailableReason("view.runs"));
         assertNotNull(view.unavailableReason("run.cancel"));
         assertNull(view.unavailableReason("run.clear-finished"));
+        view.run("view.runs");
+        var clear = (JButton) find(view, "runClear");
+        var pane = (RunPane) SwingUtilities.getAncestorOfClass(RunPane.class, clear);
+        pane.flush();
+        assertTrue(clear.isEnabled());
+        clear.doClick(0);
+        pane.flush();
+        assertTrue(view.runLog().runs().isEmpty());
+        var open = (JButton) find(pane, "runNext");
+        assertTrue(open.isVisible());
+        assertEquals("Open site…", open.getText());
       } finally {
         view.dispose();
       }

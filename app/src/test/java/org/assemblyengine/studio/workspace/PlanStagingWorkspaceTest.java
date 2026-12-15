@@ -70,6 +70,7 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -139,11 +140,47 @@ class PlanStagingWorkspaceTest {
       awaitState(
           () -> site.id(LIMIT).equals(view.planPane().selectedPlanId()),
           "the result of Create plan");
+      openPlanRow(view, site.id(SINGLE));
+      inspectPreferredPlanAfterClearing(view, theme);
+      awaitState(
+          () -> site.id(LIMIT).equals(view.planPane().selectedPlanId()),
+          "the preferred plan to open from the empty Run drawer");
       assertTrue(site.runs().isEmpty(), "Opening the result must not launch another command.");
       assertEquals(List.of(entry), view.commandRuns().history(site.root(), "planGeneration"));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void inspectPreferredPlanAfterClearing(WorkspaceView view, Theme theme)
+      throws Exception {
+    onEdt(() -> {
+      view.run("view.runs");
+      assertEquals("run", view.dockHost().selectedDrawerPane());
+      assertFalse(view.dockHost().bottomExpanded());
+      assertTrue(view.toolbarCommands().contains(CommandFlow.APPLY));
+      assertNull(view.siteMemory().state().server());
+
+      var clear = (JButton) named(view, "runClear");
+      var pane = (RunPane) SwingUtilities.getAncestorOfClass(RunPane.class, clear);
+      clear.doClick(0);
+      pane.flush();
+      assertTrue(view.runLog().runs().isEmpty());
+      view.setSize(1150, 750);
+      layout(view);
+      screenshot(pane, "run-cleared-plan-" + theme.id(), pane.getWidth(), pane.getHeight());
+
+      var inspect = (JButton) named(pane, "runNext");
+      assertTrue(inspect.isVisible() && inspect.isEnabled() && inspect.isFocusable());
+      assertEquals("Open preferred plan", inspect.getText());
+      assertEquals(inspect.getText(), inspect.getAccessibleContext().getAccessibleName());
+      assertEquals(Buttons.Role.SECONDARY, Buttons.role(inspect));
+      assertEquals(Buttons.Height.COMPACT.pixels(), inspect.getHeight());
+      assertEquals(inspect.getSize(), inspect.getVisibleRect().getSize());
+      inspect.doClick(0);
+      assertTrue(view.runLog().runs().isEmpty());
+      return null;
+    });
   }
 
   @Test

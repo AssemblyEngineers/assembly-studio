@@ -10,6 +10,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -31,6 +32,9 @@ import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -103,7 +107,7 @@ final class RunPane extends ToolWindow {
   private boolean dirty;
   private boolean refreshing;
   private boolean closed;
-  private org.assemblyengine.studio.actions.ActionContext actions;
+  private ActionContext actions;
   private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
   private String nextAction;
   private Runnable unsubscribeActions = () -> {};
@@ -220,8 +224,7 @@ final class RunPane extends ToolWindow {
   private JPanel buildEmpty() {
     next.setName("runNext");
     next.setVisible(false);
-    next.addActionListener(
-        e -> org.assemblyengine.studio.actions.MenuBars.dispatch(actions, nextAction));
+    next.addActionListener(e -> activateEmptyAction());
     var empty =
         new EmptyState(
             "command",
@@ -233,23 +236,50 @@ final class RunPane extends ToolWindow {
     return PaneContent.fill(empty);
   }
 
-  void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {
-    this.actions = java.util.Objects.requireNonNull(actions);
+  void attachActions(ActionContext actions) {
+    this.actions = Objects.requireNonNull(actions);
     unsubscribeActions.run();
     unsubscribeActions = actions.onAvailabilityChanged(this::refreshEmptyAction);
     refreshEmptyAction();
   }
 
   private void refreshEmptyAction() {
-    var commands = actions.toolbarCommands();
-    nextAction =
-        actions.demo()
-            ? "file.open-site"
-            : commands.isEmpty() ? "engine.settings" : commands.getLast();
-    next.setVisible(actions.unavailableReason(nextAction) == null);
-    var label = org.assemblyengine.studio.actions.Actions.get(nextAction).name();
+    var id = runModel.isEmpty() ? availableEmptyAction() : null;
+    if (Objects.equals(id, nextAction)) return;
+    // A mouse or Space release must not activate a different action than the one pressed.
+    var model = next.getModel();
+    model.setArmed(false);
+    model.setPressed(false);
+    nextAction = id;
+    var label = id == null ? "" : Actions.get(id).name();
     next.setText(label);
-    next.setToolTipText(label);
+    next.setToolTipText(id == null ? null : label);
+    next.putClientProperty("studio.actionId", id);
+    next.setVisible(id != null);
+  }
+
+  private String availableEmptyAction() {
+    if (actions == null || closed) return null;
+    var id = suggestedEmptyAction(actions);
+    return id != null && actions.unavailableReason(id) == null ? id : null;
+  }
+
+  private static String suggestedEmptyAction(ActionContext actions) {
+    if (actions.demo()) return "file.open-site";
+    var commands = actions.toolbarCommands();
+    if (commands.contains(CommandFlow.NEW_DESIGN)) return CommandFlow.NEW_DESIGN;
+    if (commands.contains(CommandFlow.FETCH)) return CommandFlow.FETCH;
+    if (commands.contains(CommandFlow.PLAN)) return CommandFlow.PLAN;
+    // Render and Apply are evidence of a current plan. Opening it also works without a server.
+    if (commands.contains(CommandFlow.RENDER) || commands.contains(CommandFlow.APPLY))
+      return "go.newest-plan";
+    return null;
+  }
+
+  private void activateEmptyAction() {
+    var id = nextAction;
+    if (id != null && log.runs().isEmpty() && id.equals(availableEmptyAction()))
+      MenuBars.dispatch(actions, id);
   }
 
   void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {
@@ -331,9 +361,11 @@ final class RunPane extends ToolWindow {
     else if (designCheckRun != null) log.select(designCheckRun);
   }
 
-  /// Moves keyboard focus to the list of runs.
+  /// Moves keyboard focus to the runs or the action that takes their place.
   void focusList() {
-    runList.requestFocusInWindow();
+    flush();
+    if (next.isVisible()) next.requestFocusInWindow();
+    else if (!runModel.isEmpty()) runList.requestFocusInWindow();
   }
 
   /// Redraws now if a change is waiting, for tests that cannot wait for the queued redraw.
@@ -372,6 +404,7 @@ final class RunPane extends ToolWindow {
         else runList.setSelectedValue(selected, true);
       }
       cards.show(content, runs.isEmpty() ? EMPTY_CARD : RUNS_CARD);
+      refreshEmptyAction();
       showDetail(selected);
       var entry = selected == null ? null : selected.localEntry();
       String action = entry == null ? null : entry.resultActionLabel();
