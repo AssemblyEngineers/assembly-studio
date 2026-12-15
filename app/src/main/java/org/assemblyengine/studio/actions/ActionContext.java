@@ -45,8 +45,9 @@ public interface ActionContext {
     }
   }
 
-  /// The captured identity must remain verifiable until the choice is dispatched. The caller
-  /// supplies the instruction to reopen its own surface.
+  /// The captured identity must remain verifiable until the choice is dispatched. While it is
+  /// current, a fresh capture for the same action refers to the same target. The caller supplies
+  /// the instruction to reopen its own surface.
   record DisplayedTarget(BooleanSupplier current, String changedReason) {
     String unavailableReason() {
       return current.getAsBoolean() ? null : changedReason;

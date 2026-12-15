@@ -834,26 +834,26 @@ final class ProposalController implements AutoCloseable {
   CommandTargets captureReviewFileTarget() {
     var owner = proposal;
     var generation = agentReviewGeneration;
-    // A native menu choice can arrive after dismissal. Keep its identity without holding old
-    // file contents or checkpoint state alive in the menu.
+    // The same publication fixes the checkpoint side of the comparison. The path and digest
+    // identify its other side even when a refresh replaces the row.
     var savedOwner = new WeakReference<>(owner);
     var shown = new WeakReference<>(owner == null ? null : owner.view());
-    var file = new WeakReference<>(pane.showingAgent() ? pane.proposalFiles.selectedRow() : null);
+    var row = pane.showingAgent() ? pane.proposalFiles.selectedRow() : null;
+    var file = row == null ? null : new ReviewFileVersion(row.path(), row.digest());
     var redo = new WeakReference<>(redoKeep);
     boolean visible = reviewSelected();
     var reason = "The selected review changed.";
     var displayed =
         new DisplayedTarget(
             () -> {
-              var row = file.get();
-              return row != null
+              return file != null
                   && pane.showingAgent()
                   && visible == reviewSelected()
                   && proposal != null
                   && savedOwner.get() == proposal
                   && proposal.view() == shown.get()
                   && generation == agentReviewGeneration
-                  && row.equals(pane.proposalFiles.selectedRow());
+                  && file.matches(pane.proposalFiles.selectedRow());
             },
             reason);
     var displayedRedo =
@@ -861,6 +861,12 @@ final class ProposalController implements AutoCloseable {
             () -> displayed.current().getAsBoolean() && redoKeep != null && redo.get() == redoKeep,
             reason);
     return id -> !targetsReviewFile(id) ? null : id.equals(REDO_KEEP) ? displayedRedo : displayed;
+  }
+
+  private record ReviewFileVersion(String path, String digest) {
+    private boolean matches(Review.FileDiff row) {
+      return row != null && path.equals(row.path()) && digest.equals(row.digest());
+    }
   }
 
   private void retireReviewFileChoices() {

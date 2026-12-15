@@ -13,7 +13,6 @@ import java.awt.event.WindowEvent;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,6 +38,7 @@ import javax.swing.event.MenuListener;
 import javax.swing.text.JTextComponent;
 import javax.swing.undo.UndoManager;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
+import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.FieldHistory.Direction;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -51,8 +51,6 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 public final class MenuBars {
   /// In a list of action ids, stands for a separator line.
   private static final String SEPARATOR = "-";
-
-  private static final Object SCOPED_SCREEN_MENU = new Object();
 
   /// The menus a [SiteActions] action may ask for. Window and Demo come and go with the platform
   /// and the site, so an action placed there could have no menu to appear in.
@@ -195,6 +193,19 @@ public final class MenuBars {
       Supplier<Component> focusOwner, boolean screenMenu, boolean windowBar, boolean pathsOnly) {
     private Surface(Supplier<Component> focusOwner, boolean screenMenu, boolean windowBar) {
       this(focusOwner, screenMenu, windowBar, false);
+    }
+  }
+
+  /// A native callback can outlive the item in the popup. Its target travels with that item.
+  private record MenuChoice(JMenu menu, DisplayedTarget target) {
+    private String refusal(JMenuItem item) {
+      // A Swing accelerator runs during its shortcut key event. A mouse or keyboard menu choice
+      // uses the displayed target, including when Aqua delivers it later as an action event.
+      if (EventQueue.getCurrentEvent() instanceof KeyEvent key
+          && KeyStroke.getKeyStrokeForEvent(key).equals(item.getClientProperty(KeyStroke.class)))
+        return null;
+      var reason = target.unavailableReason();
+      return reason == null ? null : reason + " Reopen the " + menu.getText() + " menu.";
     }
   }
 
@@ -885,6 +896,7 @@ public final class MenuBars {
       menu.setMnemonic(mnemonic);
     }
 
+    var targets = surface.pathsOnly() ? CommandTargets.LIVE : context.captureCommandTargets();
     boolean separator = false;
     for (var id : ids) {
       if (id.equals(SEPARATOR)) {
@@ -892,26 +904,19 @@ public final class MenuBars {
       } else if (surface.pathsOnly() || Actions.visible(id, context.demo())) {
         if (separator) menu.addSeparator();
         separator = false;
-        menu.add(item(id, context, surface));
+        var action = Actions.get(id);
+        var target = targets.target(id);
+        var choice = target == null ? null : new MenuChoice(menu, target);
+        menu.add(item(action, context, surface, choice));
       }
     }
     syncLayerItems(menu, name, context, surface);
     if (surface.pathsOnly()) return menu;
-    var scopedItems = scopedItems(menu, context.captureCommandTargets());
-    if (surface.screenMenu()) {
-      for (var item : scopedItems) {
-        item.putClientProperty(SCOPED_SCREEN_MENU, menu);
-        item.setAccelerator(null);
-      }
-    }
     menu.addMenuListener(
         new MenuListener() {
           @Override
           public void menuSelected(MenuEvent event) {
-            // Dismissal and dispatch need not arrive in the same event. Only the next opening
-            // replaces the lightweight identities used by a choice from this menu.
-            if (!scopedItems.isEmpty())
-              menu.putClientProperty(CommandTargets.class, context.captureCommandTargets());
+            presentMenuChoices(menu, context, surface);
             refreshAvailability(menu, context, surface);
           }
 
@@ -928,20 +933,39 @@ public final class MenuBars {
           private void releaseScreenMenuKeys() {
             // AppKit can deliver a bare action event for a native equivalent. With the menu
             // closed, leave these keys to KeyBindings so a delayed click keeps its own target.
-            if (surface.screenMenu()) scopedItems.forEach(item -> item.setAccelerator(null));
+            if (!surface.screenMenu()) return;
+            for (var part : menu.getMenuComponents()) {
+              if (part instanceof JMenuItem item
+                  && item.getClientProperty(MenuChoice.class) != null) item.setAccelerator(null);
+            }
           }
         });
     return menu;
   }
 
-  private static List<JMenuItem> scopedItems(JMenu menu, CommandTargets targets) {
-    return Arrays.stream(menu.getMenuComponents())
-        .filter(JMenuItem.class::isInstance)
-        .map(JMenuItem.class::cast)
-        .filter(item ->
-            item.getClientProperty("studio.actionId") instanceof String id
-                && targets.target(id) != null)
-        .toList();
+  private static void presentMenuChoices(JMenu menu, ActionContext context, Surface surface) {
+    var targets = context.captureCommandTargets();
+    var popup = menu.getPopupMenu();
+    for (int index = 0; index < menu.getItemCount(); index++) {
+      var previous = menu.getItem(index);
+      if (previous == null
+          || !(previous.getClientProperty(StudioAction.class) instanceof StudioAction action))
+        continue;
+      var target = targets.target(action.id());
+      if (previous.getClientProperty(MenuChoice.class) instanceof MenuChoice choice) {
+        // A valid choice already binds this item's callback to the target of this opening.
+        if (target != null && choice.target().current().getAsBoolean()) continue;
+      } else if (target == null) {
+        continue;
+      }
+      var choice = target == null ? null : new MenuChoice(menu, target);
+      var next = item(action, context, surface, choice);
+      next.putClientProperty(LAYER_ITEM, previous.getClientProperty(LAYER_ITEM));
+      // Insert at the same position without detaching the other Swing items. Aqua synchronizes
+      // native menu order from the popup after the opening listener returns.
+      popup.remove(index);
+      popup.add(next, index);
+    }
   }
 
   /// Makes the end of a menu show the window's layer actions that asked for it. Read when the menu
@@ -998,6 +1022,11 @@ public final class MenuBars {
   /// key before [KeyBindings] can check whether the action has become available since the last
   /// refresh. Enabled items use real accelerators so the native title stays just the action's name.
   private static JMenuItem item(StudioAction action, ActionContext context, Surface surface) {
+    return item(action, context, surface, null);
+  }
+
+  private static JMenuItem item(
+      StudioAction action, ActionContext context, Surface surface, MenuChoice choice) {
     var id = action.id();
     if (surface.pathsOnly()) {
       var placement = new JMenuItem();
@@ -1014,9 +1043,10 @@ public final class MenuBars {
     item.putClientProperty("studio.actionId", id);
     item.putClientProperty(StudioAction.class, action);
     item.putClientProperty(KeyStroke.class, action.keyStroke());
+    if (choice != null) item.putClientProperty(MenuChoice.class, choice);
     updateAvailability(item, context, surface, surface.focusOwner().get());
     item.addActionListener(e -> {
-      var refusal = menuTargetRefusal(item, id);
+      var refusal = choice == null ? null : choice.refusal(item);
       if (refusal != null) {
         context.status(refusal);
         return;
@@ -1052,20 +1082,6 @@ public final class MenuBars {
       return origin;
     }
     return focus;
-  }
-
-  private static String menuTargetRefusal(JMenuItem item, String id) {
-    if (!(item.getParent() instanceof JPopupMenu popup)
-        || !(popup.getInvoker() instanceof JMenu menu)
-        || !(menu.getClientProperty(CommandTargets.class) instanceof CommandTargets targets))
-      return null;
-    // The same listener receives menu navigation and accelerators. Only the actual shortcut
-    // key resolves the current target. Modifiers on a mouse choice do not make it a shortcut.
-    if (EventQueue.getCurrentEvent() instanceof KeyEvent key
-        && KeyStroke.getKeyStrokeForEvent(key).equals(item.getClientProperty(KeyStroke.class)))
-      return null;
-    var reason = targets.unavailableReason(id);
-    return reason == null ? null : reason + " Reopen the " + menu.getText() + " menu.";
   }
 
   private static JMenuItem selectableItem(StudioAction action) {
@@ -1186,15 +1202,21 @@ public final class MenuBars {
         accelerator = null;
       }
     }
-    if (surface.screenMenu() && reason != null) accelerator = null;
-    if (item.getClientProperty(SCOPED_SCREEN_MENU) instanceof JMenu menu && !menu.isSelected())
+    if (surface.screenMenu() && releasesNativeAccelerator(item, reason, focusedEdit))
       accelerator = null;
-    // The native menu is still the frame's menu when a dialog has focus. Leave those keys to
-    // Java's dialog dispatcher rather than letting AppKit consume them for the frame.
-    if (surface.screenMenu() && focusedEdit && dialogOwnsKeyboard()) accelerator = null;
     if (!java.util.Objects.equals(item.getAccelerator(), accelerator)) {
       item.setAccelerator(accelerator);
     }
+  }
+
+  private static boolean releasesNativeAccelerator(
+      JMenuItem item, String reason, boolean focusedEdit) {
+    if (reason != null) return true;
+    if (item.getClientProperty(MenuChoice.class) instanceof MenuChoice choice
+        && !choice.menu().isSelected()) return true;
+    // The frame's menu remains native when a dialog has focus. Its editing keys belong to the
+    // dialog dispatcher while that dialog owns the keyboard.
+    return focusedEdit && dialogOwnsKeyboard();
   }
 
   static String actionReasonAtFocus(

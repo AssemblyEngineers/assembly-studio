@@ -3,10 +3,15 @@ package org.assemblyengine.studio.actions;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
@@ -17,6 +22,7 @@ import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
+import javax.swing.JRootPane;
 import javax.swing.KeyStroke;
 import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
@@ -65,6 +71,8 @@ class RunCancelTargetsTest {
   void theViewMenuCannotStopTheRunSelectedAfterItOpened() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var menu = stopMenu(false);
+      var root = new JRootPane();
+      root.setJMenuBar(menu.bar());
       menu.open();
       view.runLog().select(second);
       menu.click(Actions.get(STOP).keyStroke().getModifiers());
@@ -73,7 +81,15 @@ class RunCancelTargetsTest {
       assertEquals("The selected run changed. Reopen the View menu.", status());
 
       menu.open();
-      menu.click(0);
+      view.runLog().select(first);
+      view.status(null);
+      menu.pressEnter(root);
+      assertNeitherStopped();
+      assertEquals("The selected run changed. Reopen the View menu.", status());
+
+      view.runLog().select(second);
+      menu.open();
+      menu.pressEnter(root);
       assertTrue(second.cancelRequested());
       assertFalse(first.cancelRequested());
     });
@@ -97,20 +113,22 @@ class RunCancelTargetsTest {
 
   @Test
   void aDismissedScreenMenuKeepsItsChoiceAndReleasesTheShortcut() throws Exception {
-    var displayed = new StopMenu[1];
+    var displayed = new JMenuItem[1];
     SwingUtilities.invokeAndWait(() -> {
       var menu = stopMenu(true);
-      displayed[0] = menu;
       assertNull(menu.item().getAccelerator());
-      menu.open();
-      assertEquals(Actions.get(STOP).keyStroke(), menu.item().getAccelerator());
+      var item = menu.open();
+      displayed[0] = item;
+      assertEquals(Actions.get(STOP).keyStroke(), item.getAccelerator());
+      MenuSelectionManager.defaultManager().clearSelectedPath();
+      assertSame(item, menu.open());
       view.runLog().select(second);
       MenuSelectionManager.defaultManager().clearSelectedPath();
-      assertNull(menu.item().getAccelerator());
+      assertNull(item.getAccelerator());
     });
     SwingUtilities.invokeAndWait(() -> {
       // The native bridge can deliver the choice in an event after deselection.
-      displayed[0].item().doClick(0);
+      displayed[0].doClick(0);
       assertNeitherStopped();
       assertEquals("The selected run changed. Reopen the View menu.", status());
 
@@ -122,6 +140,36 @@ class RunCancelTargetsTest {
       assertTrue(
           SwingUtilities.notifyAction(
               view.getActionMap().get(binding), key, press, view, press.getModifiersEx()));
+      assertTrue(second.cancelRequested());
+      assertFalse(first.cancelRequested());
+    });
+  }
+
+  @Test
+  void reopeningTheScreenMenuCannotRetargetAQueuedChoice() throws Exception {
+    var original = new JMenuItem[1];
+    var displayed = new StopMenu[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var menu = stopMenu(true);
+      displayed[0] = menu;
+      menu.menu().setSelected(true);
+      original[0] = menu.item();
+      view.runLog().select(second);
+      menu.menu().setSelected(false);
+      // Aqua changes the selection on the EDT before its queued item action can arrive.
+      SwingUtilities.invokeLater(() -> menu.menu().setSelected(true));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var menu = displayed[0];
+      original[0].doClick(0);
+      assertNeitherStopped();
+      assertEquals("The selected run changed. Reopen the View menu.", status());
+
+      var reopened = menu.item();
+      assertNotSame(original[0], reopened);
+      assertEquals(Actions.get(STOP).keyStroke(), reopened.getAccelerator());
+      menu.menu().setSelected(false);
+      reopened.doClick(0);
       assertTrue(second.cancelRequested());
       assertFalse(first.cancelRequested());
     });
@@ -140,23 +188,28 @@ class RunCancelTargetsTest {
             .filter(candidate -> candidate.getText().equals("View"))
             .findFirst()
             .orElseThrow();
-    var stop =
-        Arrays.stream(menu.getMenuComponents())
-            .filter(JMenuItem.class::isInstance)
-            .map(JMenuItem.class::cast)
-            .filter(item -> STOP.equals(item.getClientProperty("studio.actionId")))
-            .findFirst()
-            .orElseThrow();
-    return new StopMenu(bar, menu, stop);
+    return new StopMenu(bar, menu);
   }
 
-  private record StopMenu(JMenuBar bar, JMenu menu, JMenuItem item) {
-    void open() {
+  private record StopMenu(JMenuBar bar, JMenu menu) {
+    JMenuItem item() {
+      return Arrays.stream(menu.getMenuComponents())
+          .filter(JMenuItem.class::isInstance)
+          .map(JMenuItem.class::cast)
+          .filter(item -> STOP.equals(item.getClientProperty("studio.actionId")))
+          .findFirst()
+          .orElseThrow();
+    }
+
+    JMenuItem open() {
       MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, menu});
-      assertTrue(item.isEnabled());
+      var displayed = item();
+      assertTrue(displayed.isEnabled());
+      return displayed;
     }
 
     void click(int modifiers) {
+      var item = item();
       item.setSize(item.getPreferredSize());
       item.dispatchEvent(
           new MouseEvent(
@@ -172,6 +225,33 @@ class RunCancelTargetsTest {
               false,
               MouseEvent.BUTTON1));
       assertEquals(0, MenuSelectionManager.defaultManager().getSelectedPath().length);
+    }
+
+    void pressEnter(JRootPane root) {
+      var selection = MenuSelectionManager.defaultManager();
+      var popup = menu.getPopupMenu();
+      selection.setSelectedPath(new MenuElement[] {bar, menu, popup, item()});
+      var enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
+      var binding = root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(enter);
+      assertNotNull(binding);
+      var activate = root.getActionMap().get(binding);
+      assertNotNull(activate);
+      var press = new KeyEvent(root, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      // The menu normally transfers focus to its root pane before the navigation binding runs.
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(
+          new DefaultKeyboardFocusManager() {
+            @Override
+            public Component getFocusOwner() {
+              return root;
+            }
+          });
+      try {
+        assertTrue(SwingUtilities.notifyAction(activate, enter, press, root, 0));
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+      assertEquals(0, selection.getSelectedPath().length);
     }
   }
 

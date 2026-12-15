@@ -5,8 +5,11 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.ActiveEvent;
@@ -71,6 +74,82 @@ class AgentReviewMenuTest {
       clickMenuItem(openAgentMenu());
     });
     awaitApproachPending();
+  }
+
+  @Test
+  void reopeningAgentCannotRetargetAQueuedUndoKeep() throws Exception {
+    openReview();
+    keepFile(PLATFORM);
+    keepFile(APPROACH);
+    var earlier =
+        onEdt(() -> {
+          selectFile(PLATFORM);
+          bar = MenuBars.build(view);
+          bar.addNotify();
+          var undo = openAgentMenu();
+          selectFile(APPROACH);
+          MenuSelectionManager.defaultManager().clearSelectedPath();
+          SwingUtilities.invokeLater(this::selectAgentMenu);
+          return undo;
+        });
+    SwingUtilities.invokeAndWait(() -> earlier.doClick(0));
+    awaitState(() -> !review.busy(), "Review to settle after the queued Undo keep");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(
+          Map.of(PLATFORM, FileDecision.KEPT, APPROACH, FileDecision.KEPT),
+          review.proposal().decidedFiles());
+      assertEquals(List.of(MARKER), pendingPaths());
+      var reopened = openAgentMenu();
+      assertNotSame(earlier, reopened);
+      clickMenuItem(reopened);
+    });
+    awaitApproachPending();
+  }
+
+  @Test
+  void undoKeepSurvivesAnEqualReplacementOfTheSelectedFile() throws Exception {
+    openReview();
+    keepFile(APPROACH);
+    refreshMarker("# First revision\n");
+    var before =
+        onEdt(() -> {
+          selectFile(APPROACH);
+          bar = MenuBars.build(view);
+          bar.addNotify();
+          return review.pane().proposalFiles.selectedRow();
+        });
+    var undo = onEdt(this::openAgentMenu);
+    refreshMarker("# Second revision\n");
+    SwingUtilities.invokeAndWait(() -> {
+      var after = review.pane().proposalFiles.selectedRow();
+      assertNotSame(before, after);
+      assertEquals(before, after);
+      clickMenuItem(undo);
+    });
+    awaitState(
+        () -> !review.busy() && pendingPaths().contains(APPROACH),
+        "the approach to need review again");
+  }
+
+  @Test
+  void theSamePendingFileWithADifferentDigestInvalidatesTheChoice() throws Exception {
+    openReview();
+    var before =
+        onEdt(() -> {
+          selectFile(MARKER);
+          return review.pane().proposalFiles.selectedRow();
+        });
+    var target = onEdt(review::captureReviewFileTarget);
+    var publication = onEdt(() -> review.proposal().view());
+    refreshMarker("# New contents\n");
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(publication, review.proposal().view());
+      var after = review.pane().proposalFiles.selectedRow();
+      assertEquals(MARKER, after.path());
+      assertNotEquals(before.digest(), after.digest());
+      assertEquals(
+          "The selected review changed.", target.unavailableReason("review.accept-change"));
+    });
   }
 
   @Test
@@ -177,12 +256,7 @@ class AgentReviewMenuTest {
   }
 
   private JMenuItem openAgentMenu() {
-    var agent =
-        Arrays.stream(bar.getSubElements())
-            .map(JMenu.class::cast)
-            .filter(menu -> menu.getText().equals("Agent"))
-            .findFirst()
-            .orElseThrow();
+    var agent = selectAgentMenu();
     var undo =
         Arrays.stream(agent.getMenuComponents())
             .filter(JMenuItem.class::isInstance)
@@ -190,10 +264,31 @@ class AgentReviewMenuTest {
             .filter(item -> UNDO_KEEP.equals(item.getClientProperty("studio.actionId")))
             .findFirst()
             .orElseThrow();
-    // Select the menu without showing a native popup in the headless workspace.
-    MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, agent});
     assertTrue(undo.isEnabled());
     return undo;
+  }
+
+  private JMenu selectAgentMenu() {
+    var agent =
+        Arrays.stream(bar.getSubElements())
+            .map(JMenu.class::cast)
+            .filter(menu -> menu.getText().equals("Agent"))
+            .findFirst()
+            .orElseThrow();
+    // Select the menu without showing a native popup in the headless workspace.
+    MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, agent});
+    return agent;
+  }
+
+  private void refreshMarker(String contents) throws Exception {
+    Files.writeString(site.resolve(MARKER), contents);
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.refresh"));
+    awaitState(
+        () ->
+            !review.busy()
+                && review.pane().proposalFiles.pending().stream()
+                    .anyMatch(file -> file.path().equals(MARKER) && contents.equals(file.after())),
+        "the marker changes to be refreshed");
   }
 
   private static void clickMenuItem(JMenuItem item) {
