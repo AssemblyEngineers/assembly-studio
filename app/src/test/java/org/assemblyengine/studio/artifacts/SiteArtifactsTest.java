@@ -2,6 +2,8 @@ package org.assemblyengine.studio.artifacts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -11,9 +13,54 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SiteArtifactsTest {
+  private static final String DIGEST = "0123456789abcdef".repeat(4);
+
   @TempDir Path site;
+
+  @Test
+  void normalizesBareAndPrefixedDigests() {
+    assertSame(DIGEST, SiteArtifacts.digest(DIGEST));
+    assertEquals(DIGEST, SiteArtifacts.digest("sha256:" + DIGEST));
+    assertNull(SiteArtifacts.digest("SHA256:" + DIGEST));
+    assertNull(SiteArtifacts.digest(new StringBuilder(DIGEST)));
+    assertNull(SiteArtifacts.digest(null));
+  }
+
+  @Test
+  void rejectsPartialAndOverlongDigests() {
+    for (String digits : List.of("", DIGEST.substring(0, 12), DIGEST.substring(1), DIGEST + "0")) {
+      assertNull(SiteArtifacts.digest(digits));
+      assertNull(SiteArtifacts.digest("sha256:" + digits));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/", ":", "`", "g", "A", "\uFF10", "\n", " "})
+  void rejectsCharactersOutsideLowercaseAsciiHex(String character) {
+    String invalid = DIGEST.substring(1) + character;
+    assertNull(SiteArtifacts.digest(invalid));
+    assertNull(SiteArtifacts.digest("sha256:" + invalid));
+  }
+
+  @Test
+  void snapshotFactsRequireTheBareDigest() throws Exception {
+    var manifests = Files.createDirectories(site.resolve(".ae/manifests"));
+    var partial = DIGEST.substring(0, 12);
+    var manifest = "{\"dimension\":\"minecraft:overworld\",\"tick\":42}";
+    Files.writeString(manifests.resolve(DIGEST + ".json"), manifest);
+    Files.writeString(manifests.resolve(partial + ".json"), manifest);
+
+    assertEquals(
+        new SiteArtifacts.SnapshotFacts(42, "minecraft:overworld"),
+        SiteArtifacts.snapshotFacts(site, DIGEST));
+    assertNull(SiteArtifacts.snapshotFacts(site, "sha256:" + DIGEST));
+    assertNull(SiteArtifacts.snapshotFacts(site, partial));
+    assertNull(SiteArtifacts.snapshotFacts(site, null));
+  }
 
   @Test
   void plansUseManifestDateRatherThanHashOrRenderDirectoryDate() throws Exception {

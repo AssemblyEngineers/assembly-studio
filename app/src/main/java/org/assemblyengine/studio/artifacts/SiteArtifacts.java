@@ -14,6 +14,8 @@ import java.util.Map;
 /// are artifact file modification times because plan IDs do not encode chronology. Reads only
 /// manifest metadata and receipt.json, never plan cells, render images or receipt requests.
 public final class SiteArtifacts {
+  private static final String SHA256_PREFIX = "sha256:";
+
   /// @param snapshot the world snapshot the manifest records the plan was compiled against
   ///   (`info.snapshot`), as the 64 digits that name its stored file, or null
   /// @param registry the block list the plan holds a copy of (`files` gives `registry.json` the
@@ -343,7 +345,7 @@ public final class SiteArtifacts {
   /// Studio can't read them. A manifest of tiles gives its own; a snapshot ends with them, so only
   /// the end of a large file is read. Call off the event thread.
   public static SnapshotFacts snapshotFacts(Path root, String digest) {
-    if (digest == null || !digest.matches("[0-9a-f]{64}")) return null;
+    if (digest == null || !isLowercaseHexDigest(digest, 0)) return null;
     var known = FACTS.get(digest);
     if (known != null) return known;
     SnapshotFacts facts = null;
@@ -375,12 +377,24 @@ public final class SiteArtifacts {
     return facts;
   }
 
-  /// The 64 hexadecimal digits of a fingerprint, which name the stored file with those bytes, or
-  /// null for anything else.
+  /// The 64 lowercase ASCII hex digits that name the stored file, or null for anything else. A
+  /// fingerprint may start with the literal `sha256:` prefix.
   public static String digest(Object fingerprint) {
     if (!(fingerprint instanceof String text)) return null;
-    String digest = text.startsWith("sha256:") ? text.substring(7) : text;
-    return digest.matches("[0-9a-f]{64}") ? digest : null;
+    int start = text.startsWith(SHA256_PREFIX) ? SHA256_PREFIX.length() : 0;
+    if (!isLowercaseHexDigest(text, start)) return null;
+    return start == 0 ? text : text.substring(start);
+  }
+
+  private static boolean isLowercaseHexDigest(String text, int start) {
+    if (text.length() - start != 64) return false;
+    for (int i = start; i < text.length(); i++) {
+      char digit = text.charAt(i);
+      if (!(digit >= '0' && digit <= '9') && !(digit >= 'a' && digit <= 'f')) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static Receipt receipt(Path file, String id) {
