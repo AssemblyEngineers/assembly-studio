@@ -317,15 +317,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     int inset = px("space-16");
     reason.setName("currentDesignPlanStatus");
     planHome.setBorder(Ui.pad(inset, inset, inset, inset));
-    planHome.add(
-        Ui.stack(
-            px("space-12"),
-            Ui.title("Current design"),
-            reason,
-            Ui.row(0, nextStep, staging),
-            copy("Open history to compare saved plans or check receipts from earlier changes."),
-            Ui.row(0, history)),
-        BorderLayout.NORTH);
+    var content = Ui.stack(px("space-12"), Ui.title("Current design"), reason);
+    if (!owner.exploringSample()) {
+      content.add(Ui.row(0, nextStep, staging));
+      content.add(
+          copy("Open history to compare saved plans or check receipts from earlier changes."));
+      content.add(Ui.row(0, history));
+    }
+    planHome.add(content, BorderLayout.NORTH);
     planBook.add(planHome, "home");
   }
 
@@ -333,7 +332,11 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     StudioTheme.bg(warning, "warning-bg");
     var notices = surface(new BorderLayout(), "surface-panel");
     notices.add(warning, BorderLayout.NORTH);
-    if (owner.demo()) {
+    if (owner.exploringSample()) {
+      var provenance = copy("Recorded preview. Source edits don’t update it.");
+      provenance.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
+      notices.add(provenance);
+    } else if (owner.demo()) {
       var coverage =
           copy("Recorded terrain starts at Z -32. The demo has no world blocks farther north.");
       coverage.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
@@ -631,11 +634,13 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var toolbar = owner.toolbarCommands();
     var current = owner.currentDesignPlan();
     String message =
-        owner.demo()
-            ? "Open a saved plan or receipt from this recorded site."
-            : toolbar.contains(CommandFlow.NEW_DESIGN)
-                ? "Add a design before creating a plan."
-                : current.text();
+        owner.exploringSample()
+            ? "This sample contains no saved plans or receipts."
+            : owner.demo()
+                ? "Open a saved plan or receipt from this recorded site."
+                : toolbar.contains(CommandFlow.NEW_DESIGN)
+                    ? "Add a design before creating a plan."
+                    : current.text();
     if (!message.equals(reason.getText())) reason.setText(message);
     boolean review =
         current.id() != null

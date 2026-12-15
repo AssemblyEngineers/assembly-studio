@@ -7,16 +7,17 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.Overlaps;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.view3d.CellRun;
 import org.assemblyengine.studio.view3d.SliceSource;
 
 /// The recorded demo's cells, as the plan and elevation modes read them.
 ///
-/// A demo site has no tiles and no `ae serve`, so its design cells are the recorded cells of its
-/// elements, the same ones the schematic draws, with the cells two elements both write that a
-/// conflict finding names. They are brought to the shape the live design layer gives (see
-/// [CellRun]), so the modes draw both through one path. The recording is a few runs, so it is held
-/// whole; a source of a real site never is.
+/// A demo site has no live `ae serve`, so its design cells are the recorded cells of its elements,
+/// the same ones the schematic draws, with the cells two elements both write that a conflict
+/// finding names. They are brought to the shape the live design layer gives (see [CellRun]), so the
+/// modes draw both through one path. The recording is a few runs, so it is held whole; a source of
+/// a real site never is.
 final class DemoSlices implements SliceSource {
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private volatile List<CellRun> runs = List.of();
@@ -70,6 +71,16 @@ final class DemoSlices implements SliceSource {
       maxZ = Math.max(maxZ, run.z());
     }
     return Optional.of(new Extent(minX, minY, minZ, maxX, maxY, maxZ));
+  }
+
+  /// A face in the recorded design mesh names its cell. The recorded runs name its element.
+  Optional<String> ownerAt(Point cell) {
+    return runs.stream()
+        .filter(run -> run.kind() == CellRun.Kind.WRITE || run.kind() == CellRun.Kind.ADOPT)
+        .filter(run -> run.y() == cell.y() && run.z() == cell.z())
+        .filter(run -> run.x() <= cell.x() && cell.x() <= run.lastX())
+        .map(CellRun::owner)
+        .findFirst();
   }
 
   @Override

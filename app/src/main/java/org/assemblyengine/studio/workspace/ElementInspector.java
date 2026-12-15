@@ -303,8 +303,8 @@ final class ElementInspector extends ToolWindow {
       return prints.unavailable(member, remove);
     }
 
-    String shapePrintUnavailable() {
-      return printUnavailable("box", false);
+    Set<String> uneditableMembers() {
+      return prints.cannotSet();
     }
   }
 
@@ -338,6 +338,17 @@ final class ElementInspector extends ToolWindow {
       WorkspaceClient workspace,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> apply,
       Consumer<String> actions) {
+    this(lsp, view, selection, workspace, apply, actions, true);
+  }
+
+  ElementInspector(
+      LanguageServer lsp,
+      SchematicView view,
+      ElementSelection selection,
+      WorkspaceClient workspace,
+      BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> apply,
+      Consumer<String> actions,
+      boolean hasSiteSettings) {
     this(lsp, view, selection);
     this.workspace = workspace;
     this.apply = (edit, title, done) -> apply.accept(edit, done);
@@ -346,14 +357,8 @@ final class ElementInspector extends ToolWindow {
     body().remove(elementTab);
     tabs.setName("inspectorTabs");
     tabs.addTab("Element", elementTab);
-    siteSettings =
-        new SiteSettingsPage(
-            lsp, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
-    var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
-    siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
-    tabs.addTab("Site settings", siteSettings);
     body().add(tabs, BorderLayout.CENTER);
-    body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
+    if (hasSiteSettings) mountSiteSettings();
     settingHelp.setName("inspectorSettingHelp");
     // A setting's help wraps under the scroll area instead of being cut at the dock's edge, and
     // the strip keeps room for the form's longest help, so hovering a row never moves the form.
@@ -392,14 +397,24 @@ final class ElementInspector extends ToolWindow {
         Ui.pad(0, PaneContent.inset(), StudioTheme.px("space-2"), PaneContent.inset()));
     helpStrip.add(settingHelp);
     settingHelp.setVisible(false);
-    // The model changes before Swing transfers focus into the newly selected tab.
-    tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
     tabs.addChangeListener(e -> {
       settingHelp.setText(" ");
       settingHelp.setVisible(tabs.getSelectedIndex() == 0 && shown != null);
     });
     body().add(helpStrip, BorderLayout.SOUTH);
     refresh();
+  }
+
+  private void mountSiteSettings() {
+    siteSettings =
+        new SiteSettingsPage(
+            lsp, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
+    var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
+    siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
+    tabs.addTab("Site settings", siteSettings);
+    body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
+    // The model changes before Swing transfers focus into the newly selected tab.
+    tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
   }
 
   void trustState(BooleanSupplier trusted) {
@@ -621,7 +636,10 @@ final class ElementInspector extends ToolWindow {
   }
 
   String shapePrintUnavailable() {
-    return members == null ? null : members.shapePrintUnavailable();
+    var address = currentAddress();
+    return members == null || address == null
+        ? null
+        : members.printUnavailable(address.member(), false);
   }
 
   boolean canChooseBlock(MemberSelection selected, String id) {
@@ -1320,7 +1338,6 @@ final class ElementInspector extends ToolWindow {
 
   private MemberPrints memberPrints(
       WorkspaceClient.ElementTarget target, WorkspaceClient.Members reply) {
-    if (!"cells".equals(reply.element().kind())) return MemberPrints.ALL;
     var cannotSet = new HashSet<String>();
     var cannotRemove = new HashSet<String>();
     var snapshot = reply.retained().snapshot();
@@ -1371,9 +1388,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   private String recordedValueUnavailable(MemberSelection selected, PrintRequest request) {
-    return "cells".equals(selected.members().element().kind()) && !workspace.canPrint(request)
-        ? DEMO_VALUE_UNAVAILABLE
-        : null;
+    return !workspace.canPrint(request) ? DEMO_VALUE_UNAVAILABLE : null;
   }
 
   /// A refresh can preserve a draft only while it still edits the same settings and source text.

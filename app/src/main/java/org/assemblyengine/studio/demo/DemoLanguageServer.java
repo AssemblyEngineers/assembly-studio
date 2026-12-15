@@ -111,7 +111,7 @@ public final class DemoLanguageServer implements LanguageServer {
   public List<PlanFinding> planFindings() {
     var findings = new ArrayList<PlanFinding>();
 
-    for (var findingJson : Json.array(latestPlan().get("findings"))) {
+    for (var findingJson : Json.array(latestPlan().getOrDefault("findings", List.of()))) {
       var finding = Json.object(findingJson);
       findings.add(
           new PlanFinding(
@@ -146,15 +146,19 @@ public final class DemoLanguageServer implements LanguageServer {
     for (var elementJson : Json.array(elementsReply.get("elements"))) {
       var element = Json.object(elementJson);
       var range = Json.object(element.get("range"));
+      var start = Json.object(range.get("start"));
+      var end = Json.object(range.get("end"));
       elements.add(
           new Element(
               (String) element.get("name"),
               (String) element.get("kind"),
               (String) element.get("component"),
               (String) element.get("path"),
-              num(Json.object(range.get("start")).get("line")),
-              num(Json.object(range.get("end")).get("line")),
-              box(element.get("box"))));
+              num(start.get("line")),
+              num(end.get("line")),
+              box(element.get("box")),
+              num(start.getOrDefault("character", 0L)),
+              num(end.getOrDefault("character", (long) Integer.MAX_VALUE))));
     }
     return elements;
   }
@@ -463,7 +467,8 @@ public final class DemoLanguageServer implements LanguageServer {
   }
 
   private Map<String, Object> latestPlan() {
-    return Json.object(replyWith("plan").get("plan"));
+    var plan = replyWith("plan").get("plan");
+    return plan == null ? Map.of() : Json.object(plan);
   }
 
   /// Names where a completion comes from; the component id is the only name in this recording.

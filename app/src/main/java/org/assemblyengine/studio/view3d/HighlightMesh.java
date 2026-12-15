@@ -9,13 +9,11 @@ import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 
-/// The boxes that mark the cells of the selected element, as meshes in the layout of [VertexLayout]
-/// so the renderer draws them with the same shader as a tile.
+/// Turns orthogonal cell runs into meshes in the layout of [VertexLayout].
 ///
-/// A run is one box, a little larger than its cells so its faces lie over the faces of the design
-/// tile and not in them. The faces between two runs that touch are left out, so a solid block of
-/// cells is one shell and not a lattice. Every quad carries [#SELECTED], the mark the shader draws
-/// as a translucent tint in the selection color.
+/// A run is one box. Highlights expand each box to draw over the design tile, and carry the mark
+/// the shader uses for their tint. A solid recording uses exact cell faces and ordinary shading.
+/// Faces that are covered by adjoining runs are omitted.
 ///
 /// Pure CPU work, which a caller runs off the event thread: an element can own a great many runs.
 final class HighlightMesh {
@@ -54,6 +52,23 @@ final class HighlightMesh {
   /// One mesh for each tile the runs lie in. `key` makes the mesh keys unique to this highlight.
   static List<TileMesh> build(String key, List<Run> runs) {
     return build(key, runs, SELECTION, MAX_RUNS);
+  }
+
+  /// Builds the exposed faces at the recorded cell boundaries, without highlight margins or
+  /// transparency. Runs are clipped to tiles so long rows use the same origin as Engine tiles.
+  static List<TileMesh> buildSolid(String key, List<Run> runs, int rgb) {
+    var clipped = new ArrayList<Run>();
+    for (var run : runs) {
+      int first = Math.floorDiv(run.x(), TILE);
+      int last = Math.floorDiv(run.lastX(), TILE);
+      if (clipped.size() + (long) last - first + 1 > MAX_RUNS)
+        throw new IllegalArgumentException("The recorded design has too many cell runs.");
+      for (int tile = first; tile <= last; tile++) {
+        int start = tile * TILE;
+        clipped.add(run.clipped(start, start + TILE - 1));
+      }
+    }
+    return build(key, clipped, new Look(0, rgb >> 16, (rgb >> 8) & 255, rgb & 255, 0), MAX_RUNS);
   }
 
   /// The same boxes in another look, for the layers that mark cells other than an element's. Runs
@@ -146,13 +161,16 @@ final class HighlightMesh {
   }
 
   private static int quad(ByteBuffer out, Look look, int... xyz) {
-    int flags =
-        VertexLayout.flags(
-            VertexLayout.FLAG_UNTEXTURED | VertexLayout.FLAG_TINTED, look.mark(), 255);
+    boolean solid = look.mark() == 0;
+    int kinds = VertexLayout.FLAG_UNTEXTURED | VertexLayout.FLAG_TINTED;
+    if (solid) kinds |= VertexLayout.FLAG_SHADED;
+    int flags = VertexLayout.flags(kinds, look.mark(), solid ? solidBrightness(xyz) : 255);
     for (int k = 0; k < 4; k++) {
-      out.putShort((short) xyz[3 * k])
-          .putShort((short) xyz[3 * k + 1])
-          .putShort((short) xyz[3 * k + 2])
+      // Highlight faces are double-sided. Pickable cells need their face normals pointing out.
+      int at = 3 * (solid ? 3 - k : k);
+      out.putShort((short) xyz[at])
+          .putShort((short) xyz[at + 1])
+          .putShort((short) xyz[at + 2])
           .putShort((short) 0)
           .putShort((short) 0)
           .putShort((short) flags)
@@ -162,5 +180,11 @@ final class HighlightMesh {
           .put((byte) 0xff);
     }
     return 1;
+  }
+
+  private static int solidBrightness(int[] xyz) {
+    long ax = xyz[6] - xyz[0], ay = xyz[7] - xyz[1], az = xyz[8] - xyz[2];
+    long bx = xyz[3] - xyz[9], by = xyz[4] - xyz[10], bz = xyz[5] - xyz[11];
+    return MeshBuilder.brightnessOfNormal(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
   }
 }

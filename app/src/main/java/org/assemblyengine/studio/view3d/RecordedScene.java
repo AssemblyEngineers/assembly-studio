@@ -23,11 +23,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
 
-/// A [SceneSource] of tiles the engine wrote earlier: the demo's world.
+/// A [SceneSource] of world and design tiles the engine wrote earlier.
 ///
 /// It asks a [SceneClient] for each request it is given, which for the demo replays the engine's
 /// recorded replies, reads the tile files they name and builds them with the same [MeshBuilder] and
@@ -62,9 +63,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
   private final CompletableFuture<Void> loaded = new CompletableFuture<>();
   private final AtomicBoolean settled = new AtomicBoolean();
-  private volatile List<TileMesh> meshes = List.of();
-  private volatile AtlasBuilder atlas;
-  private volatile boolean textured;
+  private volatile Loaded content = Loaded.EMPTY;
   private volatile boolean closed;
   private final FutureTask<Void> loader;
 
@@ -76,19 +75,27 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   /// @param archive the asset archive at hand, if there is one
   public RecordedScene(
       SceneClient client, Path site, List<TilesRequest> requests, Optional<Path> archive) {
+    this(client, site, requests, archive, List.of());
+  }
+
+  /// Uses the recorded placed cells as a solid, untextured design when the replay supplies world
+  /// tiles alone. The cut views still get their terrain only from those world tiles.
+  public RecordedScene(
+      SceneClient client,
+      Path site,
+      List<TilesRequest> requests,
+      Optional<Path> archive,
+      List<Run> placedCells) {
     var requested = List.copyOf(requests);
+    var cells = List.copyOf(placedCells);
     loader =
         new FutureTask<>(
             () -> {
               try {
-                var result = load(client, site, requested, archive);
+                var result = load(client, site, requested, archive, cells);
                 if (settled.compareAndSet(false, true)) {
                   synchronized (this) {
-                    if (!closed) {
-                      atlas = result.atlas();
-                      meshes = result.meshes();
-                      textured = result.textured();
-                    }
+                    if (!closed) content = result;
                   }
                   loaded.complete(null);
                   for (var listener : listeners) listener.run();
@@ -135,8 +142,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   public void close() {
     synchronized (this) {
       closed = true;
-      meshes = List.of();
-      atlas = null;
+      content = Loaded.EMPTY;
     }
     if (settled.compareAndSet(false, true)) loaded.cancel(false);
     if (LOADERS.remove(loader)) loader.cancel(false);
@@ -144,12 +150,20 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
     listeners.clear();
   }
 
-  private record Loaded(AtlasBuilder atlas, List<TileMesh> meshes, boolean textured) {}
+  private record Loaded(
+      AtlasBuilder atlas, List<TileMesh> world, List<TileMesh> design, boolean textured) {
+    private static final Loaded EMPTY = new Loaded(null, List.of(), List.of(), false);
+  }
 
   private Loaded load(
-      SceneClient client, Path site, List<TilesRequest> requests, Optional<Path> archive)
+      SceneClient client,
+      Path site,
+      List<TilesRequest> requests,
+      Optional<Path> archive,
+      List<Run> placedCells)
       throws IOException, InterruptedException {
-    var built = new ArrayList<TileMesh>();
+    var world = new ArrayList<TileMesh>();
+    var design = new ArrayList<TileMesh>();
     AtlasBuilder builder = null;
     boolean hasTextures = false;
     for (var request : requests) {
@@ -182,10 +196,17 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
                   + "; expected "
                   + builder.fingerprint());
         if (closed) throw new InterruptedException("The recorded scene was closed");
-        built.add(MeshBuilder.build(ref.key(), tile, builder).mesh());
+        if (tile.layer() != ref.layer())
+          throw new IOException("Recorded tile layer does not match its reply: " + ref.path());
+        // Top and Side already draw the design's recorded cells. Their terrain underlay must
+        // project only the world, so a roof never enters the slice as a piece of ground.
+        var layer = ref.layer() == SceneTile.Layer.WORLD ? world : design;
+        layer.add(MeshBuilder.build(ref.key(), tile, builder).mesh());
       }
     }
-    return new Loaded(builder, List.copyOf(built), hasTextures);
+    if (design.isEmpty() && !placedCells.isEmpty())
+      design.addAll(HighlightMesh.buildSolid("recorded-design", placedCells, FLAT_GRAY));
+    return new Loaded(builder, List.copyOf(world), List.copyOf(design), hasTextures);
   }
 
   private static <T> T join(CompletableFuture<T> future) throws IOException, InterruptedException {
@@ -225,7 +246,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
 
   /// Whether the quads have their textures, as against the flat gray.
   public boolean textured() {
-    return textured;
+    return content.textured();
   }
 
   /// Calls the listener on failure, including one that arrived before it was added.
@@ -237,13 +258,18 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
 
   @Override
   public TextureAtlas atlas() {
-    var current = atlas;
+    var current = content.atlas();
     return current == null ? null : current.atlas();
   }
 
   @Override
   public List<TileMesh> meshes() {
-    return meshes;
+    return content.world();
+  }
+
+  @Override
+  public List<TileMesh> designMeshes() {
+    return content.design();
   }
 
   @Override

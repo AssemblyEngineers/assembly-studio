@@ -36,12 +36,14 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -72,6 +74,22 @@ class TypedHandlesIntegrationTest {
       var committed = fixture.text.get();
       fixture.sourceKey("edit.undo", fixture.original);
       fixture.sourceKey("edit.redo", committed);
+    }
+  }
+
+  @Test
+  void onlyTheMemberWithARecordedPrintOffersGrips() throws Exception {
+    try (var fixture = new Fixture()) {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.pane.setMode(ViewMode.PLAN);
+        var hint = ExtensionUiFixture.named(fixture.pane, "previewGripHint");
+        assertNotNull(hint);
+        assertNull(fixture.pane.selectedGripUnavailable(), "the recorded box edit stays available");
+        fixture.shapes.select(new ElementShapes.ShapeId("points", -1, null), fixture);
+        assertEquals("points", fixture.shapes.currentShape().orElseThrow().id().member());
+        assertNotNull(fixture.pane.selectedGripUnavailable(), "there is no recorded point edit");
+        assertTrue(!hint.isVisible(), "read-only points do not advertise keyboard or drag editing");
+      });
     }
   }
 
@@ -170,6 +188,9 @@ class TypedHandlesIntegrationTest {
   }
 
   private final class Fixture implements AutoCloseable {
+    final ElementShapes shapes = new ElementShapes();
+    final RecordedServe recording =
+        new RecordedServe(ROOT.resolve("fixtures/test-extension/recordings"));
     final String original;
     final AtomicReference<String> text;
     final AtomicInteger prints = new AtomicInteger();
@@ -232,7 +253,6 @@ class TypedHandlesIntegrationTest {
     }
 
     private ServeChannel delayedPrintChannel() {
-      var recording = new RecordedServe(ROOT.resolve("fixtures/test-extension/recordings"));
       return new ServeChannel() {
         @Override
         public CompletableFuture<Object> request(String method, Map<String, Object> params) {
@@ -269,14 +289,18 @@ class TypedHandlesIntegrationTest {
               language(),
               new SchematicView(),
               selection,
-              new WorkspaceClient(channel),
+              new WorkspaceClient(channel, recording::supportsPrint),
               this::applyPrint,
               id -> {});
-      var handles = new HandleLayer(pane, path -> text.get(), inspector::commit);
+      var handles = new HandleLayer(pane, shapes, path -> text.get(), inspector::commit);
       inspector.onMembers(selected -> {
         if (selected == null) handles.show(null, null, true);
         else {
-          handles.show(selected.target(), selected.members(), selected.readOnly());
+          handles.show(
+              selected.target(),
+              selected.members(),
+              selected.readOnly(),
+              selected.uneditableMembers());
           members.countDown();
         }
       });

@@ -67,7 +67,7 @@ public final class DemoSite {
 
   private final Path root;
   private final LanguageServer lsp;
-  private final boolean demo;
+  private final RecordedSite recording;
   private final AtomicLong scans = new AtomicLong();
   // The number of the published listing; the files found when the site opened count as 0.
   private long published;
@@ -78,13 +78,13 @@ public final class DemoSite {
   private record Inventory(List<Path> designs, List<Path> editorFiles) {}
 
   DemoSite(Path root, LanguageServer lsp, boolean demo, List<Path> files) {
-    this(root, lsp, demo, new Listing(0, files));
+    this(root, lsp, demo ? RecordedSite.diagnostic(root) : null, new Listing(0, files));
   }
 
-  private DemoSite(Path root, LanguageServer lsp, boolean demo, Listing listing) {
+  private DemoSite(Path root, LanguageServer lsp, RecordedSite recording, Listing listing) {
     this.root = root;
     this.lsp = lsp;
-    this.demo = demo;
+    this.recording = recording;
     textFiles = listing.textFiles().orElseGet(List::of);
     inventory = inventory(listing.files(), textFiles);
   }
@@ -94,12 +94,27 @@ public final class DemoSite {
   /// The recordings are found by that layout, as siblings of `sites` named for the site.
   public static DemoSite open(Path siteDir) {
     var root = siteDir.toAbsolutePath().normalize();
+    return new DemoSite(
+        root, recordedLanguage(root), RecordedSite.diagnostic(root), scan(root, 0, true));
+  }
+
+  /// Opens a recorded sample from its own replay, with its design file as the first editor tab.
+  public static DemoSite openSample(Path siteDir, Path design) throws IOException {
+    var root = siteDir.toAbsolutePath().normalize();
+    var listing = scan(root, 0, true);
+    if (!listing.files().contains(design))
+      throw new IOException("Missing example design " + design);
+    var language = recordedLanguage(root);
+    var recording = RecordedSite.sample(root, design, language);
+    return new DemoSite(root, language, recording, listing);
+  }
+
+  private static DemoLanguageServer recordedLanguage(Path root) {
     var demo = demoDir(root);
     if (demo == null)
       throw new IllegalArgumentException(
           "Choose a site folder under the recorded demo’s sites folder.");
-    var recordedReplies = demo.resolve("lsp").resolve(root.getFileName());
-    return new DemoSite(root, new DemoLanguageServer(recordedReplies), true, scan(root, 0, true));
+    return new DemoLanguageServer(demo.resolve("lsp").resolve(root.getFileName()));
   }
 
   /// Opens a local site without consulting demo recordings.
@@ -121,18 +136,23 @@ public final class DemoSite {
           || !siteFile.toRealPath().startsWith(root)) {
         throw new IOException("The site directory must contain a readable site.ae file: " + root);
       }
-      return new DemoSite(root, new LanguageServerSession(timers), false, scan(root, 0, true));
+      return new DemoSite(root, new LanguageServerSession(timers), null, scan(root, 0, true));
     } catch (IOException e) {
       throw new UncheckedIOException("Cannot open site " + siteDir + ": " + e.getMessage(), e);
     }
   }
 
   public boolean isDemo() {
-    return demo;
+    return recording != null;
+  }
+
+  /// The recorded presentation, when this site operates offline against saved replies.
+  public Optional<RecordedSite> recording() {
+    return Optional.ofNullable(recording);
   }
 
   public DemoLanguageServer demoLsp() {
-    if (!demo) {
+    if (!isDemo()) {
       throw new IllegalStateException("This site has no demo language server");
     }
     return (DemoLanguageServer) lsp;
@@ -373,7 +393,7 @@ public final class DemoSite {
 
   /// The demo plans under `.ae/plans` in directory name order, or none for a local site.
   public List<Plan> plans() {
-    if (!demo) {
+    if (!isDemo()) {
       return List.of();
     }
     var dir = root.resolve(".ae/plans");
@@ -401,7 +421,7 @@ public final class DemoSite {
   ///
   /// @param receipt a receipt id as [#receipts] returns it
   public Optional<CheckRun> check(String receipt) {
-    if (!demo) {
+    if (!isDemo()) {
       return Optional.empty();
     }
     var stream =
@@ -417,7 +437,7 @@ public final class DemoSite {
   /// @param command the name of the recording under `demo/commands/<site>/`, such as
   ///   `fetch-snapshot`
   public Optional<List<String>> recordedEvents(String command) {
-    if (!demo) {
+    if (!isDemo()) {
       return Optional.empty();
     }
     var recording =
@@ -435,7 +455,7 @@ public final class DemoSite {
   /// The ids of the site's receipts with the highest id first, so the latest receipt leads, or none
   /// when it has applied nothing.
   public List<String> receipts() {
-    if (!demo) {
+    if (!isDemo()) {
       return List.of();
     }
     var dir = root.resolve("receipts");

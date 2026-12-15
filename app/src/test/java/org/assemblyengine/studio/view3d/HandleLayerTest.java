@@ -17,6 +17,7 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -602,6 +603,90 @@ class HandleLayerTest {
             "Read-only grips stay visible in their disabled state.");
         assertNotNull(layer.unavailableReason("handles.right"));
         assertTrue(pane.getFocusTraversalKeysEnabled());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void staleGripsStayVisibleButLoseFocusAndDeclineEdits() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new Focus();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var pane = pane();
+      try {
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> "original",
+                (member, value, unchanged, done) -> fail("Stale grip printed"));
+        var members = TypedHandlesTest.extension();
+        var blank = paint(layer, pane);
+        focus.give(pane);
+        layer.show(TARGET, members, false);
+        assertTrue(layer.accessibleHandleFocused(0));
+
+        layer.show(TARGET, members, true);
+        assertTrue(differences(blank, paint(layer, pane)) > 0);
+        assertFalse(layer.hasVisibleHandles(), "Editing instructions stay hidden");
+        assertTrue(pane.getFocusTraversalKeysEnabled());
+        var reason = "Fix the findings before editing these out-of-date shapes.";
+        assertEquals(reason, layer.unavailableReason("handles.right"));
+        assertEquals(reason, layer.unavailableReason("handles.next"));
+        assertEquals(14, layer.accessibleHandleCount());
+        assertEquals(reason, layer.accessibleHandleDescription(0));
+        layer.focusAccessibleHandle(0);
+        assertFalse(layer.accessibleHandleFocused(0));
+        sendKey(focus, pane, KeyEvent.VK_RIGHT, 0);
+        var point = pixel(pane, 2, 3, 4);
+        assertFalse(
+            layer.mouse(
+                new MouseEvent(
+                    pane,
+                    MouseEvent.MOUSE_PRESSED,
+                    0,
+                    0,
+                    point[0],
+                    point[1],
+                    1,
+                    false,
+                    MouseEvent.BUTTON1)));
+        assertEquals(reason, layer.accessibleHandleUnavailableReason(0));
+      } finally {
+        pane.close();
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void onlyTheShapesWithoutRecordedPrintsLoseTheirGrips() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var pane = pane();
+      try {
+        var shapes = new ElementShapes();
+        var layer =
+            new HandleLayer(
+                pane,
+                shapes,
+                ElementShapes::fallbackName,
+                path -> "original",
+                (member, value, unchanged, done) -> fail("No edit was requested"));
+        var blank = paint(layer, pane);
+        layer.show(TARGET, TypedHandlesTest.extension(), false, Set.of("points"));
+        assertEquals(14, layer.accessibleHandleCount());
+        assertTrue(differences(blank, paint(layer, pane)) > 0);
+
+        shapes.select(new ElementShapes.ShapeId("points", -1, null), this);
+        assertEquals(0, layer.accessibleHandleCount());
+        assertEquals(0, differences(blank, paint(layer, pane)));
+        assertEquals(
+            "This recorded shape is read-only. Open a local site to edit it.",
+            layer.unavailableReason("handles.right"));
       } finally {
         pane.close();
       }

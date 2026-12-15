@@ -20,7 +20,9 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 /// inventory lets it do that without changing the distributed files or opening a developer's other
 /// data. The copy keeps the relative paths that the recorded services use.
 final class ExampleSite {
-  private static final Path SITE = Path.of("sites", "neotrains-east");
+  private static final Path ROOT = Path.of("starter");
+  private static final Path SITE = Path.of("sites", "pavilion");
+  private static final Path DESIGN = Path.of("pavilion.ae");
   private final Path applicationRoot;
   private Path workingCopy;
 
@@ -29,17 +31,17 @@ final class ExampleSite {
   }
 
   Path sourceSite() {
-    return applicationRoot.resolve("demo").resolve(SITE);
+    return applicationRoot.resolve("demo").resolve(ROOT).resolve(SITE);
   }
 
   /// The copy is published only once it can be opened. Call on the site-opening worker.
   synchronized DemoSite open() throws IOException {
-    if (workingCopy != null) return DemoSite.open(workingCopy.resolve(SITE));
+    if (workingCopy != null) return openCopy(workingCopy);
     var source = applicationRoot.toRealPath().resolve("demo");
     var copy = Files.createTempDirectory("assembly-studio-example-").toRealPath();
     try {
       for (var file : inventory()) copyFile(source, copy, file);
-      var opened = DemoSite.open(copy.resolve(SITE));
+      var opened = openCopy(copy);
       Runtime.getRuntime()
           .addShutdownHook(new Thread(() -> discard(copy), "studio-example-cleanup"));
       workingCopy = copy;
@@ -47,6 +49,10 @@ final class ExampleSite {
     } finally {
       if (workingCopy == null) discard(copy);
     }
+  }
+
+  private static DemoSite openCopy(Path copy) throws IOException {
+    return DemoSite.openSample(copy.resolve(ROOT).resolve(SITE), DESIGN);
   }
 
   static List<String> inventory() throws IOException {

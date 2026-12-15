@@ -41,10 +41,7 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         handles::unavailableReason,
         "handles.next",
         "handles.previous",
-        "handles.cancel");
-    commands.delegate(
-        handles::run,
-        id -> nudgeUnavailable(handles, id),
+        "handles.cancel",
         "handles.left",
         "handles.right",
         "handles.forward",
@@ -53,14 +50,6 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         "handles.down");
     commands.bind(
         "handles.open-design-file", handles::openDesignFile, handles::openDesignFileUnavailable);
-  }
-
-  private String nudgeUnavailable(HandleLayer handles, String id) {
-    var reason = handles.unavailableReason(id);
-    var selected = tools.selection();
-    if (reason == null || selected == null || selected.readOnly()) return reason;
-    var unrecorded = selected.shapePrintUnavailable();
-    return unrecorded == null || tools.namesHistory() ? reason : unrecorded;
   }
 
   void bindInspector(CommandBindings commands, ElementInspector inspector) {

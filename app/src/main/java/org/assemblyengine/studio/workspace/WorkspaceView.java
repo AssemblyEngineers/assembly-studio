@@ -71,9 +71,8 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
-import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
@@ -110,12 +109,14 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///
@@ -155,22 +156,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
 
-  /// The files open when the workspace appears, in tab order. The last one is selected.
-  private static final List<Path> STARTING_FILES =
-      List.of(Path.of("plots/yard.ae"), Path.of("site.ae"), Path.of("plots/east.ae"));
-
-  /// Where the caret starts in the last starting file, 1-based.
   // How long the 3D camera rests before the tile streamer is told where it is.
   private static final int SCENE_PAUSE_MILLIS = 120;
 
   // How long the view rests before what it shows is remembered for the site.
   private static final int REMEMBER_PAUSE_MILLIS = 800;
 
-  private static final int STARTING_LINE = 11;
-
-  private static final int STARTING_COLUMN = 3;
-
   private final DemoSite site;
+  private final RecordedSite recording;
   private Path lastElementDesignFile;
   private boolean snapshotSelectionPending;
   private StoredInputs.Stored rejectedSnapshot;
@@ -467,6 +460,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.changeTheme = changeTheme;
     this.appQuit = appQuit;
     this.site = site;
+    recording = site.recording().orElse(null);
     layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
     commandForms = new CommandForms(this, site, preferences, mutationRuns);
     this.files = new SiteFileMonitor(site);
@@ -513,7 +507,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     rememberedSelection =
         new RememberedSelection(editor, lsp, selection, inspector, shapeNavigation);
     presentation = createPresentation(prepared);
-    configureInspectorEdits();
     handles = createDesignHandles();
     tools = createDrawingTools();
     bindDrawingFiles();
@@ -556,8 +549,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private Runnable mountAndObserveWorkspace() {
     assembleWorkspaceChrome();
-    openAndObserveEditorFiles();
+    // An initial caret follows the same path as later source navigation.
     linkSelection();
+    openAndObserveEditorFiles();
     var stopServerUpdates = lsp.onChange(this::serverChanged);
     var stopEngineUpdates = engines.onChange(this::engineChanged);
     return () -> {
@@ -688,9 +682,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private View3dPane createSceneView() {
-    return site.isDemo()
-        ? new View3dPane(layers, this::notice, DemoScene.home())
-        : new View3dPane(layers, this::notice);
+    return recording == null
+        ? new View3dPane(layers, this::notice)
+        : new View3dPane(layers, this::notice, recording.home());
   }
 
   private void configureSceneView(SwitchingScene worldScene) {
@@ -701,7 +695,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (preferences != null)
       view3d.cameraHint(() -> !preferences.viewControlsUsed(), preferences::markViewControlsUsed);
     view3d.onBlockingFinding(this::jumpTo);
-    if (site.isDemo()) loadRecordedPreview(worldScene);
+    if (recording != null) {
+      recording
+          .frame()
+          .ifPresent(frame ->
+              view3d.frameCamera(frame.camera(), frame.extent().minY(), false, frame.extent()));
+      loadRecordedPreview(worldScene);
+    }
   }
 
   private void connectPlanActions() {
@@ -768,13 +768,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
 
-    // A demo has no live tile source, so its slice modes use the recorded design cells.
-    if (site.isDemo()) {
-      var recorded = new DemoSlices();
-      view3d.useSlices(recorded);
-      preview.onSite(recorded::set);
-      view3d.useProfile(new TestProfile());
-    }
+    if (recording != null) connectRecordedCells();
     preview.onPlanCells(cells -> {
       if (cells == null) view3d.clearPlanCells();
       else view3d.showPlanCells(cells);
@@ -794,16 +788,45 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     findings.onShowInView(
         finding -> previewCommands.move(() -> marks.showFinding(finding, status::message)));
     marks.onSelect(findings::select);
+  }
 
-    // A local site's scene names the cell itself, from its streamer's tiles and its design. The
-    // demo's recorded scene is searched the same way.
-    if (site.isDemo())
-      view3d.pointerCells(ray -> {
-        var meshes = layers.meshes();
-        Integer cut = view3d.cutLevel();
-        // The recorded scene has no design layer of its own to point at.
-        return LocalScene.pointerPick(ray, cut, meshes, Optional.empty());
+  private void connectRecordedCells() {
+    // Top and Side use the Engine's recorded cells with terrain projected from the 3D tiles.
+    var cells = new DemoSlices();
+    view3d.useSlices(cells);
+    preview.onSite(cells::set);
+    if (recording.diagnostic()) view3d.useProfile(new TestProfile());
+    recording
+        .frame()
+        .ifPresent(
+            frame -> view3d.restoreSlices(new SiteState.Slice(frame.topLayer(), null), null));
+    view3d.pointerCells(ray -> recordedPointer(ray, cells));
+    if (!recording.diagnostic()) {
+      view3d.onScenePick((ray, keepSelection) -> {
+        var element =
+            recordedPointer(ray, cells).find(() -> false).map(View3dPane.Pointed::element);
+        if (element.isPresent() || !keepSelection) selectElementInPreview(element.orElse(null));
       });
+    }
+  }
+
+  private View3dPane.PointerPick recordedPointer(Ray ray, DemoSlices cells) {
+    var world = layers.meshes();
+    var design = layers.designMeshes();
+    var cut = view3d.cutLevel();
+    return cancelled -> {
+      var ground = WorldCellPick.pick(ray, cut, world, cancelled);
+      var building = WorldCellPick.pick(ray, cut, design, cancelled);
+      if (building != null && (ground == null || building.distance() < ground.distance()))
+        return building
+            .named()
+            .map(hit ->
+                new View3dPane.Pointed(
+                    hit.cell(), cells.ownerAt(hit.cell()).orElse(null), hit.exact()));
+      return Optional.ofNullable(ground)
+          .flatMap(WorldCellPick.Hit::named)
+          .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
+    };
   }
 
   private LocalScene createLocalScene(SwitchingScene worldScene) {
@@ -842,25 +865,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private ElementInspector createInspector() {
-    return new ElementInspector(
-        lsp, view3d.sliceView(), selection, inspectorClient(), this::applyDesignEdit, this::run);
-  }
-
-  private WorkspaceClient inspectorClient() {
-    if (!site.isDemo()) return new WorkspaceClient(ServeChannel.over(lsp));
-    var recorded = new RecordedServe(site.root().getParent().getParent().resolve("serve"));
-    return new WorkspaceClient(recorded, recorded::supportsPrint);
-  }
-
-  private void configureInspectorEdits() {
-    inspector.trustState(() -> startup == null || startup.trusted());
-    inspector.onNamedEdit(editor::applyPrintedEdit);
-    inspector.onPreviewSaving(view3d::editSaveProgress);
+    var pane =
+        new ElementInspector(
+            lsp,
+            view3d.sliceView(),
+            selection,
+            inspectorClient(),
+            this::applyDesignEdit,
+            this::run,
+            recording == null || recording.hasSiteSettings());
+    pane.trustState(() -> startup == null || startup.trusted());
+    pane.onNamedEdit(editor::applyPrintedEdit);
+    pane.onPreviewSaving(view3d::editSaveProgress);
     var settingsFile = Path.of("settings.ae");
-    inspector.onRecoveryNavigation(
+    pane.onRecoveryNavigation(
         this::jumpTo,
         () -> editor.open(settingsFile),
         () -> Files.isRegularFile(site.root().resolve(settingsFile)));
+    return pane;
+  }
+
+  private WorkspaceClient inspectorClient() {
+    if (recording == null) return new WorkspaceClient(ServeChannel.over(lsp));
+    var recorded = recording.serve();
+    return new WorkspaceClient(recorded, recorded::supportsPrint);
   }
 
   private HandleLayer createDesignHandles() {
@@ -881,9 +909,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private ToolPanel createDrawingTools() {
     return new ToolPanel(
         lsp,
-        site.isDemo()
-            ? new RecordedServe(site.root().getParent().getParent().resolve("serve"))
-            : ServeChannel.over(lsp),
+        recording == null ? ServeChannel.over(lsp) : recording.serve(),
         siteActions,
         this,
         view3d,
@@ -999,7 +1025,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         handles.show(
             selected.target(),
             selected.members(),
-            selected.readOnly() || selected.shapePrintUnavailable() != null);
+            selected.readOnly(),
+            selected.uneditableMembers());
       rememberedSelection.restoreAddress(selected);
       tools.select(selected);
       syncSolveOwners(selected);
@@ -1060,7 +1087,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         planPane,
         annotations,
         findings.pane(this::revealFindings));
-    if (site.isDemo()) replayRecordedFetch();
+    if (recording != null && recording.diagnostic()) replayRecordedFetch();
     return hostFactory.apply(panes, this);
   }
 
@@ -1118,16 +1145,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openAndObserveEditorFiles() {
-    if (site.isDemo()) {
-      for (var file : STARTING_FILES) {
-        editor.open(
-            file,
-            file.equals(STARTING_FILES.getLast()) ? STARTING_LINE : 1,
-            file.equals(STARTING_FILES.getLast()) ? STARTING_COLUMN : 1);
-      }
-    } else {
-      if (!presentation.reopensTabs()) editor.open(Path.of("site.ae"));
-    }
+    if (recording != null)
+      recording
+          .editorStart()
+          .forEach(start -> editor.open(start.file(), start.line(), start.column()));
+    else if (!presentation.reopensTabs()) editor.open(Path.of("site.ae"));
     editor.onStateChanged(() -> {
       tree.setDirtyFiles(editor.dirtyFiles());
       view3d.clearObsoleteEditRetry();
@@ -1341,16 +1363,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selection.onChange(this::showSelectedElement);
     selection.onChange(
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
-    view3d.onElementPick(name -> {
-      if (preview.isPlanShowing()) return;
-      rememberedSelection.supersede();
-      selection.select(name);
-      if (name != null) revealSelectedElement(name);
-    });
+    view3d.onElementPick(this::selectElementInPreview);
     view3d.onDeclarationPick(this::selectPreviewDeclaration);
     // Scene picks follow the same selection path as slice picks.
     if (localScene != null) localScene.bindSelection(selection, this::revealSelectedElement);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
+  }
+
+  private void selectElementInPreview(String name) {
+    if (preview.isPlanShowing()) return;
+    rememberedSelection.supersede();
+    selection.select(name);
+    if (name != null) revealSelectedElement(name);
   }
 
   private void followCaret(String name) {
@@ -1659,7 +1683,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Puts the demo's stand-in server in a recorded state, as the Demo menu does.
   public void serverState(LanguageServer.State state) {
-    if (site.isDemo()) {
+    if (recording != null && recording.diagnostic()) {
       site.demoLsp().setState(state);
     }
   }
@@ -1669,7 +1693,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (recordedScene != null) recordedScene.close();
     Runnable retry = () -> loadRecordedPreview(source);
     try {
-      var scene = DemoScene.open(site.root());
+      var scene = recording.openScene();
       recordedScene = scene;
       source.use(scene);
       view3d.showPreviewProgress(
@@ -3671,7 +3695,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// a move made while the pane is hidden brings the pane forward first and is never a move nobody
   /// sees.
   private void bindPreviewCommands() {
-    previewCommands.bind(commands, site.isDemo(), this::arrangementChanged);
+    previewCommands.bind(
+        commands, recording != null && recording.diagnostic(), this::arrangementChanged);
     previewCommands.bindTerrain(commands, localScene);
     previewCommands.bindLayers(commands, marks, annotations);
     drawingCommands.bindTools(commands, handles, () -> dock.focusPane("view3d"));
@@ -4418,7 +4443,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
         },
         () -> retrySelectionReason("language.retry-selection"));
-    commands.bind("engine.settings", () -> showSettings(SettingsDialog.Page.ENGINE));
+    commands.bind(
+        "engine.settings",
+        () -> showSettings(SettingsDialog.Page.ENGINE),
+        () -> exploringSample() ? connection.demoReason() : null);
     commands.bind("engine.connection", () -> openEngineSettings(null), connection::demoReason);
     commands.bind("engine.details", this::showEngineDetails);
     commands.bind(
@@ -4506,7 +4534,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         id,
         () -> serverState(state),
-        () -> site.isDemo() ? null : "Recorded engine states are available only in the demo.");
+        () ->
+            recording != null && recording.diagnostic()
+                ? null
+                : "Recorded engine states are available in the diagnostic demo.");
   }
 
   private void showSnapshots() {
@@ -4714,7 +4745,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "server.check",
         receipt -> commandForms.open(CommandForm.CHECK, receipt),
         () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
-    commands.bind("server.servers", this::openServers);
+    commands.bind(
+        "server.servers",
+        this::openServers,
+        () -> exploringSample() ? "Server settings require a local site." : null);
     bindServerEditor("servers.add-server", ServerEditPanel.Mode.ADD_SERVER);
     bindServerEditor("servers.edit-server", ServerEditPanel.Mode.EDIT_SERVER);
     bindServerEditor("servers.add-site", ServerEditPanel.Mode.ADD_SITE);
@@ -5321,6 +5355,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public String commandLine(String id) {
+    if (exploringSample()) return null;
     // A layer action runs no ae command, so there is nothing to show before it runs.
     if (siteActions.has(id)) return null;
     if (id.equals("server.apply-dry-run"))
@@ -5338,9 +5373,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (id.equals("plan.render")) return "Choose the views and see the exact render commands.";
     if (id.equals("plan.note"))
       return "Choose the receipt and the renders you checked, then verify the exact command.";
-    if (!site.isDemo()) {
-      return null;
-    }
+    return site.isDemo() ? recordedCommandLine(id) : null;
+  }
+
+  private String recordedCommandLine(String id) {
     var template = Actions.get(id).command();
     if (template == null) {
       return null;
@@ -5686,5 +5722,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public boolean demo() {
     return site.isDemo();
+  }
+
+  /// Whether Welcome opened the sample's editable source with a fixed recorded preview.
+  public boolean exploringSample() {
+    return recording != null && !recording.diagnostic();
   }
 }

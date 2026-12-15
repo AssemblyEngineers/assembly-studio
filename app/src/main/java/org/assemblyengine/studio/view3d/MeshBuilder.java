@@ -1103,9 +1103,12 @@ final class MeshBuilder {
     long bx = x[3] - x[1];
     long by = y[3] - y[1];
     long bz = z[3] - z[1];
-    long nx = Math.abs(ay * bz - az * by);
-    long ny = az * bx - ax * bz;
-    long nz = Math.abs(ax * by - ay * bx);
+    return brightnessOfNormal(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+  }
+
+  static int brightnessOfNormal(long nx, long ny, long nz) {
+    nx = Math.abs(nx);
+    nz = Math.abs(nz);
     if (nx == 0 && ny == 0 && nz == 0) return 255;
     double level;
     if (Math.abs(ny) >= nx && Math.abs(ny) >= nz) level = ny > 0 ? UP : DOWN;

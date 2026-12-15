@@ -4,9 +4,10 @@ Assembly Studio is a Java 25 desktop app for Assembly Engine sites. Edit `.ae` d
 
 ## Run Studio
 
-From the repository root, run `./launch` and choose **Open sample** in Welcome. Browse the
-design files, preview and Inspector locally with recorded data. Saved edits live in a temporary
-copy until you quit. You can also open a local site that contains a `site.ae` file.
+From the repository root, run `./launch` and choose **Open sample** in Welcome. Explore the
+pavilion in 3D and Top, and inspect its elements beside their source. The preview uses recorded
+Engine data and stays fixed as you edit. Saved edits live in a temporary copy until you quit.
+You can also open a local site that contains a `site.ae` file.
 
 ```sh
 ./launch

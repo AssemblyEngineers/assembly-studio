@@ -3596,7 +3596,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public String selectedGripUnavailable() {
-    return handles != null && handles.hasHandles() ? null : "Select an editable box or point list.";
+    return handles != null && handles.hasEditableHandles()
+        ? null
+        : "Select an editable box or point list.";
   }
 
   public void focusFirstGrip() {

@@ -6,10 +6,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,7 +21,11 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
+import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 
 /// The `ae serve` namespaces `workspace`, `tool`, `job` and `scene`, answered from replies the
@@ -66,8 +73,46 @@ public final class RecordedServe implements ServeChannel {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
-    replies = Map.copyOf(exchanges);
+    // The sample draws all of its recorded tile requests in capture order.
+    replies = Collections.unmodifiableMap(exchanges);
     printedSettings = printedSettings(replies);
+  }
+
+  /// The successful tile requests in this recording, with their original selectors and regions.
+  List<TilesRequest> sceneRequests() {
+    return replies.entrySet().stream()
+        .filter(entry -> "ae/scene/tiles".equals(entry.getKey().method()))
+        .filter(entry -> entry.getValue().hasResult())
+        .map(entry -> tileRequest(entry.getKey().params()))
+        .toList();
+  }
+
+  private static TilesRequest tileRequest(Map<String, Object> params) {
+    var region = Json.object(params.get("region"));
+    var layers =
+        Json.array(params.get("layers")).stream()
+            .map(word -> Layer.valueOf(((String) word).toUpperCase(Locale.ROOT)))
+            .toList();
+    return new TilesRequest(
+        Optional.ofNullable((String) params.get("assets")),
+        Optional.ofNullable((String) params.get("compile")),
+        Math.toIntExact((Long) params.get("detail")),
+        layers,
+        new Span(point(region.get("min")), point(region.get("max"))),
+        Optional.ofNullable((String) params.get("registry")),
+        (String) params.get("snapshot"));
+  }
+
+  private static Point point(Object value) {
+    var xyz = Json.array(value);
+    return new Point((Long) xyz.get(0), (Long) xyz.get(1), (Long) xyz.get(2));
+  }
+
+  boolean hasSiteSettings() {
+    return replies.entrySet().stream()
+        .anyMatch(entry ->
+            "ae/workspace/settings".equals(entry.getKey().method())
+                && entry.getValue().hasResult());
   }
 
   private void record(Map<String, Object> line, Map<Request, Reply> exchanges) {

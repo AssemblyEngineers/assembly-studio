@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.io.File;
@@ -29,18 +30,21 @@ import java.util.function.Predicate;
 import java.util.zip.ZipFile;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lsp.DesignState;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.SamplePreviewCapture;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.StudioDesk;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
@@ -50,7 +54,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PackagedExampleTest {
   private static final String EXAMPLE = "file.open-example";
-  private static final Path DESIGN = Path.of("plots/east.ae");
+  private static final Path DESIGN = Path.of("pavilion.ae");
+  private static final Path RECORDING = Path.of("starter/serve/scene.jsonl");
 
   @TempDir Path temporary;
 
@@ -62,10 +67,9 @@ class PackagedExampleTest {
         Set.copyOf(ExampleSite.inventory().stream().map(Path::of).toList()), before.keySet());
     runFromElsewhere(installed, "available");
     assertEquals(before, files(installed.resolve("demo")));
-    var recording = installed.resolve("demo/serve/inspector.jsonl");
-    Files.delete(recording);
+    Files.delete(installed.resolve("demo").resolve(RECORDING));
     runFromElsewhere(installed, "missing");
-    before.remove(Path.of("serve/inspector.jsonl"));
+    before.remove(RECORDING);
     assertEquals(before, files(installed.resolve("demo")));
   }
 
@@ -144,12 +148,22 @@ class PackagedExampleTest {
   public static final class Probe {
     private Probe() {}
 
+    private record Capture(Path directory, Dimension size, Theme theme) {}
+
     public static void main(String[] args) throws Exception {
-      verify(Path.of(args[0]), args[1].equals("missing"));
+      var screenshots =
+          args.length > 2
+              ? new Capture(
+                  Path.of(args[2]),
+                  new Dimension(Integer.parseInt(args[4]), Integer.parseInt(args[5])),
+                  Theme.byId(args[3]))
+              : null;
+      verify(Path.of(args[0]), args[1].equals("missing"), screenshots);
       require(Window.getWindows().length == 0, "Exploring must not show a native prompt");
     }
 
-    private static void verify(Path installed, boolean missing) throws Exception {
+    private static void verify(Path installed, boolean missing, Capture screenshots)
+        throws Exception {
       var root = StudioMain.applicationRoot();
       require(Files.isSameFile(installed, root), "Studio found the wrong installation");
       var preferences =
@@ -161,9 +175,10 @@ class PackagedExampleTest {
                   "preferences.properties"));
       var screens = new Screens(root, preferences);
       var chosen = new ArrayList<Screens.SiteSelection>();
+      var theme = screenshots == null ? Theme.DARK : screenshots.theme();
       Screens.launchSavedSites(
               preferences,
-              () -> registerExample(screens, chosen),
+              () -> registerExample(screens, chosen, theme),
               site -> {
                 throw new AssertionError("First launch unexpectedly restored a site");
               })
@@ -180,8 +195,10 @@ class PackagedExampleTest {
         var site = screens.readSite(selection);
         require(site.isDemo(), "The example must use the recorded language server");
         require(!site.root().startsWith(root), "The example must have a separate working copy");
-        checkTerrain(site);
-        var savedText = inspectAndSave(site, windowPreferences);
+        require(site.lsp().diagnostics().isEmpty(), "The Engine reports no source findings");
+        require(
+            site.plans().isEmpty() && site.receipts().isEmpty(), "No plan or receipt is stored");
+        var savedText = inspectAndSave(site, windowPreferences, screenshots);
         checkReopenedExample(
             screens.readSite(selection), site.root(), savedText, windowPreferences);
       }
@@ -193,8 +210,9 @@ class PackagedExampleTest {
       require(ChildProcesses.shared().running().isEmpty(), "The example must not start an Engine");
     }
 
-    private static void registerExample(Screens screens, List<Screens.SiteSelection> chosen) {
-      StudioTheme.install(Theme.DARK);
+    private static void registerExample(
+        Screens screens, List<Screens.SiteSelection> chosen, Theme theme) {
+      StudioTheme.install(theme);
       StudioDesk.install();
       var context = screens.new WelcomeActions(null, chosen::add, ignored -> Optional.empty());
       var panel = context.createPanel();
@@ -254,55 +272,117 @@ class PackagedExampleTest {
         screens.readSite(selected);
       } catch (IOException missing) {
         require(
-            missing.getMessage().contains("serve/inspector.jsonl"),
+            missing.getMessage().contains(RECORDING.toString()),
             "The missing recording must be identified");
         return;
       }
       throw new AssertionError("An incomplete example opened");
     }
 
-    private static void checkTerrain(DemoSite site) throws Exception {
-      var recorded = DemoScene.open(site.root());
-      try {
-        recorded.loaded().get(10, TimeUnit.SECONDS);
-        require(recorded.meshes().size() == 4, "The four recorded terrain tiles must load");
-      } finally {
-        recorded.close();
-      }
-    }
-
-    private static String inspectAndSave(DemoSite site, StudioPreferences preferences)
-        throws Exception {
+    private static String inspectAndSave(
+        DemoSite site, StudioPreferences preferences, Capture screenshots) throws Exception {
       var file = site.root().resolve(DESIGN);
       var source = Files.readString(file);
       var edit = "\n// Example edit\n";
       var workspace = openWorkspace(site, preferences);
       try {
         await(() -> onEdt(() -> !workspace.loading()));
+        var view = onEdt(() -> (View3dPane) find(workspace, View3dPane.class::isInstance));
+        require(view != null, "The preview must be present");
+        await(() -> onEdt(() -> view.previewProgressUnavailable("scene.cancel-loading") != null));
+        await(() ->
+            onEdt(() ->
+                find(
+                        workspace,
+                        component ->
+                            component instanceof JTextComponent text
+                                && "minecraft:polished_andesite".equals(text.getText()))
+                    != null));
+        require(
+            onEdt(() -> view.previewProgressUnavailable("scene.retry-loading") != null),
+            "The published workspace must load its own scene");
+        require(
+            onEdt(() -> view.designState().facts().cells() == DesignState.Cells.HERE),
+            "The 3D scene must draw the recorded design as well as the terrain");
+        var frame = site.recording().orElseThrow().frame().orElseThrow().extent();
+        if (screenshots != null) {
+          SamplePreviewCapture.write(
+              workspace, view, screenshots.directory(), screenshots.size(), screenshots.theme());
+          onEdt(() -> {
+            workspace.run("scene.mode-3d");
+            return null;
+          });
+        }
+        SamplePreviewCapture.checkFraming(workspace, view, frame);
+        checkTop(workspace, view);
         onEdt(() -> {
+          var hint = find(view, component -> "previewGripHint".equals(component.getName()));
           require(
-              find(workspace, View3dPane.class::isInstance) != null, "The preview must be present");
-          workspace.run("view.inspector");
+              hint != null && !hint.isVisible(),
+              "The read-only platform must not advertise grip edits");
           require(
-              find(
-                      workspace,
-                      component -> component.getClass().getSimpleName().equals("ElementInspector"))
-                  != null,
-              "The Inspector must open");
-          var editor = sourceEditor(workspace, source);
-          require(editor != null, "The recorded design file must open in the editor");
-          editor.setCaretPosition(source.length());
-          editor.replaceSelection(edit);
-          workspace.run("file.save");
+              view.selectedGripUnavailable() != null, "The platform must not offer editable grips");
           return null;
         });
+        inspectAndEditSource(workspace, source, edit);
         await(() -> Files.readString(file).equals(source + edit));
         await(() -> onEdt(() -> !workspace.loading()));
+        SamplePreviewCapture.pickRoof(workspace, view);
+        await(() ->
+            onEdt(() -> {
+              var name =
+                  (JLabel)
+                      find(
+                          workspace,
+                          component -> "inspectorElementName".equals(component.getName()));
+              return name != null && "ridge".equals(name.getText());
+            }));
         closeWorkspace(workspace);
         return source + edit;
       } finally {
         dispose(workspace);
       }
+    }
+
+    private static void checkTop(WorkspaceView workspace, View3dPane view) throws Exception {
+      onEdt(() -> {
+        workspace.run("scene.mode-plan");
+        SamplePreviewCapture.layout(workspace);
+        var top = view.sliceView();
+        require(top.layerY() == 0, "Top should start on the platform's layer");
+        top.fit();
+        return null;
+      });
+      // The origin chunk is the terrain under the slice, even outside the design's footprint.
+      await(() ->
+          onEdt(() -> {
+            var top = view.sliceView();
+            var pixel = top.placementPixel(2, 0, 8);
+            var ground = top.levelCell((int) pixel[0], (int) pixel[1], null);
+            return new Point(2, -1, 8).equals(ground);
+          }));
+    }
+
+    private static void inspectAndEditSource(WorkspaceView workspace, String source, String edit)
+        throws Exception {
+      onEdt(() -> {
+        workspace.run("view.inspector");
+        var name =
+            (JLabel)
+                find(workspace, component -> "inspectorElementName".equals(component.getName()));
+        require(
+            name != null && "platform".equals(name.getText()), "The first declaration is selected");
+        require(workspace.commandLine("server.fetch-world") == null, "No sample fetch command");
+        require(workspace.unavailableReason("server.servers") != null, "No server access");
+        require(workspace.unavailableReason("demo.paused") != null, "No unrecorded demo states");
+        var editor = sourceEditor(workspace, source);
+        require(editor != null, "The recorded design file must open in the editor");
+        require(editor.getCaretPosition() == 0, "Source opens at the first declaration");
+        editor.setCaretPosition(source.length());
+        editor.replaceSelection(edit);
+        workspace.run("file.save");
+        return null;
+      });
     }
 
     private static void checkReopenedExample(

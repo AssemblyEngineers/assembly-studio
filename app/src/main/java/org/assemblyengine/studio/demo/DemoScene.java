@@ -60,13 +60,18 @@ public final class DemoScene {
   /// The scene of the demo site in `siteDir`, loading in the background from its recordings. It is
   /// textured when the archive is in the recorded site directory and is the right one.
   public static RecordedScene open(Path siteDir) {
-    var serve = new RecordedServe(recordings(siteDir));
+    return open(new RecordedServe(recordings(siteDir)));
+  }
+
+  static RecordedScene open(RecordedServe serve) {
     var archive = serve.siteRoot().resolve(ARCHIVE);
-    return new RecordedScene(
-        new SceneClient(serve),
-        serve.siteRoot(),
-        requests(),
-        Files.isRegularFile(archive) ? Optional.of(archive) : Optional.empty());
+    return open(
+        serve, requests(), Files.isRegularFile(archive) ? Optional.of(archive) : Optional.empty());
+  }
+
+  static RecordedScene open(
+      RecordedServe serve, List<TilesRequest> requests, Optional<Path> archive) {
+    return new RecordedScene(new SceneClient(serve), serve.siteRoot(), requests, archive);
   }
 
   /// A camera that sees the whole design from the south, with east on the right and the terrain the

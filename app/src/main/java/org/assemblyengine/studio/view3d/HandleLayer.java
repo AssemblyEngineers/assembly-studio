@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -55,6 +56,7 @@ public final class HandleLayer {
   private LevelGrip.Footprint footprint;
   private MemberValue levelBefore;
   private boolean readOnly;
+  private Set<String> uneditableMembers = Set.of();
   private final Runnable unsubscribe;
   private String path;
   private WorkspaceClient.ElementTarget shownTarget;
@@ -110,7 +112,7 @@ public final class HandleLayer {
     pane.onModeChange(() -> {
       cancel();
       waitForTab = false;
-      focused = canvas().isFocusOwner() ? firstVisible() : -1;
+      focused = hasEditableHandles() && canvas().isFocusOwner() ? firstVisible() : -1;
       pane.refreshHandleTraversal();
       pane.handleReadoutChanged();
     });
@@ -143,7 +145,7 @@ public final class HandleLayer {
                     shapes.select(null, HandleLayer.this);
                     return;
                   }
-                  if (canvas == pane.sliceView() && (!editableSlice() || !hasHandles())) {
+                  if (canvas == pane.sliceView() && (!editableSlice() || !hasEditableHandles())) {
                     if (previous != null) previous.actionPerformed(event);
                   } else run(id);
                 }
@@ -153,7 +155,7 @@ public final class HandleLayer {
         new FocusAdapter() {
           @Override
           public void focusGained(FocusEvent event) {
-            if (!waitForTab && hasHandles() && focused < 0) focused = firstVisible();
+            if (!waitForTab && hasEditableHandles() && focused < 0) focused = firstVisible();
             pane.handleReadoutChanged();
             pane.repaint();
           }
@@ -169,9 +171,18 @@ public final class HandleLayer {
         });
   }
 
-  /// A null reply clears the selection. Locked libraries have no interactive overlay at all.
+  /// A null reply clears the selection. Locked shapes retain their disabled grips.
   public void show(
       WorkspaceClient.ElementTarget target, WorkspaceClient.Members members, boolean readOnly) {
+    show(target, members, readOnly, Set.of());
+  }
+
+  /// A replay can show a shape whose member has no recorded print. Its grips are omitted.
+  public void show(
+      WorkspaceClient.ElementTarget target,
+      WorkspaceClient.Members members,
+      boolean readOnly,
+      Set<String> uneditableMembers) {
     boolean locked =
         readOnly || target == null || target.path().replace('\\', '/').startsWith(".ae/libraries/");
     // Solved facts may refresh while the engine is printing the same unchanged design. Work the
@@ -185,7 +196,8 @@ public final class HandleLayer {
         && members.retained().snapshot().equals(shownMembers.retained().snapshot())
         && members.members().equals(shownMembers.members())
         && members.presentation().equals(shownMembers.presentation())
-        && locked == this.readOnly) return;
+        && locked == this.readOnly
+        && this.uneditableMembers.equals(uneditableMembers)) return;
     shownTarget = target;
     shownMembers = members;
     cancel();
@@ -194,6 +206,7 @@ public final class HandleLayer {
     path = target == null ? null : target.path();
     pane.clearObsoleteEditRetry();
     this.readOnly = locked;
+    this.uneditableMembers = Set.copyOf(uneditableMembers);
     if (members != null) {
       pane.selectElementName(members.element().name());
       shapes.rebuild(members, names, MemberPresentation.from(members)::levelFields);
@@ -232,6 +245,7 @@ public final class HandleLayer {
   private void resetModel(ElementShapes.Shape next) {
     boolean sameShape = active != null && next != null && active.id().equals(next.id());
     int previous = focused;
+    var previousLevel = levelGrip(previous);
     cancel();
     clearFileNotice();
     pane.showPreviewProblem(MOVE_PROBLEM, null);
@@ -243,33 +257,49 @@ public final class HandleLayer {
     refusedIndex = -1;
     refusedMessage = null;
     model = next == null ? null : new TypedHandles(shapes, false);
-    levels =
-        next == null
-            ? List.of()
-            : shapes.levelsFor(next.id()).stream()
-                .filter(level -> level.value().isPresent())
-                .map(LevelGrip::new)
-                .toList();
+    levels = shownLevels();
     footprint = model == null ? null : LevelGrip.Footprint.of(model.value());
-    focused =
-        sameShape && previous >= 0 && previous < count() && visible(previous)
-            ? previous
-            : !waitForTab && canvas().isFocusOwner() ? firstVisible() : -1;
+    focused = focusAfterRefresh(sameShape, previous, previousLevel);
     pane.refreshHandleTraversal();
     pane.handleReadoutChanged();
     pane.repaint();
   }
 
-  boolean hasHandles() {
-    return count() > 0;
+  private List<LevelGrip> shownLevels() {
+    return active == null
+        ? List.of()
+        : shapes.levelsFor(active.id()).stream()
+            .filter(level -> level.value().isPresent())
+            .filter(level -> !uneditableMembers.contains(level.id().member()))
+            .map(LevelGrip::new)
+            .toList();
+  }
+
+  private int focusAfterRefresh(boolean sameShape, int previous, LevelGrip previousLevel) {
+    if (!hasEditableHandles() || !canvas().isFocusOwner()) return -1;
+    if (sameShape && previous >= 0) {
+      if (previousLevel == null && previous < gripCount() && visible(previous)) return previous;
+      if (previousLevel != null) {
+        for (int i = 0; i < levels.size(); i++) {
+          int index = gripCount() + i;
+          if (levels.get(i).level.id().equals(previousLevel.level.id()) && visible(index))
+            return index;
+        }
+      }
+    }
+    return waitForTab ? -1 : firstVisible();
   }
 
   boolean hasEditableHandles() {
-    return hasHandles() && !readOnly;
+    return !readOnly && (showsGeometryGrips() || !levels.isEmpty() && footprint != null);
+  }
+
+  private boolean showsGeometryGrips() {
+    return gripCount() > 0 && !uneditableMembers.contains(active.id().member());
   }
 
   boolean hasVisibleHandles() {
-    return firstVisible() >= 0;
+    return !readOnly && !pending && firstVisible() >= 0;
   }
 
   private int count() {
@@ -313,14 +343,14 @@ public final class HandleLayer {
   }
 
   void focusFirstGrip() {
-    if (!hasHandles() || focusGripsUnavailable() != null) return;
+    if (!hasEditableHandles() || focusGripsUnavailable() != null) return;
     if (!slice() && pane.mode() != ViewMode.SCENE) pane.setMode(ViewMode.SCENE);
     int first = firstVisible();
-    if (slice() && (first < 0 || first >= gripCount())) {
+    if (slice() && showsGeometryGrips() && (first < 0 || first >= gripCount())) {
       bringGripsIntoSlice();
       first = firstVisible();
     }
-    focused = first < gripCount() ? first : -1;
+    focused = first;
     if (focused < 0) return;
     waitForTab = false;
     canvas().requestFocusInWindow();
@@ -355,6 +385,9 @@ public final class HandleLayer {
   }
 
   private boolean visible(int index) {
+    if (pane.hasToolSession() || pane.slicePane().isPlanShowing()) return false;
+    if (index < gripCount() && !showsGeometryGrips()) return false;
+    if (index >= gripCount() && footprint == null) return false;
     if (!slice()) return pane.mode() == ViewMode.SCENE;
     if (!editableSlice()) return false;
     boolean top = pane.mode() == ViewMode.PLAN;
@@ -414,12 +447,8 @@ public final class HandleLayer {
   }
 
   private String editUnavailableReason(String id) {
-    if (path != null && readOnly && !traversesGrips(id)) {
-      return path.replace('\\', '/').startsWith(".ae/libraries/")
-          ? "Shapes in a locked library cannot be edited."
-          : "Fix the findings before editing these out-of-date shapes.";
-    }
-    if (!hasHandles()) return "Select an editable box or point list.";
+    if (path != null && readOnly) return readOnlyReason();
+    if (!hasEditableHandles()) return noEditableGrip();
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
     if (pane.mode() != ViewMode.SCENE && !editableSlice())
       return "Switch to 3D, Top or Side to edit grips.";
@@ -427,6 +456,18 @@ public final class HandleLayer {
     if (dragging >= 0 && !id.equals("handles.cancel"))
       return "Finish or cancel the current drag first.";
     return null;
+  }
+
+  private String readOnlyReason() {
+    return path != null && path.replace('\\', '/').startsWith(".ae/libraries/")
+        ? "Shapes in a locked library cannot be edited."
+        : "Fix the findings before editing these out-of-date shapes.";
+  }
+
+  private String noEditableGrip() {
+    return active != null && uneditableMembers.contains(active.id().member())
+        ? "This recorded shape is read-only. Open a local site to edit it."
+        : "Select an editable box or point list.";
   }
 
   private String axisUnavailableReason(String id) {
@@ -521,7 +562,8 @@ public final class HandleLayer {
   }
 
   private boolean begin(int index) {
-    if (readOnly || pending || path == null) return false;
+    if (readOnly || pending || path == null || index < 0 || index >= count() || !visible(index))
+      return false;
     pane.showPreviewProblem(MOVE_PROBLEM, null);
     cancelledFile = null;
     cancelledText = null;
@@ -628,13 +670,7 @@ public final class HandleLayer {
 
   private void restoreAcceptedPreview(int target, String refusal) {
     model = active == null ? null : new TypedHandles(shapes, false);
-    levels =
-        active == null
-            ? List.of()
-            : shapes.levelsFor(active.id()).stream()
-                .filter(level -> level.value().isPresent())
-                .map(LevelGrip::new)
-                .toList();
+    levels = shownLevels();
     footprint = model == null ? null : LevelGrip.Footprint.of(model.value());
     refusedIndex = target;
     refusedMessage = refusal;
@@ -706,7 +742,7 @@ public final class HandleLayer {
       showHoveredGrip(-1);
       return false;
     }
-    boolean available = hasHandles() && (pane.mode() == ViewMode.SCENE || editableSlice());
+    boolean available = hasEditableHandles() && (pane.mode() == ViewMode.SCENE || editableSlice());
     if (event.getID() == MouseEvent.MOUSE_MOVED) {
       showHoveredGrip(
           available && overEditableGeometry(event) ? hit(event.getX(), event.getY()) : -1);
@@ -943,10 +979,7 @@ public final class HandleLayer {
   String accessibleHandleUnavailableReason(int index) {
     if (index < 0 || index >= count() || !visible(index))
       return "This handle is not visible in the current view.";
-    if (path != null && readOnly)
-      return path.replace('\\', '/').startsWith(".ae/libraries/")
-          ? "Shapes in a locked library cannot be edited."
-          : "Fix the findings before editing these out-of-date shapes.";
+    if (readOnly) return readOnlyReason();
     if (pending) return "Wait for this edit to finish.";
     if (dragging >= 0 && dragging != index) return "Finish or cancel the current drag first.";
     return null;
@@ -957,7 +990,7 @@ public final class HandleLayer {
   }
 
   void focusAccessibleHandle(int index) {
-    if (index < 0 || index >= count() || !visible(index)) return;
+    if (accessibleHandleUnavailableReason(index) != null) return;
     waitForTab = false;
     focused = index;
     hovered = -1;
@@ -1041,7 +1074,7 @@ public final class HandleLayer {
   }
 
   List<Rectangle> outlineObstacles() {
-    if (model == null || pane.hasToolSession()) return List.of();
+    if (firstVisible() < 0) return List.of();
     var matrix = projectionMatrix();
     var bounds = gripBounds(matrix);
     levelMarks(matrix, bounds);
@@ -1096,7 +1129,7 @@ public final class HandleLayer {
 
   void paint(Graphics2D graphics) {
     paintedBounds.setBounds(0, 0, -1, -1);
-    if (model == null || pane.mode() != ViewMode.SCENE && !editableSlice()) return;
+    if (firstVisible() < 0) return;
     var g = (Graphics2D) graphics.create();
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     float[] matrix = projectionMatrix();
