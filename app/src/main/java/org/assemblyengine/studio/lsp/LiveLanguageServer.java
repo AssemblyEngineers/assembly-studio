@@ -851,6 +851,8 @@ public final class LiveLanguageServer implements LanguageServer {
         Map.of(
             "general",
             Map.of("positionEncodings", List.of("utf-16")),
+            "textDocument",
+            Map.of("hover", Map.of("contentFormat", List.of("markdown", "plaintext"))),
             // Without this the service sends no ae/status after a compile.
             "experimental",
             Map.of("ae", Map.of("status", true))));

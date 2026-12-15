@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Point;
+import java.awt.event.ActionEvent;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +26,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -98,6 +100,52 @@ class EditorLanguageServerTest {
     } finally {
       editor.close();
     }
+  }
+
+  @Test
+  void registeredHelpQueriesTheCaretAndCancelsWhenItsTabCloses() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var server = new ManualLanguageReplies();
+    var editor =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), server.service());
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var panel = editor.panel();
+        var source = editor.source();
+        panel.bindActions(hoverActions(panel));
+        source.setCaretPosition(3);
+        var key = Actions.get("go.hover").keyStroke();
+        var binding = source.getInputMap().get(key);
+        assertEquals("go.hover", binding);
+        source
+            .getActionMap()
+            .get(binding)
+            .actionPerformed(new ActionEvent(source, ActionEvent.ACTION_PERFORMED, "go.hover"));
+        var request = server.takeRequest();
+        assertEquals("textDocument/hover", request.method());
+        assertEquals(position(0, 3), request.params().get("position"));
+        assertTrue(panel.closeCurrent());
+        assertTrue(request.reply().isCancelled(), "a closed tab cannot publish language help");
+      });
+    } finally {
+      editor.close();
+    }
+  }
+
+  private static ActionContext hoverActions(EditorPanel panel) {
+    return new ActionContext() {
+      public void run(String id) {
+        assertEquals("go.hover", id);
+        panel.hover();
+      }
+
+      public String commandLine(String id) {
+        return null;
+      }
+
+      public void status(String text) {}
+    };
   }
 
   private record LanguageScenario(
@@ -254,19 +302,7 @@ class EditorLanguageServerTest {
     void useTheContextMenusReplyAtTheClickedPosition(Path other) throws Exception {
       var menu =
           onEdt(() -> {
-            panel.bindActions(
-                new ActionContext() {
-                  public void run(String id) {
-                    assertEquals("go.hover", id);
-                    panel.hover();
-                  }
-
-                  public String commandLine(String id) {
-                    return null;
-                  }
-
-                  public void status(String text) {}
-                });
+            panel.bindActions(hoverActions(panel));
             source.select(0, 4);
             return panel.contextMenuAt(panel.selectedEditor(), 2, new Point());
           });

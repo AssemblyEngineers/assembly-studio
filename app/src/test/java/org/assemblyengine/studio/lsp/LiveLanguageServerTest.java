@@ -43,7 +43,9 @@ class LiveLanguageServerTest {
           return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
         while True:
           m=recv(); method=m.get('method'); i=m.get('id')
-          if method=='initialize': send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16'}}})
+          if method=='initialize':
+            hover_formats=m['params']['capabilities'].get('textDocument',{}).get('hover',{}).get('contentFormat')
+            send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16'}}})
           elif method=='textDocument/didOpen': send({'jsonrpc':'2.0','method':'ae/resync'})
           elif method=='textDocument/didChange':
             d=m['params']['textDocument']; t=m['params']['contentChanges'][0]['text']
@@ -54,6 +56,7 @@ class LiveLanguageServerTest {
             send({'jsonrpc':'2.0','id':slow,'result':'late'})
             send({'jsonrpc':'2.0','id':i,'result':'released'})
           elif method=='test/echo': send({'jsonrpc':'2.0','id':i,'result':m['params']})
+          elif method=='test/hover-formats': send({'jsonrpc':'2.0','id':i,'result':hover_formats})
           elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
           elif method=='exit': sys.exit(0)
         """);
@@ -66,6 +69,9 @@ class LiveLanguageServerTest {
       Object echoed =
           server.request("test/echo", Map.of("text", "😀 café")).get(3, TimeUnit.SECONDS);
       assertEquals("😀 café", ((Map<?, ?>) echoed).get("text"));
+      assertEquals(
+          List.of("markdown", "plaintext"),
+          server.request("test/hover-formats", Map.of()).get(3, TimeUnit.SECONDS));
       var slow = server.request("test/slow", Map.of());
       // A request cancelled before the writer thread reaches it is never sent, so the stand-in
       // would answer test/release for a request it never saw. Cancel only once it has seen this

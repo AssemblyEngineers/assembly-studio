@@ -1,54 +1,98 @@
 package org.assemblyengine.studio.editor;
 
-import com.formdev.flatlaf.util.UIScale;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.Toolkit;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.HierarchyBoundsAdapter;
 import java.awt.event.HierarchyEvent;
+import java.awt.event.HierarchyListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.util.Map;
+import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import javax.swing.JToolTip;
 import javax.swing.JViewport;
 import javax.swing.MenuSelectionManager;
-import javax.swing.PopupFactory;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.ToolTipManager;
+import javax.swing.event.CaretListener;
+import javax.swing.event.ChangeListener;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
 import org.assemblyengine.studio.editor.AeEditor.HoverRequest;
-import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Html;
 import org.fife.ui.rsyntaxtextarea.Token;
 
-/// One non-focusing presentation for pointer documentation and the registered hover command.
+/// Owns one documentation interaction on the event thread, from the first request to dismissal.
+/// Incidental pointer movement can replace a preview, but cannot take over a details command.
 final class DocumentationHover extends MouseAdapter implements DocumentListener {
+  enum Mode {
+    PREVIEW,
+    DETAILS
+  }
+
   @FunctionalInterface
   interface Presentation {
-    Runnable show(JToolTip tip, Point anchor);
+    Runnable show(
+        LanguageDocumentation content, Rectangle anchor, Mode mode, BooleanSupplier dismiss);
   }
 
   private final InlineSourceArea area;
+  private final JViewport viewport;
   private final Presentation presentation;
   private final Timer delay;
   private final LongSupplier connectionGeneration;
   private final KeyEventDispatcher dismissOnKey = this::keyPressed;
+  private final CaretListener caretMoved = event -> dismiss();
+  private final PropertyChangeListener documentReplaced = this::documentReplaced;
+  private final HierarchyListener visibilityChanged = this::visibilityChanged;
+  private final ChangeListener viewportChanged = event -> viewportChanged();
+  private final ChangeListener menuChanged =
+      event -> {
+        if (menuOpen()) dismiss();
+      };
+  private final FocusAdapter sourceFocus =
+      new FocusAdapter() {
+        @Override
+        public void focusLost(FocusEvent event) {
+          // Transferring focus to the reader is part of opening it.
+          if (mode != Mode.DETAILS || pending != null) dismiss();
+        }
+      };
+  private final HierarchyBoundsAdapter anchorMoved =
+      new HierarchyBoundsAdapter() {
+        @Override
+        public void ancestorMoved(HierarchyEvent event) {
+          dismiss();
+        }
+      };
+
   private IntFunction<HoverRequest> request;
   private HoverRequest pending;
   private MouseEvent pointer;
-  private Runnable hidePopup;
-  private boolean watchingKeys;
+  private Mode mode;
+  private VisiblePopup visible;
+  private Rectangle view;
+  private boolean watching;
+  private boolean disposed;
 
   DocumentationHover(InlineSourceArea area, JViewport viewport, LongSupplier connectionGeneration) {
-    this(area, viewport, connectionGeneration, (tip, anchor) -> popup(area, tip, anchor));
+    this(
+        area,
+        viewport,
+        connectionGeneration,
+        (content, anchor, mode, dismiss) ->
+            DocumentationPopup.show(area, content, anchor, mode, dismiss));
   }
 
   DocumentationHover(
@@ -57,30 +101,21 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
       LongSupplier connectionGeneration,
       Presentation presentation) {
     this.area = area;
+    this.viewport = viewport;
     this.presentation = presentation;
     this.connectionGeneration = connectionGeneration;
     delay = new Timer(ToolTipManager.sharedInstance().getInitialDelay(), event -> pointerSettled());
     delay.setRepeats(false);
     area.addMouseListener(this);
     area.addMouseMotionListener(this);
+    area.addCaretListener(caretMoved);
+    area.addFocusListener(sourceFocus);
     area.getDocument().addDocumentListener(this);
-    area.addHierarchyListener(event -> {
-      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !area.isShowing())
-        dismiss();
-    });
-    viewport.addChangeListener(
-        new javax.swing.event.ChangeListener() {
-          private int x = area.getX();
-          private int y = area.getY();
-
-          @Override
-          public void stateChanged(javax.swing.event.ChangeEvent event) {
-            if (x == area.getX() && y == area.getY()) return;
-            x = area.getX();
-            y = area.getY();
-            dismiss();
-          }
-        });
+    area.addPropertyChangeListener("document", documentReplaced);
+    area.addHierarchyListener(visibilityChanged);
+    area.addHierarchyBoundsListener(anchorMoved);
+    view = viewport.getViewRect();
+    viewport.addChangeListener(viewportChanged);
   }
 
   void requests(IntFunction<CompletableFuture<Object>> request) {
@@ -99,19 +134,21 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
 
   @Override
   public void mouseMoved(MouseEvent event) {
+    if (mode == Mode.DETAILS) return;
     dismiss();
-    if (request == null) return;
+    if (request == null || disposed) return;
+    mode = Mode.PREVIEW;
     pointer = event;
     delay.setInitialDelay(ToolTipManager.sharedInstance().getInitialDelay());
     delay.restart();
-    watchKeys();
+    watch();
   }
 
   void pointerSettled() {
     var event = pointer;
+    if (event == null) return;
     dismiss();
-    if (event == null || MenuSelectionManager.defaultManager().getSelectedPath().length != 0)
-      return;
+    if (menuOpen()) return;
     var point = event.getPoint();
     int offset = area.characterAt(point);
     if (offset < 0) return;
@@ -121,94 +158,125 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
         && token.isPaintable()
         && !token.isCommentOrWhitespace()
         && token.getType() != Token.SEPARATOR
-        && area.getToolTipText(event) == null) ask(offset, point);
+        && area.getToolTipText(event) == null) {
+      ask(Mode.PREVIEW, () -> pointBounds(point), () -> query(offset));
+    }
   }
 
-  void ask(int offset, Point point) {
-    ask(point, () -> request == null ? null : request.apply(offset));
+  void askDetails(int offset, Supplier<HoverRequest> request) {
+    // A scroll to reveal the command's caret belongs before the request, which scrolling cancels.
+    if (area.isShowing()) {
+      var caret = caretBounds(offset);
+      if (caret != null && !area.getVisibleRect().contains(caret)) area.scrollRectToVisible(caret);
+    }
+    ask(Mode.DETAILS, () -> caretBounds(offset), request == null ? () -> query(offset) : request);
   }
 
-  void ask(Point point, Supplier<HoverRequest> query) {
+  void showDetails(Object reply, Point point) {
+    present(reply, pointBounds(point), Mode.DETAILS);
+  }
+
+  private HoverRequest query(int offset) {
+    return request == null ? null : request.apply(offset);
+  }
+
+  private void ask(Mode mode, Supplier<Rectangle> anchor, Supplier<HoverRequest> query) {
     dismiss();
+    if (disposed) return;
+    var document = area.getDocument();
     long generation = connectionGeneration.getAsLong();
     var requested = query.get();
     if (requested == null) return;
+    this.mode = mode;
     pending = requested;
-    watchKeys();
+    watch();
     requested
         .reply()
         .whenComplete((value, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (pending != requested) return;
+              pending = null;
+              // Cancellation cannot retract a reply already queued on the event thread.
               if (failure == null
+                  && area.getDocument() == document
                   && connectionGeneration.getAsLong() == generation
-                  && requested.current().getAsBoolean()) show(value, point);
+                  && requested.current().getAsBoolean()) present(value, anchor.get(), mode);
               else dismiss();
             }));
   }
 
-  void show(Object value, Point point) {
-    var text = text(value);
+  private void present(Object value, Rectangle anchor, Mode mode) {
     dismiss();
-    if (text == null) return;
-    var tip = new JToolTip();
-    tip.setComponent(area);
-    tip.setFocusable(false);
-    tip.getAccessibleContext().setAccessibleName("Hover information");
-    tip.setFont(StudioTheme.font("ui-small"));
-    int width = StudioTheme.px("editor-soft-wrap-width");
-    int padding = StudioTheme.px("space-6");
-    tip.setTipText(
-        "<html><body style='width: "
-            + width
-            + "px; padding: "
-            + padding
-            + "px'>"
-            + Html.escape(text).replace("\n", "<br>")
-            + "</body></html>");
-    hidePopup = presentation.show(tip, point);
-    if (hidePopup != null) watchKeys();
+    if (disposed || anchor == null || menuOpen()) return;
+    var content = LanguageDocumentation.read(value);
+    if (content == null) return;
+    var popup = new VisiblePopup();
+    visible = popup;
+    this.mode = mode;
+    popup.hide = presentation.show(content, anchor, mode, popup::dismissIfCurrent);
+    if (visible != popup) popup.hide();
+    else if (popup.hide == null) dismiss();
+    else watch();
   }
 
-  static String text(Object value) {
-    Object contents = value instanceof Map<?, ?> map ? map.get("contents") : null;
-    if (contents instanceof Map<?, ?> markup) contents = markup.get("value");
-    return contents instanceof String text && !text.isBlank() ? text : null;
+  private final class VisiblePopup {
+    private Runnable hide;
+
+    boolean dismissIfCurrent() {
+      // A close signal queued by a replaced popup must not close or take focus from its successor.
+      if (visible != this) return false;
+      dismiss();
+      return true;
+    }
+
+    void hide() {
+      if (hide != null) hide.run();
+    }
   }
 
-  private static Runnable popup(InlineSourceArea area, JToolTip tip, Point anchor) {
-    if (!area.isShowing()) return null;
-    var point = new Point(anchor);
-    SwingUtilities.convertPointToScreen(point, area);
-    var config = area.getGraphicsConfiguration();
-    var screen = new Rectangle(config.getBounds());
-    var insets = Toolkit.getDefaultToolkit().getScreenInsets(config);
-    screen.x += insets.left;
-    screen.y += insets.top;
-    screen.width -= insets.left + insets.right;
-    screen.height -= insets.top + insets.bottom;
-    var size = tip.getPreferredSize();
-    int gap = UIScale.scale(StudioTheme.px("space-12"));
-    int x = Math.max(screen.x, Math.min(point.x, screen.x + screen.width - size.width));
-    int y =
-        Math.max(
-            screen.y,
-            point.y + gap + size.height <= screen.y + screen.height
-                ? point.y + gap
-                : point.y - gap - size.height);
-    var popup = PopupFactory.getSharedInstance().getPopup(area, tip, x, y);
-    popup.show();
-    return popup::hide;
+  private Rectangle caretBounds(int offset) {
+    try {
+      var shape = area.modelToView2D(offset);
+      if (shape == null) return null;
+      var bounds = shape.getBounds();
+      bounds.width = Math.max(1, bounds.width);
+      return bounds;
+    } catch (BadLocationException invalidPosition) {
+      return null;
+    }
+  }
+
+  private static Rectangle pointBounds(Point point) {
+    return new Rectangle(point.x, point.y, 1, 1);
+  }
+
+  private void viewportChanged() {
+    var current = viewport.getViewRect();
+    if (current.equals(view)) return;
+    view = current;
+    dismiss();
+  }
+
+  private void visibilityChanged(HierarchyEvent event) {
+    if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !area.isShowing()) {
+      dismiss();
+    }
+  }
+
+  private void documentReplaced(PropertyChangeEvent event) {
+    dismiss();
+    if (event.getOldValue() instanceof Document previous) previous.removeDocumentListener(this);
+    if (event.getNewValue() instanceof Document current) current.addDocumentListener(this);
   }
 
   @Override
   public void mouseDragged(MouseEvent event) {
-    dismiss();
+    if (mode == Mode.PREVIEW) dismiss();
   }
 
   @Override
   public void mouseExited(MouseEvent event) {
-    dismiss();
+    if (mode == Mode.PREVIEW) dismiss();
   }
 
   @Override
@@ -232,30 +300,55 @@ final class DocumentationHover extends MouseAdapter implements DocumentListener 
   }
 
   private boolean keyPressed(KeyEvent event) {
-    if (event.getID() != KeyEvent.KEY_PRESSED) return false;
+    if (event.getID() != KeyEvent.KEY_PRESSED
+        || SwingUtilities.getWindowAncestor(event.getComponent())
+            != SwingUtilities.getWindowAncestor(area)) return false;
     boolean handled =
-        event.getKeyCode() == KeyEvent.VK_ESCAPE && (hidePopup != null || pending != null);
+        event.getKeyCode() == KeyEvent.VK_ESCAPE && (visible != null || pending != null);
     dismiss();
     return handled;
   }
 
-  private void watchKeys() {
-    if (watchingKeys) return;
-    watchingKeys = true;
+  private static boolean menuOpen() {
+    return MenuSelectionManager.defaultManager().getSelectedPath().length != 0;
+  }
+
+  private void watch() {
+    if (watching) return;
+    watching = true;
     KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dismissOnKey);
+    MenuSelectionManager.defaultManager().addChangeListener(menuChanged);
   }
 
   void dismiss() {
     delay.stop();
     pointer = null;
-    var reply = pending;
-    pending = null;
-    if (reply != null) reply.reply().cancel(false);
-    if (hidePopup != null) hidePopup.run();
-    hidePopup = null;
-    if (watchingKeys) {
+    mode = null;
+    if (watching) {
       KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dismissOnKey);
-      watchingKeys = false;
+      MenuSelectionManager.defaultManager().removeChangeListener(menuChanged);
+      watching = false;
     }
+    var reply = pending;
+    var popup = visible;
+    pending = null;
+    visible = null;
+    if (reply != null) reply.reply().cancel(false);
+    if (popup != null) popup.hide();
+  }
+
+  void dispose() {
+    disposed = true;
+    dismiss();
+    request = null;
+    area.removeMouseListener(this);
+    area.removeMouseMotionListener(this);
+    area.removeCaretListener(caretMoved);
+    area.removeFocusListener(sourceFocus);
+    area.getDocument().removeDocumentListener(this);
+    area.removePropertyChangeListener("document", documentReplaced);
+    area.removeHierarchyListener(visibilityChanged);
+    area.removeHierarchyBoundsListener(anchorMoved);
+    viewport.removeChangeListener(viewportChanged);
   }
 }

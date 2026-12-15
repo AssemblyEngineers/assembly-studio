@@ -33,7 +33,7 @@ public final class Markdown {
   /// How deep bold and italics nest before a marker is left as its characters.
   static final int DEPTH = 6;
 
-  private static final String ESCAPED = "\\`*_{}[]()#+-.!|<>~";
+  private static final String ESCAPED = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
   private Markdown() {}
 
@@ -74,19 +74,25 @@ public final class Markdown {
 
   /// Reads a reply into its blocks, in order.
   public static List<Block> read(String text) {
+    return read(text, false);
+  }
+
+  static List<Block> read(String text, boolean keepLineBreaks) {
     var lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
-    return new BlockReader(lines).read();
+    return new BlockReader(lines, keepLineBreaks).read();
   }
 
   private static final class BlockReader {
     private final String[] lines;
+    private final boolean keepLineBreaks;
     private final List<Block> blocks = new ArrayList<>();
     private final StringBuilder paragraph = new StringBuilder();
     private Kind open = Kind.PARAGRAPH;
     private Item openItem;
 
-    BlockReader(String[] lines) {
+    BlockReader(String[] lines, boolean keepLineBreaks) {
       this.lines = lines;
+      this.keepLineBreaks = keepLineBreaks;
     }
 
     List<Block> read() {
@@ -123,8 +129,9 @@ public final class Markdown {
 
     private int readFence(int at, String fence) {
       var code = new StringBuilder();
+      int first = at;
       for (; at < lines.length && !lines[at].strip().startsWith(fence); at++) {
-        if (!code.isEmpty()) code.append('\n');
+        if (at != first) code.append('\n');
         code.append(lines[at]);
       }
       blocks.add(
@@ -145,12 +152,12 @@ public final class Markdown {
         appendWords(trimmed.substring(1).strip());
       } else {
         // A line that starts nothing new carries on the paragraph, item or quote before it.
-        appendWords(trimmed);
+        appendWords(keepLineBreaks ? line : trimmed);
       }
     }
 
     private void appendWords(String words) {
-      if (!paragraph.isEmpty()) paragraph.append(' ');
+      if (!paragraph.isEmpty()) paragraph.append(keepLineBreaks ? '\n' : ' ');
       paragraph.append(words);
     }
 

@@ -17,6 +17,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.fife.ui.autocomplete.AutoCompletion;
+import org.fife.ui.autocomplete.AutoCompletionEvent;
 import org.fife.ui.autocomplete.DescWindowVisibility;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
@@ -195,32 +196,29 @@ public final class AeEditor {
   public record HoverRequest(CompletableFuture<Object> reply, BooleanSupplier current) {}
 
   public void guardedHoverRequests(IntFunction<HoverRequest> request) {
-    documentation.guardedRequests(request);
+    documentation.guardedRequests(
+        request == null
+            ? null
+            : offset -> completion.isPopupVisible() ? null : request.apply(offset));
   }
 
   public void showDocumentation(int offset) {
     showDocumentation(offset, null);
   }
 
-  /// Uses the command's captured query while keeping the usual hover dismissal behavior.
+  /// Reads help at the command's captured source position.
   public void showDocumentation(int offset, Supplier<HoverRequest> request) {
-    try {
-      var at = area.modelToView2D(offset);
-      if (at == null) return;
-      var point = new Point((int) at.getX(), (int) at.getMaxY());
-      if (request == null) documentation.ask(offset, point);
-      else documentation.ask(point, request);
-    } catch (BadLocationException impossible) {
-      throw new IllegalStateException(impossible);
-    }
+    completion.hideChildWindows();
+    documentation.askDetails(offset, request);
   }
 
   public void showDocumentation(Object reply, Point point) {
-    documentation.show(reply, point);
+    completion.hideChildWindows();
+    documentation.showDetails(reply, point);
   }
 
   public static boolean hasDocumentation(Object reply) {
-    return DocumentationHover.text(reply) != null;
+    return LanguageDocumentation.read(reply) != null;
   }
 
   public boolean hasFindingAt(int line) {
@@ -285,7 +283,7 @@ public final class AeEditor {
   public void dispose() {
     removeThemeListener.run();
     if (isDesignFile()) {
-      documentation.dismiss();
+      documentation.dispose();
       completion.uninstall();
       area.removeParser(parser);
     }
@@ -319,6 +317,9 @@ public final class AeEditor {
     completion.setAutoActivationEnabled(true);
     completion.setAutoActivationDelay(COMPLETION_DELAY_MILLIS);
     completion.setListCellRenderer(new AeCompletionProvider.Renderer());
+    completion.addAutoCompletionListener(event -> {
+      if (event.getEventType() == AutoCompletionEvent.Type.POPUP_SHOWN) documentation.dismiss();
+    });
     completion.install(area);
     area.addCaretListener(event -> completionProvider.invalidate());
     area.getDocument()

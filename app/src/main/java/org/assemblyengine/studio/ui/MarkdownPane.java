@@ -32,6 +32,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 public final class MarkdownPane extends JTextPane {
   private String source = "";
   private boolean plain;
+  private boolean keepLineBreaks;
   private boolean slantStrong;
 
   public MarkdownPane() {
@@ -62,8 +63,15 @@ public final class MarkdownPane extends JTextPane {
   /// Shows `markdown`, replacing what was shown. A reply longer than [Markdown#LIMIT] is shown as
   /// the plain text it is.
   public void setMarkdown(String markdown) {
+    setMarkdown(markdown, false);
+  }
+
+  /// Shows Markdown with optional hard line breaks within a block. Language help uses authored line
+  /// breaks to distinguish member names, descriptions and allowed values within a group.
+  public void setMarkdown(String markdown, boolean keepLineBreaks) {
     source = markdown;
     plain = markdown.length() > Markdown.LIMIT;
+    this.keepLineBreaks = keepLineBreaks;
     render();
   }
 
@@ -133,7 +141,7 @@ public final class MarkdownPane extends JTextPane {
                     0,
                     "",
                     List.of(new Markdown.Span(source, false, false, false))))
-            : Markdown.read(source);
+            : Markdown.read(source, keepLineBreaks);
     try {
       for (int index = 0; index < blocks.size(); index++) {
         var next = index + 1 < blocks.size() ? blocks.get(index + 1) : null;
@@ -171,10 +179,12 @@ public final class MarkdownPane extends JTextPane {
       document.insertString(
           document.getLength(), span.text(), run(face, span.bold() || heading, span.italic()));
     }
-    if (next != null)
-      document.insertString(document.getLength(), "\n", run(style.body(), false, false));
+    int end = document.getLength();
+    if (next != null) document.insertString(end, "\n", run(style.body(), false, false));
     document.setParagraphAttributes(start, document.getLength() - start, paragraph, false);
-    if (block.kind() == Markdown.Kind.CODE) keepCodeLinesTogether(document, start, block.text());
+    if (block.kind() == Markdown.Kind.CODE || keepLineBreaks) {
+      keepBlockLinesTogether(document, start, end);
+    }
   }
 
   private static float spaceBelow(Markdown.Block block, Markdown.Block next, int gap) {
@@ -186,14 +196,13 @@ public final class MarkdownPane extends JTextPane {
         : gap;
   }
 
-  private static void keepCodeLinesTogether(
-      DefaultStyledDocument document, int start, String code) {
-    // Each line of a code block is a paragraph of its own. Only the last stands apart.
-    int lastBreak = code.lastIndexOf('\n');
-    if (lastBreak <= 0) return;
+  private static void keepBlockLinesTogether(DefaultStyledDocument document, int start, int end) {
+    // Authored line breaks make separate Swing paragraphs. Only the end of the block gets a gap.
+    int lastLine = document.getParagraphElement(end).getStartOffset();
+    if (lastLine <= start) return;
     var paragraph = new SimpleAttributeSet();
     StyleConstants.setSpaceBelow(paragraph, 0);
-    document.setParagraphAttributes(start, lastBreak + 1, paragraph, false);
+    document.setParagraphAttributes(start, lastLine - start, paragraph, false);
   }
 
   private SimpleAttributeSet run(Font face, boolean bold, boolean italic) {
