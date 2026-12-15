@@ -547,10 +547,8 @@ public final class Proposal {
   }
 
   private void requireActiveAgentReview(ProposalView shown) throws StaleReview {
-    if (view != shown
-        || !isTentativeAgentReview()
-        || reopenedAcceptance != null
-        || view.interruptedRestore().isPresent())
+    // A stopped restore is a report. The store still refuses a replayable journal at commit.
+    if (view != shown || !isTentativeAgentReview() || reopenedAcceptance != null)
       throw new StaleReview("This agent review changed. Open Review again.");
   }
 
@@ -1346,7 +1344,20 @@ public final class Proposal {
             acceptedSolveReceipt(),
             fileDecisions,
             store.nextNumber(),
-            store.interruptedRestore());
+            restoreReport());
+  }
+
+  private Optional<RestoreConflict> restoreReport() {
+    var report = store.interruptedRestore();
+    if (!isTentativeAgentReview()) return report;
+    long checkpoint = currentId();
+    // Review restores save a backup from the same sequence after taking their checkpoint.
+    // Every later agent checkpoint follows that backup, even after reopening the site.
+    return report.filter(stopped ->
+        stopped
+            .applied()
+            .map(restore -> restore.source().id() == checkpoint)
+            .orElseGet(() -> stopped.backup().orElse(0) > checkpoint));
   }
 
   /// Most transitions follow a committed checkpoint change. Even when its metadata write fails, the

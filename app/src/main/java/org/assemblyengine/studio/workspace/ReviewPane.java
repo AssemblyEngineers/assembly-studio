@@ -233,11 +233,27 @@ final class ReviewPane extends ToolWindow {
       String checkAction,
       boolean reopened,
       boolean cellsPending) {
+    showAgent(
+        next,
+        saved,
+        new ReviewDecisions.Presentation(decisions, reopened, ""),
+        checked,
+        checkAction,
+        cellsPending);
+  }
+
+  void showAgent(
+      Review next,
+      int saved,
+      ReviewDecisions.Presentation decisions,
+      String checked,
+      String checkAction,
+      boolean cellsPending) {
     forgetCheckpointSource();
     proposalFiles.showComments(commentBox);
     review = next;
     agentReview = true;
-    proposalFiles.showReview(next, saved, decisions, checked, checkAction, reopened, cellsPending);
+    proposalFiles.showReview(next, saved, decisions, checked, checkAction, cellsPending);
     updateAbout();
     cards.show(content, "agentReview");
   }

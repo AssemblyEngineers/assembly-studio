@@ -45,6 +45,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.Standing;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Finish;
+import org.assemblyengine.studio.workspace.ReviewDecisions.Presentation;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
 final class ProposalFiles extends StudioPanel {
@@ -453,10 +454,9 @@ final class ProposalFiles extends StudioPanel {
   void showReview(
       Review next,
       int saved,
-      Map<String, FileDecision> states,
+      Presentation shown,
       String check,
       String checkAction,
-      boolean reopened,
       boolean cellsPending) {
     boolean newReview = review == null || next.checkpoint() != review.checkpoint();
     var selectedFile = list.getSelectedValue();
@@ -464,8 +464,8 @@ final class ProposalFiles extends StudioPanel {
     if (newReview) diffFile = null;
     boolean filesChanged = newReview || !review.files().equals(next.files());
     review = next;
-    decisions = Map.copyOf(states);
-    this.reopened = reopened;
+    decisions = shown.files();
+    reopened = shown.reopened();
     changing = true;
     try {
       if (filesChanged) replaceFileRows(next.files(), path);
@@ -478,7 +478,7 @@ final class ProposalFiles extends StudioPanel {
       setAddresses(List.of());
       forgetFindings();
     }
-    showDecisionScope();
+    showDecisionScope(shown.finishAdvice());
     if (closeUnchanged.isVisible()) showCheck("", null);
     else showCheck(check, checkAction);
     selection();
@@ -533,7 +533,7 @@ final class ProposalFiles extends StudioPanel {
     return summary + "\nThe saved design uses " + paths + ". Those existing files stay in place.";
   }
 
-  private void showDecisionScope() {
+  private void showDecisionScope(String finishAdvice) {
     var pending = pending();
     int undecided = pending.size();
     var finish = reopened ? null : ReviewDecisions.finish(pending, decisions);
@@ -559,6 +559,7 @@ final class ProposalFiles extends StudioPanel {
               + " files first.";
     else if (undecided < rows.size())
       help = "Keep changes and Undo changes apply only to files still to decide.";
+    if (!finishAdvice.isEmpty()) help = finishAdvice + "\n" + help;
     decisionHelp.setText(help);
     decisionHelp.setVisible(!help.isEmpty());
   }

@@ -44,6 +44,12 @@ final class ReviewDecisions {
     KEPT
   }
 
+  record Presentation(Map<String, FileDecision> files, boolean reopened, String finishAdvice) {
+    Presentation {
+      files = Map.copyOf(files);
+    }
+  }
+
   sealed interface Admission permits Block, Decision {}
 
   sealed interface KeepAdmission permits Block, KeepDecision {}
@@ -174,7 +180,7 @@ final class ReviewDecisions {
     return file != null && !decisions.containsKey(file.path());
   }
 
-  /// An Undo row describes archived bytes. A Keep row still describes a difference on disk.
+  /// Undo rows describe archived bytes. Kept rows still differ on disk.
   static Finish finish(List<FileDiff> pending, Map<String, FileDecision> decisions) {
     if (!pending.isEmpty()) return null;
     return decisions.containsValue(FileDecision.KEPT) ? Finish.KEPT : Finish.UNCHANGED;
@@ -187,14 +193,25 @@ final class ReviewDecisions {
   }
 
   Finish agentFinish() {
-    return activeAgentFiles() ? finish(pending, view.decidedFiles()) : null;
+    return agentFiles && view.agentProposal() && !view.reopened()
+        ? finish(pending, view.decidedFiles())
+        : null;
   }
 
-  private boolean activeAgentFiles() {
-    return agentFiles
-        && view.agentProposal()
-        && !view.reopened()
-        && view.interruptedRestore().isEmpty();
+  Presentation presentation() {
+    return new Presentation(view.decidedFiles(), view.reopened(), finishAdvice());
+  }
+
+  private String finishAdvice() {
+    var stopped = view.interruptedRestore().orElse(null);
+    if (stopped == null || agentFinish() == null) return "";
+    var backup = stopped.backup();
+    return "The earlier restore stopped at "
+        + stopped.path()
+        + ". Finishing this review leaves your saved files as they are."
+        + (backup.isPresent()
+            ? " You can recover checkpoint " + backup.getAsLong() + " after closing Review."
+            : "");
   }
 
   Path conflict(List<Path> dirty) {

@@ -3064,10 +3064,9 @@ final class ProposalController implements AutoCloseable {
     pane.showAgent(
         made,
         state.checkpoint().orElseThrow().designFiles().size(),
-        state.decidedFiles(),
+        decisions.presentation(),
         check.message(),
         check.action(),
-        reopened,
         cellsPending);
     pane.proposalFiles.setFindings(
         findings,

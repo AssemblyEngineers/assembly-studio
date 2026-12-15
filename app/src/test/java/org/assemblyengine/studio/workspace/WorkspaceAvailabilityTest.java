@@ -240,6 +240,7 @@ class WorkspaceAvailabilityTest {
           plan.retry-renders plan.stop-render
           plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat
+          review.close-unchanged
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
           """);
 
@@ -330,6 +331,7 @@ class WorkspaceAvailabilityTest {
           plan.retry-renders plan.stop-render
           plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat plan.repeat
+          review.close-unchanged
           checkpoint.recover
           """);
 
