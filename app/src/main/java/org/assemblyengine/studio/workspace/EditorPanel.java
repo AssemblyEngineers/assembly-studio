@@ -94,6 +94,8 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadGuard;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadState;
+import org.assemblyengine.studio.workspace.EditorFileOperations.DiskRead;
+import org.assemblyengine.studio.workspace.EditorFileOperations.OpenDocument;
 import org.assemblyengine.studio.workspace.EditorLanguageActions.PositionalAction;
 import org.assemblyengine.studio.workspace.EditorNavigation.Destination;
 import org.assemblyengine.studio.workspace.EditorNavigation.Location;
@@ -2259,7 +2261,7 @@ final class EditorPanel extends ToolWindow {
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
-    var targets = new HashMap<String, ReplayDocument>();
+    var targets = new HashMap<String, OpenDocument>();
     for (var change : decision.files().changes()) {
       var tab = openTab(Path.of(change.path()));
       if (tab == null) continue;
@@ -2273,7 +2275,7 @@ final class EditorPanel extends ToolWindow {
                 + " has changed. Your changes are kept.");
         return;
       }
-      targets.put(change.path(), new ReplayDocument(tab, tab.buffer.document()));
+      targets.put(change.path(), OpenDocument.capture(tab));
     }
     var approved = TabRevisions.capture(orderedTabs);
     busy = true;
@@ -2296,12 +2298,12 @@ final class EditorPanel extends ToolWindow {
       var problem = failure;
       var observations =
           problem == null
-              ? Map.<ReplayDocument, ReloadSnapshot>of()
-              : readRefusedReplay(targets, result);
+              ? List.<DiskRead>of()
+              : EditorFileOperations.readRefusedReplay(targets, result);
       deliver.accept(
           SwingUtilities::invokeLater,
           () -> {
-            showRefusedReplay(observations);
+            fileOperations.showRefusedReplay(observations);
             if (result == null) {
               finishCheckpointReplay();
               done.accept(problem);
@@ -2336,36 +2338,6 @@ final class EditorPanel extends ToolWindow {
             .filter(approved::includes)
             .filter(tab -> !keepOpen.contains(tab.editor.file()))
             .toList());
-  }
-
-  private record ReplayDocument(Tab tab, StudioDocument document) {}
-
-  private static Map<ReplayDocument, ReloadSnapshot> readRefusedReplay(
-      Map<String, ReplayDocument> targets, CheckpointStore.Restoration completed) {
-    var reads = new HashMap<ReplayDocument, ReloadSnapshot>();
-    targets.forEach((path, target) -> {
-      // The normal restore publication reconciles the writes that reached disk.
-      if (completed != null
-          && (completed.written().contains(path) || completed.deleted().contains(path))) return;
-      try {
-        reads.put(target, target.document().readReload());
-      } catch (IOException | RuntimeException unreadable) {
-        // A failed read gives no disk text to compare. The original refusal still applies.
-      }
-    });
-    return reads;
-  }
-
-  private void showRefusedReplay(Map<ReplayDocument, ReloadSnapshot> observations) {
-    if (disposed) return;
-    observations.forEach((target, disk) -> {
-      var tab = target.tab();
-      if (!hasOpenTab(tab) || tab.buffer.document() != target.document()) return;
-      var text = disk.text();
-      // Keep the accepted baseline and the source history, including typing already on Redo.
-      var divergence = target.document().holds(disk) || tab.buffer.keptOver(text) ? null : text;
-      if (tab.buffer.showDiskChange(divergence)) refreshTab(tab);
-    });
   }
 
   private void finishCheckpointReplay() {

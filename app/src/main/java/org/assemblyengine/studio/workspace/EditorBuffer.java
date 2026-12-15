@@ -23,6 +23,7 @@ final class EditorBuffer {
   private String keptOver;
   private long editRevision;
   private long baselineRevision;
+  private long diskDecisionRevision;
   private long caretRevision;
   private long textRevision = -1;
   private String cachedText;
@@ -54,10 +55,8 @@ final class EditorBuffer {
   /// A restore removed the file after the builder resumed editing. Even undoing that typing cannot
   /// make the old saved text clean while the disk file is absent.
   void removedDuringEdit() {
-    baselineRevision++;
     removed = true;
-    conflict = null;
-    keptOver = null;
+    baselineChanged();
   }
 
   long editRevision() {
@@ -105,11 +104,22 @@ final class EditorBuffer {
   }
 
   void saved(String snapshot) {
-    baselineRevision++;
     savedText = snapshot;
     removed = false;
+    baselineChanged();
+  }
+
+  private void baselineChanged() {
+    baselineRevision++;
+    diskDecisionRevision++;
     conflict = null;
     keptOver = null;
+  }
+
+  /// A watcher read can follow typing, but it must be refreshed after a baseline or disk decision
+  /// changes. An empty banner can hide a conflict that was both raised and settled during the read.
+  long diskDecisionRevision() {
+    return diskDecisionRevision;
   }
 
   DiskConflict conflict() {
@@ -123,11 +133,14 @@ final class EditorBuffer {
   boolean showDiskChange(String disk) {
     if (Objects.equals(diskChange(), disk)) return false;
     conflict = disk == null ? null : new DiskConflict(disk);
+    diskDecisionRevision++;
     return true;
   }
 
   void keepOver(String disk) {
+    if (Objects.equals(keptOver, disk)) return;
     keptOver = disk;
+    diskDecisionRevision++;
   }
 
   boolean keptOver(String disk) {

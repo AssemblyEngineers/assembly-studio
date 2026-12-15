@@ -69,6 +69,19 @@ class EditorBufferTest {
   }
 
   @Test
+  void acknowledgingDiskTextSupersedesAReadEvenWithoutABanner() throws IOException {
+    var buffer = fixture().buffer();
+    long before = buffer.diskDecisionRevision();
+
+    buffer.keepOver("reviewed text");
+    long acknowledged = buffer.diskDecisionRevision();
+    assertNotEquals(before, acknowledged);
+
+    buffer.keepOver("reviewed text");
+    assertEquals(acknowledged, buffer.diskDecisionRevision());
+  }
+
+  @Test
   void undoOfDiscardRestoresThePreviousConflictBaseline() throws IOException {
     var file = fixture();
     var buffer = file.buffer();

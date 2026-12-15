@@ -17,6 +17,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
@@ -46,6 +47,11 @@ final class EditorFileOperations {
   private enum DiskRequest {
     FOLLOW,
     REFRESH
+  }
+
+  private enum DiskPolicy {
+    FOLLOW,
+    PRESERVE_HISTORY
   }
 
   private record DiskWait(SessionOperations operations, Runnable unsubscribe) {}
@@ -495,6 +501,27 @@ final class EditorFileOperations {
     done.accept(List.copyOf(failures));
   }
 
+  static List<DiskRead> readRefusedReplay(
+      Map<String, OpenDocument> targets, CheckpointStore.Restoration completed) {
+    // The normal restore publication reconciles the writes that reached disk.
+    return targets.entrySet().stream()
+        .filter(entry ->
+            completed == null
+                || (!completed.written().contains(entry.getKey())
+                    && !completed.deleted().contains(entry.getKey())))
+        .map(entry -> entry.getValue().read())
+        .toList();
+  }
+
+  void showRefusedReplay(List<DiskRead> reads) {
+    for (var read : reads) {
+      // An unreadable file has no disk text to compare. The original refusal still applies.
+      if (read.staged() == null) continue;
+      var target = read.target();
+      observeDisk(target.tab(), target.document(), read.staged(), DiskPolicy.PRESERVE_HISTORY);
+    }
+  }
+
   void followDisk(SessionOperations operations) {
     rememberDiskRequest(DiskRequest.FOLLOW);
     startFollowingDisk(operations);
@@ -528,16 +555,20 @@ final class EditorFileOperations {
     stopWaitingForDisk();
     var request = pendingDisk;
     pendingDisk = null;
-    var documents = editor.openTabs().stream().map(OpenDocument::capture).toList();
-    if (documents.isEmpty()) {
+    var decisions = new LinkedHashMap<OpenDocument, Long>();
+    for (var tab : editor.openTabs()) {
+      decisions.put(OpenDocument.capture(tab), tab.buffer.diskDecisionRevision());
+    }
+    if (decisions.isEmpty()) {
       recheckAfterRefresh(request);
       return;
     }
     // A background read leaves Undo available. Only one read can await publication at a time.
     readingDisk = true;
     queue.read(
-        () -> documents.stream().map(OpenDocument::read).toList(),
-        reads -> finishFollowingDisk(operations, request, reads));
+        () -> decisions.keySet().stream().map(OpenDocument::read).toList(),
+        reloadDelivery,
+        reads -> finishFollowingDisk(operations, request, decisions, reads));
   }
 
   private void stopWaitingForDisk() {
@@ -546,7 +577,7 @@ final class EditorFileOperations {
     diskWait = null;
   }
 
-  private record OpenDocument(Tab tab, StudioDocument document) {
+  record OpenDocument(Tab tab, StudioDocument document) {
     static OpenDocument capture(Tab tab) {
       return new OpenDocument(tab, tab.buffer.document());
     }
@@ -560,11 +591,13 @@ final class EditorFileOperations {
     }
   }
 
-  private record DiskRead(
-      OpenDocument target, StudioDocument.ReloadSnapshot staged, Exception failure) {}
+  record DiskRead(OpenDocument target, StudioDocument.ReloadSnapshot staged, Exception failure) {}
 
   private void finishFollowingDisk(
-      SessionOperations operations, DiskRequest request, List<DiskRead> reads) {
+      SessionOperations operations,
+      DiskRequest request,
+      Map<OpenDocument, Long> decisions,
+      List<DiskRead> reads) {
     try {
       if (editor.formatDisposed() || editor.disposalDeferred()) return;
       if (editor.fileOperationBlocked()) {
@@ -572,8 +605,8 @@ final class EditorFileOperations {
         rememberDiskRequest(request);
         return;
       }
-      publishDiskReads(reads);
-      recheckAfterRefresh(request);
+      if (publishDiskReads(decisions, reads)) rememberDiskRequest(request);
+      else recheckAfterRefresh(request);
     } finally {
       readingDisk = false;
       startFollowingDisk(operations);
@@ -584,38 +617,60 @@ final class EditorFileOperations {
     if (request == DiskRequest.REFRESH && !editor.formatDisposed()) lsp.watchedFilesChanged();
   }
 
-  private void publishDiskReads(List<DiskRead> reads) {
+  /// Reports whether a later disk decision requires another read before the engine refresh.
+  private boolean publishDiskReads(Map<OpenDocument, Long> decisions, List<DiskRead> reads) {
     boolean reloaded = false;
+    boolean superseded = false;
     for (var read : reads) {
       var target = read.target();
+      var tab = target.tab();
+      if (!stillOpen(tab, target.document())) continue;
+      if (decisions.get(target) != tab.buffer.diskDecisionRevision()) {
+        superseded = true;
+        continue;
+      }
       // A later change or restore can settle an unreadable file, including a deleted file.
       if (read.staged() != null)
-        reloaded |=
-            settleDisk(target.tab(), target.document(), read.staged()) == DiskCheck.RELOADED;
+        reloaded |= settleDisk(tab, target.document(), read.staged()) == DiskCheck.RELOADED;
     }
     if (reloaded) editor.notifyStateChanged();
+    return superseded;
   }
 
   /// A read only applies to the original open document. Dirty text survives and the banner refers
   /// to the exact version that was observed.
   DiskCheck settleDisk(Tab tab, StudioDocument document, StudioDocument.ReloadSnapshot disk) {
+    var prior = tab.buffer.conflict();
+    var result = observeDisk(tab, document, disk, DiskPolicy.FOLLOW);
+    if (tab.buffer.conflict() != prior) editor.notifyStateChanged();
+    return result;
+  }
+
+  private DiskCheck observeDisk(
+      Tab tab, StudioDocument document, StudioDocument.ReloadSnapshot disk, DiskPolicy policy) {
     if (editor.formatDisposed() || !stillOpen(tab, document)) return DiskCheck.SAME;
-    if (document.holds(disk)) {
-      showDiskChange(tab, null);
+    var buffer = tab.buffer;
+    var text = disk.text();
+    if (document.holds(disk) || buffer.keptOver(text)) {
+      refreshDiskChange(tab, null);
       return DiskCheck.SAME;
     }
-    if (!tab.buffer.dirty()) {
-      tab.buffer.publishReload(disk);
-      editor.showReloaded(tab);
-      externalReload.accept(tab.editor.file(), disk.text());
-      return DiskCheck.RELOADED;
+    if (policy == DiskPolicy.FOLLOW) {
+      boolean dirty = buffer.dirty();
+      // A clean buffer may have a draft on Redo. An unresolved conflict protects that history.
+      if (!dirty && buffer.conflict() == null) {
+        buffer.publishReload(disk);
+        editor.showReloaded(tab);
+        externalReload.accept(tab.editor.file(), text);
+        return DiskCheck.RELOADED;
+      }
+      if (dirty && editor.diskOwnedElsewhere()) {
+        buffer.keepOver(text);
+        refreshDiskChange(tab, null);
+        return DiskCheck.SAME;
+      }
     }
-    if (editor.diskOwnedElsewhere()) tab.buffer.keepOver(disk.text());
-    if (tab.buffer.keptOver(disk.text())) {
-      showDiskChange(tab, null);
-      return DiskCheck.SAME;
-    }
-    showDiskChange(tab, disk.text());
+    refreshDiskChange(tab, text);
     return DiskCheck.CHANGED;
   }
 
@@ -624,9 +679,13 @@ final class EditorFileOperations {
   }
 
   private void showDiskChange(Tab tab, String disk) {
-    if (!tab.buffer.showDiskChange(disk)) return;
+    if (refreshDiskChange(tab, disk)) editor.notifyStateChanged();
+  }
+
+  private boolean refreshDiskChange(Tab tab, String disk) {
+    if (!tab.buffer.showDiskChange(disk)) return false;
     editor.refreshTab(tab);
-    editor.notifyStateChanged();
+    return true;
   }
 
   void keepVersion(Tab tab) {

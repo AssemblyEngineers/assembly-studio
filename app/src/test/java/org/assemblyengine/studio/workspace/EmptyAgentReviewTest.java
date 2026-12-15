@@ -37,6 +37,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
@@ -63,6 +64,7 @@ class EmptyAgentReviewTest {
   private static final String DRAFT = "\n# Builder’s draft\n";
 
   @TempDir Path temporary;
+  private final SessionOperations operations = new SessionOperations();
   private Path site;
   private WorkspaceView view;
   private ProposalController review;
@@ -79,8 +81,17 @@ class EmptyAgentReviewTest {
     preferences.setSiteTrust(site, false);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
+      var mutations = new MutationRuns();
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          new WorkspaceView(
+              DemoSite.openLocal(site),
+              path -> {},
+              theme -> {},
+              null,
+              preferences,
+              mutations,
+              new LocalCommandRuns(mutations.ownership()),
+              operations);
       review = view.proposals();
       view.stopWatchingSiteForTest();
       review.cellsForTest(EmptyAgentReviewTest::noCells);
@@ -516,6 +527,63 @@ class EmptyAgentReviewTest {
 
   @Test
   void refusedAcceptanceUndoKeepsTheEditorHistoryAndShowsTheExternalSave() throws Exception {
+    undoTypingAfterAcceptance();
+    refuseAcceptanceUndo();
+    followDisk();
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(source(GATE, 3), onEdt(() -> view.editorPanel().current().buffer.diskChange()));
+  }
+
+  @Test
+  void keepingTheVersionAfterRefusalSupersedesAnEarlierDiskRead() throws Exception {
+    undoTypingAfterAcceptance();
+    var editor = view.editorPanel();
+    var staged = new CompletableFuture<Runnable>();
+    write(GATE, 4);
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(editor.diskObservation());
+      editor.reloadDeliveryForTest(staged::complete);
+      editor.followDisk();
+    });
+    var publish = staged.get(10, TimeUnit.SECONDS);
+    refuseAcceptanceUndo();
+    run(EditorPanel.KEEP_MY_VERSION);
+    awaitDiskWork(() -> {
+      editor.reloadDeliveryForTest(SwingUtilities::invokeLater);
+      publish.run();
+    });
+
+    assertNull(onEdt(editor::diskObservation));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(editor::currentText));
+    assertSaved(GATE, 3);
+  }
+
+  @Test
+  void aRefusedAcceptanceCanStillCompareAndReloadTheFile() throws Exception {
+    undoTypingAfterAcceptance();
+    refuseAcceptanceUndo();
+    var editor = view.editorPanel();
+    run(EditorPanel.COMPARE_WITH_DISK);
+    assertTrue(onEdt(editor::comparing));
+    followDisk();
+    assertTrue(onEdt(editor::comparing));
+
+    write(GATE, 4);
+    followDisk();
+    assertFalse(onEdt(editor::comparing));
+    assertEquals(source(GATE, 2), onEdt(editor::currentText));
+    assertEquals(source(GATE, 4), onEdt(() -> editor.diskObservation().text()));
+
+    run("file.reload");
+    awaitState(
+        () -> ("Reloaded " + GATE + ".").equals(view.statusBar().message()), "the file reload");
+    assertEquals(source(GATE, 4), onEdt(editor::currentText));
+    assertNull(onEdt(editor::diskObservation));
+  }
+
+  private void undoTypingAfterAcceptance() throws Exception {
     openEditor(GATE, "checkpoint.save");
     openReview();
     run(KEEP_FILE);
@@ -523,8 +591,10 @@ class EmptyAgentReviewTest {
     keepWhileTyping(GATE);
     awaitClosed();
     pressSourceHistory("edit.undo", "Undo Typing");
-    write(GATE, 3);
+  }
 
+  private void refuseAcceptanceUndo() throws Exception {
+    write(GATE, 3);
     pressSourceHistory("edit.undo", "Undo Keep agent changes");
     awaitState(
         () ->
@@ -533,10 +603,21 @@ class EmptyAgentReviewTest {
         "acceptance Undo refusal");
     assertSaved(GATE, 3);
     assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    assertFalse(onEdt(() -> view.editorPanel().currentDirty()));
     assertEquals(source(GATE, 3), onEdt(() -> view.editorPanel().current().buffer.diskChange()));
-    pressSourceHistory("edit.redo", "Redo Typing");
-    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
-    assertEquals(source(GATE, 3), onEdt(() -> view.editorPanel().current().buffer.diskChange()));
+  }
+
+  private void followDisk() throws Exception {
+    awaitDiskWork(view.editorPanel()::followDisk);
+  }
+
+  private void awaitDiskWork(Runnable action) throws Exception {
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      action.run();
+      operations.whenIdle(() -> idle.complete(null));
+    });
+    idle.get(10, TimeUnit.SECONDS);
   }
 
   @Test
