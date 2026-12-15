@@ -96,11 +96,11 @@ public final class LanguageServerSession implements LanguageServer {
       // Closed before the next one is made, so that one's process waits for this one's to end
       // rather than working in the same site beside it. Closing only queues the shutdown.
       old.close();
-      var next = new LiveLanguageServer(argv, cwd, environment, retained, timers.get());
-      command = List.copyOf(argv);
+      var selected = List.copyOf(argv);
+      var next = new LiveLanguageServer(selected, cwd, environment, retained, timers.get());
       documents.forEach(next::openDocument);
       unsubscribe.run();
-      replaceConnection(next);
+      replaceConnection(next, selected);
       var serverChanges =
           next.onChange(() -> {
             if (delegate == next) changed();
@@ -136,7 +136,7 @@ public final class LanguageServerSession implements LanguageServer {
     keepListed(old);
     unsubscribe.run();
     unsubscribe = () -> {};
-    replaceConnection(new UnavailableLanguageServer());
+    replaceConnection(new UnavailableLanguageServer(), command);
     for (var subscription : subscriptions) subscription.attach(delegate);
     return old;
   }
@@ -156,11 +156,30 @@ public final class LanguageServerSession implements LanguageServer {
     return generation;
   }
 
-  private void replaceConnection(LanguageServer next) {
+  private void replaceConnection(LanguageServer next, List<String> nextCommand) {
     synchronized (generationLock) {
       generation++;
       delegateGeneration = next.connectionGeneration();
+      command = nextCommand;
       delegate = next;
+    }
+  }
+
+  /// The identity of one launched connection. Requests made from it must use its generation.
+  public record Connection(long generation, List<String> command, Path site) {
+    public Connection {
+      command = List.copyOf(command);
+      Objects.requireNonNull(site);
+    }
+  }
+
+  /// Captures the site and command of the same generation without reading the filesystem.
+  public Optional<Connection> connection() {
+    synchronized (generationLock) {
+      if (!(delegate instanceof LiveLanguageServer live)) return Optional.empty();
+      long epoch = live.connectionGeneration();
+      long session = observeGeneration(epoch);
+      return live.connectedSite(epoch).map(site -> new Connection(session, command, site));
     }
   }
 

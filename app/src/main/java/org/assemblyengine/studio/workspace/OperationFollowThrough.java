@@ -13,6 +13,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.serve.RollbackComparison;
@@ -94,10 +95,24 @@ final class OperationFollowThrough {
             "Rollback receipt pairs must match the full receipt order");
     }
 
+    Path readConfiguration() {
+      return FetchWorld.reviewedConfiguration(reads, executable, site, server);
+    }
+
     boolean matchesReviewedTarget() {
-      return target != null
-          && !reads.isEmpty()
-          && target.matches(executable, site, Path.of(reads.getFirst().arguments().get(4)));
+      if (target == null) return false;
+      try {
+        return target.matches(executable, site, readConfiguration());
+      } catch (IllegalArgumentException changed) {
+        return false;
+      }
+    }
+
+    boolean matchesComparison(Query query) {
+      return !apply
+          && query.server().equals(server)
+          && query.planId().equals(plan)
+          && query.receipts().equals(reversals);
     }
   }
 
@@ -175,7 +190,8 @@ final class OperationFollowThrough {
     /// @param done what the check reported, or null when it did not report a result
     void check(Invocation check, Consumer<CheckEvents.Result> done);
 
-    /// The current operation may be superseded while the reviewed target is checked.
+    /// The query uses the observation this follow-through accepted. The operation may be superseded
+    /// while the reviewed target is checked.
     default void compare(
         Operation operation,
         Query query,
@@ -278,8 +294,7 @@ final class OperationFollowThrough {
             staged == null
                 ? "Reading the world on " + operation.server() + " again."
                 : "Reading the block list for the saved snapshot.");
-    var target = operation.target();
-    if (target == null) {
+    if (operation.target() == null && operation.reversals().isEmpty()) {
       read(refreshing);
       return;
     }

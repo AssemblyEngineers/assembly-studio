@@ -523,6 +523,18 @@ public final class LiveLanguageServer implements LanguageServer {
     return target == null ? 0 : target.epoch;
   }
 
+  /// The launched process's site, only while this transport still owns the epoch.
+  Optional<Path> connectedSite(long epoch) {
+    var target = transport;
+    return target != null
+            && target.epoch == epoch
+            && target.process != null
+            && !target.terminal
+            && !target.retiring
+        ? Optional.of(site)
+        : Optional.empty();
+  }
+
   @Override
   public void restart() {
     synchronized (this) {
@@ -783,7 +795,9 @@ public final class LiveLanguageServer implements LanguageServer {
     }
     Process spawned = null;
     try {
-      var builder = new ProcessBuilder(argv).directory(cwd.toFile());
+      // Launch, initialize and watch the same site used for process succession. A caller's
+      // alias may be redirected after the session chose its site.
+      var builder = new ProcessBuilder(argv).directory(site.toFile());
       if (environment != null) {
         builder.environment().clear();
         builder.environment().putAll(environment);
@@ -851,7 +865,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private Map<String, Object> initializeParameters() {
     var init = new LinkedHashMap<String, Object>();
     init.put("processId", ProcessHandle.current().pid());
-    init.put("rootUri", cwd.toUri().toString());
+    init.put("rootUri", site.toUri().toString());
     init.put(
         "capabilities",
         Map.of(
@@ -955,7 +969,7 @@ public final class LiveLanguageServer implements LanguageServer {
     try {
       var active =
           new SiteWatcher(
-              cwd,
+              site,
               reported -> watchedSiteChanges(reported, epoch),
               () -> {
                 if (epoch == generation && p.isAlive()) kill(p);
@@ -1300,11 +1314,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private void diagnosticsMessage(Map<String, Object> params, long epoch) {
     var target = transport;
     try {
-      Path file =
-          cwd.relativize(
-              Path.of(URI.create((String) params.get("uri"))).toAbsolutePath().normalize());
-      if (file.isAbsolute() || file.startsWith(".."))
-        throw new IllegalArgumentException("Invalid diagnostic path");
+      var file = path(Path.of(URI.create((String) params.get("uri"))).toAbsolutePath());
       var publication =
           diagnosticPublication(file, params.get("version"), params.get("diagnostics"), epoch);
       if (publication == null) return;
@@ -1565,14 +1575,16 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private Path path(Path file) {
-    Path p = file.isAbsolute() ? cwd.relativize(file.normalize()) : file.normalize();
+    var normalized = file.normalize();
+    var base = normalized.startsWith(site) ? site : cwd;
+    Path p = normalized.isAbsolute() ? base.relativize(normalized) : normalized;
     if (p.isAbsolute() || p.startsWith(".."))
       throw new IllegalArgumentException("Document outside site");
     return p;
   }
 
   private String uri(Path p) {
-    return cwd.resolve(p).toUri().toString();
+    return site.resolve(p).toUri().toString();
   }
 
   @Override
@@ -1727,8 +1739,8 @@ public final class LiveLanguageServer implements LanguageServer {
   public void watchedFilesChanged() {
     reportWatchedChanges(
         List.of(
-            Map.of("uri", cwd.resolve("ae.lock").toUri().toString(), "type", 2),
-            Map.of("uri", cwd.resolve("site.ae").toUri().toString(), "type", 2)));
+            Map.of("uri", uri(Path.of("ae.lock")), "type", 2),
+            Map.of("uri", uri(Path.of("site.ae")), "type", 2)));
   }
 
   @Override
@@ -1742,7 +1754,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!name.endsWith(".ae")) return name.equals("ae.lock") || name.endsWith(".jar");
     Doc open;
     synchronized (this) {
-      open = docs.get(cwd.relativize(file));
+      open = docs.get(site.relativize(file));
     }
     // Studio saving an already checked open buffer is not a second source edit.
     if (open == null
@@ -1765,7 +1777,7 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public synchronized void saveDocument(Path file, String savedText) {
     Path p = path(file);
-    written.put(cwd.resolve(p).toAbsolutePath().normalize(), sha256(savedText));
+    written.put(site.resolve(p).normalize(), sha256(savedText));
     markStale();
     if (initialized && docs.containsKey(p))
       queueDocument(

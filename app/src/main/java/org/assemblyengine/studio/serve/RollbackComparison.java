@@ -28,9 +28,10 @@ public sealed interface RollbackComparison
     }
   }
 
-  /// The identity of the comparison. The server name comes from the completed rollback, and the
-  /// snapshot is the full digest selected after the reviewed refresh, without a prefix. Receipts
-  /// are in reversal execution order, with each ID appearing once across both sides.
+  /// The identity of the comparison. The caller supplies the full, unprefixed snapshot digest from
+  /// a fresh fetch on the reviewed rollback server. A saved snapshot carries no source server, and
+  /// a resumed tiled fetch can reuse tiles from another server. Receipts are in reversal execution
+  /// order, with each ID appearing once across both sides.
   public record Query(String planId, String server, String snapshot, List<Receipt> receipts) {
     private static final Pattern PLAN = Pattern.compile("p-[0-9a-f]{16}");
     private static final Pattern SERVER = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
@@ -56,10 +57,11 @@ public sealed interface RollbackComparison
   /// A cell coordinate in the snapshot's dimension.
   public record At(int x, int y, int z) {}
 
-  /// The engine's comparison at the saved snapshot's tick. A zero difference count applies only to
-  /// the compared positions. Any positions left alone remain outside that result. The combined
-  /// count of compared and left positions fits in a signed Java int.
+  /// The engine's comparison of saved block samples. A zero difference count applies only to the
+  /// compared positions. Any positions left alone remain outside that result. The combined count of
+  /// compared and left positions fits in a signed Java int.
   ///
+  /// @param tick the earliest read tick among the saved samples, which can span multiple ticks
   /// @param compared unique positions compared, including differences
   /// @param different positions whose saved block state differed from the original
   /// @param left positions intentionally left alone, outside the comparison

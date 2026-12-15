@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 
@@ -14,6 +15,8 @@ import javax.swing.SwingUtilities;
 public final class FetchWorld {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
   private static final int LIMIT = 8 * 1024 * 1024;
+  private static final String TARGET_CHANGED =
+      "The engine or servers file has changed. Open Fetch world to review the current target.";
 
   @FunctionalInterface
   public interface Progress {
@@ -41,7 +44,8 @@ public final class FetchWorld {
   }
 
   /// Refuses anything but the pair [#invocations] builds, sharing one engine, site, file and
-  /// server.
+  /// server. In particular, the snapshot command excludes `--resume` because saved tiles do not
+  /// carry their source server.
   public static void validate(List<Invocation> invocations) {
     if (invocations.size() != 2) throw new IllegalArgumentException("Expected two commands.");
     var snapshot = invocations.get(0);
@@ -60,6 +64,18 @@ public final class FetchWorld {
     FetchSnapshotEvents.validateServer(a.get(6));
     if (!Path.of(a.get(4)).isAbsolute())
       throw new IllegalArgumentException("configuration path must be absolute");
+  }
+
+  /// The configuration named by a fresh pair for the reviewed operation.
+  public static Path reviewedConfiguration(
+      List<Invocation> invocations, Path executable, Path site, String server) {
+    validate(invocations);
+    var snapshot = invocations.getFirst();
+    if (!snapshot.executable().equals(executable)
+        || !snapshot.directory().equals(site)
+        || !snapshot.arguments().get(6).equals(server))
+      throw new IllegalArgumentException("The reads must match the reviewed operation's target.");
+    return Path.of(snapshot.arguments().get(4));
   }
 
   private static boolean isSnapshot(List<String> args) {
@@ -158,20 +174,42 @@ public final class FetchWorld {
       // A cancel that arrived before this runner existed still stops it.
       if (cancelled) current.cancel();
     }
-    var target = invocation.readTarget();
-    if (target != null
-        && !target.matches(invocation.executable(), invocation.directory(), Path.of(args.get(4)))) {
-      return new CommandReport(
-          "The engine or servers file has changed. Open Fetch world to review the current target.",
-          "",
-          "");
-    }
+    if (!matchesReadTarget(invocation)) return new CommandReport(TARGET_CHANGED, "", "");
+    var reusedTile = new AtomicBoolean();
     var result =
         current.run(
             invocation,
-            snapshot && progress != null ? event -> reportTiles(event, progress) : null);
+            snapshot
+                ? event -> {
+                  if ("progress".equals(event.name())
+                      && Boolean.TRUE.equals(event.fields().get("reused"))) reusedTile.set(true);
+                  if (progress != null) reportTiles(event, progress);
+                }
+                : null);
     return CommandSupport.report(
-        result, (stdout, exit) -> describeFetch(snapshot, args.get(6), stdout, exit));
+        result,
+        (stdout, exit) -> observeFetch(invocation, snapshot, reusedTile.get(), stdout, exit));
+  }
+
+  private static boolean matchesReadTarget(Invocation invocation) {
+    var target = invocation.readTarget();
+    return target == null
+        || target.matches(
+            invocation.executable(),
+            invocation.directory(),
+            Path.of(invocation.arguments().get(4)));
+  }
+
+  private static CommandReport observeFetch(
+      Invocation invocation, boolean snapshot, boolean reusedTile, String stdout, int exit) {
+    var report = describeFetch(snapshot, invocation.arguments().get(6), stdout, exit);
+    if (!(report.observation() instanceof CommandReport.Fetch fetch) || !fetch.stored())
+      return report;
+    // A resumed tile can carry samples from another server even when the command names this one.
+    if (reusedTile)
+      return new CommandReport("The engine reused saved tiles during the world read.", stdout, "");
+    // The launch check alone cannot catch a file that changed while the fetch ran.
+    return matchesReadTarget(invocation) ? report : new CommandReport(TARGET_CHANGED, stdout, "");
   }
 
   private static CommandReport describeFetch(

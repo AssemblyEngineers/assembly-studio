@@ -1,7 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,7 +13,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.json.Json;
@@ -27,6 +30,12 @@ final class PendingOperationCodec {
   private PendingOperationCodec() {}
 
   static String encode(State state) {
+    var root = fields(state);
+    if (canBindSnapshot(state)) root.put("snapshot_binding", snapshotBinding(root));
+    return Json.encode(root) + "\n";
+  }
+
+  private static Map<String, Object> fields(State state) {
     var operation = state.operation();
     var root = new LinkedHashMap<String, Object>();
     root.put("version", 1L);
@@ -54,14 +63,15 @@ final class PendingOperationCodec {
       root.put("comparison_unavailable", "unreadable");
     root.put("unchecked", state.unchecked());
     root.put("differences", state.differences());
-    return Json.encode(root) + "\n";
+    return root;
   }
 
   private static Map<String, Object> encodeRead(Invocation read) {
-    return Map.of(
-        "executable", read.executable().toString(),
-        "directory", read.directory().toString(),
-        "arguments", read.arguments());
+    var fields = new LinkedHashMap<String, Object>();
+    fields.put("executable", read.executable().toString());
+    fields.put("directory", read.directory().toString());
+    fields.put("arguments", read.arguments());
+    return fields;
   }
 
   private static Map<String, String> encodeReceipt(Receipt receipt) {
@@ -84,10 +94,48 @@ final class PendingOperationCodec {
       var unchecked = strings(root.get("unchecked"));
       var differences = strings(root.getOrDefault("differences", List.of()));
       if (!validProgress(operation, phase, snapshot, unchecked, differences)) return null;
-      return new State(
-          operation, phase, snapshot, unchecked, differences, "", retryOutcome(root, phase));
+      var state =
+          new State(
+              operation, phase, snapshot, unchecked, differences, "", retryOutcome(root, phase));
+      return restoreSnapshot(root, state);
     } catch (RuntimeException unreadable) {
       return null;
+    }
+  }
+
+  private static State restoreSnapshot(Map<String, Object> root, State state) {
+    if (state.operation().apply() || state.snapshot() == null) return state;
+    if (canBindSnapshot(state)
+        && snapshotBinding(fields(state)).equals(root.get("snapshot_binding"))) return state;
+    // Keep the operation for recovery when the binding is missing or no longer matches. A read
+    // retry must review the whole pair again, and a comparison retry has no observation to use.
+    return new State(
+        state.operation(),
+        state.phase(),
+        null,
+        state.unchecked(),
+        state.differences(),
+        "",
+        state.restoration());
+  }
+
+  private static boolean canBindSnapshot(State state) {
+    return !state.operation().apply()
+        && state.snapshot() != null
+        && state.operation().target() != null
+        && !state.operation().reads().isEmpty();
+  }
+
+  /// Binds Studio's recorded observation to its operation, review and retry stage. This detects
+  /// mixed saved inputs. It is a checksum of local progress, with no authentication of the site
+  /// files or the source of the samples. Field order comes from [#fields] and its encoders.
+  private static String snapshotBinding(Map<String, Object> fields) {
+    try {
+      var digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of()
+          .formatHex(digest.digest(Json.encode(fields).getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException unavailable) {
+      throw new IllegalStateException("SHA-256 is part of every Java runtime", unavailable);
     }
   }
 
@@ -120,21 +168,12 @@ final class PendingOperationCodec {
             Json.array(root.getOrDefault("reversals", List.of())).stream()
                 .map(PendingOperationCodec::decodeReceipt)
                 .toList());
-    if (!reads.isEmpty() && !sameReadTarget(operation, reads.getFirst()))
-      throw new IllegalArgumentException("Saved read target does not match the operation");
+    if (!reads.isEmpty()) operation.readConfiguration();
     return operation;
   }
 
-  private static boolean sameReadTarget(Operation operation, Invocation first) {
-    return first.directory().equals(operation.site())
-        && first.executable().equals(operation.executable())
-        && first.arguments().get(6).equals(operation.server());
-  }
-
   private static List<Invocation> decodeReads(Object value, boolean reviewedTarget) {
-    var reads = Json.array(value).stream().map(item -> decodeRead(item, reviewedTarget)).toList();
-    if (!reads.isEmpty()) FetchWorld.validate(reads);
-    return reads;
+    return Json.array(value).stream().map(item -> decodeRead(item, reviewedTarget)).toList();
   }
 
   private static Invocation decodeRead(Object item, boolean reviewedTarget) {

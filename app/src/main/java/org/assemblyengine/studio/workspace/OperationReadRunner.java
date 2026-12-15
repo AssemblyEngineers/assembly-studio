@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletionException;
@@ -53,8 +55,8 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
 
   @Override
   public void read(List<Invocation> reads, String staged, Consumer<ReadResult> done) {
-    var fetch = new FetchWorld(reads);
     try {
+      var fetch = new FetchWorld(reads);
       if (staged == null) fetchPair(fetch, done);
       else fetchMissingRegistry(fetch, staged, done);
     } catch (RuntimeException refused) {
@@ -139,23 +141,33 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
       Query query,
       BooleanSupplier current,
       BiConsumer<RollbackComparison, ComparisonFailure> done) {
-    var channel = ServeChannel.over(server);
-    long generation = channel.generation();
-    if (!usesReviewedEngine(operation)) {
+    var connection =
+        server instanceof LanguageServerSession session ? session.connection().orElse(null) : null;
+    if (connection == null
+        || !connection.command().equals(List.of(operation.executable().toString(), "serve"))) {
       done.accept(null, ComparisonFailure.CONNECTION);
       return;
     }
-    // Fix the connection before checking files. A replacement would otherwise be able to
-    // receive a request whose inputs were reviewed for a different process.
+    if (!operation.matchesComparison(query)) {
+      done.accept(null, ComparisonFailure.TARGET);
+      return;
+    }
+    // The process must still be the one whose site we checked when the request is sent.
+    var channel = ServeChannel.over(server);
+    long generation = connection.generation();
     var client = new ReceiptClient(ServeChannel.pinned(channel, generation, () -> {}));
     new BackgroundRead<>(
-            BackgroundRead.readers(), Duration.ofSeconds(10), operation::matchesReviewedTarget)
+            BackgroundRead.readers(),
+            Duration.ofSeconds(10),
+            () -> comparisonTarget(operation, connection.site()))
         .result()
         .whenCompleteAsync(
-            (matches, failure) -> {
+            (targetFailure, failure) -> {
               if (!current.getAsBoolean()) return;
-              if (failure != null) done.accept(null, comparisonFailure(failure));
-              else if (!matches) done.accept(null, ComparisonFailure.TARGET);
+              if (channel.generation() != generation)
+                done.accept(null, ComparisonFailure.CONNECTION);
+              else if (failure != null) done.accept(null, comparisonFailure(failure));
+              else if (targetFailure != null) done.accept(null, targetFailure);
               else
                 // ServeChannel.over uses LiveLanguageServer's request deadline and cancellation.
                 client
@@ -172,6 +184,15 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
             SwingUtilities::invokeLater);
   }
 
+  private static ComparisonFailure comparisonTarget(Operation operation, Path connectedSite) {
+    try {
+      if (!operation.site().toRealPath().equals(connectedSite)) return ComparisonFailure.CONNECTION;
+    } catch (IOException | SecurityException unavailable) {
+      return ComparisonFailure.CONNECTION;
+    }
+    return operation.matchesReviewedTarget() ? null : ComparisonFailure.TARGET;
+  }
+
   private static ComparisonFailure comparisonFailure(Throwable failure) {
     while (failure instanceof CompletionException && failure.getCause() != null) {
       failure = failure.getCause();
@@ -179,12 +200,6 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
     if (failure instanceof TimeoutException) return ComparisonFailure.TIMEOUT;
     if (failure instanceof MalformedReply) return ComparisonFailure.REPLY;
     return ComparisonFailure.CONNECTION;
-  }
-
-  private boolean usesReviewedEngine(Operation operation) {
-    return server instanceof LanguageServerSession session
-        && session.connected()
-        && session.command().equals(List.of(operation.executable().toString(), "serve"));
   }
 
   @Override
