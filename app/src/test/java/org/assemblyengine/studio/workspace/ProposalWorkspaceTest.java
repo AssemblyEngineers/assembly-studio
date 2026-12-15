@@ -1502,6 +1502,56 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void failedTabReloadKeepsTheRestoreBackupAndRecoveryAction() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startProposal();
+    var proposed = GATE + "# proposed version\n";
+    write("gate.ae", proposed);
+    var editor = openForDecision("gate.ae");
+    var gate = Path.of("gate.ae");
+    var restored = temp.resolve("restored.ae");
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals().confirmationForTest((plan, dirty) -> true);
+      editor.onSiteDiskChange(change -> {
+        if (!(change instanceof SiteDiskChange.Written written) || !written.paths().contains(gate))
+          return;
+        // The restore has committed when the editor hears about the write, before it reads the tab.
+        try {
+          Files.move(site.resolve(gate), restored);
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
+        }
+      });
+    });
+
+    try {
+      step("proposal.reject");
+      assertEquals(GATE, Files.readString(restored));
+      assertEquals(proposed, ui(editor::currentText));
+      var outcome = ui(() -> view.statusBar().message());
+      assertTrue(outcome.contains("Studio couldn’t reload gate.ae"), outcome);
+      assertTrue(outcome.contains("Checkpoint 1 restored."), outcome);
+      assertTrue(outcome.contains("Your previous files are saved as checkpoint 2."), outcome);
+      assertEquals(
+          "Recover checkpoint 2…",
+          ui(() -> view.statusBar().actionLabel(ProposalController.RECOVER)));
+    } finally {
+      if (Files.exists(restored)) Files.move(restored, site.resolve(gate));
+    }
+
+    SwingUtilities.invokeAndWait(view::dispose);
+    openWindow();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .recoveryForTest(
+                saved ->
+                    saved.stream().map(CheckpointStore.Saved::id).filter(id -> id == 2).findFirst(),
+                (recovery, backup) -> true));
+    step(ProposalController.RECOVER);
+    assertEquals(proposed, read("gate.ae"));
+  }
+
+  @Test
   void rejectWarnsOfUnsavedEditsInTheFilesItWillReplaceAndKeepsTheProposalWhenDeclined()
       throws Exception {
     startProposal();

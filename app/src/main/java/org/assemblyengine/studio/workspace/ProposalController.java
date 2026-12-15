@@ -503,7 +503,7 @@ final class ProposalController implements AutoCloseable {
           .interruptedRestore()
           .ifPresent(stopped -> {
             stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files));
-            reportInterruption(stopped);
+            reportInterruption(stopped, List.of());
           });
     }
     if (isOpen() && pane.isShowing()) refreshSoon();
@@ -526,8 +526,8 @@ final class ProposalController implements AutoCloseable {
     notice.accept(text);
   }
 
-  private void reportInterruption(RestoreConflict stopped) {
-    var text = RestoreSummary.stopped(stopped);
+  private void reportInterruption(RestoreConflict stopped, List<String> reloadFailures) {
+    var text = withReloadWarning(RestoreSummary.stopped(stopped), reloadFailures);
     status.message(text);
     notice.accept(text);
     if (isOpen()) refreshSoon();
@@ -929,12 +929,18 @@ final class ProposalController implements AutoCloseable {
     if (agent) agentOutcome.accept(says);
   }
 
-  /// An outcome that saved a copy offers that copy back beside it, through the same reviewed
-  /// recovery as Recover checkpoint.
-  private void decided(boolean agent, String says, long saved) {
+  /// Reload can fail after the copy is saved. Publish both outcomes together so the recovery action
+  /// remains attached to the backup.
+  private void restored(boolean agent, String outcome, long backup, List<String> reloadFailures) {
+    var text = withReloadWarning(outcome, reloadFailures);
     status.message(
-        says, RECOVER, "Recover checkpoint " + saved + "…", () -> recoverCheckpoint(saved));
-    if (agent) agentOutcome.accept(says);
+        text, RECOVER, "Recover checkpoint " + backup + "…", () -> recoverCheckpoint(backup));
+    if (agent) agentOutcome.accept(text);
+  }
+
+  private static String withReloadWarning(String outcome, List<String> reloadFailures) {
+    if (reloadFailures.isEmpty()) return outcome;
+    return outcome + " Studio couldn’t reload " + String.join(", ", reloadFailures);
   }
 
   /// Recovers the saved copy numbered `id`, after the same review as one chosen from the list.
@@ -2126,7 +2132,7 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     if (currentUndo(decision))
-      restore(approval, undo.apply(), result -> finishUndo(decision, result));
+      restore(approval, undo.apply(), (result, failures) -> finishUndo(decision, result, failures));
   }
 
   private boolean currentUndo(Decision decision) {
@@ -2139,7 +2145,8 @@ final class ProposalController implements AutoCloseable {
     return true;
   }
 
-  private void finishUndo(Decision decision, CheckpointReview.Restored result) {
+  private void finishUndo(
+      Decision decision, CheckpointReview.Restored result, List<String> reloadFailures) {
     boolean agent = decision.view().agentReview();
     switch (decision.target()) {
       case FILES -> {
@@ -2151,17 +2158,19 @@ final class ProposalController implements AutoCloseable {
             decision.command().singleFile()
                 ? "Undid the agent’s changes to " + decision.files().getFirst().path() + ". "
                 : "Changes undone. ";
-        decided(
+        restored(
             agent,
             says + "The agent’s version is saved as checkpoint " + result.backup() + ".",
-            result.backup());
+            result.backup(),
+            reloadFailures);
       }
       case CHECKPOINT -> {
         closeReview();
-        decided(
+        restored(
             agent,
             restoreMessage(decision.rejection(result.restoration()), result),
-            result.backup());
+            result.backup(),
+            reloadFailures);
       }
       case HELD_REVIEW -> {
         history.dropReopened();
@@ -2195,7 +2204,7 @@ final class ProposalController implements AutoCloseable {
   private void restore(
       RestoreApproval approval,
       ProposalWork.Operation<CheckpointReview.Restored> operation,
-      Consumer<CheckpointReview.Restored> complete) {
+      BiConsumer<CheckpointReview.Restored, List<String>> complete) {
     if (closed) return;
     if (agentOwnsDisk()) {
       endReviewDecision();
@@ -2226,13 +2235,9 @@ final class ProposalController implements AutoCloseable {
                     .ifPresentOrElse(
                         interruption -> {
                           endReviewDecision();
-                          reportInterruption(interruption);
+                          reportInterruption(interruption, failures);
                         },
-                        () -> complete.accept(result));
-                if (!failures.isEmpty())
-                  status.message(
-                      "The files were restored, but Studio couldn’t reload "
-                          + String.join(", ", failures));
+                        () -> complete.accept(result, failures));
               });
         },
         failure -> {
@@ -2948,14 +2953,16 @@ final class ProposalController implements AutoCloseable {
     restore(
         approval,
         () -> checkpoints.recover(proposal, recovery),
-        result -> {
-          status.message(
-              "Checkpoint "
-                  + recovery.id()
-                  + " recovered. Your files from before are saved as checkpoint "
-                  + result.backup()
-                  + ".");
-        });
+        (result, failures) ->
+            restored(
+                false,
+                "Checkpoint "
+                    + recovery.id()
+                    + " recovered. Your files from before are saved as checkpoint "
+                    + result.backup()
+                    + ".",
+                result.backup(),
+                failures));
   }
 
   /// Where the builder was working when Review opened: not Review and not the agent, which are
