@@ -1607,6 +1607,17 @@ public final class CheckpointStore {
             new RestoreConflict(conflict.get(), from, completed, journal.backup(), null));
       return null;
     }
+    var previousAfter = journal.previousAfter();
+    // Only Redo publishes a positive previous checkpoint. Its inputs are outside the restore plan.
+    if (approvedSource == null && previousAfter != null && previousAfter > 0) {
+      var decision = replayBetween(read(previousAfter), from, plan.filePaths());
+      var changedInput = changedReplayInput(decision);
+      if (changedInput.isPresent())
+        throw attempt.stop(
+            attempt.recorded,
+            new RestoreConflict(
+                changedInput.get(), from, output.verified(), journal.backup(), null));
+    }
     verifyJournalBackup(journal);
     applyRecorded(from, attempt, observed, true);
     recoveredHistory = journal.previousAfter() != null;

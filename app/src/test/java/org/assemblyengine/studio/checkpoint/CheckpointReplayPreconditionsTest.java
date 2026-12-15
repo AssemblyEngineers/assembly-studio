@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,6 +41,61 @@ class CheckpointReplayPreconditionsTest {
   private static final String INPUT_BEFORE = "Reviewed route\n";
 
   @TempDir Path temp;
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void reopeningStopsRedoIfAReferencedInputChangedOrWentMissing(boolean missing) throws Exception {
+    var redo = interruptedRedo("harbor");
+    var input = redo.site().resolve(INPUT);
+    var outside = "Route saved outside Studio\n";
+    if (missing) Files.delete(input);
+    else Files.writeString(input, outside);
+
+    var reopened = CheckpointStore.open(cache(), redo.site());
+
+    assertStoppedRedoOnReopen(redo, reopened);
+    if (missing) assertFalse(Files.exists(input));
+    else assertEquals(outside, Files.readString(input));
+  }
+
+  @Test
+  void reopeningCompletesRedoWithUnchangedReferencedInputs() throws Exception {
+    var redo = interruptedRedo("harbor");
+
+    var reopened = CheckpointStore.open(cache(), redo.site());
+
+    assertTrue(reopened.interruptedRestore().isEmpty());
+    assertTrue(reopened.recoveredHistory());
+    assertEquals(List.of(FIRST, SECOND), reopened.recovered().orElseThrow().plan().written());
+    assertEquals(Optional.of(redo.decision().after()), reopened.current());
+    assertEquals(Optional.of(redo.decision().before()), reopened.previous());
+    assertTrue(reopened.heldReview().isEmpty());
+    assertFalse(Files.exists(redo.journal()));
+    assertEquals(FIRST_KEPT, Files.readString(redo.site().resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(redo.site().resolve(SECOND)));
+    assertEquals(INPUT_BEFORE, Files.readString(redo.site().resolve(INPUT)));
+  }
+
+  @Test
+  void reopeningWithAnUnreadableInputLeavesRedoPending() throws Exception {
+    var redo = interruptedRedo("harbor");
+    var record = Files.readString(redo.journal());
+    var input = redo.site().resolve(INPUT);
+    assumeTrue(Files.getFileStore(input).supportsFileAttributeView("posix"));
+    var permissions = Files.getPosixFilePermissions(input);
+    try {
+      Files.setPosixFilePermissions(input, Set.of());
+      assumeFalse(Files.isReadable(input), "The test process can bypass file permissions.");
+      assertThrows(AccessDeniedException.class, () -> CheckpointStore.open(cache(), redo.site()));
+    } finally {
+      Files.setPosixFilePermissions(input, permissions);
+    }
+
+    assertEquals(record, Files.readString(redo.journal()));
+    assertEquals(SECOND_BEFORE, Files.readString(redo.site().resolve(SECOND)));
+    assertTrue(CheckpointStore.open(cache(), redo.site()).recoveredHistory());
+    assertEquals(SECOND_KEPT, Files.readString(redo.site().resolve(SECOND)));
+  }
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
@@ -149,8 +205,9 @@ class CheckpointReplayPreconditionsTest {
     assertFalse(Files.exists(redo.journal()));
   }
 
-  @Test
-  void aStopThatCannotBeSavedKeepsTheRetryAvailable() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aStopThatCannotBeSavedKeepsTheRedoPending(boolean reopen) throws Exception {
     var redo = interruptedRedo("harbor");
     var input = redo.site().resolve(INPUT);
     Files.writeString(input, "Changed route\n");
@@ -170,6 +227,10 @@ class CheckpointReplayPreconditionsTest {
     assertEquals(record, Files.readString(redo.journal()));
     assertTrue(redo.store().interruptedRestore().isEmpty());
     assertEquals(SECOND_BEFORE, Files.readString(redo.site().resolve(SECOND)));
+    if (reopen) {
+      assertStoppedRedoOnReopen(redo, CheckpointStore.open(cache(), redo.site()));
+      return;
+    }
     Files.writeString(input, INPUT_BEFORE);
     var stopped =
         assertThrows(
@@ -242,6 +303,26 @@ class CheckpointReplayPreconditionsTest {
 
     assertEquals(record, Files.readString(redo.journal()));
     assertEquals(FIRST_BEFORE, Files.readString(redo.site().resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(redo.site().resolve(SECOND)));
+  }
+
+  private static void assertStoppedRedoOnReopen(InterruptedRedo redo, CheckpointStore reopened)
+      throws IOException {
+    assertEquals(SECOND_BEFORE, Files.readString(redo.site().resolve(SECOND)));
+    var report = reopened.interruptedRestore().orElseThrow();
+    assertEquals(INPUT, report.path());
+    assertEquals(new Restoration(List.of(FIRST), List.of()), report.completed());
+    assertEquals(redo.decision().after(), report.applied().orElseThrow().source());
+    assertEquals(report.completed(), RestoreJournal.read(redo.journal()).conflict().completed());
+    assertTrue(reopened.recovered().isEmpty());
+    assertEquals(Optional.of(redo.decision().before()), reopened.current());
+    assertEquals(Optional.of(redo.decision()), reopened.heldReview());
+
+    reopened.dropHeldReview();
+
+    assertTrue(reopened.heldReview().isEmpty());
+    assertFalse(Files.exists(redo.journal()));
+    assertEquals(FIRST_KEPT, Files.readString(redo.site().resolve(FIRST)));
     assertEquals(SECOND_BEFORE, Files.readString(redo.site().resolve(SECOND)));
   }
 
