@@ -33,7 +33,6 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
-import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -549,7 +548,7 @@ final class ProposalController implements AutoCloseable {
           .interruptedRestore()
           .ifPresent(stopped -> {
             stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files));
-            reportInterruption(stopped, List.of());
+            reportInterruption(RestoreSummary.stopped(stopped), List.of());
           });
     }
     if (isOpen() && pane.isShowing()) refreshSoon();
@@ -572,8 +571,8 @@ final class ProposalController implements AutoCloseable {
     notice.accept(text);
   }
 
-  private void reportInterruption(RestoreConflict stopped, List<String> reloadFailures) {
-    var text = withReloadWarning(RestoreSummary.stopped(stopped), reloadFailures);
+  private void reportInterruption(String outcome, List<String> reloadFailures) {
+    var text = withReloadWarning(outcome, reloadFailures);
     status.message(text);
     notice.accept(text);
     if (isOpen()) refreshSoon();

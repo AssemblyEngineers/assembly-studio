@@ -16,6 +16,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -61,10 +62,7 @@ final class CheckpointReview {
   record Undo(Decision decision, Restoration plan, ProposalWork.Operation<Restored> apply) {}
 
   record Restored(
-      AppliedRestore applied,
-      DemoSite.Listing files,
-      long backup,
-      Optional<RestoreConflict> interruption) {
+      AppliedRestore applied, DemoSite.Listing files, long backup, Optional<String> interruption) {
     Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
       this(applied, files, backup, Optional.empty());
     }
@@ -300,8 +298,8 @@ final class CheckpointReview {
     return new Restored(applied, listFilesAfterRestore(), backup);
   }
 
-  /// A conflict after the first move has a real site change to publish even though the requested
-  /// decision did not finish.
+  /// Publish confirmed steps on an interrupted restore without treating the decision as complete.
+  /// Failures with no confirmed progress still propagate, except conflicts have their own report.
   Restored restore(ProposalWork.Operation<Restored> operation)
       throws IOException, InterruptedException {
     try {
@@ -311,7 +309,13 @@ final class CheckpointReview {
           stopped.applied().orElseThrow(),
           listFilesAfterRestore(),
           stopped.backup().orElse(0),
-          Optional.of(stopped));
+          Optional.of(RestoreSummary.stopped(stopped)));
+    } catch (RestoreInterrupted stopped) {
+      return new Restored(
+          stopped.applied(),
+          listFilesAfterRestore(),
+          stopped.backup().orElse(0),
+          Optional.of(RestoreSummary.stopped(stopped)));
     }
   }
 

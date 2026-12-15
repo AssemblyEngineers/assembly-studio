@@ -1041,7 +1041,7 @@ public final class CheckpointStore {
       if (failure instanceof TargetChanged conflict)
         throw new RestoreConflict(conflict.path, from, completed, backup, conflict);
       if (completed.empty()) throw failure;
-      throw new RestoreInterrupted(completed, failure);
+      throw new RestoreInterrupted(from, completed, backup, failure);
     }
     removeTemporaries(from, folders);
   }
@@ -1435,7 +1435,7 @@ public final class CheckpointStore {
       // independently, and finishRestore still owns the retry.
       var completed = journal.plan();
       if (completed.empty()) throw failure;
-      throw new RestoreInterrupted(completed, failure);
+      throw new RestoreInterrupted(from, completed, journal.backup(), failure);
     }
     if (previousAfter != null) sweep();
   }
