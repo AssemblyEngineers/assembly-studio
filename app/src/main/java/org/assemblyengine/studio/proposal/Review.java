@@ -16,15 +16,15 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// @param checkpoint the id of the checkpoint the changes are measured against
 /// @param created when that checkpoint was taken
 /// @param compared changed files and previously unnamed inputs used by this revision
-/// @param design the changes by element and by cell, or empty when today's design cells are not
-///   known
+/// @param design the changes by element and by cell, or empty when there is no cell comparison to
+///   show
 /// @param designNote what to say about `design`: why it is empty, or a caution about the cells it
 ///   is made from, or the empty string
-/// @param before the design cells of the checkpoint, when it kept them
-/// @param after today's design cells, when they are known
+/// @param before the checkpoint's saved cells or cells later rebuilt from its files
+/// @param after the current design cells, or the saved proposed cells of a held comparison
 /// @param annotations the comments already sent back with this site
-/// @param beforeUnread why the checkpoint kept no cells, when that is known
-/// @param afterUnread why today's cells could not be read, when they could not
+/// @param beforeUnread why the checkpoint cells are absent or unreadable, when that is known
+/// @param afterUnread why the current or held proposed cells are absent or unreadable
 /// @param beforeReadAgain whether `before` was not kept by the checkpoint but read later from the
 ///   checkpoint's own files with the inputs chosen now
 /// @param beforeAgain where reading the checkpoint's cells again stands, when the inputs chosen now

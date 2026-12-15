@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -23,6 +24,7 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.assemblyengine.studio.serve.MalformedReply;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -36,6 +38,11 @@ import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
 final class CheckpointReview {
   private static final int CELLS_WAIT_SECONDS = 30;
   private static final long REGION_LIMIT = 30_000_000L;
+  private static final String CHECKING = "The engine is still checking the design.";
+  private static final String NO_CHECKPOINT_CELLS =
+      "The checkpoint was saved without cells. Review the file changes.";
+  private static final String NO_SAVED_CHANGE_CELLS =
+      "No cells were saved with these changes. Review the file changes.";
 
   record Opened(Proposal proposal, String reason, DemoSite.Listing files) {}
 
@@ -71,9 +78,7 @@ final class CheckpointReview {
   private final CheckpointCells checkpointCells;
   private final Runnable cellsRead;
   private ProposalController.CellsSource testCells;
-  private CellsPath cachedCells;
-  private String parsedPath;
-  private DesignCellsFile parsed;
+  private LiveCells cachedCells;
 
   // Only this window knows why a checkpoint kept no cells. The saved checkpoint records absence.
   private final Map<Long, Review.Unread> unreadCheckpoints = new ConcurrentHashMap<>();
@@ -127,9 +132,37 @@ final class CheckpointReview {
 
   String startNamed(Proposal proposal, Proposal.NamedSource source)
       throws IOException, InterruptedException {
-    var found = cellsPath();
+    long deadline = cellsDeadline();
+    awaitNamedBaseCheck(deadline);
+    var found = cellsPath(deadline);
     keptCells(proposal.startNamed(found.path(), source).id(), found);
     return found.note();
+  }
+
+  /// Give the pre-edit check a chance to settle. A named proposal writes its edits immediately
+  /// after taking the checkpoint, so that check cannot be recovered from the live engine later.
+  private void awaitNamedBaseCheck(long deadline) throws InterruptedException {
+    if (!namedBaseCheckPending()) return;
+    var settled = new CountDownLatch(1);
+    Runnable observe =
+        () -> {
+          if (!namedBaseCheckPending()) settled.countDown();
+        };
+    var stop = lsp.onChange(observe);
+    try {
+      observe.run();
+      // The file checkpoint can still be taken if the engine gives no answer in time.
+      settled.await(remainingNanos(deadline), TimeUnit.NANOSECONDS);
+    } finally {
+      stop.run();
+    }
+  }
+
+  private boolean namedBaseCheckPending() {
+    if (testCells != null || !EngineReadiness.accepts(lsp.state())) return false;
+    return lsp.checkingDesign()
+        || lsp.completedDesignCheck().map(LanguageServer.DesignCheck::bound).orElse(true)
+            && !lsp.elementVersions().equals(lsp.fileVersions());
   }
 
   /// Loading optional geometry can involve a slow engine request. Until it returns, quitting can
@@ -156,7 +189,7 @@ final class CheckpointReview {
     if (proposal.hasChanges()) {
       // The first comparison can use a cached compile. The editor must adopt the files
       // before the live engine check can describe what the agent actually saved.
-      var today = cellsFile();
+      var today = cellsFile(true);
       var made =
           compare(
               proposal,
@@ -196,8 +229,24 @@ final class CheckpointReview {
   }
 
   Read read(Proposal proposal) throws IOException, InterruptedException {
-    var today = cellsFile();
+    if (proposal.reopened()) return readHeld(proposal);
+    var today = cellsFile(proposal.agentReview());
     return compare(proposal, today, today.note());
+  }
+
+  private Read readHeld(Proposal proposal) throws IOException {
+    // Undo holds the accepted revisions. Neither today's check nor an overlay of today's files
+    // can establish the cells of those revisions.
+    var compared = proposal.compare(Optional.empty(), "");
+    var held = compared.review();
+    var after = held.afterUnread();
+    if (held.after().isEmpty() && after.isEmpty())
+      after = Optional.of(new Review.Unread(NO_SAVED_CHANGE_CELLS, ""));
+    var review = held.withUnread(held.beforeUnread(), after);
+    return new Read(
+        review.withDesign(review.design(), checkpointNote(review), review.after()),
+        Optional.empty(),
+        compared.invalidations());
   }
 
   Proposal.Acceptance accept(Proposal proposal, Review reviewed)
@@ -270,18 +319,40 @@ final class CheckpointReview {
 
   private record Found(Optional<String> path, String note, Optional<Review.Unread> unread) {}
 
-  private record CellsPath(String path, Optional<ReviewCompile> compile) {}
+  private record CellsBinding(
+      ReviewCompile compile, Map<String, Integer> versions, Optional<LanguageContext> context) {}
+
+  private record CellsPath(String path, Optional<CellsBinding> binding) {}
+
+  private static final class CellsSuperseded extends IOException {
+    CellsSuperseded(Throwable cause) {
+      super(CHECKING, cause);
+    }
+  }
+
+  private record LiveCells(CellsPath location, DesignCellsFile file) {}
 
   private record Today(
       Optional<DesignCellsFile> file,
-      Optional<ReviewCompile> compile,
+      Optional<CellsBinding> binding,
       String note,
-      Optional<Review.Unread> unread) {}
+      Optional<Review.Unread> unread) {
+    Optional<ReviewCompile> compile() {
+      return binding.map(CellsBinding::compile);
+    }
+  }
 
   /// The path of today's design cells, or why there is none, in words that end the status line.
   private Found cellsPath() throws InterruptedException {
+    return cellsPath(cellsDeadline());
+  }
+
+  private Found cellsPath(long deadline) throws InterruptedException {
     try {
-      return new Found(Optional.of(cellsLocation().path()), "", Optional.empty());
+      var waiting = waitingForCells();
+      if (waiting.isPresent()) throw new IOException(waiting.get());
+      return new Found(
+          Optional.of(readCells(true, deadline).location().path()), "", Optional.empty());
     } catch (IOException none) {
       var unread = unread(none);
       return new Found(
@@ -302,34 +373,121 @@ final class CheckpointReview {
   private Read compare(Proposal proposal, Today today, String note) throws IOException {
     var compared = proposal.compare(today.file(), note);
     var kept = compared.review();
+    // A failed read of a saved copy belongs to that copy. Only an intentionally absent copy may
+    // be read again using today's inputs.
+    boolean rebuild = kept.beforeUnread().isEmpty();
     var made =
         kept.withUnread(
-            Optional.ofNullable(unreadCheckpoints.get(kept.checkpoint())), today.unread());
-    var compile = proposal.reopened() ? Optional.<ReviewCompile>empty() : today.compile();
-    return new Read(withCheckpointCells(made), compile, compared.invalidations());
+            kept.beforeUnread()
+                .or(() -> Optional.ofNullable(unreadCheckpoints.get(kept.checkpoint()))),
+            today.unread());
+    if (rebuild) {
+      // Rebuild Before with the inputs that produced After. The live selection can change
+      // while the worker is reading the compared files.
+      var inputs = today.binding().map(CellsBinding::context).orElseGet(lsp::context);
+      made = withCheckpointCells(made, inputs);
+    }
+    // Agent Review has a separate Before and After display that presents the exact refusal.
+    if (!proposal.agentReview())
+      made = made.withDesign(made.design(), checkpointNote(made), made.after());
+    return new Read(made, today.compile(), compared.invalidations());
   }
 
-  private Review withCheckpointCells(Review made) {
+  private static String checkpointNote(Review review) {
+    if (review.after().isEmpty())
+      return review.afterUnread().map(Review.Unread::reason).orElse(review.designNote());
+    if (!review.designNote().isBlank() || review.before().isPresent()) return review.designNote();
+    return review
+        .beforeAgain()
+        .map(Review.Again::says)
+        .or(() -> review.beforeUnread().map(Review.Unread::reason))
+        .orElse(NO_CHECKPOINT_CELLS);
+  }
+
+  private Review withCheckpointCells(Review made, Optional<LanguageContext> inputs) {
     // A checkpoint that kept no cells is read again from its own files once the inputs allow it,
     // so the review can still measure the change.
-    var now = checkpointCells.cells(made, lsp.context(), cellsRead);
+    var now = checkpointCells.cells(made, inputs, cellsRead);
     if (now.cells().isEmpty()) return made.withBeforeAgain(now.says());
     var again = now.cells().get();
     return made.withBeforeReadAgain(
         again, made.after().map(after -> DesignChanges.compare(again, after)));
   }
 
-  private Today cellsFile() throws InterruptedException {
+  private Today cellsFile(boolean agent) throws InterruptedException {
+    var waiting = waitingForCells();
+    if (waiting.isPresent()) {
+      // Only agent readbacks can draw retained cells while a newer check is pending or failed.
+      // Pass the original binding so publication can qualify the drawing and withhold counts.
+      if (agent && retainedCellsStillMatch()) return liveEvidence(cachedCells);
+      return awaitingCells(waiting.get());
+    }
     try {
-      var located = cellsLocation();
-      if (!located.path().equals(parsedPath)) {
-        parsed = DesignCellsFile.read(site.root(), located.path());
-        parsedPath = located.path();
-      }
-      return new Today(Optional.of(parsed), located.compile(), "", Optional.empty());
+      return liveEvidence(readCells(false, cellsDeadline()));
+    } catch (CellsSuperseded pending) {
+      return awaitingCells(CHECKING);
     } catch (IOException none) {
       return new Today(
           Optional.empty(), Optional.empty(), Review.CELLS_UNREAD, Optional.of(unread(none)));
+    }
+  }
+
+  private static Today awaitingCells(String reason) {
+    return new Today(Optional.empty(), Optional.empty(), reason, Optional.empty());
+  }
+
+  private static Today liveEvidence(LiveCells read) {
+    return new Today(Optional.of(read.file()), read.location().binding(), "", Optional.empty());
+  }
+
+  private boolean retainedCellsStillMatch() {
+    if (cachedCells == null || !lsp.checkedWithChosenInputs()) return false;
+    return cachedCells.location().binding().filter(this::stillRetained).isPresent();
+  }
+
+  private Optional<String> waitingForCells() {
+    if (testCells != null) return Optional.empty();
+    var state = lsp.state();
+    if (state == LanguageServer.State.UNAVAILABLE || state == LanguageServer.State.STOPPED)
+      return Optional.of("Connect the engine in Engine settings to compare cells.");
+    if (lsp.checkingDesign()
+        || state == LanguageServer.State.RELOADING
+        || lsp.selectingSavedInputs()) return Optional.of(CHECKING);
+    var stop = lsp.checkStop();
+    if (stop.isPresent()) {
+      var stopped = stop.get();
+      return Optional.of(
+          stopped.sentence()
+              + (stopped.retry() ? " Choose Retry design checks." : " Review the file changes."));
+    }
+    if (!lsp.checkedWithChosenInputs()) return Optional.of(CHECKING);
+    if (lsp.completedDesignCheck().filter(check -> !check.bound()).isPresent())
+      return Optional.of(
+          "The design check could not place cells. Open Findings to fix the design.");
+    return lsp.elementsSnapshot().isEmpty() ? Optional.of(CHECKING) : Optional.empty();
+  }
+
+  private LiveCells readCells(boolean recheckFile, long deadline)
+      throws IOException, InterruptedException {
+    var location = cellsLocation(deadline);
+    // Only a validated file enters the cache. A missing file leaves the next read free to ask
+    // the engine for it again. Saving also checks that the file still exists on disk.
+    if (!recheckFile
+        && location.binding().isPresent()
+        && cachedCells != null
+        && location.equals(cachedCells.location())) return cachedCells;
+    cachedCells = null;
+    try {
+      var file = DesignCellsFile.read(site.root(), location.path());
+      cachedCells = new LiveCells(location, file);
+      return cachedCells;
+    } catch (MalformedReply failure) {
+      throw new IOException(
+          "The engine’s cells file is invalid. Review the file changes.", failure);
+    } catch (IOException failure) {
+      throw new IOException(
+          "The engine’s cells file is missing or unreadable. Refresh review to try again.",
+          failure);
     }
   }
 
@@ -351,36 +509,81 @@ final class CheckpointReview {
     return new Review.Unread(reason, detail);
   }
 
-  private CellsPath cellsLocation() throws IOException, InterruptedException {
+  private CellsPath cellsLocation(long deadline) throws IOException, InterruptedException {
     if (testCells != null) return new CellsPath(testCells.path(), Optional.empty());
+    var binding = cellsBinding();
+    try {
+      return requestCells(binding, deadline);
+    } catch (CellsSuperseded moved) {
+      // A newer binding can publish before the old request is refused. Use that publication
+      // now. If nothing new has bound, the next engine notification prompts a fresh review.
+      if (remainingNanos(deadline) == 0) throw moved;
+      var current = cellsBinding();
+      if (current.equals(binding)) throw moved;
+      return requestCells(current, deadline);
+    }
+  }
+
+  private CellsBinding cellsBinding() throws CellsSuperseded {
     long connection = lsp.connectionGeneration();
-    var snapshot = lsp.elementsSnapshot();
-    if (snapshot.isEmpty())
-      throw new IOException("The engine has not finished checking the design yet.");
-    var compile = Optional.of(new ReviewCompile(connection, snapshot.get()));
-    if (cachedCells != null
-        && compile.equals(cachedCells.compile())
-        && connection == lsp.connectionGeneration()) return cachedCells;
+    var context = lsp.context();
+    var snapshot = lsp.elementsSnapshot().orElseThrow(() -> new CellsSuperseded(null));
+    var binding =
+        new CellsBinding(
+            new ReviewCompile(connection, snapshot), Map.copyOf(lsp.elementVersions()), context);
+    if (!lsp.checkedWithChosenInputs() || !stillRetained(binding)) throw new CellsSuperseded(null);
+    return binding;
+  }
+
+  private boolean stillRetained(CellsBinding binding) {
+    return binding.compile().connection() == lsp.connectionGeneration()
+        && lsp.elementsSnapshot().filter(binding.compile().snapshot()::equals).isPresent()
+        && binding.versions().equals(lsp.elementVersions())
+        && binding.context().equals(lsp.context());
+  }
+
+  private CellsPath requestCells(CellsBinding binding, long deadline)
+      throws IOException, InterruptedException {
+    var source = Optional.of(binding);
+    if (cachedCells != null && source.equals(cachedCells.location().binding()))
+      return cachedCells.location();
+    var compile = binding.compile();
     var everything =
         new Span(
             new Point(-REGION_LIMIT, -REGION_LIMIT, -REGION_LIMIT),
             new Point(REGION_LIMIT, REGION_LIMIT, REGION_LIMIT));
     // A snapshot names a binding on the connection that issued it. Wait without sampling a newer
     // check: the publication thread decides what the answer can still establish.
-    var channel = ServeChannel.pinned(ServeChannel.over(lsp), connection, () -> {});
+    var channel = ServeChannel.pinned(ServeChannel.over(lsp), compile.connection(), () -> {});
+    var request = new SceneClient(channel).designCells(compile.snapshot(), everything);
     try {
-      var reply =
-          new SceneClient(channel)
-              .designCells(snapshot.get(), everything)
-              .get(CELLS_WAIT_SECONDS, TimeUnit.SECONDS);
-      if (!snapshot.get().equals(reply.compile()))
-        throw new IOException("The engine returned cells for a different design check.");
-      cachedCells = new CellsPath(reply.path(), compile);
-      return cachedCells;
+      var reply = request.get(remainingNanos(deadline), TimeUnit.NANOSECONDS);
+      // Agent review can qualify an older drawing of the same inputs. A change of inputs
+      // invalidates it even if the engine answered the original request successfully.
+      if (!binding.context().equals(lsp.context())) throw new CellsSuperseded(null);
+      if (!compile.snapshot().equals(reply.compile())
+          || !binding.versions().equals(reply.versions()))
+        throw new IOException(
+            "The engine returned cells for a different design check. Refresh review to try again.");
+      return new CellsPath(reply.path(), source);
+    } catch (InterruptedException interrupted) {
+      request.cancel(false);
+      throw interrupted;
     } catch (ExecutionException | TimeoutException e) {
+      request.cancel(false);
       var cause = e.getCause() == null ? e : e.getCause();
-      throw new IOException(reason(cause, lsp.context()), cause);
+      if (cause instanceof ServeError.ContentModified || !stillRetained(binding))
+        throw new CellsSuperseded(cause);
+      throw new IOException(reason(cause, binding.context()), cause);
     }
+  }
+
+  private static long cellsDeadline() {
+    return System.nanoTime() + TimeUnit.SECONDS.toNanos(CELLS_WAIT_SECONDS);
+  }
+
+  private static long remainingNanos(long deadline) {
+    return Math.max(0, deadline - System.nanoTime());
   }
 
   /// Why a request for the design cells was refused, in words for the reviewer. The Engine refuses
@@ -388,6 +591,8 @@ final class CheckpointReview {
   /// not about the request: lowering needs both a stored snapshot and a registry dump, so when one
   /// is not chosen the reviewer is told which.
   static String reason(Throwable cause, Optional<LanguageContext> context) {
+    if (cause instanceof MalformedReply)
+      return "The engine returned an invalid answer for the cells. Review the file changes.";
     if (cause instanceof ServeError refusal) {
       if (refusal.data().get("finding") instanceof Map<?, ?> finding
           && "no_design".equals(finding.get("cause"))) {

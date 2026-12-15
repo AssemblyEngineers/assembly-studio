@@ -37,12 +37,15 @@ final class ReviewSolveStanding {
   }
 
   static Review project(Review made, boolean reopened, Saved saved, LanguageServer lsp) {
+    var compared =
+        made.design().filter(design -> design.outcome() == DesignChanges.Outcome.COMPARED);
+    // A check of the restored files cannot complete a held cell comparison.
+    if (reopened && compared.isEmpty()) return made;
     if (lsp.checkingDesign() || reopened && !lsp.designCurrent())
       return made.withDesign(
           Optional.empty(), "The engine is still checking the design.", made.after());
-    if (made.design().isEmpty() || made.design().get().outcome() != DesignChanges.Outcome.COMPARED)
-      return made;
-    var original = made.design().get();
+    if (compared.isEmpty()) return made;
+    var original = compared.get();
     var live = lsp.elements();
     if (reopened
         && saved == null

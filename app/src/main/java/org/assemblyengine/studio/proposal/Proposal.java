@@ -31,6 +31,7 @@ import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.assemblyengine.studio.serve.MalformedReply;
 
 /// The proposal of one site: the file changes since a checkpoint, reviewed as one unit.
 ///
@@ -562,6 +563,7 @@ public final class Proposal {
       throws IOException {
     var checkpoint = requireOpen();
     var files = new ArrayList<Review.FileDiff>();
+    var after = new CellEvidence(now, Optional.empty());
     Map<String, String> inputs;
     if (reopenedAcceptance == null) {
       var compared = store.compare();
@@ -572,28 +574,46 @@ public final class Proposal {
       inputs = accepted.referencedData();
       for (var change : accepted.changes())
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
-      now = accepted.after().designCells();
+      after = savedCells(accepted.after(), "The cells file saved with these changes");
     }
     var invalidations =
         new DecisionInvalidations(
             checkpoint.id(),
             isTentativeAgentReview() ? compareDecisions(checkpoint, files) : Map.of());
-    var before = checkpoint.designCells();
-    var design = now.map(cells -> DesignChanges.compare(before, cells));
+    var before = savedCells(checkpoint, "The checkpoint’s cells file");
+    var design = after.cells().map(cells -> DesignChanges.compare(before.cells(), cells));
     var review =
         new Review(
-            checkpoint.id(),
-            checkpoint.created(),
-            new Review.ComparedFiles(files, inputs),
-            design,
-            note,
-            before,
-            now,
-            Annotations.read(site).stream()
-                .filter(
-                    annotation -> annotation.proposal().orElse(checkpoint.id()) == checkpoint.id())
-                .toList());
+                checkpoint.id(),
+                checkpoint.created(),
+                new Review.ComparedFiles(files, inputs),
+                design,
+                note,
+                before.cells(),
+                after.cells(),
+                Annotations.read(site).stream()
+                    .filter(annotation ->
+                        annotation.proposal().orElse(checkpoint.id()) == checkpoint.id())
+                    .toList())
+            .withUnread(before.unread(), after.unread());
     return new Comparison(review, invalidations);
+  }
+
+  private record CellEvidence(Optional<DesignCellsFile> cells, Optional<Review.Unread> unread) {}
+
+  /// Geometry is optional evidence. An invalid copy must not hide the file changes or substitute a
+  /// live check for what was saved. File and restore errors still propagate to the caller.
+  private static CellEvidence savedCells(Checkpoint checkpoint, String file) {
+    try {
+      return new CellEvidence(checkpoint.designCells(), Optional.empty());
+    } catch (IOException failure) {
+      String reason =
+          file
+              + (failure instanceof MalformedReply ? " is invalid." : " is missing or unreadable.")
+              + " Review the file changes.";
+      return new CellEvidence(
+          Optional.empty(), Optional.of(new Review.Unread(reason, failure.toString())));
+    }
   }
 
   private Map<String, Decision> compareDecisions(Checkpoint checkpoint, List<Review.FileDiff> files)

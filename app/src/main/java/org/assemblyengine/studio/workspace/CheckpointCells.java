@@ -1,10 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -39,7 +39,8 @@ final class CheckpointCells {
   private static final int READ_SECONDS = 180;
   private static final long REGION_LIMIT = 30_000_000L;
 
-  private record Key(long checkpoint, String snapshot, String registry, Set<String> files) {}
+  private record Key(
+      long checkpoint, String snapshot, String registry, Map<String, String> texts) {}
 
   /// Where reading the checkpoint's cells again stands.
   ///
@@ -74,25 +75,33 @@ final class CheckpointCells {
   /// failed read is kept, so `done` cannot start another at once: [#retry] lets the next call try
   /// again.
   synchronized Now cells(Review review, Optional<LanguageContext> context, Runnable done) {
-    if (closed || review.before().isPresent() || review.files().isEmpty() || context.isEmpty())
+    if (closed) return Now.NONE;
+    var inputs = context.orElse(null);
+    if (review.before().isPresent() || review.files().isEmpty() || !canPlaceCells(inputs)) {
+      retireRead();
       return Now.NONE;
-    var inputs = context.get();
-    if (inputs.snapshot() == null || inputs.registry() == null) return Now.NONE;
-    var paths = new HashSet<String>();
+    }
+    var texts = new LinkedHashMap<String, String>();
     for (var file : review.files()) {
-      if (!canSupplyCheckpointText(file))
+      if (!canSupplyCheckpointText(file)) {
+        retireRead();
         return new Now(Optional.empty(), Optional.of(new Review.Again(DATA_CHANGED, "", false)));
-      paths.add(file.path());
+      }
+      texts.put(file.path(), file.before() == null ? "" : file.before());
     }
     var key =
         new Key(
             review.checkpoint(),
             inputs.snapshot().selector(),
             inputs.registry().selector(),
-            Set.copyOf(paths));
-    if (needsRead(key)) startRead(key, review, inputs, done);
+            Map.copyOf(texts));
+    if (needsRead(key)) startRead(key, texts, inputs, done);
     retrying = false;
     return readStatus(reading);
+  }
+
+  private static boolean canPlaceCells(LanguageContext inputs) {
+    return inputs != null && inputs.snapshot() != null && inputs.registry() != null;
   }
 
   private static boolean canSupplyCheckpointText(Review.FileDiff file) {
@@ -108,11 +117,14 @@ final class CheckpointCells {
         && !reading.isCancelled();
   }
 
-  private void startRead(Key key, Review review, LanguageContext inputs, Runnable done) {
-    if (reading != null) reading.cancel(true);
+  private void startRead(
+      Key key, Map<String, String> texts, LanguageContext inputs, Runnable done) {
+    retireRead();
     asked = key;
-    reading = read(review, inputs);
-    reading.whenComplete((cells, failure) -> done.run());
+    reading = read(texts, inputs);
+    reading.whenComplete((cells, failure) -> {
+      if (!(failure instanceof CancellationException)) done.run();
+    });
   }
 
   private static Now readStatus(CompletableFuture<DesignCellsFile> read) {
@@ -120,8 +132,16 @@ final class CheckpointCells {
       return new Now(Optional.empty(), Optional.of(new Review.Again(READING, "", false)));
     if (!read.isCompletedExceptionally())
       return new Now(Optional.of(read.join()), Optional.empty());
+    var failure = failure(read);
     return new Now(
-        Optional.empty(), Optional.of(new Review.Again(FAILED, detail(failure(read)), true)));
+        Optional.empty(),
+        Optional.of(new Review.Again(rebuildProblem(failure), detail(failure), true)));
+  }
+
+  private static String rebuildProblem(Throwable failure) {
+    if (failure instanceof IOException && !(failure instanceof ServeError))
+      return "The rebuilt checkpoint cells are missing or invalid. Review the file changes.";
+    return FAILED;
   }
 
   /// Lets the next call read again after a read failed, as Retry and a refresh ask.
@@ -137,6 +157,10 @@ final class CheckpointCells {
   /// Ends any read in progress, and starts no other until [#open].
   synchronized void close() {
     closed = true;
+    retireRead();
+  }
+
+  private void retireRead() {
     if (reading != null) reading.cancel(true);
     reading = null;
     asked = null;
@@ -160,14 +184,12 @@ final class CheckpointCells {
     return String.valueOf(failure);
   }
 
-  private CompletableFuture<DesignCellsFile> read(Review review, LanguageContext inputs) {
+  private CompletableFuture<DesignCellsFile> read(
+      Map<String, String> texts, LanguageContext inputs) {
     var engine = openEngine.apply(inputs);
     if (engine == null)
       return CompletableFuture.failedFuture(
           new IllegalStateException("No engine could be started to read with"));
-    var texts = new LinkedHashMap<String, String>();
-    for (var file : review.files())
-      texts.put(file.path(), file.before() == null ? "" : file.before());
     var asking = new AtomicBoolean();
     return SecondEngine.<DesignCellsFile>ask(
         engine,
@@ -175,23 +197,14 @@ final class CheckpointCells {
         inputs,
         READ_SECONDS,
         result -> {
+          long connection = engine.connectionGeneration();
           var compile = engine.elementsSnapshot();
           if (compile.isEmpty()
-              || engine.checkingDesign()
               || !engine.designCurrent()
+              || !engine.checkedWithChosenInputs()
               || !asking.compareAndSet(false, true)) return;
-          new SceneClient(ServeChannel.over(engine))
-              .designCells(
-                  compile.get(),
-                  new Span(
-                      new Point(-REGION_LIMIT, -REGION_LIMIT, -REGION_LIMIT),
-                      new Point(REGION_LIMIT, REGION_LIMIT, REGION_LIMIT)))
-              .thenCompose(reply -> {
-                // The cells count only when the compile they are of has every file given.
-                if (!reply.versions().keySet().containsAll(texts.keySet()))
-                  return CompletableFuture.completedFuture(null);
-                return reply.load(site);
-              })
+          var versions = engine.elementVersions();
+          readBinding(engine, new ReviewCompile(connection, compile.get()), versions, texts)
               .whenComplete((cells, failure) -> {
                 var cause =
                     failure instanceof CompletionException && failure.getCause() != null
@@ -203,6 +216,30 @@ final class CheckpointCells {
                 else if (cause != null) result.completeExceptionally(cause);
                 else result.complete(cells);
               });
+        });
+  }
+
+  private CompletableFuture<DesignCellsFile> readBinding(
+      LanguageServer engine,
+      ReviewCompile binding,
+      Map<String, Integer> versions,
+      Map<String, String> texts) {
+    var channel = ServeChannel.pinned(ServeChannel.over(engine), binding.connection(), () -> {});
+    var region =
+        new Span(
+            new Point(-REGION_LIMIT, -REGION_LIMIT, -REGION_LIMIT),
+            new Point(REGION_LIMIT, REGION_LIMIT, REGION_LIMIT));
+    return new SceneClient(channel)
+        .designCells(binding.snapshot(), region)
+        .thenCompose(reply -> {
+          // Startup can publish a binding before the supplied text has been checked.
+          if (!reply.versions().keySet().containsAll(texts.keySet()))
+            return CompletableFuture.completedFuture(null);
+          // A name alone does not prove that the engine used the checkpoint text for that file.
+          if (!binding.snapshot().equals(reply.compile()) || !reply.versions().equals(versions))
+            return CompletableFuture.failedFuture(
+                new IOException("The engine returned cells for a different checkpoint check."));
+          return reply.load(site);
         });
   }
 }
