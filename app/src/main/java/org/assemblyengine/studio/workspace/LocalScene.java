@@ -757,7 +757,7 @@ final class LocalScene implements AutoCloseable {
   String selectAtTargetUnavailable() {
     return hasScene() || pane.hasSceneDeclarationsToPick()
         ? null
-        : "The 3D view has no site to draw yet.";
+        : "There are no design cells or outlines to select in the 3D view.";
   }
 
   Optional<org.assemblyengine.studio.proposal.Annotation.Position> annotationAt(
@@ -771,9 +771,30 @@ final class LocalScene implements AutoCloseable {
                 cell.x(), cell.y(), cell.z()));
   }
 
-  /// Whether a scene is being drawn, which the layer and pick actions need.
+  /// Whether a tile scene is open. Declaration outlines can be drawn independently of it.
   boolean hasScene() {
     return !closed && active != null;
+  }
+
+  String layerUnavailable(SceneTile.Layer layer) {
+    if (hasScene()) return null;
+    if (closed) return "The site preview is closed.";
+    var gate = setupGate();
+    return switch (gate.kind()) {
+      case UNTRUSTED, NO_SERVICE -> gate.text();
+      case STARTING -> "Waiting for the engine to start.";
+      case NO_SNAPSHOT -> missingSnapshotReason(layer);
+      case READY ->
+          abandoned ? "Retry loading the site preview." : "The site preview is getting ready.";
+    };
+  }
+
+  private String missingSnapshotReason(SceneTile.Layer layer) {
+    if (choosingSnapshot.getAsBoolean()) return READING_SNAPSHOT;
+    return switch (layer) {
+      case WORLD -> "No world snapshot is selected.";
+      case DESIGN -> "Showing design blocks needs a world snapshot and block list.";
+    };
   }
 
   /// Selects an element chosen in the 3D view and shows its source, as a click in the schematic
@@ -964,20 +985,23 @@ final class LocalScene implements AutoCloseable {
     return FilePickers.file(pane, "Choose asset archive", "Use asset archive", start, "zip");
   }
 
+  private Gate setupGate() {
+    return trusted.getAsBoolean() ? Gate.of(lsp, usableArchive) : Gate.engine(lsp, false);
+  }
+
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
   /// they hold has changed, so the workspace calls it on every change of the service.
   void reconcile() {
     if (closed || abandoned) return;
-    var engine = Gate.engine(lsp, trusted.getAsBoolean());
-    if (engine != null && engine.kind() == Kind.UNTRUSTED) {
+    var gate = setupGate();
+    if (gate.kind() != Kind.NO_SNAPSHOT) pane.outlineSetupNotice(null);
+    if (gate.kind() == Kind.UNTRUSTED) {
       pane.updating(false);
       end();
       showAssetHint(false);
-      pane.showEmpty(
-          engine.title(), engine.text(), "Trust this site…", "language.trust", trustSite);
+      pane.showEmpty(gate.title(), gate.text(), "Trust this site…", "language.trust", trustSite);
       return;
     }
-    var gate = Gate.of(lsp, usableArchive);
     boolean pending = PreviewData.updating(lsp);
     if (pending) pane.updating(true);
     // Restart briefly clears the accepted context. Do not discard the current drawing or send
@@ -999,7 +1023,12 @@ final class LocalScene implements AutoCloseable {
     }
     end();
     if (gate.kind() == Kind.NO_SNAPSHOT) {
-      if (choosingSnapshot.getAsBoolean()) pane.showEmpty(READING_SNAPSHOT, "");
+      boolean reading = choosingSnapshot.getAsBoolean();
+      pane.outlineSetupNotice(
+          reading
+              ? "Outlines only. " + READING_SNAPSHOT
+              : "Outlines only. No world snapshot selected.");
+      if (reading) pane.showEmpty(READING_SNAPSHOT, "");
       else pane.noWorldSnapshot(gate.text(), this::requestSnapshot);
     } else {
       String id = EngineReadiness.stopped(lsp) ? "language.restart" : "language.choose-engine";
@@ -1578,6 +1607,7 @@ final class LocalScene implements AutoCloseable {
   @Override
   public void close() {
     if (closed) return;
+    pane.outlineSetupNotice(null);
     end();
     closed = true;
     cancelArchiveRead();

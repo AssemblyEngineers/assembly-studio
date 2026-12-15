@@ -172,6 +172,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final PaneContent planStateBar =
       StudioTheme.bg(PaneContent.bar(sourceRow), "surface-header");
   private final OpeningPreview opening = new OpeningPreview();
+  private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
   private final JLabel checkedCaption = olderCellsCaption();
   // A08: the caption is read over sky, snow, caves and shade alike, so it sits on its own warning
   // ground, with the way to the check that left the drawing behind.
@@ -1247,6 +1248,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     checkedBar.add(checkedSource, BorderLayout.EAST);
     checkedBar.setVisible(false);
     StudioTheme.bg(sceneTools, "surface-header");
+    outlineSetupNotice.setName("previewOutlineSetup");
+    outlineSetupNotice.setBorder(Ui.pad(0, PaneContent.inset(), 0, 0));
+    outlineSetupNotice.setVisible(false);
+    sceneTools.add(outlineSetupNotice, BorderLayout.CENTER);
     sceneTools.add(PaneContent.bar(sceneControls()), BorderLayout.EAST);
     sceneHeader.setOpaque(false);
     sceneHeader.add(sceneTools, BorderLayout.NORTH);
@@ -1854,6 +1859,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void noWorldSnapshot(String reason, Runnable fetch) {
     showEmpty("No world snapshot yet", reason, "Fetch world…", "server.fetch-world", fetch);
     if (failure == null) emptyState.setIcon("snapshot", "text-secondary");
+  }
+
+  /// A preview input can be missing even while the declaration outlines hide the empty state.
+  public void outlineSetupNotice(String message) {
+    if (java.util.Objects.equals(outlineSetupNotice.getText(), message)) return;
+    outlineSetupNotice.setText(message);
+    outlineSetupNotice.setToolTipText(message);
+    refreshOutlineSetupNotice();
+  }
+
+  private void refreshOutlineSetupNotice() {
+    outlineSetupNotice.setVisible(
+        outlineSetupNotice.getText() != null
+            && failure == null
+            && outlines.visible()
+            && !extensionOverlays.hasShadedCells());
   }
 
   /// Keeps the loading state over early frames until the scene supplies its first world tiles.
@@ -3388,6 +3409,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void overlaysChanged() {
     if (closed) return;
     slices.overlaysChanged();
+    refreshOutlineSetupNotice();
     repaint();
   }
 
@@ -3977,6 +3999,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // While the empty state shows, the view cannot tell where anything is, so the notice is read
     // again once it goes: a new element marked meanwhile would otherwise never be named.
     if (wasEmpty != emptyState.isVisible()) SwingUtilities.invokeLater(this::refreshOutOfView);
+    refreshOutlineSetupNotice();
     refreshSceneCaption();
     sceneTools.setVisible(actions != null && failure == null && (!blank || outlines.available()));
     syncBadge();

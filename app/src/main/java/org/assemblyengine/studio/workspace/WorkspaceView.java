@@ -1611,8 +1611,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
       case "view.pin-inspector" -> inspectorPinned();
-      case "scene.toggle-world" -> localScene != null && localScene.worldShown();
-      case "scene.toggle-design" -> localScene != null && localScene.designShown();
+      case "scene.toggle-world" ->
+          localScene != null && localScene.hasScene() && localScene.worldShown();
+      case "scene.toggle-design" ->
+          localScene != null && localScene.hasScene() && localScene.designShown();
       case "scene.toggle-plan" -> marks.planVisible();
       case "scene.toggle-findings" -> marks.findingsVisible();
       case "scene.toggle-outlines" -> view3d.outlinesShown();

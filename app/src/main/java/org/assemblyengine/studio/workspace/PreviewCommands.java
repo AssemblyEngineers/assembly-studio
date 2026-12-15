@@ -1,6 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
-import java.util.function.Supplier;
+import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 
@@ -140,10 +140,14 @@ record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
         "scene.dismiss-asset-hint",
         scene::dismissAssetHint,
         () -> scene.offeringAssets() ? null : "No asset archive hint is shown.");
-    Supplier<String> reason =
-        () -> scene.hasScene() ? null : "The 3D view has no site to draw yet.";
-    commands.bind("scene.toggle-world", moving(scene::toggleWorld), reason);
-    commands.bind("scene.toggle-design", moving(scene::toggleDesign), reason);
+    commands.bind(
+        "scene.toggle-world",
+        moving(scene::toggleWorld),
+        () -> scene.layerUnavailable(Layer.WORLD));
+    commands.bind(
+        "scene.toggle-design",
+        moving(scene::toggleDesign),
+        () -> scene.layerUnavailable(Layer.DESIGN));
     commands.bind(
         "scene.select-at-target", moving(scene::selectAtTarget), scene::selectAtTargetUnavailable);
   }
