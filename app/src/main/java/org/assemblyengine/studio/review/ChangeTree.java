@@ -38,6 +38,7 @@ import org.assemblyengine.studio.review.DesignChanges.ElementChange;
 import org.assemblyengine.studio.review.DesignChanges.Kind;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.AccessibleRowTree;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -74,7 +75,7 @@ public final class ChangeTree extends StudioPanel {
 
   private final DefaultMutableTreeNode root = new DefaultMutableTreeNode();
   private final DefaultTreeModel model = new DefaultTreeModel(root);
-  private final JTree tree = new JTree(model);
+  private final JTree tree = new AccessibleRowTree(model);
   private final JLabel summary = Ui.small("", "text-secondary");
   private final JTextArea message = new JTextArea();
   private final JPanel body = new StudioPanel(new CardLayout());

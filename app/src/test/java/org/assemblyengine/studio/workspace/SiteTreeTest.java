@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import javax.accessibility.AccessibleContext;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
@@ -130,6 +131,43 @@ class SiteTreeTest {
       assertEquals(filePath, tree.getSelectionPath());
       assertTrue(opened.isEmpty());
     });
+  }
+
+  @Test
+  void accessibleElementGeometryFollowsItsFileRow(@TempDir Path directory) throws Exception {
+    var site = authoringSite(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = authoringTree(site, fileActions(ignored -> {}), ignored -> {});
+      var tree = tree(view);
+      var file = path(tree, "file:walkways.ae");
+      var element = path(tree, "element:landing");
+      tree.collapsePath(file);
+
+      var accessible = accessibleRow(tree, element);
+      var component = accessible.getAccessibleComponent();
+      assertNull(component.getSize(), "a collapsed element has no size");
+      assertNull(component.getBounds());
+      assertNull(component.getLocation());
+
+      tree.expandPath(file);
+      var bounds = tree.getPathBounds(element);
+      var parentBounds = tree.getPathBounds(file);
+      assertEquals(bounds.getSize(), component.getSize());
+      bounds.translate(-parentBounds.x, -parentBounds.y);
+      assertEquals(bounds, component.getBounds());
+      assertEquals(item(element).description(), accessible.getAccessibleName());
+    });
+  }
+
+  private static AccessibleContext accessibleRow(JTree tree, TreePath path) {
+    var context = tree.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
+    var model = tree.getModel();
+    for (int i = 1; i < path.getPathCount(); i++) {
+      int index = model.getIndexOfChild(path.getPathComponent(i - 1), path.getPathComponent(i));
+      context = context.getAccessibleChild(index).getAccessibleContext();
+    }
+    return context;
   }
 
   @Test

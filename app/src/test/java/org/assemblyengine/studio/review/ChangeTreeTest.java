@@ -2,6 +2,7 @@ package org.assemblyengine.studio.review;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.ActionEvent;
@@ -173,6 +174,31 @@ class ChangeTreeTest {
       assertEquals(rows, list.rowTexts().size());
       assertEquals(Optional.of(new Target.OfElement("platform_deck")), list.selected());
       assertTrue(list.tree().isExpanded(list.tree().getSelectionPath()));
+    });
+  }
+
+  @Test
+  void retainedAccessibleCellsLoseTheirGeometryWhenTheComparisonReloads() throws Exception {
+    onEdt(() -> {
+      var list = demo();
+      list.expand("east_approach");
+      var tree = list.tree();
+      var context = tree.getAccessibleContext();
+      var element = context.getAccessibleChild(0).getAccessibleContext();
+      var cells = element.getAccessibleChild(0).getAccessibleContext().getAccessibleComponent();
+      assertEquals(tree.getRowBounds(1).getSize(), cells.getSize());
+
+      list.setChanges(DemoChanges.changes(SITE));
+      assertNull(cells.getSize(), "a replaced row has no size");
+      assertNull(cells.getBounds());
+      var replacement = context.getAccessibleChild(0).getAccessibleContext();
+      assertEquals(tree.getRowBounds(0), replacement.getAccessibleComponent().getBounds());
+
+      var replacementCells =
+          replacement.getAccessibleChild(0).getAccessibleContext().getAccessibleComponent();
+      list.showMessage("Not compared", "Today's design cells are not known.");
+      assertEquals(0, context.getAccessibleChildrenCount());
+      assertNull(replacementCells.getSize(), "a row removed by the message card has no size");
     });
   }
 

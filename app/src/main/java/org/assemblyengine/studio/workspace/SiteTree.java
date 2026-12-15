@@ -56,6 +56,7 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.AccessibleRowTree;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -251,7 +252,7 @@ final class SiteTree extends ToolWindow {
     return scroll;
   }
 
-  private final class SiteRows extends JTree {
+  private final class SiteRows extends AccessibleRowTree {
     SiteRows(DefaultTreeModel model) {
       super(model);
     }
