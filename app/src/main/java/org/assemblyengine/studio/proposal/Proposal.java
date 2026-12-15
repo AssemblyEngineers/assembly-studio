@@ -104,6 +104,23 @@ public final class Proposal {
     public boolean solve() {
       return !solveFiles.isEmpty();
     }
+
+    public AcceptanceKind kind() {
+      return solve() ? AcceptanceKind.SOLVE : AcceptanceKind.review(agent, source);
+    }
+  }
+
+  /// The kind of decision recorded by an acceptance, independent of its presentation.
+  public enum AcceptanceKind {
+    CHECKPOINT,
+    AGENT,
+    EXTENSION,
+    SOLVE;
+
+    private static AcceptanceKind review(boolean agent, NamedSource source) {
+      if (agent) return AGENT;
+      return source == null ? CHECKPOINT : EXTENSION;
+    }
   }
 
   private final Map<String, Decision> decisions = new LinkedHashMap<>();
@@ -1329,10 +1346,19 @@ public final class Proposal {
     return store.current().orElseThrow();
   }
 
+  private Optional<AcceptanceKind> undoableAcceptanceKind(Optional<AcceptedSolve> solve) {
+    if (open || !undoable) return Optional.empty();
+    if (solve.isPresent()) return Optional.of(AcceptanceKind.SOLVE);
+    return store.acceptedFilesChanged()
+        ? Optional.of(AcceptanceKind.review(acceptedAgent, namedSource))
+        : Optional.empty();
+  }
+
   private void publishView() {
     var fileDecisions = new LinkedHashMap<String, FileDecision>();
     decisions.forEach((path, decision) ->
         fileDecisions.put(path, decision.kept() ? FileDecision.KEPT : FileDecision.UNDONE));
+    var solve = acceptedSolveReceipt();
     view =
         new ProposalView(
             open ? store.current() : Optional.empty(),
@@ -1341,7 +1367,8 @@ public final class Proposal {
             manualCheckpoint && !open,
             undoable,
             open ? Optional.ofNullable(namedSource) : Optional.empty(),
-            acceptedSolveReceipt(),
+            solve,
+            undoableAcceptanceKind(solve),
             fileDecisions,
             store.nextNumber(),
             restoreReport());

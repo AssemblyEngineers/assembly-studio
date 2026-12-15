@@ -473,7 +473,7 @@ class EmptyAgentReviewTest {
   @ValueSource(booleans = {true, false})
   void earlierTypingCanUndoALineRestoredByAcceptance(boolean agent) throws Exception {
     var earlier = saveEarlierTyping();
-    var name = agent ? "Keep agent changes" : "Accept proposal";
+    var name = agent ? "Keep agent changes" : "Keep changes";
     if (agent) {
       openReview();
       run(KEEP_FILE);

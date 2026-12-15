@@ -2269,7 +2269,8 @@ final class EditorPanel extends ToolWindow {
         done.accept(
             "Studio can't "
                 + (redo ? "redo" : "undo")
-                + (decision.solve() ? " Accept solve" : " Accept proposal")
+                + " "
+                + ProposalHistory.title(decision)
                 + " because "
                 + change.path()
                 + " has changed. Your changes are kept.");

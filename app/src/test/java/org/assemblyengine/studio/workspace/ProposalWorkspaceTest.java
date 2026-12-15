@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -33,21 +34,28 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.review.DesignChanges.CellChange;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -57,6 +65,7 @@ import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -217,6 +226,7 @@ class ProposalWorkspaceTest {
       assertNotNull(why, id);
     }
     assertEquals("There is no accept to undo.", reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
     assertNull(reason("checkpoint.save"));
     assertNull(ui(() -> view.proposals().review()));
   }
@@ -1824,7 +1834,7 @@ class ProposalWorkspaceTest {
   }
 
   @Test
-  void acceptingMovesTheCheckpointForwardAndUndoAcceptBringsTheProposalBack() throws Exception {
+  void keepingChangesCanBeUndoneAfterReopeningTheSite() throws Exception {
     startProposal();
     var first = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
     var edited = GATE.replace("[1, 1, 1]", "[2, 2, 2]");
@@ -1832,26 +1842,130 @@ class ProposalWorkspaceTest {
 
     reviewAfterEditing();
     assertEquals(edited, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals("Keep changes", ui(() -> menuTitle("Agent", "proposal.accept")));
+    assertEquals("Restore checkpoint…", ui(() -> menuTitle("Agent", "proposal.reject")));
     step("proposal.accept");
 
     assertFalse(ui(() -> view.proposals().isOpen()));
-    assertEquals(edited, read("gate.ae"), "accept changes no file");
+    assertEquals(edited, read("gate.ae"));
+    assertEquals("Changes kept.", ui(() -> view.statusBar().message()));
     assertFalse(statusText().contains("Checkpoint review open"));
     assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo Keep changes", ui(this::acceptUndoTitle));
     assertNotNull(reason("proposal.accept"));
     assertNotNull(reason("proposal.reject"));
     assertNull(reason("checkpoint.save"));
 
+    close();
+    openWindow();
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo Keep changes", ui(this::acceptUndoTitle));
     step("proposal.undo-accept");
 
     assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(GATE, read("gate.ae"));
     assertEquals(first.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
     assertNotNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
     assertTrue(statusText().contains("Checkpoint review open"));
     until(() -> ui(() -> view.proposals().review()) != null);
     assertEquals(
         List.of("gate.ae"),
         ui(() -> view.proposals().review().files()).stream().map(f -> f.path()).toList());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, Undo Keep agent changes", "false, Undo Accept proposal"})
+  void undoNamesAgentAndExtensionDecisionsAfterReopeningTheSite(boolean agent, String title)
+      throws Exception {
+    String path = agent ? "gate.ae" : "plots/east.ae";
+    var original = read(path);
+    if (agent) startAgentReview();
+    else startExtensionReview(path, original);
+    var proposed = read(path);
+    assertNotEquals(original, proposed);
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals(title, ui(this::acceptUndoTitle));
+
+    close();
+    openWindow();
+    assertEquals(proposed, read(path));
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals(title, ui(this::acceptUndoTitle));
+
+    step("proposal.undo-accept");
+    assertEquals(original, read(path));
+    assertTrue(ui(() -> view.proposals().proposal().reopened()));
+    assertEquals(agent, ui(() -> view.proposals().proposal().agentReview()));
+    assertNotNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
+  }
+
+  private void startExtensionReview(String path, String original) throws Exception {
+    var uri = site.resolve(path).toUri().toString();
+    var edit =
+        new WorkspaceEdit(
+            List.of(
+                new LocalFile(
+                    uri, null, original, original, original + "# Proposed by the extension\n")));
+    var source = new Proposal.NamedSource("Revise the shed", "Layout");
+    var reviewed = new CompletableFuture<Optional<Refused>>();
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().reviewExtension(source, edit, () -> true, reviewed::complete));
+    assertEquals(Optional.empty(), reviewed.get(20, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void anEmptyAcceptanceUsesTheRegistryUndoCaptionAfterReopeningTheSite() throws Exception {
+    startProposal();
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
+
+    close();
+    openWindow();
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
+    step("proposal.undo-accept");
+    assertEquals("This acceptance did not change any files.", ui(() -> view.statusBar().message()));
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  @Test
+  void anExistingInputNewlyCoveredByTheCheckpointDoesNotNameAnUndoableEdit() throws Exception {
+    close();
+    var input = "data/survey.bin";
+    write(input, "saved survey");
+    write("plots/east.ae", "road shed { source = \"survey.bin\" }\n");
+    var checkpoints = preferences.checkpointsDirectory();
+    var before = Proposal.open(checkpoints, site).start(Optional.empty());
+    // Model an earlier checkpoint that knew about the input without copying it.
+    var manifest = before.directory().resolve("manifest.json");
+    var recorded = Json.object(Json.read(manifest));
+    recorded.put("data", List.of());
+    Files.writeString(manifest, Json.encode(recorded));
+    Files.delete(before.stored(input));
+
+    openWindow();
+    step("proposal.review");
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    assertEquals("saved survey", read(input));
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
+
+    close();
+    var saved = CheckpointStore.open(checkpoints, site).current().orElseThrow();
+    assertEquals("saved survey", saved.text(input));
+    openWindow();
+    assertNull(reason("proposal.undo-accept"));
+    assertEquals("Undo last accepted edit", ui(this::acceptUndoTitle));
+    step("proposal.undo-accept");
+    assertEquals("This acceptance did not change any files.", ui(() -> view.statusBar().message()));
+    assertEquals("saved survey", read(input));
   }
 
   @Test
@@ -1864,10 +1978,13 @@ class ProposalWorkspaceTest {
     assertEquals(baseline, read("gate.ae"));
     String proposed = acceptGateEdit(baseline);
 
-    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
     assertEquals(baseline, read("gate.ae"));
     assertEquals(baseline, ui(() -> view.editorPanel().currentText()));
+    assertEquals(
+        "Restored the reviewed files from the checkpoint. The changes are open again in Review.",
+        ui(() -> view.statusBar().message()));
     assertEquals("Undo Typing", ui(() -> view.editorPanel().historyName(false, false)));
     assertEquals(
         List.of("gate.ae"),
@@ -1875,12 +1992,13 @@ class ProposalWorkspaceTest {
             .map(fileDiff -> fileDiff.path())
             .toList());
 
-    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    pressSourceHistory("edit.redo", "Redo Keep changes");
     until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
     assertEquals(proposed, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
+    assertEquals("Undo Keep changes", ui(this::acceptUndoTitle));
 
-    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
     pressSourceHistory("edit.undo", "Undo Typing");
     assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
@@ -2051,10 +2169,33 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void previewUndoAndRedoDescribeWhatHappenedToTheCheckpointChanges() throws Exception {
+    openGateSource();
+    String kept = acceptGateEdit(GATE);
+
+    pressPreviewHistory("edit.undo", "Undo Keep changes");
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(
+        "Restored the reviewed files from the checkpoint. The changes are open again in Review.",
+        ui(() -> view.statusBar().message()));
+    var bar = view.statusBar();
+    ReviewScreenshotTest.shootEveryTheme(
+        "review-status-checkpoint-undo",
+        bar,
+        new Dimension(900, ui(() -> bar.getPreferredSize().height)));
+
+    pressPreviewHistory("edit.redo", "Redo Keep changes");
+    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    assertEquals(kept, read("gate.ae"));
+    assertEquals("Redid “Keep changes”.", ui(() -> view.statusBar().message()));
+  }
+
+  @Test
   void sourceUndoKeepsTheAcceptedProposalInReviewAcrossSiteReopen() throws Exception {
     openGateSource();
     String proposed = acceptGateEdit(GATE);
-    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
     assertEquals(GATE, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.proposals().review().files().getFirst().after()));
@@ -2076,12 +2217,12 @@ class ProposalWorkspaceTest {
     assertNull(reason("proposal.undo-accept"));
 
     openGateSource();
-    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() -> ui(() -> view.proposals().isOpen() && !view.proposals().busy()));
     close();
     openWindow();
     openGateSource();
-    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    pressSourceHistory("edit.redo", "Redo Keep changes");
     until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
     assertEquals(proposed, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
@@ -2152,6 +2293,7 @@ class ProposalWorkspaceTest {
     openWindow();
     step("proposal.review");
     until(() -> ui(() -> view.proposals().pane().showingAgent()));
+    assertEquals("Redo Keep agent changes", ui(() -> view.editorPanel().historyName(true, true)));
     var other = "plots/east.ae";
     var saved = read(other);
     var editor = openForDecision(other);
@@ -2169,13 +2311,49 @@ class ProposalWorkspaceTest {
     assertFalse(ui(() -> view.proposals().isOpen()));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void replayNamesTheKeepItRefusesToRedoOverUnsavedEdits(boolean agent) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    if (agent) {
+      startAgentReview();
+      until(() -> reason("proposal.accept") == null);
+      step("proposal.accept");
+    } else {
+      openGateSource();
+      acceptGateEdit(GATE);
+    }
+    until(() -> reason("proposal.undo-accept") == null);
+    step("proposal.undo-accept");
+    openGateSource();
+
+    String draft = GATE + "# Still editing\n";
+    var result = new CompletableFuture<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      editor.selectedEditor().area().append("# Still editing\n");
+      var proposal = view.proposals().proposal();
+      var held = proposal.view().held();
+      assertNotNull(held);
+      editor.replayCheckpoint(proposal, held, true, null, result::complete);
+    });
+
+    String title = agent ? "Keep agent changes" : "Keep changes";
+    assertEquals(
+        "Studio can't redo " + title + " because gate.ae has changed. Your changes are kept.",
+        result.get(5, TimeUnit.SECONDS));
+    assertEquals(draft, ui(() -> view.editorPanel().currentText()));
+    assertEquals(GATE, read("gate.ae"));
+    assertTrue(ui(() -> view.proposals().proposal().reopened()));
+  }
+
   @Test
   void closeDuringRefreshReleasesEditorHistoryWithoutWaitingForTheCheckpointStore()
       throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     openGateSource();
     String proposed = acceptGateEdit(GATE);
-    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    pressSourceHistory("edit.undo", "Undo Keep changes");
     until(() ->
         ui(() -> view.proposals().review() != null && !view.editorPanel().writes().pending()));
 
@@ -2198,7 +2376,7 @@ class ProposalWorkspaceTest {
     openWindow();
     openGateSource();
     assertEquals(GATE, read("gate.ae"));
-    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    pressSourceHistory("edit.redo", "Redo Keep changes");
     until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
     assertEquals(proposed, read("gate.ae"));
   }
@@ -2226,16 +2404,48 @@ class ProposalWorkspaceTest {
   }
 
   private void pressSourceHistory(String action, String title) throws Exception {
-    if (title.endsWith("Accept proposal"))
-      until(
-          () -> ui(() -> view.editorPanel().designHistoryReason(action.endsWith("redo")) == null));
+    if (title.endsWith("Keep changes")) awaitReplay(action);
+    SwingUtilities.invokeAndWait(
+        () -> pressHistory(view.editorPanel().selectedEditor().area(), action, title));
+  }
+
+  private void pressPreviewHistory(String action, String title) throws Exception {
+    awaitReplay(action);
     SwingUtilities.invokeAndWait(() -> {
-      var area = view.editorPanel().selectedEditor().area();
-      assertEquals(title, view.historyActionName(action.endsWith("redo"), area));
-      try (var focus = new DesignEditUndoTest.Focus()) {
-        focus.press(area, action);
-      }
+      var preview = view.view3dPane();
+      preview.setMode(ViewMode.PLAN);
+      pressHistory(preview.sliceView(), action, title);
     });
+  }
+
+  private void awaitReplay(String action) throws Exception {
+    until(
+        () -> ui(() -> view.editorPanel().designHistoryReason(action.equals("edit.redo")) == null));
+  }
+
+  private void pressHistory(Component target, String action, String title) {
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      focus.focus(target);
+      assertEquals(title, menuTitle("Edit", action));
+      focus.press(target, action);
+    }
+  }
+
+  private String menuTitle(String caption, String action) {
+    var bar = MenuBars.build(view);
+    for (int index = 0; index < bar.getMenuCount(); index++) {
+      var menu = bar.getMenu(index);
+      if (!caption.equals(menu.getText())) continue;
+      for (var entry : menu.getMenuComponents()) {
+        if (entry instanceof JMenuItem item
+            && action.equals(item.getClientProperty("studio.actionId"))) return item.getText();
+      }
+    }
+    throw new AssertionError("Missing menu item " + action);
+  }
+
+  private String acceptUndoTitle() {
+    return view.paletteActionName(Actions.get("proposal.undo-accept"));
   }
 
   private void saveOpenFiles() throws Exception {

@@ -5,6 +5,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.proposal.Proposal.Acceptance;
+import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
 import org.assemblyengine.studio.proposal.Proposal.AcceptedSolve;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
@@ -18,6 +19,8 @@ import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 /// @param canUndoAccept whether an acceptance is available to undo
 /// @param namedSource the source of a named review, when one is open
 /// @param lastAcceptedSolve the accepted solve receipt, when retained
+/// @param undoableAcceptanceKind the kind of the saved decision when it has an editor history step
+///   to adopt
 /// @param decidedFiles the disposition of the file decisions recorded so far
 /// @param nextNumber the number of the next checkpoint the store will take
 /// @param interruptedRestore the restore that could only be partly applied, when there is one
@@ -29,6 +32,7 @@ public record ProposalView(
     boolean canUndoAccept,
     Optional<NamedSource> namedSource,
     Optional<AcceptedSolve> lastAcceptedSolve,
+    Optional<AcceptanceKind> undoableAcceptanceKind,
     Map<String, FileDecision> decidedFiles,
     long nextNumber,
     Optional<RestoreConflict> interruptedRestore) {

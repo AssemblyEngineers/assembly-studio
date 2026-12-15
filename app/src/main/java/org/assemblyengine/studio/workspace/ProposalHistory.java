@@ -12,10 +12,14 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
 
 /// A durable acceptance occupies one shared editor history step across all affected files. The step
 /// owns its checkpoint lease and the review evidence that Undo may reopen.
 final class ProposalHistory {
+  private static final String CHECKPOINT_UNDONE =
+      "Restored the reviewed files from the checkpoint. The changes are open again in Review.";
+
   interface ReplayPresentation {
     void replayStarted();
 
@@ -31,7 +35,9 @@ final class ProposalHistory {
   private final ReplayPresentation presentation;
   private final Map<DesignHistory.Step, ReviewSolveStanding.Saved> standings = new WeakHashMap<>();
   private Draft draft;
+  // Replay keeps the command's target even while that step is on the redo side of history.
   private DesignHistory.Step last;
+  private boolean lastApplied;
   private DesignHistory.Step reopened;
   private boolean closed;
 
@@ -58,6 +64,33 @@ final class ProposalHistory {
 
   ReviewSolveStanding.Saved reopenedStanding() {
     return standings.get(reopened);
+  }
+
+  static String title(Proposal.Acceptance decision) {
+    return title(decision.kind());
+  }
+
+  private static String title(AcceptanceKind kind) {
+    return switch (kind) {
+      case CHECKPOINT -> "Keep changes";
+      case AGENT -> "Keep agent changes";
+      case EXTENSION -> "Accept proposal";
+      case SOLVE -> "Accept solve";
+    };
+  }
+
+  String undoableTitle(Proposal owner) {
+    if (last != null) return lastApplied ? last.name : null;
+    return owner == null
+        ? null
+        : owner.view().undoableAcceptanceKind().map(ProposalHistory::title).orElse(null);
+  }
+
+  static String reopenedReviewMessage(Proposal.Acceptance decision) {
+    if (decision.agent()) return "Keep undone. The agent’s changes are open for review again.";
+    return decision.source() == null
+        ? CHECKPOINT_UNDONE
+        : "Accept undone. The proposal is open again for review.";
   }
 
   void markDraft(long checkpoint, Map<Path, DraftMark> boundaries) {
@@ -90,6 +123,7 @@ final class ProposalHistory {
     var step =
         new RetainedAcceptance(owner, decision, files).remember(false, draftBoundaries, admission);
     last = step;
+    lastApplied = true;
     review.keep(step, addresses::snapshot);
     if (!decision.solve() && !decision.agent() && review.review() != null && lsp.designCurrent())
       standings.put(step, ReviewSolveStanding.capture(lsp));
@@ -128,13 +162,12 @@ final class ProposalHistory {
     DesignHistory.Step remember(
         boolean alreadyUndone, Map<Path, DraftMark> draft, DesignHistory.KeepAdmission admission) {
       // Editor history creates the step before it can replay or release this acceptance.
-      String title =
-          decision.solve()
-              ? "Accept solve"
-              : decision.agent() ? "Keep agent changes" : "Accept proposal";
       step =
           new DesignHistory.Step(
-              title, files, this::replay, this::release, false, this::checkDiscard);
+              title(decision), files, this::replay, this::release, false, this::checkDiscard);
+      // Preview history reports its own outcome after the Review callback has run.
+      if (!decision.solve() && !decision.agent() && decision.source() == null)
+        step.outcomes(CHECKPOINT_UNDONE, null);
       if (admission == null) editor.rememberHistory(step, alreadyUndone);
       else editor.rememberAcceptance(step, draft, admission);
       return step;
@@ -185,6 +218,7 @@ final class ProposalHistory {
       DesignHistory.Step step, Proposal.Acceptance decision, boolean redo, String problem) {
     if (!closed && problem == null) {
       if (redo) last = step;
+      if (last == step) lastApplied = redo;
       if (!decision.solve()) {
         reopened = redo ? null : step;
         if (!redo) review.reopen(step);
@@ -200,6 +234,7 @@ final class ProposalHistory {
   }
 
   private void forget(DesignHistory.Step step) {
+    if (last == step) lastApplied = false;
     review.forget(step);
     standings.remove(step);
   }

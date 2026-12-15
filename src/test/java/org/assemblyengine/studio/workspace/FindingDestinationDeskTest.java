@@ -388,6 +388,9 @@ class FindingDestinationDeskTest {
       assertNotNull(view.unavailableReason("proposal.accept"));
       assertReviewMatch(
           picker, "proposal.accept", "Keep changes", "Accept changes", "Keep changes");
+      assertNotNull(view.unavailableReason("proposal.undo-accept"));
+      assertReviewMatch(
+          picker, "proposal.undo-accept", "Undo last accepted edit", "Undo last accepted edit");
       assertReviewMatch(
           picker, "proposal.reject", "Restore checkpoint…", "Reject changes", "Restore checkpoint");
       chooseResumeComparison(picker);

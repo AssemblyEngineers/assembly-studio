@@ -288,6 +288,7 @@ class CheckpointDialogsTest {
         false,
         namedSource,
         Optional.empty(),
+        Optional.empty(),
         decided,
         12,
         Optional.empty());

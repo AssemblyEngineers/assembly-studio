@@ -26,6 +26,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
 import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -2656,11 +2657,8 @@ final class ProposalController implements AutoCloseable {
   }
 
   String acceptUndoName() {
-    return history.last() != null
-        ? "Undo " + history.last().name
-        : solves.single() == null && proposal != null && proposal.canUndoSolve()
-            ? "Undo Accept solve"
-            : "Undo Accept proposal";
+    var title = history.undoableTitle(proposal);
+    return title == null ? Actions.get(UNDO_ACCEPT).name() : "Undo " + title;
   }
 
   private void undoAccept() {
@@ -2709,11 +2707,7 @@ final class ProposalController implements AutoCloseable {
         // move focus into Review.
         showReviewTab(false);
         refresh();
-        decided(
-            decision.agent(),
-            decision.agent()
-                ? "Keep undone. The agent’s changes are open for review again."
-                : "Accept undone. The proposal is open again for review.");
+        decided(decision.agent(), ProposalHistory.reopenedReviewMessage(decision));
       }
       refreshActions();
       links.changed();

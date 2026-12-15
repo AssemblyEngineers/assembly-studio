@@ -659,6 +659,22 @@ public final class CheckpointStore {
     restoreRecorded(previous, new RestoreJournal(previous.id(), false, null, 0, scope, approved));
   }
 
+  /// Whether the current acceptance has any files for editor history to replay. The checkpoint
+  /// manifests already hold the digests, so this requires no disk reads or history lease.
+  public synchronized boolean acceptedFilesChanged() {
+    if (previous == null || current == null) return false;
+    var before = previous.digests();
+    var after = current.digests();
+    for (var file : before.entrySet())
+      if (replayKind(file.getValue(), after.get(file.getKey()), false) != null) return true;
+    if (after.size() == before.size()) return false;
+    var known = Set.copyOf(previous.knownData());
+    for (var file : after.entrySet())
+      if (!before.containsKey(file.getKey())
+          && replayKind(null, file.getValue(), known.contains(file.getKey())) != null) return true;
+    return false;
+  }
+
   /// Retains the versions represented by an acceptance while it remains in Studio's history. A
   /// solve supplies its exact artifact paths; a proposal uses its changed checkpoint files.
   public synchronized Replay retainAcceptance(List<String> paths) {
@@ -693,16 +709,18 @@ public final class CheckpointStore {
     for (var path : paths) {
       String prior = before.digests().get(path);
       String accepted = after.digests().get(path);
-      // A file first named by the accepted design may predate the edit. Undo removes
-      // that reference but must leave the original file in the builder's hands.
-      if (Objects.equals(prior, accepted) || prior == null && existing.contains(path)) continue;
-      var kind =
-          prior == null
-              ? FileChange.Kind.ADDED
-              : accepted == null ? FileChange.Kind.DELETED : FileChange.Kind.CHANGED;
-      changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
+      var kind = replayKind(prior, accepted, prior == null && existing.contains(path));
+      if (kind != null) changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
     }
     return new Replay(before, after, changes);
+  }
+
+  private static FileChange.Kind replayKind(String prior, String accepted, boolean knownBefore) {
+    // A file first named by the accepted design may predate the edit. Undo can remove
+    // that reference while keeping the original file.
+    if (Objects.equals(prior, accepted) || prior == null && knownBefore) return null;
+    if (prior == null) return FileChange.Kind.ADDED;
+    return accepted == null ? FileChange.Kind.DELETED : FileChange.Kind.CHANGED;
   }
 
   public synchronized void releaseAcceptance(Replay replay) {
