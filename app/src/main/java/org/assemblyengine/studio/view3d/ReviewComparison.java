@@ -14,13 +14,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.schematic.MacGestures;
@@ -543,9 +541,9 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     final StudioPanel details = new StudioPanel(new BorderLayout());
     private Optional<Review.Unread> shownUnread = Optional.empty();
     private final JComponent caption;
-    private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame);
+    private final FrameMailbox frameMailbox =
+        new FrameMailbox(this::presentLatestFrame, this::showGraphicsFailure);
     private volatile RenderThread renderer;
-    private Consumer<RenderThread.Frame> recycleFrame;
     RenderThread.Frame frame;
     RenderThread.Params lastParams;
     boolean available;
@@ -649,27 +647,14 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       listeners.add(listener);
     }
 
-    /// Binds the side's sole producer on the event thread. The sink keeps its recycler after close
-    /// because a delivery may already be in flight.
     RenderThread.Sink attachFrameSink(Consumer<RenderThread.Frame> recycle) {
-      recycleFrame = recycle;
-      return new RenderThread.Sink() {
-        @Override
-        public void frame(RenderThread.Frame next) {
-          frameMailbox.publish(next, recycle);
-        }
-
-        @Override
-        public void failed(Throwable cause) {
-          showGraphicsFailure(cause);
-        }
-      };
+      return frameMailbox.attach(recycle);
     }
 
     private void presentLatestFrame() {
       var latest = frameMailbox.take();
       if (latest == null) return;
-      if (frame != null) recycleFrame.accept(frame);
+      frameMailbox.recycle(frame);
       frame = latest;
       repaint();
     }
@@ -679,12 +664,9 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
 
     private void showGraphicsFailure(Throwable cause) {
-      SwingUtilities.invokeLater(() -> {
-        if (!closed) {
-          explanation.setText("3D view unavailable");
-          explanation.setToolTipText(cause.toString());
-        }
-      });
+      if (closed) return;
+      explanation.setText("3D view unavailable");
+      explanation.setToolTipText(cause.toString());
     }
 
     @Override
@@ -711,21 +693,12 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
                 bg.getBlue() / 255f,
                 0,
                 MarkStyle.fromTheme());
-        if (renderer == null) renderer = startRenderer();
+        if (renderer == null)
+          renderer = RenderThread.start(this, lastParams, this::attachFrameSink);
         else renderer.update(lastParams);
       }
       if (frame != null) graphics.drawImage(frame.image(), 0, 0, getWidth(), getHeight(), null);
       paintOutlines((Graphics2D) graphics);
-    }
-
-    private RenderThread startRenderer() {
-      // The constructor starts the worker. A startup replacement can wait for its own renderer
-      // to be assigned without consulting the side's detachable renderer field.
-      var owner = new CompletableFuture<RenderThread>();
-      var sink = attachFrameSink(fresh -> owner.join().release(fresh));
-      var started = new RenderThread(this, lastParams, sink);
-      owner.complete(started);
-      return started;
     }
 
     /// Draws the outlines of the changed shapes over the view, on this side's own mark: the dashed
@@ -753,11 +726,9 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
 
     void closeSide() {
-      var pending = frameMailbox.close();
-      if (pending != null) recycleFrame.accept(pending);
-      if (frame != null) recycleFrame.accept(frame);
+      var shown = frame;
       frame = null;
-      recycleFrame = null;
+      frameMailbox.close(shown);
       cells.close();
       marks.close();
       var old = renderer;

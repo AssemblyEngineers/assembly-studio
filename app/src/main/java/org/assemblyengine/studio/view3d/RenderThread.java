@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /// The one thread that touches OpenGL for a 3D view.
 ///
@@ -105,6 +106,13 @@ final class RenderThread implements AutoCloseable {
 
     /// The context or a frame could not be made, and the thread is ending.
     void failed(Throwable cause);
+  }
+
+  /// Binds a sink on the starting thread before the worker can deliver frames or report failure.
+  /// The recycler returns frames to this worker's bounded pool and stays valid after stop.
+  @FunctionalInterface
+  interface SinkFactory {
+    Sink attach(Consumer<Frame> recycle);
   }
 
   /// Where the time of each frame goes. Runs on the render thread, so it must be quick. A seam for
@@ -212,9 +220,17 @@ final class RenderThread implements AutoCloseable {
 
   /// Starts the thread. It draws a first frame as soon as the context is up.
   RenderThread(SceneSource source, Params initial, Sink sink) {
+    this(source, initial, recycle -> sink);
+  }
+
+  static RenderThread start(SceneSource source, Params initial, SinkFactory sinkFactory) {
+    return new RenderThread(source, initial, sinkFactory);
+  }
+
+  private RenderThread(SceneSource source, Params initial, SinkFactory sinkFactory) {
     this.source = Objects.requireNonNull(source);
     this.params = Objects.requireNonNull(initial);
-    this.sink = Objects.requireNonNull(sink);
+    this.sink = Objects.requireNonNull(sinkFactory.attach(free::offer));
     thread = new Thread(this::run, "studio-3d-render");
     // The JVM may exit with a view open; a daemon thread cannot hold it up.
     thread.setDaemon(true);

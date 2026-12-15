@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -15,8 +16,12 @@ final class FrameMailbox {
   private final AtomicReference<Frame> pending = new AtomicReference<>();
   private final AtomicBoolean notificationQueued = new AtomicBoolean();
   private final Runnable notifyReceiver;
+  private final Consumer<Throwable> graphicsFailed;
+  // Swing owns this reference. The sink captures its own copy for callbacks already in flight.
+  private Consumer<Frame> recycler;
 
-  FrameMailbox(Runnable framesAvailable) {
+  FrameMailbox(Runnable framesAvailable, Consumer<Throwable> graphicsFailed) {
+    this.graphicsFailed = graphicsFailed;
     notifyReceiver =
         () -> {
           // A publication during presentation must be able to request another event.
@@ -25,8 +30,26 @@ final class FrameMailbox {
         };
   }
 
-  /// Transfers ownership to the mailbox, returning a replaced or rejected frame to its publisher.
-  void publish(Frame frame, Consumer<Frame> recycle) {
+  /// Attaches the sole producer on the event thread before it starts.
+  RenderThread.Sink attach(Consumer<Frame> recycle) {
+    if (recycler != null || pending.get() == CLOSED) {
+      throw new IllegalStateException("A frame mailbox can only be attached once");
+    }
+    recycler = Objects.requireNonNull(recycle);
+    return new RenderThread.Sink() {
+      @Override
+      public void frame(Frame frame) {
+        publish(frame, recycle);
+      }
+
+      @Override
+      public void failed(Throwable cause) {
+        SwingUtilities.invokeLater(() -> graphicsFailed.accept(cause));
+      }
+    };
+  }
+
+  private void publish(Frame frame, Consumer<Frame> recycle) {
     Frame previous;
     do {
       previous = pending.get();
@@ -49,9 +72,17 @@ final class FrameMailbox {
     return frame;
   }
 
-  /// Permanently seals the slot and transfers any remaining frame to the caller for recycling.
-  Frame close() {
+  /// Returns a frame the receiver no longer needs. Called on the event thread.
+  void recycle(Frame frame) {
+    if (frame != null) recycler.accept(frame);
+  }
+
+  /// Seals the slot before returning the pending frame and any frame relinquished by the receiver.
+  void close(Frame shown) {
     var frame = pending.getAndSet(CLOSED);
-    return frame == CLOSED ? null : frame;
+    if (frame == CLOSED) return;
+    recycle(frame);
+    recycle(shown);
+    recycler = null;
   }
 }
