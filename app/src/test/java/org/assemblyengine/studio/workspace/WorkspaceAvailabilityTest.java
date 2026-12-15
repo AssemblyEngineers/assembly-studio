@@ -223,6 +223,7 @@ class WorkspaceAvailabilityTest {
           annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
           server.apply server.rollback
           agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.reject
+          agent.retry-review-send agent.dismiss-review-send
           agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
           job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept
           proposal.cancel-accept solve.cancel solve.last-element solve.for-plan solve.out-of-date
@@ -312,6 +313,7 @@ class WorkspaceAvailabilityTest {
           server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
           servers.add-server servers.edit-server servers.add-site
           agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.reject
+          agent.retry-review-send agent.dismiss-review-send
           agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
           job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept
           proposal.cancel-accept solve.cancel solve.last-element solve.for-plan solve.out-of-date

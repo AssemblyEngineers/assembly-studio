@@ -27,11 +27,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
@@ -63,6 +65,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -2574,6 +2577,213 @@ class AgentPanelTest {
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
       children.stopAll();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void failedReviewSaveKeepsLaterCommentsBehindItUntilRetry(Theme theme) throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            theme,
+            List.of(
+                reviewPrompt(4, 1, "Meet the deck"),
+                text("First comment received"),
+                expectCancel(),
+                reply(4, Map.of("stopReason", "cancelled")),
+                reviewPrompt(5, 2, "Widen the ramp"),
+                text("Both comments received"),
+                reply(5, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      failReviewSave(panel, saves);
+
+      handOff(panel, 2, "Widen the ramp");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(saves.attempts.isEmpty(), "A later comment started saving before Retry");
+        var retry = component(panel, "agentRetryReviewSend");
+        assertTrue(retry.isEnabled() && retry.isFocusable());
+        assertTrue(label(panel, "agentReviewSendNotice").getText().contains("grade.ae"));
+      });
+      ReviewScreenshotTest.shoot("agent-review-send-failed", theme, panel, new Dimension(420, 420));
+
+      clickAgentButton(panel, "agentRetryReviewSend");
+      saves.next().refused().accept("Studio still couldn’t save grade.ae.");
+      await(panel, () -> panel.unavailableReason("agent.retry-review-send") == null);
+      clickAgentButton(panel, "agentRetryReviewSend");
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("First comment received"));
+      clickAgentButton(panel, "agentCancel");
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("Both comments received"));
+    }
+  }
+
+  @Test
+  void dismissingFailedReviewSendsOnlyTheNextComment() throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(
+                reviewPrompt(4, 2, "Widen the ramp"),
+                text("Second comment received"),
+                reply(4, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      failReviewSave(panel, saves);
+      handOff(panel, 2, "Widen the ramp");
+      clickAgentButton(panel, "agentDismissReviewSend");
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("Second comment received"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(panel.unavailableReason("agent.retry-review-send"));
+        assertFalse(label(panel, "agentTranscript").getText().contains("Meet the deck"));
+      });
+    }
+  }
+
+  @Test
+  void aNewerMessageAndItsCancellationLeaveTheReviewRetryInPlace() throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(
+                expect(4, "session/prompt", prompt()),
+                text("Ordinary message received"),
+                expectCancel(),
+                reply(4, Map.of("stopReason", "cancelled")),
+                reviewPrompt(5, 1, "Meet the deck"),
+                reply(5, Map.of("stopReason", "end_turn")),
+                reviewPrompt(6, 2, "Widen the ramp"),
+                text("Both comments received"),
+                reply(6, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      failReviewSave(panel, saves);
+      handOff(panel, 2, "Widen the ramp");
+      send(panel);
+      saves.next().refused().accept("Studio couldn’t save the draft.");
+      await(panel, () -> component(panel, "agentRetrySend").isEnabled());
+      clickAgentButton(panel, "agentRetrySend");
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("Ordinary message received"));
+      clickAgentButton(panel, "agentCancel");
+      await(panel, () -> panel.unavailableReason("agent.retry-review-send") == null);
+      assertTrue(saves.attempts.isEmpty(), "Cancelling the ordinary turn started a review save");
+
+      clickAgentButton(panel, "agentRetryReviewSend");
+      saves.next().ready().run();
+      saves.next().ready().run();
+      await(
+          panel,
+          () -> label(panel, "agentTranscript").getText().contains("Both comments received"));
+    }
+  }
+
+  @Test
+  void stoppingDuringReviewRetryDiscardsOnlyThatConversationsQueue() throws Exception {
+    var saves = new ControlledSaves();
+    try (var live =
+        openSession(
+            Theme.DARK,
+            List.of(
+                reviewPrompt(4, 3, "Check the replacement design"),
+                text("New comment received"),
+                reply(4, Map.of("stopReason", "end_turn"))),
+            saves)) {
+      var panel = live.panel();
+      connect(panel);
+      failReviewSave(panel, saves);
+      handOff(panel, 2, "Widen the ramp");
+      clickAgentButton(panel, "agentRetryReviewSend");
+      var oldSave = saves.next();
+      SwingUtilities.invokeAndWait(() -> panel.run("agent.stop"));
+      // The fake agent gives each connection the same protocol session id.
+      connect(panel);
+      oldSave.refused().accept("The old save failed.");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(
+            label(panel, "agentTranscript").getText().contains("still in the annotations file"));
+        assertNotNull(panel.unavailableReason("agent.retry-review-send"));
+        assertNotNull(panel.unavailableReason("agent.dismiss-review-send"));
+        assertTrue(saves.attempts.isEmpty());
+      });
+      handOff(panel, 3, "Check the replacement design");
+      saves.next().ready().run();
+      await(
+          panel, () -> label(panel, "agentTranscript").getText().contains("New comment received"));
+    }
+  }
+
+  private static void failReviewSave(AgentPanel panel, ControlledSaves saves) throws Exception {
+    handOff(panel, 1, "Meet the deck");
+    saves.next().refused().accept("Studio couldn’t save grade.ae.");
+  }
+
+  private static void handOff(AgentPanel panel, long checkpoint, String note) throws Exception {
+    var comment =
+        new Annotation(
+            "comment-" + checkpoint,
+            Optional.empty(),
+            Optional.of(checkpoint),
+            Optional.empty(),
+            Optional.empty(),
+            Annotation.Status.OPEN,
+            Optional.empty(),
+            Optional.of("grade.ae"),
+            Optional.of(1),
+            Optional.empty(),
+            note);
+    SwingUtilities.invokeAndWait(() -> panel.handOff(checkpoint, List.of(comment)));
+  }
+
+  private static Map<String, Object> reviewPrompt(int id, long checkpoint, String note) {
+    return Map.of(
+        "expectPrompt",
+        Map.of(
+            "id",
+            id,
+            "context",
+            CONTEXT_TEXT,
+            "contains",
+            List.of(
+                "Review comments", "\"checkpoint\":" + checkpoint, "\"note\":\"" + note + "\"")));
+  }
+
+  private static Map<String, Object> expectCancel() {
+    return Map.of(
+        "expect",
+        Map.of("jsonrpc", "2.0", "method", "session/cancel", "params", Map.of("sessionId", "s")));
+  }
+
+  private record SaveAttempt(Runnable ready, Consumer<String> refused) {}
+
+  private static final class ControlledSaves implements AgentPanel.SaveTabs {
+    private final LinkedBlockingQueue<SaveAttempt> attempts = new LinkedBlockingQueue<>();
+
+    @Override
+    public void save(Runnable ready, Consumer<String> refused) {
+      attempts.add(new SaveAttempt(ready, refused));
+    }
+
+    SaveAttempt next() throws InterruptedException {
+      var attempt = attempts.poll(5, TimeUnit.SECONDS);
+      assertNotNull(attempt, "No design-file save started");
+      return attempt;
     }
   }
 

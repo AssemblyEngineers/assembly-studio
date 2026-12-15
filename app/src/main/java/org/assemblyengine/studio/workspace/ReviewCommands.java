@@ -15,6 +15,8 @@ final class ReviewCommands {
         "agent.configure",
         "agent.stop",
         "agent.send",
+        "agent.retry-review-send",
+        "agent.dismiss-review-send",
         "agent.attach-annotation",
         "agent.remove-annotation",
         "agent.check-receipts",

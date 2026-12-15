@@ -416,6 +416,8 @@ public final class Actions {
     addLocal("agent.stop", "Stop agent");
     // Messages and permission choices deliberately have only the palette's keyboard path.
     addLocal("agent.send", "Send agent message");
+    addLocal("agent.retry-review-send", "Retry sending review comments");
+    addLocal("agent.dismiss-review-send", "Dismiss unsent review comments");
     addLocal("agent.attach-annotation", "Attach annotation");
     addLocal("agent.remove-annotation", "Remove attached annotation");
     addLocal("agent.cancel", "Stop agent turn");
