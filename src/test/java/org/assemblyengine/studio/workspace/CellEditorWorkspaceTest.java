@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -25,6 +30,7 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JFrame;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JTextField;
@@ -34,6 +40,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -45,8 +52,10 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class CellEditorWorkspaceTest {
@@ -54,7 +63,10 @@ class CellEditorWorkspaceTest {
   private static final Path DEMO = Path.of("demo/sites/neotrains-east").toAbsolutePath();
   private static final Path BLOCKS = Path.of("blocks.ae");
   private static final String STONE = "minecraft:stone";
+  private static final String UNLISTED = "minecraft:stnoe";
   private static final String DIRT = "minecraft:dirt";
+  private static final Path BLOCK_FINDING_INPUTS =
+      Path.of("app/src/test/resources/contracts/plan-directory/one-box");
   private static final String SOURCE =
       """
       cells first {
@@ -66,6 +78,7 @@ class CellEditorWorkspaceTest {
         block = "minecraft:stone"
       }
       """;
+  private static final String FINDING_SOURCE = SOURCE.replace(STONE, UNLISTED);
 
   @Test
   void aPathWithoutTheDemoLayoutGetsTheNormalOpenFailure() {
@@ -220,9 +233,190 @@ class CellEditorWorkspaceTest {
       await(
           "manual block written",
           () -> surface.view().editorPanel().currentText().equals(firstBlock(DIRT)));
+      var view = surface.view();
+      await(
+          "Block edit available to undo",
+          () -> view.unavailableReason("edit.undo-workspace-edit") == null);
+      edt(() -> view.run("edit.undo-workspace-edit"));
+      await(
+          "Undo restores source and Block",
+          () ->
+              SOURCE.equals(view.editorPanel().currentText())
+                  && surface.block() != null
+                  && STONE.equals(surface.block().getText()));
     } finally {
       surface.close();
     }
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
+  void sameElementFindingKeepsTheBlockDraftOnPermanentFocusLoss(@TempDir Path site)
+      throws Exception {
+    var surface = openBlockFindings(site);
+    try {
+      surface.inspect(BLOCKS, "first");
+      edt(() -> {
+        var view = surface.view();
+        var block = surface.block();
+        assertTrue(block.isEditable());
+        block.setText(STONE);
+
+        var shortcut = KeyStroke.getKeyStroke("F8");
+        var action = view.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(shortcut);
+        assertNotNull(action);
+        view.getActionMap()
+            .get(action)
+            .actionPerformed(new ActionEvent(block, 0, action.toString()));
+        assertEquals("blocks.ae:3", view.caretPlace());
+        assertSame(block, surface.block(), "The finding should leave the Block field mounted");
+
+        var card = find(view.editorPanel(), FindingCard.class, null);
+        assertNotNull(card);
+        var blur = new FocusEvent(block, FocusEvent.FOCUS_LOST, false, card);
+        for (var listener : block.getFocusListeners()) listener.focusLost(blur);
+        assertNotNull(view.unavailableReason("design.cancel-save"), "Blur started a Block save");
+        assertEquals(FINDING_SOURCE, view.editorPanel().currentText());
+        assertEquals(STONE, block.getText());
+        assertTrue(find(view.elementInspector(), Prose.class, "blockDraft").isVisible());
+        key(block, "ESCAPE");
+        assertEquals(UNLISTED, block.getText());
+        assertFalse(find(view.elementInspector(), Prose.class, "blockDraft").isVisible());
+      });
+    } finally {
+      surface.close();
+    }
+  }
+
+  @ParameterizedTest(name = "{0}, draft present = {1}")
+  @CsvSource({"NEXT, false", "NEXT, true", "PREVIOUS, false", "PREVIOUS, true"})
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
+  void findingKeysFromFocusedBlockKeepSourceAndDraft(
+      FindingDirection direction, boolean draft, @TempDir Path site) throws Exception {
+    var surface = openBlockFindings(site);
+    try {
+      surface.inspect(BLOCKS, direction.element);
+      var window = onEdt(() -> showWorkspace(surface.view()));
+      try {
+        verifyFindingKeys(surface, window, direction, draft);
+      } finally {
+        edt(window::dispose);
+      }
+    } finally {
+      surface.close();
+    }
+  }
+
+  private enum FindingDirection {
+    NEXT(0, 0, "first", "second"),
+    PREVIOUS(1, InputEvent.SHIFT_DOWN_MASK, "second", "first");
+
+    private final int index;
+    private final int modifiers;
+    private final String element;
+    private final String otherElement;
+
+    FindingDirection(int index, int modifiers, String element, String otherElement) {
+      this.index = index;
+      this.modifiers = modifiers;
+      this.element = element;
+      this.otherElement = otherElement;
+    }
+  }
+
+  private static JFrame showWorkspace(WorkspaceView view) {
+    var window = new JFrame("Block finding navigation");
+    window.setJMenuBar(MenuBars.build(view));
+    window.setSize(view.getSize());
+    window.setContentPane(view);
+    window.setLocationRelativeTo(null);
+    window.setVisible(true);
+    window.toFront();
+    return window;
+  }
+
+  private static void verifyFindingKeys(
+      Surface surface, JFrame window, FindingDirection direction, boolean draft) throws Exception {
+    var findings = onEdt(() -> surface.view().allFindings().navigable());
+    var same = findings.get(direction.index);
+    var other = findings.get(1 - direction.index);
+    var expected = draft ? STONE : UNLISTED;
+    await("native workspace focus", window::isFocused);
+    var origin = jumpFromBlock(surface, window, direction, draft ? STONE : null);
+    awaitFindingFocus(surface, same, direction.element, expected);
+    edt(() -> assertSame(origin, surface.block()));
+
+    jumpFromBlock(surface, window, direction, null);
+    awaitFindingFocus(surface, other, direction.otherElement, UNLISTED);
+
+    jumpFromBlock(surface, window, direction, null);
+    awaitFindingFocus(surface, same, direction.element, expected);
+  }
+
+  private static JTextField jumpFromBlock(
+      Surface surface, JFrame window, FindingDirection direction, String draft) throws Exception {
+    var field =
+        onEdt(() -> {
+          var block = surface.block();
+          assertTrue(block.isShowing() && block.isEditable());
+          assertTrue(block.requestFocusInWindow());
+          return block;
+        });
+    await("native Block focus", () -> field.isFocusOwner() && permanentFocusOwner() == field);
+    edt(() -> {
+      if (draft != null) field.setText(draft);
+      var keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      assertSame(field, surface.block());
+      assertSame(window, SwingUtilities.getWindowAncestor(field));
+      assertSame(window, keyboard.getActiveWindow());
+      assertSame(window, keyboard.getFocusedWindow());
+      assertSame(field, keyboard.getFocusOwner());
+      assertSame(field, keyboard.getPermanentFocusOwner());
+      for (int id : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED})
+        keyboard.dispatchEvent(
+            new KeyEvent(
+                field,
+                id,
+                System.currentTimeMillis(),
+                direction.modifiers,
+                KeyEvent.VK_F8,
+                KeyEvent.CHAR_UNDEFINED));
+    });
+    return field;
+  }
+
+  private static void awaitFindingFocus(
+      Surface surface, Finding finding, String element, String expectedBlock) throws Exception {
+    var view = surface.view();
+    await(
+        "source focus for the finding on " + element,
+        () ->
+            finding.equals(view.allFindings().selectedLiveFinding())
+                && permanentFocusOwner() instanceof FindingCard card
+                && SwingUtilities.isDescendingFrom(card, view.editorPanel())
+                && card.isFocusOwner()
+                && inspectorShowsBlock(surface, element, expectedBlock));
+    edt(() -> {
+      assertNotNull(
+          view.unavailableReason("design.cancel-save"), "The shortcut started a Block save");
+      assertEquals(FINDING_SOURCE, view.editorPanel().currentText());
+    });
+  }
+
+  private static boolean inspectorShowsBlock(Surface surface, String element, String text) {
+    var current = surface.view().elementInspector().currentMembers();
+    var field = surface.block();
+    return current != null
+        && element.equals(current.members().element().name())
+        && field != null
+        && field.isShowing()
+        && field.isEditable()
+        && text.equals(field.getText());
+  }
+
+  private static Component permanentFocusOwner() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
   }
 
   @Test
@@ -410,6 +604,10 @@ class CellEditorWorkspaceTest {
   }
 
   private static DemoSite localSite(Path root) throws Exception {
+    return localSite(root, SOURCE);
+  }
+
+  private static DemoSite localSite(Path root, String source) throws Exception {
     Files.writeString(
         root.resolve("site.ae"),
         """
@@ -419,8 +617,33 @@ class CellEditorWorkspaceTest {
           bounds = { min = [0, 0, 0] max = [15, 15, 15] }
         }
         """);
-    Files.writeString(root.resolve(BLOCKS), SOURCE);
+    Files.writeString(root.resolve(BLOCKS), source);
     return DemoSite.openLocal(root);
+  }
+
+  private static Surface openBlockFindings(Path site) throws Exception {
+    var inputs = StoredInputs.list(BLOCK_FINDING_INPUTS);
+    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
+    var registry = inputs.newestRegistry().orElseThrow().digest();
+    for (var file :
+        List.of(
+            Path.of(".ae/snapshots", snapshot + ".json"),
+            Path.of(".ae/registry", registry + ".json"))) {
+      Files.createDirectories(site.resolve(file).getParent());
+      Files.copy(BLOCK_FINDING_INPUTS.resolve(file), site.resolve(file));
+    }
+    var model = localSite(site, FINDING_SOURCE);
+    var surface = open(model, Theme.DARK);
+    try {
+      connect(model)
+          .setContext(Change.select(snapshot), Change.select(registry))
+          .get(12, TimeUnit.SECONDS);
+      await("two block findings", () -> surface.view().allFindings().navigable().size() == 2);
+      return surface;
+    } catch (Exception | AssertionError failure) {
+      surface.close();
+      throw failure;
+    }
   }
 
   static Path storedRegistry(Path site) throws Exception {

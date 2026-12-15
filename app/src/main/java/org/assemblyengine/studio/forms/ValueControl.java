@@ -19,13 +19,20 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.NumberField;
 
-final class ValueControl {
+/// Parsing and edit bindings for member text fields.
+public final class ValueControl {
   private static final String CANCEL_PENDING_SAVE = "studio.cancelPendingSave";
   private static final String ACCEPTED_TEXT = "studio.acceptedText";
+  private static final String EXPLICIT_COMMIT = "studio.explicitCommit";
 
   private record PendingCancellation(String spelling, Runnable cancel) {}
 
   private ValueControl() {}
+
+  /// Preserves the draft when focus leaves the field. Enter and action events still submit it.
+  public static void requireExplicitCommit(JTextField field) {
+    field.putClientProperty(EXPLICIT_COMMIT, Boolean.TRUE);
+  }
 
   enum Mode {
     EDIT,
@@ -151,6 +158,7 @@ final class ValueControl {
           @Override
           public void focusLost(FocusEvent e) {
             if (!e.isTemporary()
+                && !Boolean.TRUE.equals(field.getClientProperty(EXPLICIT_COMMIT))
                 && field.getClientProperty(CANCEL_PENDING_SAVE) == null
                 && !field.getText().equals(field.getClientProperty(ACCEPTED_TEXT))) {
               submit(field, commit);

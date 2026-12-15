@@ -36,6 +36,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
 import org.assemblyengine.studio.forms.MemberForm;
+import org.assemblyengine.studio.forms.ValueControl;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.ui.Icons;
@@ -178,6 +179,7 @@ final class CellEditor implements MemberForm.CellControls {
     current = block;
     group.add(Ui.row(0, title, Box.createHorizontalGlue(), browse), BorderLayout.NORTH);
     group.add(Ui.stack(px("space-6"), field, feedback, draftNote));
+    ValueControl.requireExplicitCommit(field);
     bindDraft(block);
     showNotice(block, Notice.READY);
     PropertyChangeListener update =
