@@ -35,10 +35,13 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.KeyStroke;
+import javax.swing.MenuSelectionManager;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
@@ -262,6 +265,38 @@ class WorkspaceToolbarTest {
       assertEquals("solve.last-element", solve.getClientProperty("studio.actionId"));
       solve.doClick(0);
       assertEquals(List.of("solve.cancel", "solve.cancel", "solve.last-element"), invoked);
+    });
+  }
+
+  @Test
+  void dismissedSolveOptionsCannotRunOnALaterEvent() throws Exception {
+    var invoked = new ArrayList<String>();
+    var stale =
+        SwingTestSignals.onEdt(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          var toolbar = extensionToolbar(List.of());
+          var shown = new AtomicReference<JPopupMenu>();
+          toolbar.solvePopupDisplayForTest(popup -> {
+            // Swing can exercise the menu selection path without FlatLaf's screen placement.
+            popup.setUI(new BasicPopupMenuUI());
+            popup.setInvoker(toolbar);
+            popup.setVisible(true);
+            shown.set(popup);
+          });
+          var undo = Actions.get("edit.undo-workspace-edit");
+          toolbar.showSolveMenu(List.of(undo), action -> invoked.add(action.id()));
+          var popup = shown.get();
+          var item = assertInstanceOf(JMenuItem.class, popup.getComponent(0));
+          assertTrue(popup.isVisible());
+          assertTrue(item.isEnabled());
+          MenuSelectionManager.defaultManager().clearSelectedPath();
+          assertFalse(popup.isVisible());
+          return item;
+        });
+    SwingUtilities.invokeAndWait(() -> {
+      // Swing retires the dismissed popup after the turn where a genuine selection would run.
+      stale.doClick(0);
+      assertTrue(invoked.isEmpty());
     });
   }
 

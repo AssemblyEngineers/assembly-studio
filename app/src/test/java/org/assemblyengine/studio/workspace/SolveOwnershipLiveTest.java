@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Dimension;
+import java.awt.event.ActionEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -26,6 +28,8 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
+import javax.swing.MenuElement;
+import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.EarthworksSite;
@@ -78,6 +82,7 @@ class SolveOwnershipLiveTest {
       DesignEditUndoTest.awaitAction(view, "edit.undo-workspace-edit");
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
+      awaitGradeSurface(view);
       assertPublishedUndo(view, theme);
       assertEquals("# after\n", Files.readString(unrelated));
     } finally {
@@ -87,26 +92,38 @@ class SolveOwnershipLiveTest {
 
   private static void assertPublishedUndo(WorkspaceView view, Theme theme) throws Exception {
     var runs = new AtomicInteger();
-    var popup =
+    var opened =
         onEdt(() -> {
           var earthworks = context(view, "earthworks");
           var undo = gradeUndo(Optional::empty, runs::incrementAndGet);
           earthworks.action(undo);
           publishUndo(earthworks, undo.id());
           assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
-          return keyboardSolveOptions(view);
+          var popup = keyboardSolveOptions(view);
+          var item = enabledGradeUndo(popup);
+          assertEquals("Undo grade result (earthworks)", item.getText());
+          var image = ReviewScreenshotTest.capture(popup, popup.getPreferredSize(), () -> {});
+          showWithoutScreen(view, popup);
+          return new CapturedPopup(popup, image);
         });
-    ReviewScreenshotTest.shoot("solve-options", theme, popup, onEdt(popup::getPreferredSize));
-    onEdt(() -> {
-      var undo = onlyOption(popup, GRADE_UNDO);
-      assertEquals("Undo grade result (earthworks)", undo.getText());
-      assertTrue(undo.isEnabled());
-      undo.doClick(0);
-      undo.doClick(0);
+    ReviewScreenshotTest.writeCapture("solve-options", theme, opened.image());
+    SwingUtilities.invokeAndWait(() -> {
+      var popup = opened.popup();
+      assertTrue(popup.isVisible());
+      var item = enabledGradeUndo(popup);
+      MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {popup, item});
+      var activate = item.getActionMap().get("doClick");
+      assertNotNull(activate);
+      activate.actionPerformed(
+          new ActionEvent(item, ActionEvent.ACTION_PERFORMED, item.getActionCommand()));
+      assertFalse(popup.isVisible());
       assertEquals(1, runs.get());
-      return null;
+      item.doClick(0);
+      assertEquals(1, runs.get());
     });
   }
+
+  private record CapturedPopup(JPopupMenu popup, BufferedImage image) {}
 
   @Test
   void anOpenSolvePopupExpiresOnRegistrationSelectionOrConnectionChanges() throws Exception {
@@ -118,33 +135,30 @@ class SolveOwnershipLiveTest {
       fixture.selectStoredInputs(engine);
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
+      awaitGradeSurface(view);
       var runs = new AtomicInteger();
+      var published =
+          onEdt(() -> {
+            assertReplacementDoesNotRun(view, runs);
+            var popup = openPublishedUndo(view);
+            enabledGradeUndo(popup);
+            return popup;
+          });
       SwingUtilities.invokeAndWait(() -> {
-        assertReplacementDoesNotRun(view, runs);
-        var popup = keyboardSolveOptions(view);
-        // Swing supplies a headless popup. FlatLaf's screen placement needs a display.
-        popup.setUI(new BasicPopupMenuUI());
-        popup.setVisible(true);
-        popup.setVisible(false);
-        // Complete the normal dismissal before attempting to use the old item again.
-        SwingUtilities.invokeLater(() -> onlyOption(popup, GRADE_UNDO).doClick(0));
-      });
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(0, runs.get());
-        var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+        assertReportReplacementClosesPopup(view, published, runs);
+        var popup = openPublishedUndo(view);
+        var stale = enabledGradeUndo(popup);
         view.reveal("berm");
         assertEquals("berm", view.elementInspector().shownElement());
-        stale.doClick(0);
-        assertEquals(0, runs.get());
+        assertExpired(popup, stale, runs);
       });
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
       SwingUtilities.invokeAndWait(() -> {
-        publishUndo(context(view, "earthworks"), "undo-grade");
-        var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+        var popup = openPublishedUndo(view);
+        var stale = enabledGradeUndo(popup);
         engine.disconnect();
-        stale.doClick(0);
-        assertEquals(0, runs.get());
+        assertExpired(popup, stale, runs);
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -155,9 +169,10 @@ class SolveOwnershipLiveTest {
     var earthworks = context(view, "earthworks");
     var undo = gradeUndo(Optional::empty, runs::incrementAndGet);
     var registration = earthworks.action(undo);
-    publishUndo(earthworks, undo.id());
-    var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+    var popup = openPublishedUndo(view);
+    var stale = enabledGradeUndo(popup);
     registration.close();
+    assertFalse(popup.isVisible());
     assertNotNull(view.unavailableReason("solve.options"));
     var disabled = new AtomicBoolean(true);
     earthworks.action(
@@ -170,6 +185,44 @@ class SolveOwnershipLiveTest {
     assertEquals("This result is still in use.", replacement.getToolTipText());
     disabled.set(false);
     earthworks.refreshActionAvailability();
+    assertExpired(popup, stale, runs);
+  }
+
+  private static void assertReportReplacementClosesPopup(
+      WorkspaceView view, JPopupMenu popup, AtomicInteger runs) {
+    assertTrue(popup.isVisible());
+    var stale = enabledGradeUndo(popup);
+    // The module can publish again while the same declaration and registration are still live.
+    publishWithoutUndo(view);
+    assertExpired(popup, stale, runs);
+    onlyOption(keyboardSolveOptions(view), HISTORY_UNDO);
+  }
+
+  private static JPopupMenu openPublishedUndo(WorkspaceView view) {
+    // The live module also publishes from background completions. Open against this report in
+    // the same EDT turn so a queued module update cannot change which command the test captures.
+    publishUndo(context(view, "earthworks"), "undo-grade");
+    var popup = keyboardSolveOptions(view);
+    showWithoutScreen(view, popup);
+    return popup;
+  }
+
+  private static void showWithoutScreen(WorkspaceView view, JPopupMenu popup) {
+    // Use Swing's popup lifecycle. FlatLaf needs a display to place the menu.
+    popup.setUI(new BasicPopupMenuUI());
+    popup.setInvoker(view.workspaceToolbar());
+    popup.setVisible(true);
+    assertTrue(popup.isVisible());
+  }
+
+  private static JMenuItem enabledGradeUndo(JPopupMenu popup) {
+    var undo = onlyOption(popup, GRADE_UNDO);
+    assertTrue(undo.isEnabled());
+    return undo;
+  }
+
+  private static void assertExpired(JPopupMenu popup, JMenuItem stale, AtomicInteger runs) {
+    assertFalse(popup.isVisible());
     stale.doClick(0);
     assertEquals(0, runs.get());
   }
@@ -212,10 +265,14 @@ class SolveOwnershipLiveTest {
   }
 
   private static JMenuItem workspaceUndo(WorkspaceView view) {
+    publishWithoutUndo(view);
+    return onlyOption(keyboardSolveOptions(view), HISTORY_UNDO);
+  }
+
+  private static void publishWithoutUndo(WorkspaceView view) {
     var earthworks = context(view, "earthworks");
     earthworks.publishSolveStatus(Optional.of(report("grade", "solve")));
     earthworks.refreshActionAvailability();
-    return onlyOption(keyboardSolveOptions(view), HISTORY_UNDO);
   }
 
   private static Contributions.Action gradeUndo(
@@ -243,7 +300,7 @@ class SolveOwnershipLiveTest {
   }
 
   private static JMenuItem onlyOption(JPopupMenu popup, String id) {
-    assertEquals(1, popup.getComponentCount());
+    assertEquals(1, popup.getComponentCount(), () -> "Expected only " + id + " in Solve options");
     var item = assertInstanceOf(JMenuItem.class, popup.getComponent(0));
     assertEquals(id, item.getClientProperty("studio.actionId"));
     return item;
@@ -529,6 +586,15 @@ class SolveOwnershipLiveTest {
             GRADE_ACTION.equals(solve(view).getClientProperty("studio.actionId"))
                 && solve(view).isEnabled(),
         "the Earthworks solve action",
+        20);
+  }
+
+  private static void awaitGradeSurface(WorkspaceView view) throws Exception {
+    // The Solve button can enable before the module finishes loading and reporting its saved
+    // surface. The Section action needs the loaded surface.
+    awaitState(
+        () -> view.unavailableReason("extension.earthworks.action.section") == null,
+        "the saved grade surface",
         20);
   }
 
