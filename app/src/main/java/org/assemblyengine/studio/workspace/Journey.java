@@ -41,8 +41,9 @@ import org.assemblyengine.studio.ui.FilePickers;
 /// steps do, each when the person confirms it, and the fetch step records trust for the site the
 /// wizard made once it is finished (see [#trustMadeSite]).
 final class Journey {
-  /// Shows the change to `servers.json` for confirmation, and calls `written` once it is written.
-  /// The production editor is [ServerEditPanel]; a test replaces it.
+  /// Shows the change to `servers.json` for confirmation, then gives `written` the server name from
+  /// the confirmed edit after saving it. The production editor is [ServerEditPanel]; a test
+  /// replaces it.
   @FunctionalInterface
   interface Editor {
     void edit(
@@ -51,7 +52,7 @@ final class Journey {
         ServerEditPanel.Mode mode,
         Server selected,
         String newSite,
-        Runnable written);
+        Consumer<String> written);
   }
 
   /// Asks for a file or a folder. A test replaces it, since a chooser needs a person.

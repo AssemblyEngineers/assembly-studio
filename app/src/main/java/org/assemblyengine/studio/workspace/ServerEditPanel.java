@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
@@ -95,7 +96,7 @@ final class ServerEditPanel extends DialogScaffold {
   private ServersFile file;
   private final Mode mode;
   private Server selected;
-  private final Runnable onWritten;
+  private final Consumer<String> onWritten;
   private final Writer writer;
   private final String newSite;
 
@@ -128,7 +129,7 @@ final class ServerEditPanel extends DialogScaffold {
   private boolean formSkipped;
 
   ServerEditPanel(ServersFile file, Mode mode, Server selected, Runnable onWritten, Writer writer) {
-    this(file, mode, selected, null, onWritten, writer);
+    this(file, mode, selected, null, ignored -> onWritten.run(), writer);
   }
 
   /// @param newSite the folder of a site that Studio creates once the change is confirmed, which
@@ -138,7 +139,7 @@ final class ServerEditPanel extends DialogScaffold {
       Mode mode,
       Server selected,
       String newSite,
-      Runnable onWritten,
+      Consumer<String> onWritten,
       Writer writer) {
     super(Width.WIDE, Risk.ORDINARY);
     this.newSite = newSite;
@@ -186,7 +187,6 @@ final class ServerEditPanel extends DialogScaffold {
     return show(parent, file, mode, selected, null, onWritten);
   }
 
-  /// As above, for a change that lists a site Studio is about to create.
   static JDialog show(
       Component parent,
       ServersFile file,
@@ -194,6 +194,17 @@ final class ServerEditPanel extends DialogScaffold {
       Server selected,
       String newSite,
       Runnable onWritten) {
+    return show(parent, file, mode, selected, newSite, ignored -> onWritten.run());
+  }
+
+  /// Reports the affected entry's name after the confirmed plan has been written.
+  static JDialog show(
+      Component parent,
+      ServersFile file,
+      Mode mode,
+      Server selected,
+      String newSite,
+      Consumer<String> onWritten) {
     var panel =
         new ServerEditPanel(file, mode, selected, newSite, onWritten, ServersFile.Plan::write);
     return panel.showModal(parent, mode.title);
@@ -534,7 +545,7 @@ final class ServerEditPanel extends DialogScaffold {
           return;
         }
         dismiss();
-        onWritten.run();
+        onWritten.accept(confirmed.serverName());
       }
     }.execute();
   }

@@ -320,7 +320,7 @@ class StartFromServerScreenshotTest {
                 ServerEditPanel.Mode.ADD_SITE,
                 file.configuration().servers().get(0),
                 site,
-                () -> {},
+                ignored -> {},
                 ServersFile.Plan::write);
         panel.review();
         return panel;

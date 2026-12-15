@@ -51,7 +51,7 @@ class ServerEditNewSiteTest {
                 ServerEditPanel.Mode.ADD_SERVER,
                 null,
                 site,
-                () -> written.set(true),
+                ignored -> written.set(true),
                 ServersFile.Plan::write);
         assertEquals(site, ((JTextComponent) find(panel, "serverEditSites")).getText());
         ((JTextComponent) find(panel, "serverEditName")).setText("main");
@@ -95,7 +95,7 @@ class ServerEditNewSiteTest {
                 ServerEditPanel.Mode.ADD_SITE,
                 file.configuration().servers().get(0),
                 site,
-                () -> {},
+                ignored -> {},
                 ServersFile.Plan::write);
         // The folder was asked for once, by the wizard: the change is shown at once, with no
         // way back to a form that asks again.

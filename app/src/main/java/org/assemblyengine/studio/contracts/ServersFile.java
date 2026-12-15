@@ -156,6 +156,7 @@ public final class ServersFile {
     boolean keyChanged = current != null && !current.key().equals(server.key());
     return new Plan(
         this,
+        server.name(),
         changedBytes,
         describeChange(current, server),
         mask(text, current == null ? null : current.name(), keyChanged ? OLD_KEY_MASK : KEY_MASK),
@@ -506,6 +507,7 @@ public final class ServersFile {
   /// which includes the key, so it is shown only through [#maskedBefore] and [#maskedAfter].
   public static final class Plan {
     private final ServersFile file;
+    private final String serverName;
     private final byte[] after;
     private final String summary;
     private final String maskedBefore;
@@ -515,12 +517,14 @@ public final class ServersFile {
 
     private Plan(
         ServersFile file,
+        String serverName,
         byte[] after,
         String summary,
         String maskedBefore,
         String maskedAfter,
         List<String> warnings) {
       this.file = file;
+      this.serverName = serverName;
       this.after = after;
       this.summary = summary;
       this.maskedBefore = maskedBefore;
@@ -531,6 +535,7 @@ public final class ServersFile {
 
     private Plan(List<Problem> problems) {
       this.file = null;
+      this.serverName = null;
       this.after = null;
       this.summary = null;
       this.maskedBefore = null;
@@ -546,6 +551,13 @@ public final class ServersFile {
     /// Whether the change can be made.
     public boolean valid() {
       return problems.isEmpty();
+    }
+
+    /// The name of the added or updated entry as it appears after the change.
+    ///
+    /// @throws IllegalStateException if the plan was refused
+    public String serverName() {
+      return require(serverName);
     }
 
     /// Why the change cannot be made, one sentence each; empty for a valid plan.

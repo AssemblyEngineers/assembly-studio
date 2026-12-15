@@ -253,10 +253,10 @@ final class SiteStep implements WizardStep {
 
   private boolean alreadyListed() {
     var server = journey.server();
-    if (journey.newServer || server == null || validatedSite == null) return false;
-    var target = validatedSite.normalize().toString();
-    return server.sites().stream()
-        .anyMatch(site -> Path.of(site).normalize().toString().equals(target));
+    return !journey.newServer
+        && server != null
+        && validatedSite != null
+        && ServerChoices.lists(validatedSite, server);
   }
 
   @Override
@@ -277,28 +277,31 @@ final class SiteStep implements WizardStep {
     var site = validatedSite;
     outcome.setText("");
     StartProblems.showDetails(problemDetails, "startSiteDetails", null);
-    if (alreadyListed()) {
-      make(site);
-      return;
-    }
     ServersFile file;
     try {
-      // Read again, so the change is planned against what is on disk now.
+      // Even a site already listed in the wizard must still be listed on disk.
       file = ServersFile.openOrNew(journey.serversPath);
     } catch (ServerConfiguration.ReadException unreadable) {
+      journey.serversFile = null;
       outcome.setText(
           "Studio can no longer read " + journey.serversPath + ". Go back and choose it again.");
       StartProblems.showDetails(problemDetails, "startSiteDetails", unreadable.toString());
       journey.changed.run();
       return;
     }
-    journey.serversFile = file;
     var selected = journey.newServer ? null : serverNamed(file, journey.serverName);
     if (!journey.newServer && selected == null) {
+      journey.serversFile = null;
       outcome.setText(
           "The server "
               + journey.serverName
               + " is no longer in the file. Go back and choose again.");
+      journey.changed.run();
+      return;
+    }
+    journey.serversFile = file;
+    if (selected != null && ServerChoices.lists(site, selected)) {
+      make(site);
       return;
     }
     busy = true;
@@ -309,7 +312,7 @@ final class SiteStep implements WizardStep {
         journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_SITE,
         selected,
         site.toString(),
-        () -> written(site));
+        serverName -> written(site, serverName));
     // The editor is modal in the app and returns when it closes. Cancelling it changes nothing, and
     // the person is back here with the same choices.
     busy = false;
@@ -323,12 +326,15 @@ final class SiteStep implements WizardStep {
         .orElse(null);
   }
 
-  /// The change to the file was confirmed and written. Find the server that now lists the site,
-  /// which for a new server is the one the person just named, and make the folder.
-  private void written(Path site) {
+  /// Another server can list the same site. Only the entry from the confirmed edit can authorize
+  /// creating the folder, and it must still list the site on disk.
+  private void written(Path site, String serverName) {
     if (journey.closed()) return;
+    // Back must reload the server choices if the confirmed entry cannot be used.
+    journey.serversFile = null;
+    ServersFile file;
     try {
-      journey.serversFile = ServersFile.open(journey.serversPath);
+      file = ServersFile.open(journey.serversPath);
     } catch (ServerConfiguration.ReadException unreadable) {
       outcome.setText(
           "Studio updated the servers file but could not read it back. Check the file before continuing.");
@@ -336,15 +342,23 @@ final class SiteStep implements WizardStep {
       journey.changed.run();
       return;
     }
-    for (var server : journey.serversFile.configuration().servers()) {
-      if (server.sites().stream()
-          .anyMatch(listed -> Path.of(listed).normalize().equals(site.normalize()))) {
-        journey.serverName = server.name();
-        journey.newServer = false;
-        break;
-      }
+    var server = serverNamed(file, serverName);
+    if (server == null) {
+      outcome.setText(
+          "The server " + serverName + " is no longer in the file. Go back and choose again.");
+    } else if (!ServerChoices.lists(site, server)) {
+      outcome.setText(
+          "The server "
+              + serverName
+              + " no longer lists this site. Check the file or add the site again.");
+    } else {
+      journey.serversFile = file;
+      journey.serverName = serverName;
+      journey.newServer = false;
+      make(site);
+      return;
     }
-    make(site);
+    journey.changed.run();
   }
 
   private void make(Path site) {

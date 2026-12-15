@@ -19,10 +19,17 @@ public final class FakeAe {
   public static final String REGISTRY = "b".repeat(64);
 
   private final Path directory;
+  private final String server;
 
   /// Makes the script in `directory`, with the events of a server that works.
   public FakeAe(Path directory) throws IOException {
+    this(directory, "main");
+  }
+
+  /// The events name `server`, so a caller must use that alias for a successful read.
+  public FakeAe(Path directory, String server) throws IOException {
     this.directory = Files.createDirectories(directory);
+    this.server = server;
     var script = directory.resolve("ae");
     Files.writeString(
         script,
@@ -74,6 +81,11 @@ public final class FakeAe {
     Files.writeString(directory.resolve(kind + ".exit"), Integer.toString(exit));
   }
 
+  private String started(String command) {
+    return "{\"command\":\"%s\",\"event\":\"started\",\"server\":\"%s\"}\n"
+        .formatted(command, server);
+  }
+
   /// Makes `kind` wait `seconds` before it prints, so a test can stop it while it runs.
   public FakeAe slow(String kind, int seconds) throws IOException {
     Files.writeString(directory.resolve(kind + ".sleep"), Integer.toString(seconds));
@@ -84,11 +96,11 @@ public final class FakeAe {
   public FakeAe info(String dimension, String game) throws IOException {
     write(
         "info",
-        """
-        {"command":"info","event":"started","server":"main"}
-        {"dimensions":[{"height":384,"id":"%s","min_y":-64},{"height":256,"id":"minecraft:the_nether","min_y":0}],"event":"finished","game":"%s","mod":"0.2.0","protocol":"0.2.0"}
-        """
-            .formatted(dimension, game),
+        started("info")
+            + """
+            {"dimensions":[{"height":384,"id":"%s","min_y":-64},{"height":256,"id":"minecraft:the_nether","min_y":0}],"event":"finished","game":"%s","mod":"0.2.0","protocol":"0.2.0"}
+            """
+                .formatted(dimension, game),
         0);
     return this;
   }
@@ -99,8 +111,7 @@ public final class FakeAe {
   }
 
   public FakeAe snapshot(int tiles, String manifest) throws IOException {
-    var out = new StringBuilder("{\"command\":\"fetch snapshot\",\"event\":\"started\"");
-    out.append(",\"server\":\"main\"}\n");
+    var out = new StringBuilder(started("fetch snapshot"));
     for (int i = 1; i <= tiles; i++) {
       out.append("{\"box\":{\"count_x\":16,\"count_z\":16,\"cx\":0,\"cz\":0},\"done\":")
           .append(i)
@@ -120,7 +131,7 @@ public final class FakeAe {
   public FakeAe registry() throws IOException {
     write(
         "registry",
-        "{\"command\":\"fetch registry\",\"event\":\"started\",\"server\":\"main\"}\n"
+        started("fetch registry")
             + "{\"event\":\"finished\",\"path\":\".ae/registry/"
             + REGISTRY
             + ".json\"}\n",
@@ -147,7 +158,7 @@ public final class FakeAe {
     var started =
         kind.equals("assets")
             ? "{\"command\":\"assets build\",\"event\":\"started\",\"game\":\"1.20.1\",\"out\":\"x.zip\"}\n"
-            : "{\"command\":\"%s\",\"event\":\"started\",\"server\":\"main\"}\n".formatted(command);
+            : started(command);
     write(
         kind,
         started
@@ -161,7 +172,7 @@ public final class FakeAe {
   public FakeAe unreachable(String kind, String command) throws IOException {
     write(
         kind,
-        "{\"command\":\"%s\",\"event\":\"started\",\"server\":\"main\"}\n".formatted(command)
+        started(command)
             + "{\"event\":\"failed\",\"fault\":{\"kind\":\"io\",\"message\":\"requesting the server failed: ConnectException\",\"path\":\"http://127.0.0.1:1/v1/info\"}}\n",
         4);
     return this;

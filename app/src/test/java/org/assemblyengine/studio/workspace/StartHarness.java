@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.AbstractButton;
 import javax.swing.JList;
@@ -65,12 +66,27 @@ final class StartHarness {
   }
 
   StartHarness(Path root, boolean withServer, boolean listsSite, Theme theme) throws Exception {
+    this(root, withServer, listsSite, theme, new FakeAe(root.resolve("bin")), null);
+  }
+
+  StartHarness(Path root, FakeAe ae, Journey.Editor editor) throws Exception {
+    this(root, false, false, Theme.DARK, ae, editor);
+  }
+
+  private StartHarness(
+      Path root,
+      boolean withServer,
+      boolean listsSite,
+      Theme theme,
+      FakeAe ae,
+      Journey.Editor editor)
+      throws Exception {
     this.root = root;
     this.config = Files.createDirectories(root.resolve("config"));
     this.sites = Files.createDirectories(root.resolve("sites"));
     this.servers = config.resolve("servers.json");
     this.preferences = new StudioPreferences(config.resolve("preferences.properties"));
-    this.ae = new FakeAe(root.resolve("bin"));
+    this.ae = ae;
     if (withServer) {
       Files.writeString(
           servers,
@@ -99,7 +115,12 @@ final class StartHarness {
     onEdt(() -> {
       StudioTheme.install(theme);
       var journey =
-          new Journey(preferences, this::edit, browser, () -> Optional.of(engine), opened::add);
+          new Journey(
+              preferences,
+              editor == null ? this::edit : editor,
+              browser,
+              () -> Optional.of(engine),
+              opened::add);
       held.set(journey);
       var wizard = new StartFromServer(journey);
       wizard.onClose(() -> closed = true);
@@ -130,7 +151,7 @@ final class StartHarness {
       ServerEditPanel.Mode mode,
       Server selected,
       String newSite,
-      Runnable written) {
+      Consumer<String> written) {
     edits.add(mode + " " + newSite);
     if (!confirm) return;
     try {
@@ -140,10 +161,10 @@ final class StartHarness {
               : file.add(new Server("main", 25575, true, List.of(newSite), new ServerKey(KEY)));
       assertTrue(plan.valid(), plan.problems().toString());
       plan.write();
+      written.accept(plan.serverName());
     } catch (java.io.IOException failure) {
       throw new java.io.UncheckedIOException(failure);
     }
-    written.run();
   }
 
   // ---- driving the screens ----
@@ -165,7 +186,7 @@ final class StartHarness {
     return found;
   }
 
-  private static <T extends Component> T find(Container root, Class<T> type, String name) {
+  static <T extends Component> T find(Container root, Class<T> type, String name) {
     for (var child : root.getComponents()) {
       if (type.isInstance(child) && name.equals(child.getName())) return type.cast(child);
       if (child instanceof Container nested) {
