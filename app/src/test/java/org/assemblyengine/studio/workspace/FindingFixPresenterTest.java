@@ -25,9 +25,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
@@ -134,6 +136,71 @@ class FindingFixPresenterTest {
     assertTrue(textVisible(comparison(), "\"minecraft:stone\""));
     assertEquals(SITE_FILE, view.editorPanel().currentFile());
     assertEquals("repairs/", query().getText());
+  }
+
+  @Test
+  void emptyDrawerHintsFollowTheActiveFilters() throws Exception {
+    open();
+    SwingUtilities.invokeAndWait(() -> {
+      query().setText("no matching finding");
+      assertEmptyHint("Clear the filter.");
+
+      focus.move(sources());
+      sources().setSelectedItem("Saved");
+      assertEmptyHint("Clear the filter or show live and saved findings.");
+      assertTrue(sources().isFocusOwner());
+
+      query().setText("   ");
+      assertEmptyHint("Show live and saved findings.");
+
+      sources().setSelectedItem("Live and saved");
+      assertFalse(emptyFindings().isVisible());
+    });
+  }
+
+  @Test
+  void reviewingTheLastMatchingFixReturnsKeyboardFocusToTheFilter() throws Exception {
+    open();
+    String filter = "west_edge · Unlisted block";
+    SwingUtilities.invokeAndWait(() -> {
+      focus.move(query());
+      query().setText(filter);
+      assertEquals(1, view.allFindings().navigable().size());
+    });
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    awaitOffer();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(comparison().controlsFocusTarget().isFocusOwner());
+      beginHandoff(FindingFixPresenter.APPLY);
+    });
+    SwingUtilities.invokeAndWait(() -> finishHandoff(SITE_FILE));
+
+    awaitState(
+        () -> emptyFindings().isVisible() && view.statusBar().message().contains("Fix applied"),
+        "the applied fix to leave the filtered findings",
+        20);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(query().isFocusOwner(), () -> "Focus owner: " + focus.getFocusOwner());
+      assertEquals(filter, query().getText());
+      assertEmptyHint("Clear the filter.");
+    });
+    ReviewScreenshotTest.shootEveryTheme("findings-no-matches-960x640", view, COMPACT);
+  }
+
+  private Container emptyFindings() {
+    return (Container) ExtensionUiFixture.named(view.allFindings().surface(), "findingsEmpty");
+  }
+
+  private void assertEmptyHint(String hint) {
+    var empty = emptyFindings();
+    assertTrue(empty.isVisible());
+    assertEquals(
+        List.of("No findings match", hint),
+        Stream.of(empty.getComponents())
+            .filter(JLabel.class::isInstance)
+            .map(JLabel.class::cast)
+            .map(JLabel::getText)
+            .toList());
   }
 
   @Test

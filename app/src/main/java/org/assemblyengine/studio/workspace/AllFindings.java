@@ -72,7 +72,15 @@ final class AllFindings {
     }
   }
 
-  record Filter(int sources, String words) {}
+  record Filter(int sources, String words) {
+    boolean narrowsSources() {
+      return sources != 0;
+    }
+
+    boolean hasText() {
+      return !words.isEmpty();
+    }
+  }
 
   private final DemoSite site;
   private final LocalCommandRuns runs;
@@ -394,13 +402,13 @@ final class AllFindings {
     var scope = filter();
     var visible =
         rows.stream()
-            .filter(r -> scope.sources() == 0 || r.live() == (scope.sources() == 1))
-            .filter(r -> scope.words().isEmpty() || matches(r, scope.words()))
+            .filter(r -> !scope.narrowsSources() || r.live() == (scope.sources() == 1))
+            .filter(r -> !scope.hasText() || matches(r, scope.words()))
             .toList();
     showRows(scope, visible);
     showCounts(visible);
     renderDetail(list.getSelectedValue());
-    showEmptyState(visible.isEmpty());
+    showEmptyState(scope);
     reviewChanged.run();
   }
 
@@ -410,8 +418,8 @@ final class AllFindings {
     boolean sameFilter = scope.equals(shownFilter);
     boolean firstResults =
         (shownFilter == null || sameFilter)
-            && scope.sources() == 0
-            && scope.words().isEmpty()
+            && !scope.narrowsSources()
+            && !scope.hasText()
             && list.getModel().getSize() == 0;
     int index = sameFilter ? visible.indexOf(list.getSelectedValue()) : -1;
     updating = true;
@@ -447,14 +455,28 @@ final class AllFindings {
     });
   }
 
-  private void showEmptyState(boolean empty) {
+  private void showEmptyState(Filter scope) {
     if (docBody == null) return;
+    var cards = (CardLayout) docBody.getLayout();
+    if (list.getModel().getSize() > 0) {
+      cards.show(docBody, "rows");
+      return;
+    }
     emptyTitle.setText(rows.isEmpty() ? "No findings" : "No findings match");
     emptyMessage.setText(
-        rows.isEmpty()
-            ? "The engine has nothing to report for this site."
-            : "Clear the filter or show live and saved findings.");
-    ((CardLayout) docBody.getLayout()).show(docBody, empty ? "empty" : "rows");
+        rows.isEmpty() ? "The engine has nothing to report for this site." : filterHint(scope));
+    // Applying the last matching fix can hide the list while it still owns keyboard focus.
+    boolean listHadFocus = list.isFocusOwner();
+    cards.show(docBody, "empty");
+    if (listHadFocus) focusList();
+  }
+
+  private static String filterHint(Filter scope) {
+    // With findings present, at least one filter must be active for the list to be empty.
+    if (!scope.narrowsSources()) return "Clear the filter.";
+    return scope.hasText()
+        ? "Clear the filter or show live and saved findings."
+        : "Show live and saved findings.";
   }
 
   private boolean matches(Row row, String words) {
