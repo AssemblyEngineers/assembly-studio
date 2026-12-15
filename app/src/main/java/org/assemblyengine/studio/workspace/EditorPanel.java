@@ -353,6 +353,42 @@ final class EditorPanel extends ToolWindow {
     operations.reserveWrite(writes(), ready);
   }
 
+  record ReviewedFile(Path path, TabRevisions revisions) {}
+
+  ReviewedFile captureReviewedFile(Path path) {
+    return new ReviewedFile(path, TabRevisions.capture(reviewTabs(path)));
+  }
+
+  private List<Tab> reviewTabs(Path path) {
+    var tab = openTab(path);
+    return tab == null ? List.of() : List.of(tab);
+  }
+
+  /// The editor queue orders the ledger replacement with saves and reloads. This final check
+  /// reserves only the captured file's clean revision. Typing after admission creates a later draft
+  /// and the metadata commit never writes or adopts its text.
+  boolean reserveReviewedRevision(ReviewedFile approved, BooleanSupplier active) {
+    return onEventThread(() -> {
+      var tabs = reviewTabs(approved.path());
+      return !disposed
+          && !disposeRequested
+          && active.getAsBoolean()
+          && approved.revisions().matchesOpenTabs(tabs)
+          && tabs.stream().allMatch(EditorPanel::cleanForReview);
+    });
+  }
+
+  private static boolean cleanForReview(Tab tab) {
+    var buffer = tab.buffer;
+    return !buffer.dirty()
+        && buffer.conflict() == null
+        && buffer.liveText().equals(buffer.savedText());
+  }
+
+  void queueReviewWrite(Runnable write) {
+    fileQueue.submit(ignored -> write.run());
+  }
+
   SessionOperations.Activity writes() {
     return fileQueue.writes();
   }

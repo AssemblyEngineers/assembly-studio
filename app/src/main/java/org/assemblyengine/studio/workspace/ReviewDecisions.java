@@ -52,6 +52,7 @@ final class ReviewDecisions {
   enum Block implements Admission, KeepAdmission {
     NO_REVIEW(NO_PROPOSAL),
     WAIT_FOR_COMPARISON("Wait for the comparison to appear in Review."),
+    REFRESHING_COMPARISON("Wait for Review to finish refreshing the comparison."),
     NO_PENDING_FILES("Wait for the changed files to appear."),
     NO_FILE("Select a file that needs review."),
     NO_KEPT_FILE("Select a file you kept in this review."),
@@ -122,11 +123,18 @@ final class ReviewDecisions {
   private final Review comparison;
   private final List<FileDiff> pending;
   private final boolean agentFiles;
+  private final boolean awaitingPublication;
 
   ReviewDecisions(ProposalView view, Review comparison) {
+    this(view, comparison, false);
+  }
+
+  ReviewDecisions(ProposalView view, Review comparison, boolean awaitingPublication) {
     this.view = view;
+    this.awaitingPublication = awaitingPublication;
     this.comparison =
-        comparison != null
+        !awaitingPublication
+                && comparison != null
                 && view.checkpoint()
                     .filter(value -> value.id() == comparison.checkpoint())
                     .isPresent()
@@ -170,6 +178,7 @@ final class ReviewDecisions {
 
   Admission admit(Command command, String selectedPath, List<Path> dirty) {
     if (!view.isOpen()) return command.singleFile() ? Block.NO_FILE : Block.NO_REVIEW;
+    if (awaitingPublication) return Block.REFRESHING_COMPARISON;
     if (command.singleFile() && (!agentFiles || view.reopened())) return Block.NO_FILE;
     if (comparison == null && command.keeps()) return Block.WAIT_FOR_COMPARISON;
     if (view.reopened()) return whole(command, Target.HELD_REVIEW);
@@ -195,16 +204,22 @@ final class ReviewDecisions {
   /// The selected row supplies the version for this command. Source and element selections may
   /// change independently, including while the proposal worker is waiting for its reservation.
   KeepAdmission admitKeep(boolean redo, FileDiff selected, RedoKeep token, List<Path> dirty) {
+    if (awaitingPublication) return Block.REFRESHING_COMPARISON;
     var missing = redo ? Block.NO_KEEP_TO_REDO : Block.NO_KEPT_FILE;
     if (!agentFiles || !view.agentProposal() || view.reopened() || selected == null) return missing;
     if (!comparison.files().contains(selected)) return missing;
     if (redo) {
-      if (token == null || !token.matches(view, selected) || !pending.contains(selected))
-        return missing;
-      if (pending.size() < 2) return Block.LAST_FILE;
+      var block = redoBlock(selected, token);
+      if (block != null) return block;
     } else if (view.decidedFiles().get(selected.path()) != FileDecision.KEPT) return missing;
     if (dirty.contains(Path.of(selected.path()))) return Block.CONFLICT;
     return redo ? new ReinstateKeep(selected, token) : new UndoKeep(view, selected);
+  }
+
+  private Block redoBlock(FileDiff selected, RedoKeep token) {
+    if (token == null || !token.matches(view, selected) || !pending.contains(selected))
+      return Block.NO_KEEP_TO_REDO;
+    return pending.size() < 2 ? Block.LAST_FILE : null;
   }
 
   /// A modal dialog can dispatch a selection change, another decision or a complete agent turn.

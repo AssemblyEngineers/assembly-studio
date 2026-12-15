@@ -249,7 +249,7 @@ final class ProposalController implements AutoCloseable {
   /// One redo for the current settled review.
   private RedoKeep redoKeep;
 
-  private Optional<ReviewCompile> agentReviewCompile = Optional.empty();
+  private ProposalView displayedAgentProposal;
   // Where the Agent pane hears what became of the agent's changes.
   private Consumer<String> agentOutcome = says -> {};
   private final ReviewSession reviewSession = new ReviewSession();
@@ -794,7 +794,10 @@ final class ProposalController implements AutoCloseable {
   }
 
   private ReviewDecisions reviewDecisions() {
-    return new ReviewDecisions(proposal.view(), review());
+    var state = proposal.view();
+    boolean waiting =
+        state.agentProposal() && pane.showingAgent() && displayedAgentProposal != state;
+    return new ReviewDecisions(state, review(), waiting);
   }
 
   private String decisionReason(Command command) {
@@ -968,7 +971,7 @@ final class ProposalController implements AutoCloseable {
             refreshSoon();
             if (review() != null) loadAddresses(review());
           });
-      show(finished.review(), finished.compile());
+      show(finished.review(), finished.compile(), proposal.view());
       if (openNow) showReviewTab(false);
       showComparison();
     } else if (turn.created()) closeReview();
@@ -2210,34 +2213,56 @@ final class ProposalController implements AutoCloseable {
   private void changeKeep(boolean redo) {
     if (!(keepChange(redo) instanceof KeepDecision decision)) return;
     var owner = proposal;
-    checkpointStep(
-        () -> writeKeepChange(owner, decision),
-        token -> {
-          redoKeep = token;
-          // The compared bytes are identical. Republish their standing without replacing the diff
-          // or asking the editor to adopt any files.
-          show(review(), agentReviewCompile);
-          refreshSoon();
-          var file = decision.file().path();
-          decided(true, redo ? "Kept " + file + " again." : file + " needs review again.");
+    var revision = editor.captureReviewedFile(Path.of(decision.file().path()));
+    long generation = agentReviewGeneration;
+    status.clearProblem(REVIEW_PROBLEM);
+    work.prepareEditorWrite(
+        () -> {
+          var change = prepareKeepChange(owner, decision);
+          return () ->
+              change.commit(() -> {
+                if (!editor.reserveReviewedRevision(
+                    revision, () -> !closed && generation == agentReviewGeneration))
+                  throw new KeepEditorChanged(revision.path());
+              });
         },
-        failure -> keepChangeFailed(decision, failure));
+        editor::queueReviewWrite,
+        this::reviewStepStarted,
+        reviewStepResult(
+            token -> finishKeepChange(decision, token),
+            failure -> keepChangeFailed(decision, failure)));
   }
 
-  private static RedoKeep writeKeepChange(Proposal owner, KeepDecision decision)
+  private static Proposal.KeepChange prepareKeepChange(Proposal owner, KeepDecision decision)
       throws IOException {
     return switch (decision) {
-      case UndoKeep undo -> owner.undoKeep(undo.view(), undo.file());
-      case ReinstateKeep redo -> {
-        owner.redoKeep(redo.token());
-        yield null;
-      }
+      case UndoKeep undo -> owner.prepareUndoKeep(undo.view(), undo.file());
+      case ReinstateKeep redo -> owner.prepareRedoKeep(redo.token());
     };
   }
 
+  private void finishKeepChange(KeepDecision decision, RedoKeep token) {
+    redoKeep = token;
+    // The old rows stay mounted until a fresh comparison can publish with the committed decisions.
+    refresh();
+    var file = decision.file().path();
+    decided(
+        true,
+        decision instanceof ReinstateKeep
+            ? "Kept " + file + " again."
+            : file + " needs review again.");
+  }
+
+  private static final class KeepEditorChanged extends IOException {
+    KeepEditorChanged(Path file) {
+      super("The editor version of " + file + " changed. Review the file again.");
+    }
+  }
+
   private void keepChangeFailed(KeepDecision decision, Throwable failure) {
-    if (failure instanceof CheckpointStore.StaleReview) {
-      if (decision instanceof ReinstateKeep) redoKeep = null;
+    if (failure instanceof CheckpointStore.StaleReview || failure instanceof KeepEditorChanged) {
+      if (failure instanceof CheckpointStore.StaleReview && decision instanceof ReinstateKeep)
+        redoKeep = null;
       status.message(failure.getMessage());
       refresh();
     } else reviewFailed(failure);
@@ -2522,26 +2547,29 @@ final class ProposalController implements AutoCloseable {
       Consumer<T> done,
       Consumer<Throwable> failedStep) {
     status.clearProblem(REVIEW_PROBLEM);
-    work.step(
-        operation,
-        write,
-        () -> {
-          links.changed();
+    work.step(operation, write, this::reviewStepStarted, reviewStepResult(done, failedStep));
+  }
+
+  private void reviewStepStarted() {
+    links.changed();
+    pane.refreshActions();
+  }
+
+  private <T> BiConsumer<T, Throwable> reviewStepResult(
+      Consumer<T> done, Consumer<Throwable> failedStep) {
+    return (value, problem) -> {
+      if (closed) return;
+      try {
+        if (problem != null) failedStep.accept(problem);
+        else done.accept(value);
+      } finally {
+        if (!closed) {
           pane.refreshActions();
-        },
-        (value, problem) -> {
-          if (closed) return;
-          try {
-            if (problem != null) failedStep.accept(problem);
-            else done.accept(value);
-          } finally {
-            if (!closed) {
-              pane.refreshActions();
-              links.changed();
-              scheduleWaitingJob();
-            }
-          }
-        });
+          links.changed();
+          scheduleWaitingJob();
+        }
+      }
+    };
   }
 
   private void showIdleReview() {
@@ -2556,7 +2584,7 @@ final class ProposalController implements AutoCloseable {
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
   private void closeReview() {
     retireReviewFileChoices();
-    agentReviewCompile = Optional.empty();
+    displayedAgentProposal = null;
     var previous = reviewReturn;
     var expected = prepareReviewReturn();
     reviewReturn = null;
@@ -2657,30 +2685,38 @@ final class ProposalController implements AutoCloseable {
     reviewSession.retryFailedSaved();
     var owner = proposal;
     work.refresh(
-        () -> checkpoints.read(owner),
+        () -> {
+          var compared = owner.view();
+          return new ReviewRead(checkpoints.read(owner), compared);
+        },
         result -> refreshWrite(owner, result),
         editor::reserveSiteWrite,
         this::publishRefresh);
   }
 
-  private static Optional<ProposalWork.Operation<CheckpointReview.Read>> refreshWrite(
-      Proposal owner, CheckpointReview.Read result) {
-    if (result.invalidations().isEmpty()) return Optional.empty();
-    return Optional.of(() -> {
-      owner.applyInvalidations(result.invalidations());
-      return result;
-    });
+  private record ReviewRead(CheckpointReview.Read comparison, ProposalView view) {}
+
+  private static Optional<ProposalWork.Operation<ReviewRead>> refreshWrite(
+      Proposal owner, ReviewRead result) {
+    var invalidations = result.comparison().invalidations();
+    if (invalidations.isEmpty()) return Optional.empty();
+    return Optional.of(() ->
+        owner
+            .applyInvalidations(result.view(), invalidations)
+            .map(view -> new ReviewRead(result.comparison(), view))
+            .orElse(result));
   }
 
-  private void publishRefresh(CheckpointReview.Read result, Throwable problem) {
-    if (problem == null) show(result.review(), result.compile());
-    else
+  private void publishRefresh(ReviewRead result, Throwable problem) {
+    if (problem != null) {
       reviewProblem(
           "Studio couldn’t refresh Review.",
           problem.getMessage() == null ? problem.toString() : problem.getMessage(),
           "Retry",
           REFRESH,
           this::refresh);
+    } else if (proposal.view() != result.view()) refresh();
+    else show(result.comparison().review(), result.comparison().compile(), result.view());
   }
 
   private void refreshSoon() {
@@ -2700,14 +2736,17 @@ final class ProposalController implements AutoCloseable {
         && !addresses.snapshot().equals(reviewSession.snapshotAsked())) loadAddresses(review());
   }
 
-  private void show(Review made, Optional<ReviewCompile> cellsCompile) {
-    var state = proposal.view();
+  private void show(Review made, Optional<ReviewCompile> cellsCompile, ProposalView state) {
+    // Selection callbacks can run while the pane installs new rows. Keep the gate closed until the
+    // displayed rows and decisions agree, including when the ledger stayed the same.
+    if (displayedAgentProposal != state
+        || review() == null
+        || !review().files().equals(made.files())) displayedAgentProposal = null;
     if (redoKeep != null && made.files().stream().noneMatch(file -> redoKeep.matches(state, file)))
       redoKeep = null;
     boolean reopened = state.reopened();
     var decisions = new ReviewDecisions(state, made);
     if (decisions.showsAgentFiles()) {
-      agentReviewCompile = cellsCompile;
       savedEvidence.clear();
       cellNotice = CellNotice.SHARED;
       var observed = ProposedFileCheck.observe(lsp, links::findings);
@@ -2717,6 +2756,7 @@ final class ProposalController implements AutoCloseable {
         pane.proposalFiles.savedAddressesNote("");
       presentAgentReview(
           made, decisions, observed, observed.inFiles(made), observed.earlierCells(cellsCompile));
+      displayedAgentProposal = state;
     } else if (reopened) {
       savedEvidence.clear();
       if (!state.agentReview())

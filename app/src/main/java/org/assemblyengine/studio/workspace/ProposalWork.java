@@ -25,6 +25,11 @@ final class ProposalWork implements AutoCloseable {
     void acquire(Consumer<SessionOperations.Token> admitted);
   }
 
+  @FunctionalInterface
+  private interface PreparedWrite<T> {
+    void submit(Operation<T> write, BiConsumer<T, Throwable> completed);
+  }
+
   private record Refresh<T>(
       Operation<T> read,
       Function<T, Optional<Operation<T>>> write,
@@ -134,19 +139,57 @@ final class ProposalWork implements AutoCloseable {
       Reservation reservation,
       Runnable started,
       BiConsumer<T, Throwable> completed) {
+    prepareWrite(
+        prepare,
+        (write, done) -> reservation.acquire(token -> runStep(write, token, done)),
+        started,
+        completed);
+  }
+
+  /// A metadata decision must be ordered with the editor's disk writes. The proposal still owns the
+  /// step through delivery, so an intervening refresh cannot observe an incomplete decision.
+  <T> void prepareEditorWrite(
+      Operation<Operation<T>> prepare,
+      Executor editorWrites,
+      Runnable started,
+      BiConsumer<T, Throwable> completed) {
+    prepareWrite(
+        prepare,
+        (write, done) ->
+            editorWrites.execute(
+                () -> run(write, null, (value, problem) -> finishStep(done, value, problem))),
+        started,
+        completed);
+  }
+
+  private <T> void prepareWrite(
+      Operation<Operation<T>> prepare,
+      PreparedWrite<T> submitWrite,
+      Runnable started,
+      BiConsumer<T, Throwable> completed) {
     if (!startStep(started)) return;
     try {
       BiConsumer<Operation<T>, Throwable> prepared =
-          (write, failure) -> {
-            preparation = null;
-            if (failure == null) {
-              reservation.acquire(token -> runStep(write, token, completed));
-            } else {
-              finishStep(completed, null, failure);
-            }
-          };
+          (write, failure) -> admitPreparedWrite(submitWrite, completed, write, failure);
       preparation = worker.submit(() -> run(prepare, null, prepared));
     } catch (RejectedExecutionException refused) {
+      finishStep(completed, null, refused);
+    }
+  }
+
+  private <T> void admitPreparedWrite(
+      PreparedWrite<T> submitWrite,
+      BiConsumer<T, Throwable> completed,
+      Operation<T> write,
+      Throwable failure) {
+    preparation = null;
+    if (failure != null) {
+      finishStep(completed, null, failure);
+      return;
+    }
+    try {
+      submitWrite.submit(write, completed);
+    } catch (RuntimeException refused) {
       finishStep(completed, null, refused);
     }
   }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -563,6 +564,75 @@ class ProposalTest {
     assertEquals(checkpoint, proposal.checkpoint().orElseThrow());
     assertEquals(Map.of("remove.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
     assertThrows(StaleReview.class, () -> proposal.redoKeep(redo));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void changingTheSavedVersionDuringApprovalPreventsReversingKeep(boolean redo) throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "agent version");
+    write("added.ae", "another agent change");
+    var shown = proposal.review(Optional.empty(), "");
+    var gate = file(shown, "gate.ae");
+    proposal.keepReviewedFiles(shown, List.of(gate), false);
+    var change =
+        redo
+            ? proposal.prepareRedoKeep(proposal.undoKeep(proposal.view(), gate))
+            : proposal.prepareUndoKeep(proposal.view(), gate);
+    var before = proposal.view();
+
+    assertThrows(StaleReview.class, () -> change.commit(() -> write("gate.ae", "newer version")));
+
+    assertSame(before, proposal.view());
+    assertEquals(before.decidedFiles(), open().decidedFiles());
+    assertEquals("newer version", read("gate.ae"));
+  }
+
+  @Test
+  void redoKeepRefusesWhenApprovalRemovesTheOnlyOtherChange() throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "agent version");
+    write("added.ae", "another agent change");
+    var shown = proposal.review(Optional.empty(), "");
+    var gate = file(shown, "gate.ae");
+    proposal.keepReviewedFiles(shown, List.of(gate), false);
+    var change = proposal.prepareRedoKeep(proposal.undoKeep(proposal.view(), gate));
+    var before = proposal.view();
+
+    var stale =
+        assertThrows(
+            StaleReview.class, () -> change.commit(() -> Files.delete(site.resolve("added.ae"))));
+
+    assertEquals("Only gate.ae needs review. Use Keep to finish Review.", stale.getMessage());
+    assertSame(before, proposal.view());
+    assertTrue(open().decidedFiles().isEmpty());
+  }
+
+  @Test
+  void aDecisionMadeDuringApprovalSurvivesAStaleRedoKeep() throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "agent version");
+    write("added.ae", "another agent change");
+    write("marker.ae", "a file still needs review");
+    var shown = proposal.review(Optional.empty(), "");
+    var gate = file(shown, "gate.ae");
+    proposal.keepReviewedFiles(shown, List.of(gate), false);
+    var change = proposal.prepareRedoKeep(proposal.undoKeep(proposal.view(), gate));
+
+    assertThrows(
+        StaleReview.class,
+        () ->
+            change.commit(() -> {
+              assertFalse(Thread.holdsLock(proposal));
+              proposal.keepReviewedFiles(shown, List.of(file(shown, "added.ae")), false);
+            }));
+
+    var decisions = Map.of("added.ae", Proposal.FileDecision.KEPT);
+    assertEquals(decisions, proposal.decidedFiles());
+    assertEquals(decisions, open().decidedFiles());
   }
 
   @Test

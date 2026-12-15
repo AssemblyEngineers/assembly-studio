@@ -63,6 +63,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AgentCollaborationReviewTest {
   private static final String PROMPT = "Move both legs and the east rail one block.";
@@ -404,15 +406,7 @@ class AgentCollaborationReviewTest {
   void aFailedMetadataReplacementLeavesBothDirectionsAvailableForRetry() throws Exception {
     keepPlatform();
     var diff = onEdt(() -> review.pane().proposalFiles.diff());
-    var state =
-        review
-            .proposal()
-            .checkpoint()
-            .orElseThrow()
-            .directory()
-            .getParent()
-            .getParent()
-            .resolve("proposal.json");
+    var state = proposalState();
     blockMetadataReplacement(state, UNDO_KEEP);
     awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
     assertReviewStanding(diff, "1 file needs review.");
@@ -454,6 +448,17 @@ class AgentCollaborationReviewTest {
     assertEquals(
         review.proposal().decidedFiles(),
         Proposal.open(preferences.checkpointsDirectory(), site).decidedFiles());
+  }
+
+  private Path proposalState() {
+    return review
+        .proposal()
+        .checkpoint()
+        .orElseThrow()
+        .directory()
+        .getParent()
+        .getParent()
+        .resolve("proposal.json");
   }
 
   @Test
@@ -548,6 +553,68 @@ class AgentCollaborationReviewTest {
   }
 
   @Test
+  void undoKeepWaitsForFreshRowsBeforeEnablingReviewDecisions() throws Exception {
+    keepPlatform();
+    var diff = onEdt(() -> review.pane().proposalFiles.diff());
+    Files.writeString(site.resolve(RAIL.path()), RAIL.source(Version.BEFORE));
+    var reading = new CompletableFuture<Void>();
+    var firstRead = new CompletableFuture<Void>();
+    var readingAgain = new CompletableFuture<Void>();
+    var followUp = new CompletableFuture<Void>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        review.cellsForTest(() -> {
+          if (reading.complete(null)) firstRead.join();
+          else {
+            readingAgain.complete(null);
+            followUp.join();
+          }
+          throw new IOException("No cells for this comparison.");
+        });
+        assertNull(view.unavailableReason("proposal.refresh"));
+        view.run("proposal.refresh");
+      });
+      reading.get(10, TimeUnit.SECONDS);
+      run(UNDO_KEEP);
+      firstRead.complete(null);
+      readingAgain.get(10, TimeUnit.SECONDS);
+      awaitUndoKeepNote();
+      assertReviewWaitingForRows(diff);
+    } finally {
+      firstRead.complete(null);
+      followUp.complete(null);
+    }
+
+    awaitState(
+        () -> pendingFiles().equals(List.of(PLATFORM.path())),
+        "only the platform to need review after the refresh");
+    assertReviewStanding(diff, "1 file needs review.");
+    runUnavailable(REDO_KEEP);
+    run("review.accept-change");
+    awaitClosed();
+  }
+
+  private void assertReviewWaitingForRows(Component diff) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(review.busy());
+      assertTrue(review.proposal().decidedFiles().isEmpty());
+      assertSame(diff, review.pane().proposalFiles.diff());
+      assertTrue(view.editorPanel().comparing());
+      for (var action :
+          List.of(
+              REDO_KEEP,
+              UNDO_KEEP,
+              "review.accept-change",
+              "review.reject-change",
+              "proposal.accept-file",
+              "proposal.reject-file",
+              "proposal.accept",
+              "proposal.reject")) assertNotNull(view.unavailableReason(action), action);
+      assertEquals(List.of(RAIL.path()), pendingFiles());
+    });
+  }
+
+  @Test
   void discardingTheOtherFileAfterUndoLeavesOrdinaryKeepAsTheFinalDecision() throws Exception {
     keepPlatform();
     run(UNDO_KEEP);
@@ -607,6 +674,7 @@ class AgentCollaborationReviewTest {
                   && view.editorPanel().caretColumn() == 4,
           "the approach caret to be placed while the platform decision is waiting");
       run("view.agent");
+      typeInOpenFile(RAIL, "# My other draft\n");
     } finally {
       release.complete(null);
     }
@@ -615,6 +683,8 @@ class AgentCollaborationReviewTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(review.agentTaskSelected());
       assertFalse(view.editorPanel().comparing());
+      assertEquals(
+          RAIL.source(Version.AFTER) + "# My other draft\n", view.editorPanel().currentText());
     });
     runUnavailable(REDO_KEEP);
     run("proposal.review");
@@ -623,6 +693,41 @@ class AgentCollaborationReviewTest {
     assertNotes(1, 0);
     assertSaved(PLATFORM, Version.AFTER);
     assertSaved(RAIL, Version.AFTER);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void deferredRedoKeepRefusesANewerEditorRevision(boolean undoTyping) throws Exception {
+    keepPlatform();
+    run(UNDO_KEEP);
+    awaitBothPending();
+    awaitUndoKeepNote();
+    var notes = onEdt(this::transcript);
+    var ledger = Files.readAllBytes(proposalState());
+    var edit = "# My unsaved edit\n";
+    var draft = PLATFORM.source(Version.AFTER) + (undoTyping ? "" : edit);
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> review.holdWorkerForTest(release));
+    try {
+      run(REDO_KEEP);
+      run("view.agent");
+      typeInOpenFile(PLATFORM, edit);
+      if (undoTyping)
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(view.editorPanel().undoCurrent());
+          assertFalse(view.editorPanel().dirty());
+          assertEquals(draft, view.editorPanel().currentText());
+        });
+    } finally {
+      release.complete(null);
+    }
+
+    awaitState(() -> !review.busy(), "the deferred Redo keep to settle");
+    assertArrayEquals(ledger, Files.readAllBytes(proposalState()));
+    assertTrue(review.proposal().decidedFiles().isEmpty());
+    assertEquals(notes, onEdt(this::transcript));
+    assertEquals(draft, onEdt(() -> view.editorPanel().currentText()));
+    assertSaved(PLATFORM, Version.AFTER);
   }
 
   @Test
@@ -826,6 +931,23 @@ class AgentCollaborationReviewTest {
 
   private String transcript() {
     return agentText("agentTranscript").getText();
+  }
+
+  private void awaitUndoKeepNote() throws Exception {
+    awaitState(() -> transcript().contains(NEEDS_REVIEW_AGAIN), "Undo keep in the transcript");
+  }
+
+  private void typeInOpenFile(DesignFile file, String text) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      assertFalse(editor.comparing());
+      assertEquals(Path.of(file.path()), editor.currentFile());
+      var area = editor.selectedEditor().area();
+      assertTrue(area.isEditable());
+      area.setCaretPosition(area.getDocument().getLength());
+      area.replaceSelection(text);
+      assertEquals(file.source(Version.AFTER) + text, editor.currentText());
+    });
   }
 
   private enum Version {

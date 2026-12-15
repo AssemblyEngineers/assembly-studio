@@ -678,6 +678,15 @@ public final class Proposal {
     publishView();
   }
 
+  /// Applies a comparison's invalidations only while its original proposal view is current. The
+  /// returned publication can be shown with that comparison.
+  public synchronized Optional<ProposalView> applyInvalidations(
+      ProposalView compared, DecisionInvalidations invalidations) throws IOException {
+    if (view != compared) return Optional.empty();
+    applyInvalidations(invalidations);
+    return Optional.of(view);
+  }
+
   private Review.FileDiff diff(Checkpoint checkpoint, FileChange change) throws IOException {
     return diff(checkpoint, change, site);
   }
@@ -765,39 +774,89 @@ public final class Proposal {
   /// Removes one partial Keep from the ledger. The caller retains the returned token only for the
   /// current agent review. The checkpoint and the reviewed files are untouched.
   public synchronized RedoKeep undoKeep(ProposalView shown, FileDiff file) throws IOException {
-    requireKeepVersion(shown, file);
+    return prepareUndoKeep(shown, file).commit(() -> {});
+  }
+
+  /// Prepares to remove one Keep. The saved files are verified when the change commits.
+  public synchronized KeepChange prepareUndoKeep(ProposalView shown, FileDiff file)
+      throws StaleReview {
+    requireKeepReview(shown, file);
     var kept = decisions.get(file.path());
     if (kept == null
         || !kept.kept()
         || kept.kind() != file.kind()
         || !kept.digest().equals(file.digest())) throw keepChanged(file);
-    var recorded = new LinkedHashMap<>(decisions);
-    recorded.remove(file.path());
-    replaceDecisions(recorded);
-    publishView();
-    return new RedoKeep(view, file, kept);
+    return new KeepChange(shown, file, kept, false);
   }
 
   /// Reinstates the saved Keep only while a separate file still needs review. Keeping the final
   /// file must go through normal acceptance, which validates and advances the checkpoint.
   public synchronized void redoKeep(RedoKeep redo) throws IOException {
-    var file = redo.file;
-    var live = requireKeepVersion(redo.afterUndo, file);
-    if (decisions.containsKey(file.path())) throw keepChanged(file);
-    if (live.stream()
-        .noneMatch(
-            change -> !change.path().equals(file.path()) && !decisions.containsKey(change.path())))
-      throw new StaleReview("Only " + file.path() + " needs review. Use Keep to finish Review.");
-    var recorded = new LinkedHashMap<>(decisions);
-    recorded.put(file.path(), redo.kept);
-    replaceDecisions(recorded);
-    publishView();
+    prepareRedoKeep(redo).commit(() -> {});
   }
 
-  private List<FileChange> requireKeepVersion(ProposalView shown, FileDiff file)
-      throws IOException {
+  /// Prepares to reinstate a Keep from the exact ledger that issued it.
+  public synchronized KeepChange prepareRedoKeep(RedoKeep redo) throws StaleReview {
+    requireKeepReview(redo.afterUndo, redo.file);
+    if (decisions.containsKey(redo.file.path())) throw keepChanged(redo.file);
+    return new KeepChange(redo.afterUndo, redo.file, redo.kept, true);
+  }
+
+  @FunctionalInterface
+  public interface KeepApproval {
+    /// Reserves the reviewed editor revision through final validation and replacement, or throws if
+    /// it changed.
+    void reserve() throws IOException;
+  }
+
+  /// A pending metadata-only change to a single file's decision. Callers that coordinate with an
+  /// editor serialize this commit with its saves and reserve the editor revision before reading
+  /// disk.
+  public final class KeepChange {
+    private final ProposalView shown;
+    private final FileDiff file;
+    private final Decision kept;
+    private final boolean redo;
+
+    private KeepChange(ProposalView shown, FileDiff file, Decision kept, boolean redo) {
+      this.shown = shown;
+      this.file = file;
+      this.kept = kept;
+      this.redo = redo;
+    }
+
+    /// Returns the new Redo token after Undo, or null after Redo. Approval may consult the editor
+    /// on another thread, so the proposal monitor must be free during that handoff.
+    public RedoKeep commit(KeepApproval approval) throws IOException {
+      approval.reserve();
+      synchronized (Proposal.this) {
+        requireKeepReview(shown, file);
+        // Approval can yield to the editor while either the reviewed bytes or the other changes
+        // disappear. Read both here, under the same proposal lock as the ledger replacement.
+        var live = requireKeepVersion(file);
+        if (redo && live.stream().noneMatch(change -> needsOtherDecision(change, file)))
+          throw new StaleReview(
+              "Only " + file.path() + " needs review. Use Keep to finish Review.");
+        var recorded = new LinkedHashMap<>(decisions);
+        if (redo) recorded.put(file.path(), kept);
+        else recorded.remove(file.path());
+        replaceDecisions(recorded);
+        publishView();
+        return redo ? null : new RedoKeep(view, file, kept);
+      }
+    }
+  }
+
+  private boolean needsOtherDecision(FileChange change, FileDiff file) {
+    return !change.path().equals(file.path()) && !decisions.containsKey(change.path());
+  }
+
+  private void requireKeepReview(ProposalView shown, FileDiff file) throws StaleReview {
     if (view != shown || !isTentativeAgentReview() || reopenedAcceptance != null)
       throw new StaleReview("The review changed. Review " + file.path() + " again.");
+  }
+
+  private List<FileChange> requireKeepVersion(FileDiff file) throws IOException {
     var live = store.changes();
     if (live.stream().anyMatch(change -> change.path().startsWith(".ae/")))
       throw new StaleReview("Review the extension store with the whole checkpoint.");
