@@ -1,16 +1,13 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
-import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
-import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +28,6 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
-import javax.swing.KeyStroke;
 import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -41,7 +37,6 @@ import org.assemblyengine.studio.agent.AgentLimits;
 import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.agent.AgentProtocol;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
-import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
 import org.assemblyengine.studio.agent.AgentProtocol.PromptResult;
 import org.assemblyengine.studio.agent.AgentProtocol.Session;
@@ -60,7 +55,6 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
@@ -72,7 +66,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
-import org.assemblyengine.studio.workspace.AgentPermissions.Pending;
+import org.assemblyengine.studio.workspace.AgentPermissionCards.Choice;
 
 /// Owns a session for this workspace, not for a docking attachment. All view state belongs to EDT.
 final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {
@@ -151,13 +145,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       "Studio knows a servers file this agent was not told to stay out of. Stop the agent and"
           + " connect it again before you send another message.";
 
-  static final String NETWORK =
-      "This is a network request: a command the agent runs wants to reach another computer. If"
-          + " you allow it, what the command sends leaves your computer.";
-
-  static final String ONLY_PERMANENT =
-      "The agent offered only permanent permission for this, which Studio doesn't grant.";
-
   /// The line between an earlier session's rows and a new session's.
   static final String NEW_CONVERSATION = "New conversation. The agent has not seen anything above.";
 
@@ -227,26 +214,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final AgentText receiptText =
       new AgentText(receiptNotice, this::displayFailure, this::presentationChanged);
   private final JTextArea composer = new Composer();
-  private final JPanel permissions = new StudioPanel(new BorderLayout());
-  // The card of the request that waits, or null.
-  private PinnedFoot pinned;
-  private final AgentPermissions permissionQueue = new AgentPermissions(this::recordedPermission);
-  private AgentThread.CallRow pendingRow;
-  private Pending carded;
-  // What runs a task after some milliseconds, which a test replaces to run it when it chooses.
-  private java.util.function.BiConsumer<Integer, Runnable> later =
-      (millis, task) -> {
-        var timer = new javax.swing.Timer(millis, event -> task.run());
-        timer.setRepeats(false);
-        timer.start();
-      };
-
-  /// How long a changed request is shown before it can be allowed.
-  static final int READ_MILLIS = 1_500;
-
-  static final String SAME_IDS =
-      "Studio refused this request. Two of its choices had the same id, so an answer would not"
-          + " say which was meant.";
+  private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private AgentDiscovery.Found found;
   private StudioPreferences preferences;
@@ -360,7 +328,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     configureConnectionLabels();
     var gap = StudioTheme.px("space-6");
     configureComposerAndReceiptNotice();
-    configurePermissionFocus();
+    permissionCards = new AgentPermissionCards(this, thread, actions, site);
     var send = button("agent.send", "Send message", "agentSend");
     var attach = button("agent.attach-annotation", "Attach annotation", "agentAttach");
     var remove = button("agent.remove-annotation", "Remove", "agentRemove");
@@ -446,41 +414,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     composer.setFont(StudioTheme.font("ui-body"));
     composer.getAccessibleContext().setAccessibleName("Message to agent");
     transcriptText.limit(AgentLimits.TRANSCRIPT);
-  }
-
-  private void configurePermissionFocus() {
-    permissions.setOpaque(false);
-    permissions.setVisible(false);
-    permissions.setFocusable(true);
-    permissions.setName("agentPermissionCard");
-    permissions.getAccessibleContext().setAccessibleName("Permission requested");
-    int permissionFocus = StudioTheme.px("stroke-focus");
-    var hiddenRing = Ui.pad(permissionFocus, permissionFocus, permissionFocus, permissionFocus);
-    permissions.setBorder(hiddenRing);
-    // A request is brought into view when it gets its size, wherever the keyboard focus is: one
-    // left under the bar at the foot of the pane is a request with choices nobody can see. Only
-    // a change of its size does this, so reading back up the conversation is not undone by rows
-    // that move it.
-    permissions.addComponentListener(
-        new java.awt.event.ComponentAdapter() {
-          @Override
-          public void componentResized(java.awt.event.ComponentEvent event) {
-            if (needsPermission() && permissions.isVisible())
-              permissions.scrollRectToVisible(new Rectangle(permissions.getSize()));
-          }
-        });
-    permissions.addFocusListener(
-        new java.awt.event.FocusAdapter() {
-          @Override
-          public void focusGained(java.awt.event.FocusEvent event) {
-            permissions.setBorder(Ui.outline("focus-ring", permissionFocus, false));
-          }
-
-          @Override
-          public void focusLost(java.awt.event.FocusEvent event) {
-            permissions.setBorder(hiddenRing);
-          }
-        });
   }
 
   private void configureAttachmentChip() {
@@ -574,14 +507,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
             JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     messages.setBorder(null);
-    // The choices of a request taller than the view are held at the end of what shows of it. The
-    // card is told when the view moves or changes size, and the view is drawn again whole when
-    // the choices move, since a scroll otherwise copies the pixels they were drawn on.
-    messages
-        .getViewport()
-        .addChangeListener(event -> {
-          if (pinned != null && pinned.place()) messages.getViewport().repaint();
-        });
+    permissionCards.trackViewport(messages.getViewport());
     StudioTheme.bg(messages.getViewport(), "surface-panel");
     transcriptContent.add(messages, "messages");
   }
@@ -617,7 +543,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       locationText.setText("Read-only demo. No commands run.");
       stateText.setText("Finished (recorded)");
       composer.setEditable(false);
-      AgentRecording.replay(this::user, this::update, permissionQueue::recordReplay);
+      AgentRecording.replay(this::user, this::update, permissionCards::recordReplay);
       discoveryText.flush();
       locationText.flush();
       stateText.flush();
@@ -836,11 +762,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     button.setName(name);
     button.setActionCommand(id);
     button.setDefaultCapable(false);
-    var request = permissionQueue.first();
-    button.addActionListener(event -> {
-      if (!(id.equals("agent.allow") || id.equals("agent.reject"))
-          || permissionQueue.isFirst(request)) actions.run(id);
-    });
+    button.addActionListener(event -> actions.run(id));
     buttons.put(id, button);
     return button;
   }
@@ -886,7 +808,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   /// How many requests wait for an answer, the open one and those behind it.
   int waitingPermissions() {
-    return permissionQueue.size();
+    return permissionCards.size();
   }
 
   void onChange(Runnable listener) {
@@ -930,7 +852,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
           receiptRetry == null
               ? "There is no receipt check to retry."
               : receiptRetry.polling ? "Studio is checking for new receipts." : null;
-      case "agent.allow", "agent.reject" -> permissionUnavailableReason(id);
+      case "agent.allow" -> permissionCards.unavailableReason(Choice.ALLOW);
+      case "agent.reject" -> permissionCards.unavailableReason(Choice.REJECT);
       default -> "Proposal review is separate from the agent session.";
     };
   }
@@ -947,20 +870,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return working || saving || activeTurn != null;
   }
 
-  private String permissionUnavailableReason(String id) {
-    var pending = permissionQueue.first();
-    if (pending == null) return "No permission request is pending.";
-    if (shortcutOption(pending, id).isEmpty())
-      return "The agent did not offer this permission choice.";
-    if (id.equals("agent.reject")) return null;
-    return switch (permissionQueue.review()) {
-      case READING -> "Read the request first.";
-      case CHANGED -> "Show the changed request first.";
-      case READING_CHANGE -> "Read the changed request first.";
-      case READY -> null;
-    };
-  }
-
   void run(String id) {
     requireEdt();
     if (unavailableReason(id) != null) return;
@@ -975,7 +884,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       case "agent.remove-annotation" -> attach(null);
       case "agent.cancel" -> stopTurn();
       case "agent.check-receipts" -> retryReceiptScan(receiptRetry);
-      case "agent.allow", "agent.reject" -> decide(id);
+      case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
+      case "agent.reject" -> permissionCards.decide(Choice.REJECT);
       default -> {}
     }
   }
@@ -1058,7 +968,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       session = null;
       discardReviewMessages();
       clearComposerSaveFailure();
-      cancelPermissions();
+      permissionCards.cancelAll();
       showProblem(
           agentProblem,
           "The agent stopped.",
@@ -1493,7 +1403,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     // The last parts of a reply may still be waiting their turn to be laid out.
     thread.settle();
     receiptTimer.stop();
-    cancelPermissions();
+    permissionCards.cancelAll();
     refresh();
     scanReceipts(turn)
         .whenComplete((ids, failure) ->
@@ -1554,7 +1464,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       return;
     }
     cancelling = true;
-    cancelPermissions();
+    permissionCards.cancelAll();
     refresh();
   }
 
@@ -1564,38 +1474,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     SwingUtilities.invokeLater(() -> {
       // A replacement agent may reuse a session ID, but only the current connection may ask.
       var accepting = !disposed && epoch == generation && working && !cancelling ? session : null;
-      switch (permissionQueue.offer(accepting, request, answer)) {
-        case FIRST -> showFirstPermission();
-        case REFUSED -> presentationChanged();
-        case IGNORED, QUEUED -> {}
-      }
+      permissionCards.offer(accepting, request, answer);
     });
     return answer;
   }
 
-  private void showFirstPermission() {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    showPermission();
-    refresh();
-    if (focus == null || SwingUtilities.isDescendingFrom(focus, this)) focusPermission();
-  }
-
-  private void showPermission() {
-    render(this::renderPermission);
-  }
-
   void focusPermission() {
-    var request = permissionQueue.first();
-    if (request == null) return;
-    setTranscriptMode(false);
-    SwingUtilities.invokeLater(() -> {
-      if (!isShowing() || !permissionQueue.isFirst(request)) return;
-      permissions.scrollRectToVisible(new Rectangle(permissions.getSize()));
-      permissions.requestFocusInWindow();
-    });
+    permissionCards.focus();
   }
 
-  private void setTranscriptMode(boolean log) {
+  void setTranscriptMode(boolean log) {
     logItem.setSelected(log);
     var view = log ? transcript : thread;
     if (view.isVisible()) return;
@@ -1603,422 +1491,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     threadView.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
   }
 
-  private void renderPermission() {
-    permissions.removeAll();
-    releaseAnsweredPermission();
-    buttons.remove("agent.allow");
-    buttons.remove("agent.reject");
-    var pending = permissionQueue.first();
-    if (pending == null) {
-      pinned = null;
-      permissions.setVisible(false);
-    } else installPermissionCard(pending);
-    permissions.revalidate();
-    permissions.repaint();
-  }
-
-  private void releaseAnsweredPermission() {
-    if (pendingRow != null) {
-      pendingRow.decision.removeAll();
-      if (!permissionQueue.isFirst(carded)) {
-        // Answered. The row catches up with what the agent sent while the request was open.
-        pendingRow.release();
-        pendingRow.status();
-        pendingRow.refreshDetails();
-        pendingRow.revalidate();
-        pendingRow = null;
-        carded = null;
-      }
-    }
-  }
-
-  private void installPermissionCard(Pending pending) {
-    var request = pending.request();
-    holdPermissionRow(pending);
-    // Register the read hold before file comparisons can queue their own layout updates.
-    permissionQueue.startReading(pending).ifPresent(this::waitForPermissionRead);
-    var call = pendingRow;
-    // The card describes the agent's account of the call. It does not verify what the agent runs.
-    var asked = AgentToolText.asked(call.fields, site, request.network());
-    int gap = StudioTheme.px("space-6");
-    int inset = StudioTheme.px("space-8");
-    var parts = new ArrayList<Component>();
-    var heading = Ui.title("Permission requested · " + asked.kind().card());
-    heading.setName("agentPermissionTitle");
-    parts.add(heading);
-    addPermissionChangeNotice(parts, pending);
-    boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
-    var exact = exactText(asked);
-    addPermissionSubject(parts, asked, runs, exact);
-    addPermissionWrites(parts, asked, runs);
-    addPermissionContext(parts, request, asked);
-    var choices = permissionChoices(pending);
-    var after = permissionChoiceDetails(request, choices.labels());
-    var card =
-        new PinnedFoot(
-            Ui.column(gap, parts.toArray(Component[]::new)),
-            choices.row(),
-            after.isEmpty() ? null : Ui.column(gap, after.toArray(Component[]::new)),
-            gap,
-            inset,
-            "warning-bg");
-    pinned = card;
-    permissions
-        .getAccessibleContext()
-        .setAccessibleDescription(exact.isEmpty() ? asked.unsaid() : asked.says() + " " + exact);
-    permissions.add(card, BorderLayout.CENTER);
-    permissions.setVisible(true);
-    call.decision.add(permissions);
-    call.status();
-    call.revalidate();
-    var root = SwingUtilities.getRootPane(this);
-    if (root != null) root.setDefaultButton(null);
-    call.refreshDetails();
-    permissionQueue.displayed(pending);
-  }
-
-  private void holdPermissionRow(Pending pending) {
-    if (pending != carded) {
-      // The request's own account of the call is merged into the row once, and the row is then
-      // held as it is: the card is drawn from it, and what the agent sends afterwards changes
-      // neither until the builder asks to see it.
-      pendingRow = thread.callFor(pending.request().tool());
-      pendingRow.hold();
-      carded = pending;
-    }
-  }
-
-  private void addPermissionChangeNotice(List<Component> parts, Pending pending) {
-    if (permissionQueue.review() == AgentPermissions.Review.CHANGED) {
-      var again =
-          note(
-              "The agent changed this request after asking. This is what it asked first, and it"
-                  + " can no longer be allowed.",
-              "text-primary");
-      again.setName("agentPermissionChanged");
-      parts.add(again);
-      var show = Buttons.secondary("Show the changed request", Buttons.Height.COMPACT);
-      show.setName("agentPermissionShowChange");
-      show.setDefaultCapable(false);
-      show.addActionListener(event -> showChangedRequest(pending));
-      parts.add(Ui.row(0, show));
-    } else if (permissionQueue.review() == AgentPermissions.Review.READING_CHANGE) {
-      var read = note("This is the changed request. Read it before you allow it.", "text-primary");
-      read.setName("agentPermissionChanged");
-      parts.add(read);
-    }
-  }
-
-  private static void addPermissionSubject(
-      List<Component> parts, AgentToolText.Asked asked, boolean runs, String exact) {
-    if (!exact.isEmpty()) {
-      var says = note(asked.says(), "text-primary");
-      says.setName("agentPermissionSays");
-      parts.add(says);
-      var command =
-          new CodeScroll(
-              "agentPermissionCommand",
-              runs ? "Command to allow" : "What to allow",
-              runs ? 8 : Math.max(8, asked.files().size() + 1));
-      command.setText(exact);
-      parts.add(command);
-    } else {
-      // Nothing stands in for a command the agent did not give: not its title, which is free
-      // text, and not a guess.
-      var unsaid = note(asked.unsaid(), "text-primary");
-      unsaid.setName("agentPermissionUnsaid");
-      parts.add(unsaid);
-    }
-    if (!asked.places().isEmpty()) {
-      var differ = note("The agent names different files for this request:", "text-primary");
-      differ.setName("agentPermissionPlacesDiffer");
-      parts.add(differ);
-      var places = new CodeScroll("agentPermissionPlaces", "Files the request names", 6);
-      var lines = new StringBuilder();
-      for (var place : asked.places())
-        lines.append(lines.isEmpty() ? "" : "\n").append(place.codeLine(AgentLimits.TITLE));
-      places.setText(lines.toString());
-      parts.add(places);
-    }
-  }
-
-  private void addPermissionWrites(List<Component> parts, AgentToolText.Asked asked, boolean runs) {
-    if (!asked.changes().isEmpty()) {
-      if (runs) {
-        // A command that also writes files: every one of them is named here, by Studio.
-        var also =
-            note(
-                asked.files().size() == 1
-                    ? "The agent says it will also write 1 file:"
-                    : "The agent says it will also write " + asked.files().size() + " files:",
-                "text-primary");
-        also.setName("agentPermissionAlso");
-        parts.add(also);
-        var files =
-            new CodeScroll("agentPermissionFiles", "Files the agent says it will write", 21);
-        files.setText(fileLines(asked.files()));
-        parts.add(files);
-      }
-      // Each write is under its own file, whatever the request is headed with.
-      var content =
-          thread.writes("agentPermissionContent", "Lines the agent says it will write", 8, 5);
-      var written = asked.changes();
-      // The lines are compared off the event thread. Until they are here each block shows where
-      // the new text starts and ends, and the request can be answered all the while.
-      Runnable[] fill = new Runnable[1];
-      fill[0] =
-          () -> {
-            boolean first = content.isEmpty();
-            if (!first && !content.isDisplayable() && content.getParent() == null) return;
-            content.set(written, fill[0]);
-            if (!first) {
-              permissions.revalidate();
-              changed.run();
-            }
-          };
-      fill[0].run();
-      parts.add(content);
-    }
-  }
-
-  private static void addPermissionContext(
-      List<Component> parts, PermissionRequest request, AgentToolText.Asked asked) {
-    if (asked.moreContent() > 0) {
-      var more =
-          note(
-              String.format(
-                  "The agent sent %,d more parts of content with this request. Studio does not"
-                      + " show them.",
-                  asked.moreContent()),
-              "text-primary");
-      more.setName("agentPermissionMoreContent");
-      parts.add(more);
-    }
-    if (!asked.described().isBlank()) {
-      parts.add(note("The agent describes this as:", "text-primary"));
-      var described = new CodeScroll("agentPermissionDescribed", "The agent’s description", 3);
-      described.setText(asked.described().codeLine(200));
-      parts.add(AgentThread.agents(described));
-    }
-    if (request.network()) {
-      // Claude Code asks this of a command in its sandbox that tries to reach a host. The host
-      // in the request is the agent's word, so the card says what kind of request it is.
-      var network = note(NETWORK, "text-primary");
-      network.setName("agentPermissionNetwork");
-      parts.add(network);
-    }
-    if (!asked.caution().isEmpty()) {
-      var caution = note(asked.caution(), "text-primary");
-      caution.setName("agentPermissionCaution");
-      parts.add(caution);
-    }
-  }
-
-  private record PermissionChoices(WrapRow row, String labels) {}
-
-  private PermissionChoices permissionChoices(Pending pending) {
-    // Each choice is named by Studio for what its kind does. The agent's own label for it is
-    // never on the button, and is under the choices for whoever wants to read it.
-    boolean mayAllow = permissionQueue.review() == AgentPermissions.Review.READY;
-    var choices = new ArrayList<JButton>();
-    var labels = new StringBuilder();
-    boolean denies = false;
-    var allowOnce = pending.allowOnce().orElse(null);
-    var rejectOnce = pending.rejectOnce().orElse(null);
-    for (var offered : pending.choices()) {
-      boolean deny = AgentPermissions.rejects(offered);
-      denies |= deny;
-      var choice = permissionOptionButton(pending, offered, choices.size(), rejectOnce, allowOnce);
-      // Only a denial stays live while a changed request is unread.
-      if (!deny) choice.setEnabled(mayAllow);
-      if (!offered.name().isBlank())
-        labels
-            .append(labels.isEmpty() ? "" : "\n")
-            .append(choiceName(offered.kind()))
-            .append(": ")
-            .append(offered.name().codeLine(AgentLimits.OPTION_LABEL));
-      choices.add(choice);
-    }
-    if (!denies) {
-      // A request can always be turned down, whatever the agent offered.
-      var deny = Buttons.secondary("Deny", Buttons.Height.COMPACT);
-      deny.setName("agentDeny");
-      deny.setDefaultCapable(false);
-      deny.addActionListener(e -> deny(pending));
-      choices.addFirst(deny);
-    }
-    for (var button : choices) {
-      // Even a look and feel that maps Enter on a focused button cannot approve a tool.
-      button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
-      button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "none");
-    }
-    var optionList = new WrapRow(StudioTheme.px("space-4"), choices.toArray(Component[]::new));
-    optionList.setName("agentPermissionChoices");
-    return new PermissionChoices(optionList, labels.toString());
-  }
-
-  private JButton permissionOptionButton(
-      Pending pending,
-      PermissionOption offered,
-      int position,
-      PermissionOption rejectOnce,
-      PermissionOption allowOnce) {
-    if (offered.equals(rejectOnce))
-      return button("agent.reject", choiceName("reject_once"), "agentReject");
-    if (offered.equals(allowOnce))
-      return button("agent.allow", choiceName("allow_once"), "agentAllow");
-    var choice = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
-    choice.setName("agentChoice:" + position);
-    choice.setDefaultCapable(false);
-    choice.addActionListener(e -> answer(pending, offered));
-    return choice;
-  }
-
-  private List<Component> permissionChoiceDetails(PermissionRequest request, String labels) {
-    var after = new ArrayList<Component>();
-    if (request.onlyPermanent()) {
-      var permanent = note(ONLY_PERMANENT, "text-primary");
-      permanent.setName("agentPermissionPermanentOnly");
-      after.add(permanent);
-    }
-    if (request.moreOptions() > 0) {
-      var more =
-          note(
-              String.format(
-                  "The agent sent %,d more choices than Studio offers.", request.moreOptions()),
-              "text-primary");
-      more.setName("agentPermissionMoreChoices");
-      after.add(more);
-    }
-    if (!labels.isEmpty()) {
-      var said = new CodeScroll("agentChoiceLabels", "The agent’s labels for the choices", 6);
-      said.setText(labels);
-      var disclosure =
-          new Disclosure(
-              "The agent’s labels",
-              "agentChoiceLabelsToggle",
-              AgentThread.agents(said),
-              shown -> {
-                permissions.revalidate();
-                if (pendingRow != null) pendingRow.revalidate();
-              });
-      after.add(disclosure);
-    }
-    return after;
-  }
-
-  /// The exact text of what a request asks to allow, in code mode: the command of a call that runs
-  /// one, and otherwise every file the call names, each on its own line. Empty when the agent gave
-  /// none.
-  private static String exactText(AgentToolText.Asked asked) {
-    if (asked.kind() == AgentToolText.Kind.TERMINAL || asked.files().isEmpty())
-      return asked.exact().map(AgentSaid::code).orElse("");
-    if (asked.files().size() == 1) return asked.files().getFirst().code();
-    return fileLines(asked.files());
-  }
-
-  /// One line for each file, in code mode. A path that holds a line break shows its first line and
-  /// a mark that there is more, so no path can add a line that reads as another file.
-  private static String fileLines(List<AgentSaid> files) {
-    var lines = new StringBuilder();
-    for (var file : files)
-      lines.append(lines.isEmpty() ? "" : "\n").append(file.codeLine(AgentLimits.TITLE));
-    return lines.toString();
-  }
-
-  private void waitForPermissionRead(AgentPermissions.Reading ticket) {
-    later.accept(
-        READ_MILLIS,
-        () -> {
-          if (!permissionQueue.read(ticket)) return;
-          showPermission();
-          refresh();
-        });
-  }
-
-  /// Draws the request again as the agent changed it. It can be allowed once it has been on the
-  /// screen for [#READ_MILLIS], so a change made as the builder reaches for a choice is never the
-  /// thing allowed.
-  private void showChangedRequest(Pending pending) {
-    if (pendingRow == null
-        || !permissionQueue.isFirst(pending)
-        || permissionQueue.review() != AgentPermissions.Review.CHANGED) return;
-    pendingRow.release();
-    pendingRow.hold();
-    permissionQueue.showChange(pending);
-    showPermission();
-    refresh();
-  }
-
-  /// Replaces what waits out [#READ_MILLIS], for a test that decides when the time has passed.
   void laterWith(java.util.function.BiConsumer<Integer, Runnable> later) {
-    this.later = later;
+    permissionCards.laterWith(later);
   }
 
-  /// Studio's name for a choice, by the kind the protocol gives it. A kind Studio does not know is
-  /// named as that, and never by the label the agent gave it.
-  static String choiceName(String kind) {
-    return switch (kind) {
-      case "allow_once" -> "Allow once";
-      case "allow_always" -> "Always allow";
-      case "reject_once" -> "Deny once";
-      case "reject_always" -> "Always deny";
-      default -> "Choice of unknown kind";
-    };
-  }
-
-  private static Optional<PermissionOption> shortcutOption(Pending pending, String action) {
-    return action.equals("agent.allow") ? pending.allowOnce() : pending.rejectOnce();
-  }
-
-  private void decide(String action) {
-    var pending = permissionQueue.first();
-    answer(pending, shortcutOption(pending, action).orElseThrow());
-  }
-
-  /// Turns a request down when the agent offered no choice that does.
-  private void deny(Pending pending) {
-    if (!permissionQueue.deny(pending)) return;
-    showPermission();
-    refresh();
-  }
-
-  private void answer(Pending pending, PermissionOption option) {
-    boolean focused = permissionHasFocus();
-    if (!permissionQueue.answer(pending, option)) return;
-    showPermission();
-    refresh();
-    if (focused) focusPermission();
-  }
-
-  private void cancelPermissions() {
-    permissionQueue.cancelAll();
-    showPermission();
-  }
-
-  private void recordedPermission(AgentPermissions.Resolution resolution) {
-    var tool = resolution.request().tool();
-    var row = thread.callFor(tool);
-    // The outcome is Studio's word too, never the agent's label.
-    var label =
-        switch (resolution.outcome()) {
-          case AMBIGUOUS -> "Refused by Studio";
-          case CANCELLED -> "Cancelled";
-          case DENIED -> "Denied";
-          case ALLOWED_ONCE -> "Allowed once";
-          case ALWAYS_ALLOWED -> "Always allowed";
-          case REJECTED_ONCE -> "Rejected once";
-          case ALWAYS_DENIED -> "Always denied";
-          case ANSWERED -> "Answered";
-        };
-    row.outcome = label;
-    boolean refused = resolution.outcome() == AgentPermissions.Outcome.AMBIGUOUS;
-    if (refused) {
-      row.refusal.setText(SAME_IDS);
-      row.refusal.setVisible(true);
-    }
-    row.status();
-    var detail = refused ? SAME_IDS : tool.command().orElse(tool.title()).code() + "\n" + label;
+  void permissionRecorded(ToolCall tool, String detail) {
     append("\nPermission · " + toolName(tool) + "\n" + detail + "\n");
     textRole = "";
   }
@@ -2058,7 +1535,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   private void updateTool(ToolUpdate tool) {
     var updated = thread.call(tool.tool());
-    updatePermissionForTool(updated);
+    permissionCards.toolUpdated(updated);
     turnActivity = "Using a tool";
     if (working && !needsPermission() && !cancelling) activity.setText(turnActivity);
     var merged = updated != null ? updated.latest() : tool.tool().fields();
@@ -2077,24 +1554,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             + "\n"
             + (command.isBlank() || command.equals(title) ? "" : command.code() + "\n"));
     textRole = "";
-  }
-
-  private void updatePermissionForTool(AgentThread.CallRow updated) {
-    // An open request is not redrawn under the builder's hand. It says the agent changed it,
-    // and nothing can be allowed until the change has been shown and read.
-    if (updated == null
-        || updated != pendingRow
-        || permissionQueue.review() == AgentPermissions.Review.CHANGED) return;
-    if (!updated.changedWhileHeld() || !permissionQueue.changed(carded)) return;
-    boolean focused = permissionHasFocus();
-    showPermission();
-    refresh();
-    if (focused) focusPermission();
-  }
-
-  private boolean permissionHasFocus() {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    return focus != null && SwingUtilities.isDescendingFrom(focus, permissions);
   }
 
   /// The tool's name as the complete transcript writes it, in code mode.
@@ -2196,7 +1655,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     discovering = false;
     unsubscribe.run();
     unsubscribe = () -> {};
-    cancelPermissions();
+    permissionCards.cancelAll();
     receiptTimer.stop();
     discardReviewMessages();
     if (client != null) client.close();
@@ -2224,7 +1683,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     sendNotice.setText("");
   }
 
-  private void refresh() {
+  void refresh() {
     render(this::refreshComponents);
   }
 
@@ -2306,7 +1765,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     });
   }
 
-  private void presentationChanged() {
+  void presentationChanged() {
     render(() -> {
       updateTranscriptState();
       changed.run();
@@ -2386,7 +1845,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     discovery.getAccessibleContext().setAccessibleName(line);
   }
 
-  private void render(Runnable update) {
+  void render(Runnable update) {
     requireEdt();
     try {
       update.run();
@@ -2428,7 +1887,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     });
   }
 
-  private static JTextArea note(String text, String color) {
+  static JTextArea note(String text, String color) {
     var area = new JTextArea(text);
     area.setEditable(false);
     area.setFocusable(false);

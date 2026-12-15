@@ -35,6 +35,8 @@ import org.junit.jupiter.api.io.TempDir;
 @Timeout(30)
 class AgentPermissionConnectionTest {
   private static final String SESSION = "reused-session-id";
+  private static final PermissionOption DENY =
+      new PermissionOption("deny", AgentSaid.nothing(), "reject_once");
   private static final ActionContext ACTIONS =
       new ActionContext() {
         @Override
@@ -57,14 +59,25 @@ class AgentPermissionConnectionTest {
     var panel = openPanel(site, children, handlers);
     try {
       var old = connect(panel, handlers);
-      SwingUtilities.invokeAndWait(() -> panel.run("agent.stop"));
-      var replacement = connect(panel, handlers);
       SwingUtilities.invokeAndWait(() -> panel.handOff(1, List.of()));
       await(panel, panel::turnRunning);
 
-      var deny = new PermissionOption("deny", AgentSaid.nothing(), "reject_once");
-      var tool = ToolCall.of(Map.of("toolCallId", "read", "kind", "read"));
-      var request = new PermissionRequest(SESSION, tool, List.of(deny));
+      var first = old.request(request("read")).toCompletableFuture();
+      var queued = old.request(request("another-read")).toCompletableFuture();
+      var reasonAtCancellation =
+          first.thenApply(ignored -> panel.unavailableReason("agent.reject"));
+      SwingUtilities.invokeAndWait(() -> assertEquals(2, panel.waitingPermissions()));
+      SwingUtilities.invokeAndWait(() -> panel.run("agent.stop"));
+      assertEquals(PermissionDecision.cancel(), first.get(5, TimeUnit.SECONDS));
+      assertEquals(PermissionDecision.cancel(), queued.get(5, TimeUnit.SECONDS));
+      assertEquals(
+          "No permission request is pending.", reasonAtCancellation.get(5, TimeUnit.SECONDS));
+
+      var replacement = connect(panel, handlers);
+      SwingUtilities.invokeAndWait(() -> panel.handOff(2, List.of()));
+      await(panel, panel::turnRunning);
+
+      var request = request("read");
       var staleAnswer = old.request(request).toCompletableFuture();
       SwingUtilities.invokeAndWait(() -> assertEquals(0, panel.waitingPermissions()));
       assertEquals(PermissionDecision.cancel(), staleAnswer.get(5, TimeUnit.SECONDS));
@@ -72,11 +85,16 @@ class AgentPermissionConnectionTest {
       var activeAnswer = replacement.request(request).toCompletableFuture();
       await(panel, panel::needsPermission);
       SwingUtilities.invokeAndWait(() -> panel.run("agent.reject"));
-      assertEquals(PermissionDecision.select(deny.id()), activeAnswer.get(5, TimeUnit.SECONDS));
+      assertEquals(PermissionDecision.select(DENY.id()), activeAnswer.get(5, TimeUnit.SECONDS));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
       children.stopAll();
     }
+  }
+
+  private static PermissionRequest request(String id) {
+    var tool = ToolCall.of(Map.of("toolCallId", id, "kind", "read"));
+    return new PermissionRequest(SESSION, tool, List.of(DENY));
   }
 
   private static AgentPanel openPanel(

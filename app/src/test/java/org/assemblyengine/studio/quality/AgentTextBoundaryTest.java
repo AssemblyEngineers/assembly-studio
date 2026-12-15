@@ -116,6 +116,7 @@ class AgentTextBoundaryTest {
     for (var name :
         List.of(
             "workspace/AgentPanel.java",
+            "workspace/AgentPermissionCards.java",
             "workspace/AgentThread.java",
             "workspace/AgentDiffs.java",
             "workspace/AgentMarkdown.java",
@@ -133,7 +134,7 @@ class AgentTextBoundaryTest {
               "String.format(\"\\\\u"))
         if (source.contains(banned)) found.add(name + " has " + banned);
     }
-    assertEquals(7, read);
+    assertEquals(8, read);
     assertEquals(List.of(), found);
     assertTrue(Files.notExists(root.resolve("agent/AgentWords.java")));
   }
