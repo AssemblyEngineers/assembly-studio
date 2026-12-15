@@ -265,6 +265,16 @@ public final class Buttons {
     return button;
   }
 
+  /// Cancels a pending mouse or keyboard activation and preserves the button's selection.
+  ///
+  /// Call on the event dispatch thread before changing the button's target. Releasing an armed
+  /// model fires the action, so disarm it before clearing the press.
+  public static void cancelPress(AbstractButton button) {
+    var model = button.getModel();
+    model.setArmed(false);
+    model.setPressed(false);
+  }
+
   /// The role a button was built with.
   ///
   /// A button from outside this class, such as a dock's own tab buttons, is quiet when styled as a

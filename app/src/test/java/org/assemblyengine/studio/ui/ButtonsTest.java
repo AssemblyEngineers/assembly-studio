@@ -9,6 +9,7 @@ import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import javax.swing.Icon;
@@ -21,8 +22,35 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ButtonsTest {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void cancellingAPressPreservesToggleSelectionAndRequiresANewPress(boolean selected)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var toggle = Buttons.quietToggle("Details");
+      toggle.setSelected(selected);
+      var actions = new AtomicInteger();
+      toggle.addActionListener(event -> actions.incrementAndGet());
+      var model = toggle.getModel();
+      model.setArmed(true);
+      model.setPressed(true);
+
+      Buttons.cancelPress(toggle);
+      assertFalse(model.isArmed());
+      assertFalse(model.isPressed());
+      assertEquals(0, actions.get());
+      assertEquals(selected, toggle.isSelected());
+
+      toggle.doClick(0);
+      assertEquals(1, actions.get());
+      assertEquals(!selected, toggle.isSelected());
+    });
+  }
+
   @ParameterizedTest
   @EnumSource(Theme.class)
   void threeRolesTwoHeightsAndContentSizedButtons(Theme theme) throws Exception {

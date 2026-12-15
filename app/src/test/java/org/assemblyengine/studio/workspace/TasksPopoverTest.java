@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -73,6 +75,61 @@ class TasksPopoverTest {
     } finally {
       render.advance.countDown();
       render.finish.countDown();
+    }
+  }
+
+  @ParameterizedTest(name = "{0}, redraw before release: {1}")
+  @CsvSource({
+    "tasksCancelLocal,true",
+    "tasksCancelLocal,false",
+    "tasksLocalRun,true",
+    "tasksLocalRun,false"
+  })
+  void aHeldTaskButtonCannotActOnAReplacement(String target, boolean redrawBeforeRelease)
+      throws Exception {
+    var runs = new LocalCommandRuns();
+    var initial = new PausedRender(renderCommands("south", "section"));
+    var replacement = new PausedRender(initial.invocations());
+    initial.advance.countDown();
+    replacement.advance.countDown();
+    var surface = onEdt(() -> TasksSurface.open(Theme.DARK, site, runs));
+    try {
+      var first = runs.submitBatch("renderAll", initial.invocations(), initial, 20_000, () -> null);
+      await(initial.ready);
+      var held =
+          onEdt(() -> {
+            assertTrue(first.background());
+            surface.tasks.refresh(false, null, false);
+            var button = button(surface.tasks.popup(), target);
+            button.getModel().setArmed(true);
+            button.getModel().setPressed(true);
+            assertTrue(button.getModel().isPressed());
+            return button;
+          });
+
+      initial.finish.countDown();
+      awaitCompletion(first);
+      var next =
+          runs.submitBatch("renderAll", replacement.invocations(), replacement, 20_000, () -> null);
+      await(replacement.ready);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(next.background());
+        if (redrawBeforeRelease) surface.tasks.refresh(false, null, false);
+        held.getModel().setPressed(false);
+        held.getModel().setArmed(false);
+        assertTrue(next.running());
+        assertFalse(next.cancellationRequested());
+        assertNull(surface.log.selected());
+
+        surface.tasks.refresh(false, null, false);
+        held.doClick(0);
+        if (target.equals("tasksCancelLocal")) assertTrue(next.cancellationRequested());
+        else assertSame(next, surface.log.selected().localEntry());
+      });
+    } finally {
+      initial.finish.countDown();
+      replacement.finish.countDown();
+      surface.close();
     }
   }
 

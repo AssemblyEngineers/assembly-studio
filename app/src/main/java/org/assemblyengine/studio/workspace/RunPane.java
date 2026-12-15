@@ -127,7 +127,7 @@ final class RunPane extends ToolWindow {
     clear.getAccessibleContext().setAccessibleName("Clear finished runs");
     cancel.setToolTipText("Stop selected run");
     clear.setToolTipText("Clear finished runs");
-    cancel.addActionListener(e -> log.cancelSelected());
+    cancel.addActionListener(e -> cancelShownRun());
     clear.addActionListener(e -> log.clearFinished());
     recover.setName("runLocalResultAction");
     recover.addActionListener(event -> {
@@ -254,9 +254,7 @@ final class RunPane extends ToolWindow {
     var id = runModel.isEmpty() ? availableEmptyAction() : null;
     if (Objects.equals(id, nextAction)) return;
     // A mouse or Space release must not activate a different action than the one pressed.
-    var model = next.getModel();
-    model.setArmed(false);
-    model.setPressed(false);
+    Buttons.cancelPress(next);
     nextAction = id;
     var label = id == null ? "" : Actions.get(id).name();
     next.setText(label);
@@ -433,10 +431,20 @@ final class RunPane extends ToolWindow {
     return true;
   }
 
+  private void cancelShownRun() {
+    // The log selection can advance before the queued redraw updates the button's target.
+    if (!closed && shown == log.selected() && log.cancellable()) log.cancelSelected();
+  }
+
   private void showDetail(RunLog.Run run) {
     boolean switched = run != shown;
-    shown = run;
-    if (switched) detail.setCommand(run == null ? "" : run.command());
+    if (switched) {
+      // A held button belongs to the run that was displayed when it was pressed.
+      Buttons.cancelPress(cancel);
+      Buttons.cancelPress(recover);
+      shown = run;
+      detail.setCommand(run == null ? "" : run.command());
+    }
     var local = run == null ? null : run.localEntry();
     followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
     if (run == null) {
@@ -606,10 +614,8 @@ final class RunPane extends ToolWindow {
 
     private void resetDetails() {
       // A pending keyboard or mouse release belongs to the command that was on screen.
-      var model = commandDetails.getModel();
-      model.setArmed(false);
-      model.setPressed(false);
-      model.setSelected(false);
+      Buttons.cancelPress(commandDetails);
+      commandDetails.setSelected(false);
     }
 
     @Override

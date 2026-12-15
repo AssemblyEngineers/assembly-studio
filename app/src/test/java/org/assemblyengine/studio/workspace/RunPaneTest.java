@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,14 +27,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -46,6 +53,8 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RunPaneTest {
   private final AtomicLong now = new AtomicLong();
@@ -300,6 +309,149 @@ class RunPaneTest {
         pane.close();
       }
     });
+  }
+
+  @ParameterizedTest(name = "Redraw before release: {0}")
+  @ValueSource(booleans = {true, false})
+  void releasingCancelForAFinishedRunDoesNotCancelItsReplacement(boolean redrawBeforeRelease)
+      throws Exception {
+    onEventThread(() -> {
+      var first = log.start("Fetch world", "ae fetch", () -> {});
+      var pane = new RunPane(log);
+      try {
+        pane.setSize(900, 260);
+        layout(pane);
+        var cancel = (JButton) find(pane, "runCancel");
+        mouse(cancel, MouseEvent.MOUSE_PRESSED);
+        assertTrue(cancel.getModel().isArmed());
+
+        first.finished(completed());
+        var replacement = log.start("Fetch world", "ae fetch", () -> {});
+        assertSame(replacement, log.selected());
+        if (redrawBeforeRelease) pane.flush();
+        mouse(cancel, MouseEvent.MOUSE_RELEASED);
+        assertEquals(RunLog.State.RUNNING, replacement.state());
+        assertFalse(replacement.cancelRequested());
+
+        pane.flush();
+        mouse(cancel, MouseEvent.MOUSE_PRESSED);
+        replacement.event(event("First update"));
+        pane.flush();
+        replacement.event(event("Second update"));
+        pane.flush();
+        assertTrue(cancel.getModel().isArmed());
+        mouse(cancel, MouseEvent.MOUSE_RELEASED);
+        assertTrue(replacement.cancelRequested());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @ParameterizedTest(name = "Redraw before release: {0}")
+  @ValueSource(booleans = {true, false})
+  void releasingSpaceDoesNotCancelAReplacementRun(boolean redrawBeforeRelease) throws Exception {
+    onEventThread(() -> {
+      var first = log.start("First run", "ae fetch", () -> {});
+      var pane = new RunPane(log);
+      try {
+        var cancel = (JButton) find(pane, "runCancel");
+        space(cancel, "pressed SPACE");
+        assertTrue(cancel.getModel().isArmed());
+        first.finished(completed());
+        var replacement = log.start("Next run", "ae fetch", () -> {});
+        if (redrawBeforeRelease) pane.flush();
+        space(cancel, "released SPACE");
+        assertFalse(replacement.cancelRequested());
+
+        pane.flush();
+        space(cancel, "pressed SPACE");
+        space(cancel, "released SPACE");
+        assertTrue(replacement.cancelRequested());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void registeredCancelShortcutStopsTheSelectedRun() throws Exception {
+    var root = Path.of(System.getProperty("studio.root", "."));
+    onEventThread(() -> {
+      var view = new WorkspaceView(DemoSite.open(root.resolve("demo/sites/neotrains-east")));
+      try {
+        var first = view.runLog().start("First run", "ae fetch", () -> {});
+        var second = view.runLog().start("Second run", "ae fetch", () -> {});
+        view.runLog().select(second);
+        var id = "run.cancel";
+        var key = Actions.get(id).keyStroke();
+        assertEquals(id, view.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(key));
+        view.getActionMap().get(id).actionPerformed(new ActionEvent(view, 0, id));
+        assertTrue(second.cancelRequested());
+        assertFalse(first.cancelRequested());
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  @Test
+  void releasingAResultActionDoesNotOpenAResultFromAnotherRun(@TempDir Path site) throws Exception {
+    var runs = new LocalCommandRuns();
+    var first = finishedPlan(runs, site, "p-0123456789abcdef");
+    var second = finishedPlan(runs, site, "p-fedcba9876543210");
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      try {
+        var opened = new ArrayList<LocalCommandRuns.Entry>();
+        pane.onLocalResult(opened::add);
+        pane.showLocalRun(first);
+        pane.flush();
+        var result = (JButton) find(pane, "runLocalResultAction");
+        assertTrue(result.isVisible());
+        space(result, "pressed SPACE");
+        pane.showLocalRun(second);
+        pane.flush();
+        space(result, "released SPACE");
+        assertTrue(result.isVisible());
+        assertTrue(opened.isEmpty());
+
+        space(result, "pressed SPACE");
+        space(result, "released SPACE");
+        assertEquals(List.of(second), opened);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static LocalCommandRuns.Entry finishedPlan(LocalCommandRuns runs, Path site, String id)
+      throws InterruptedException {
+    var invocation = new Invocation(site.resolve("ae"), site, List.of("--json", "plan"));
+    var outcome = new PlanEvents.Finished(id, ".ae/plans/" + id, List.of());
+    var entry =
+        runs.submit(
+            "planGeneration",
+            invocation,
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation command) {
+                return new CommandReport(
+                    "Plan created.",
+                    "",
+                    "",
+                    ProcessRunner.Lifecycle.notLaunched(),
+                    new CommandReport.Plan(outcome));
+              }
+
+              public void cancel() {}
+            },
+            20_000);
+    awaitCompletion(entry);
+    return entry;
+  }
+
+  private static void mouse(JButton button, int event) {
+    button.dispatchEvent(new MouseEvent(button, event, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
   }
 
   @Test

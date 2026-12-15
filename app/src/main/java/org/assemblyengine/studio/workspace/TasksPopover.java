@@ -96,7 +96,8 @@ final class TasksPopover {
     command.cancel.setName("tasksCancelLocal");
     command.cancel.putClientProperty("studio.actionId", "run.cancel");
     command.cancel.addActionListener(event -> {
-      if (local != null) local.cancel(false);
+      var entry = currentCommand();
+      if (entry != null) entry.cancel(false);
       sync();
     });
     check.link.setName("tasksDesignRun");
@@ -144,6 +145,9 @@ final class TasksPopover {
     if (!checking) stopping = false;
     var running = runs.backgroundTask(site);
     if (running != local) {
+      // Stop and Show in Run both belong to the command shown at press time.
+      Buttons.cancelPress(command.link);
+      Buttons.cancelPress(command.cancel);
       if (local != null) local.unsubscribeProgress(progressChanged);
       local = running;
       if (local != null) local.subscribeProgress(progressChanged);
@@ -262,10 +266,15 @@ final class TasksPopover {
   }
 
   private void openLocalRun() {
-    var entry = local;
+    var entry = currentCommand();
     if (entry == null) return;
     popup.dismiss();
     showLocalRun.accept(entry);
+  }
+
+  private LocalCommandRuns.Entry currentCommand() {
+    // The worker can finish before this row is refreshed on the event thread.
+    return local != null && local == runs.backgroundTask(site) ? local : null;
   }
 
   void close() {
