@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -28,6 +30,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// The pane's modes without a GPU: Top and Side read their cells a slice at a time with no cap of
 /// the schematic's, a click selects the run's element, the profile draws the lines it is given, and
@@ -218,6 +222,121 @@ class ModesTest {
   }
 
   @Test
+  void aFilterChangeKeepsTheQueuedSourceRefresh() throws Exception {
+    var runs = new ArrayList<>(List.of(run("old", 0, 5, 2, 3, CellRun.Kind.WRITE)));
+    var source = new ListSource(runs);
+    var pane = pane(source);
+    try {
+      onEdt(() -> {
+        pane.setMode(ViewMode.PLAN);
+        runs.set(0, run("new", 0, 5, 2, 3, CellRun.Kind.CLEAR));
+        source.listeners.forEach(Runnable::run);
+        SwingUtilities.invokeLater(() -> pane.runSliceFilter("slice.toggle-write"));
+      });
+      awaitVisibleElements(pane, List.of("new"));
+      onEdt(() -> assertFalse(pane.sliceView().isShown(SchematicView.Role.WRITE)));
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void conflictEvidenceCanBeRevealedAndClearedOverRetainedCells(Theme theme) throws Exception {
+    onEdt(() -> StudioTheme.install(theme));
+    var runs = new ArrayList<>(List.of(run("floor", 0, 5, 2, 3, CellRun.Kind.WRITE)));
+    var source = new ListSource(runs);
+    var pane = pane(source);
+    var overlap = new LanguageServer.Run(5, 2, 8, 2, "conflict", null);
+    try {
+      onEdt(() -> {
+        pane.setMode(ViewMode.PLAN);
+        var view = pane.sliceView();
+        pane.runSliceFilter("slice.toggle-conflict");
+        pane.updating(true);
+        assertEquals(SchematicView.RevealResult.SHOWN, pane.showConflict("wall", List.of(overlap)));
+        assertTrue(view.isShown(SchematicView.Role.CONFLICT));
+        assertEquals(List.of("floor", "wall"), visibleElements(pane));
+        pane.clearConflict();
+        assertEquals(List.of("floor"), visibleElements(pane));
+        assertEquals(SchematicView.RevealResult.SHOWN, pane.showConflict("wall", List.of(overlap)));
+        pane.updating(false);
+        runs.set(0, run("deck", 0, 5, 2, 3, CellRun.Kind.WRITE));
+        source.listeners.forEach(Runnable::run);
+      });
+      awaitVisibleElements(pane, List.of("deck", "wall"));
+      onEdt(() -> {
+        pane.useSlices(null);
+        assertTrue(visibleElements(pane).isEmpty());
+        assertFalse(pane.hasNearestDesignLayer());
+        assertEquals(SchematicView.RevealResult.SHOWN, pane.showConflict("wall", List.of(overlap)));
+        pane.runSliceFilter("slice.toggle-conflict");
+        layoutAll(pane);
+      });
+      View3dPaneTest.write(View3dPaneTest.paint(pane), "preview-conflict-filter-" + theme.id());
+      onEdt(() -> {
+        var show = noticeButton(pane.slicePane().sliceNotice(), "slice.toggle-conflict");
+        assertNotNull(show);
+        assertTrue(show.isVisible());
+        assertTrue(visibleElements(pane).isEmpty());
+        show.doClick(0);
+        assertEquals(List.of("wall"), visibleElements(pane));
+        var frame = pane.sliceView().rememberSlice(SchematicView.Mode.PLAN, true).frame();
+        assertTrue(frame.minX() <= overlap.x() && frame.maxX() >= overlap.lastX());
+        layoutAll(pane);
+      });
+      var revealed = View3dPaneTest.paint(pane);
+      onEdt(() ->
+          assertEquals(
+              1 << SchematicView.Role.CONFLICT.ordinal(), pane.sliceView().paintedRoles()));
+      View3dPaneTest.write(revealed, "preview-conflict-revealed-" + theme.id());
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  private static void awaitVisibleElements(View3dPane pane, List<String> expected)
+      throws Exception {
+    var visible = new AtomicReference<List<String>>();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    do {
+      onEdt(() -> visible.set(visibleElements(pane)));
+      if (expected.equals(visible.get())) return;
+      Thread.sleep(20);
+    } while (System.nanoTime() < deadline);
+    assertEquals(expected, visible.get());
+  }
+
+  private static List<String> visibleElements(View3dPane pane) {
+    return pane.sliceView().visible().stream().map(SchematicView.Mark::element).toList();
+  }
+
+  @Test
+  void resettingFiltersRestoresTheAuthoredOutlineOnTheHeldCut() throws Exception {
+    var pane = pane(new ListSource(List.of(run("grade", 4, -60, 4, 2, CellRun.Kind.WRITE))));
+    try {
+      onEdt(() -> {
+        pane.siteBounds(OutlineFramingTest.SITE);
+        pane.useOutlines(OutlineFramingTest.fixtureDeclarations());
+        pane.setMode(ViewMode.PLAN);
+        var view = pane.sliceView();
+        assertTrue(view.hasOutlineInSlice());
+        pane.toggleOutlines();
+        assertFalse(view.hasOutlineInSlice());
+
+        pane.updating(true);
+        pane.runSliceFilter("slice.reset-filters");
+        assertTrue(pane.outlinesShown());
+        assertTrue(view.hasOutlineInSlice());
+        assertEquals(-60, view.layerY());
+        assertEquals(List.of("grade"), visibleElements(pane));
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @Test
   void withNoCellsPlanSaysWhy() throws Exception {
     var pane = pane(null);
     onEdt(() -> pane.setMode(ViewMode.PLAN));
@@ -284,6 +403,69 @@ class ModesTest {
         assertArrayEquals(side, slice.shapePixel(1, 5, 2), 0.01);
         pane.setMode(ViewMode.PLAN);
         assertArrayEquals(top, slice.shapePixel(1, 5, 2), 0.01);
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @Test
+  void savedPlanNavigationLeavesTheFirstLiveCutsForTheArrivingDesign() throws Exception {
+    var pane = pane(null);
+    try {
+      onEdt(() -> {
+        pane.setMode(ViewMode.PLAN);
+        pane.showPlanCells(
+            List.of(
+                new PlanCells.Cell(
+                    4, 7, 9, PlanCells.Kind.WRITE, null, List.of(), List.of(), null, null)));
+        var view = pane.sliceView();
+        view.setLayerY(6);
+        pane.showNearestChangedLayer();
+        assertEquals(7, view.layerY());
+        pane.setMode(ViewMode.PROFILE);
+        pane.useSlices(new ListSource(List.of(run("floor", 0, 18, 26, 3, CellRun.Kind.WRITE))));
+        pane.clearPlanCells();
+
+        pane.setMode(ViewMode.ELEVATION);
+        assertEquals(26, view.sectionZ());
+        assertEquals("floor", view.visible().getFirst().element());
+        pane.setMode(ViewMode.PLAN);
+        assertEquals(18, view.layerY());
+        assertEquals("floor", view.visible().getFirst().element());
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @Test
+  void leavingThePlanRestoresTheCurrentDesignSelectionWithTheChosenFilters() throws Exception {
+    var pane =
+        pane(
+            new ListSource(
+                List.of(
+                    run("floor", 0, 5, 2, 3, CellRun.Kind.WRITE),
+                    run("opening", 5, 5, 2, 1, CellRun.Kind.CLEAR))));
+    try {
+      onEdt(() -> {
+        pane.setMode(ViewMode.PLAN);
+        pane.selectElement("floor", new LanguageServer.Box(0, 5, 2, 2, 5, 2));
+        pane.showPlanCells(
+            List.of(
+                new PlanCells.Cell(
+                    4, 7, 9, PlanCells.Kind.WRITE, null, List.of(), List.of(), null, null)));
+        pane.selectElement("opening", new LanguageServer.Box(5, 5, 2, 5, 5, 2));
+        pane.runSliceFilter("slice.toggle-write");
+        assertTrue(visibleElements(pane).isEmpty());
+
+        pane.setMode(ViewMode.ELEVATION);
+        pane.clearPlanCells();
+        assertEquals("opening", pane.sliceView().selected());
+        assertEquals(List.of("opening"), visibleElements(pane));
+        pane.setMode(ViewMode.PLAN);
+        assertEquals("opening", pane.sliceView().selected());
+        assertEquals(List.of("opening"), visibleElements(pane));
       });
     } finally {
       onEdt(pane::close);
