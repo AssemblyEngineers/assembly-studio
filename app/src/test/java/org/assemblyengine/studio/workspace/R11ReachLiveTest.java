@@ -464,7 +464,29 @@ class R11ReachLiveTest {
               + org.assemblyengine.studio.shapes.LevelValidation.text(range)
               + ".",
           typeRefusedLevel(live, test.row(), Integer.toString(test.refused())));
-      ReviewScreenshotTest.shoot("r12-" + test.name(), theme, live.view(), WINDOW);
+      ReviewScreenshotTest.shoot(
+          "r12-" + test.name(),
+          theme,
+          live.view(),
+          WINDOW,
+          () -> {
+            var inspector = live.view().elementInspector();
+            var refusal =
+                (JTextComponent) named(inspector, "refusal-pads-" + test.row() + "-level");
+            assertEquals("inspector", live.view().dockHost().selectedTaskPane());
+            var bounds = new java.awt.Rectangle(refusal.getSize());
+            refusal.scrollRectToVisible(bounds);
+            assertTrue(
+                !bounds.isEmpty() && refusal.getVisibleRect().contains(bounds),
+                "The visible Inspector must include the complete reason");
+            var middle =
+                SwingUtilities.convertPoint(
+                    refusal, bounds.width / 2, bounds.height / 2, live.view());
+            var hit = SwingUtilities.getDeepestComponentAt(live.view(), middle.x, middle.y);
+            assertTrue(
+                hit == refusal || SwingUtilities.isDescendingFrom(hit, refusal),
+                "The level refusal is visible and uncovered");
+          });
     } finally {
       live.close();
     }
@@ -685,7 +707,14 @@ class R11ReachLiveTest {
 
   private static String typeRefusedLevel(Live live, int row, String level) throws Exception {
     String suffix = "pads-" + row + "-level";
-    edt(() -> levelNote(live.view(), "unchecked-" + suffix, row));
+    SwingUtilities.invokeAndWait(() -> {
+      var view = live.view();
+      view.dockHost().showPane("inspector");
+      for (int pass = 0; pass < 6; pass++) layout(view);
+      var field = (javax.swing.JTextField) named(view.elementInspector(), "field-" + suffix);
+      field.scrollRectToVisible(new java.awt.Rectangle(field.getSize()));
+      assertFalse(field.getVisibleRect().isEmpty(), "The pad level is in view before typing");
+    });
     var source = live.source();
     var inspector = live.view().elementInspector();
     return edt(() -> {
