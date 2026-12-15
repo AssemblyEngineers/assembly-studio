@@ -294,19 +294,37 @@ final class CommandForms implements AutoCloseable {
         form,
         target,
         selection -> {
-          var dialog =
-              MutationPanel.show(
-                  workspace,
+          var panel =
+              new MutationPanel(
                   site.root(),
                   preferences,
                   mutations,
                   mode,
                   workspace.engines(),
-                  selection);
-          mutation = (MutationPanel) dialog.getContentPane();
+                  MutationReview::capture);
+          connectReview(panel);
+          panel.openSelection(selection);
+          var dialog =
+              panel.show(
+                  workspace,
+                  mode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
+          mutation = panel;
           track(form, dialog);
         });
     return () -> close(form);
+  }
+
+  private void connectReview(MutationPanel panel) {
+    panel.useCommandRuns(workspace.commandRuns());
+    panel.serverInputs().rememberIn(workspace.siteMemory());
+    panel.onServerRecovery(workspace::recoverServerInputs);
+    panel.onOpenReceipt(workspace::openReceipt);
+    panel.planConfirmation(workspace::planConfirmation);
+    panel.planNotice(workspace::applyPlanNotice);
+    panel.receiptDate(workspace::receiptDate);
+    panel.siteUses(workspace::siteUses);
+    panel.onCompleted(workspace::operationCompleted);
+    panel.attachActions(workspace, workspace::ownsVerification);
   }
 
   JDialog busyReview() {
@@ -336,9 +354,9 @@ final class CommandForms implements AutoCloseable {
   }
 
   void mutationForTest(MutationPanel panel) {
+    if (mutation != null && mutation != panel) mutation.close();
     mutation = panel;
-    panel.siteUses(workspace::siteUses);
-    panel.planNotice(workspace::applyPlanNotice);
+    connectReview(panel);
   }
 
   void refresh() {
@@ -384,7 +402,7 @@ final class CommandForms implements AutoCloseable {
     if (dialog.getContentPane() instanceof LocalCommandPanel local) local.close();
     else if (dialog.getContentPane() instanceof MutationPanel review) {
       review.close();
-      mutation = null;
+      if (mutation == review) mutation = null;
     }
     dialog.dispose();
   }
@@ -396,5 +414,9 @@ final class CommandForms implements AutoCloseable {
     closeReview.run();
     closeReview = () -> {};
     for (var form : CommandForm.values()) close(form);
+    if (mutation != null) {
+      mutation.close();
+      mutation = null;
+    }
   }
 }

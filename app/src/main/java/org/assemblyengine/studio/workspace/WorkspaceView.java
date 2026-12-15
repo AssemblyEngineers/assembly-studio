@@ -3146,6 +3146,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     operationVerification.completed(operation, refresh, settlement);
   }
 
+  boolean ownsVerification(MutationRuns.Run run) {
+    return operationVerification.ownsSettlement(run.review().site(), run.settlementOrder());
+  }
+
   private void operationChanged(OperationFollowThrough.State state) {
     dock.operationChanged(state);
     if (!operationVerification.isCurrent(state)) return;

@@ -31,6 +31,7 @@ import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -54,6 +55,46 @@ class MutationPanelTest {
 
   private static int compact() {
     return DialogScaffold.Width.COMPACT.pixels();
+  }
+
+  @Test
+  void availabilitySubscriptionFollowsTheOpenReview() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var listeners = new ArrayList<Runnable>();
+      var actions =
+          new ActionContext() {
+            public void run(String action) {}
+
+            public String commandLine(String action) {
+              return null;
+            }
+
+            public void status(String text) {}
+
+            @Override
+            public Runnable onAvailabilityChanged(Runnable listener) {
+              listeners.add(listener);
+              return () -> assertTrue(listeners.remove(listener));
+            }
+          };
+      var panel =
+          new MutationPanel(
+              Path.of("/site"),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.none(),
+              MutationReview::capture);
+      try {
+        panel.attachActions(actions, run -> false);
+        panel.attachActions(actions, run -> false);
+        assertEquals(1, listeners.size());
+      } finally {
+        panel.close();
+        panel.close();
+      }
+      assertTrue(listeners.isEmpty());
+    });
   }
 
   @Test
@@ -1086,6 +1127,8 @@ class MutationPanelTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         var details = ((javax.swing.JTextArea) named(panel, "recoveryRunDetails")).getText();
+        assertTrue(details.contains("You chose to read the world after the command finished."));
+        assertFalse(details.contains("Check completed operation"));
         assertTrue(details.contains("The engine reported 0 cells requested for reversal."));
         assertTrue(details.contains("The engine reported 3 cells left in place."));
         assertTrue(

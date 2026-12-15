@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -648,17 +649,22 @@ class MutationRunsTest {
     var runs = completedCommands();
     var eventThread = new LinkedBlockingQueue<Runnable>();
     var received = new LinkedBlockingQueue<MutationRuns.Run>();
-    var older = runs.submit(review, eventThread::add, received::add);
+    var older = runs.submit(review, ReadChoice.LATER, eventThread::add, received::add);
     var delayed = takeDelivery(eventThread);
     var newer = runs.submit(review, eventThread::add, received::add);
     var ahead = takeDelivery(eventThread);
 
     assertTrue(older.settlementOrder() < newer.settlementOrder());
+    assertEquals(ReadChoice.LATER, runs.history(review.site()).getFirst().readChoice());
     SwingUtilities.invokeAndWait(ahead);
-    assertSame(newer, received.remove());
+    var firstDelivered = received.remove();
+    assertSame(newer, firstDelivered);
+    assertEquals(ReadChoice.UNRECORDED, firstDelivered.readChoice());
     assertTrue(runs.awaitingHandoff(review.site()));
     SwingUtilities.invokeAndWait(delayed);
-    assertSame(older, received.remove());
+    var lastDelivered = received.remove();
+    assertSame(older, lastDelivered);
+    assertEquals(ReadChoice.LATER, lastDelivered.readChoice());
     assertFalse(runs.awaitingHandoff(review.site()));
   }
 

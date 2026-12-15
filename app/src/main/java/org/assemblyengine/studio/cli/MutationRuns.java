@@ -38,6 +38,16 @@ public final class MutationRuns {
     void cancel();
   }
 
+  /// The follow-up read choice recorded when the command was submitted.
+  public enum ReadChoice {
+    /// The submitter supplied no choice.
+    UNRECORDED,
+    /// The review offered no reads.
+    NONE,
+    AFTER_COMMAND,
+    LATER
+  }
+
   /** A process observation is not independent confirmation of a world or receipt outcome. */
   public record Observation(
       ProcessRunner.Result process,
@@ -57,6 +67,7 @@ public final class MutationRuns {
 
   public final class Run {
     private final MutationReview review;
+    private final ReadChoice readChoice;
     private final CompletableFuture<Observation> completion = new CompletableFuture<>();
     private final CompletableFuture<Void> validated = new CompletableFuture<>();
     private final AtomicBoolean cancellation = new AtomicBoolean();
@@ -76,8 +87,9 @@ public final class MutationRuns {
       return stages == null ? 0 : stages.finished();
     }
 
-    private Run(MutationReview review) {
+    private Run(MutationReview review, ReadChoice readChoice) {
       this.review = review;
+      this.readChoice = readChoice;
       var count = review.planMetadata().map(plan -> plan.stageUnits().size()).orElse(0);
       stages =
           count > 0 ? new StageProgress(review.artifact(), review.server().name(), count) : null;
@@ -85,6 +97,10 @@ public final class MutationRuns {
 
     public MutationReview review() {
       return review;
+    }
+
+    public ReadChoice readChoice() {
+      return readChoice;
     }
 
     public boolean running() {
@@ -382,29 +398,37 @@ public final class MutationRuns {
 
   /** Called only after deliberate final confirmation; validation and launch run off the EDT. */
   public Run submit(MutationReview review) {
-    return submit(review, false);
+    return submit(review, ReadChoice.UNRECORDED, false);
   }
 
   /// Keeps close admission blocked until the recipient has handled the result. Process ownership
   /// still ends at settlement. Scheduling and delivery happen outside the owner's lock.
   public Run submit(MutationReview review, Executor dispatch, Consumer<Run> receive) {
+    return submit(review, ReadChoice.UNRECORDED, dispatch, receive);
+  }
+
+  /// Called after final confirmation. Records the choice before launch and keeps close admission
+  /// blocked through result delivery, just like [#submit(MutationReview, Executor, Consumer)].
+  public Run submit(
+      MutationReview review, ReadChoice readChoice, Executor dispatch, Consumer<Run> receive) {
+    Objects.requireNonNull(readChoice);
     Objects.requireNonNull(dispatch);
     Objects.requireNonNull(receive);
-    var run = submit(review, true);
+    var run = submit(review, readChoice, true);
     run.completion
         .thenRunAsync(() -> receive.accept(run), dispatch)
         .whenComplete((ignored, failure) -> finishHandoff(run, failure));
     return run;
   }
 
-  private synchronized Run submit(MutationReview review, boolean handoff) {
+  private synchronized Run submit(MutationReview review, ReadChoice readChoice, boolean handoff) {
     Objects.requireNonNull(review);
     var previous = active.get(review.site());
     if (previous != null && previous.blocksAdmission())
       throw new IllegalStateException(
           "An Apply or Roll back command may still be running for this site. Check and stop it and its child processes before trying again.");
     ownership.begin();
-    var run = new Run(review);
+    var run = new Run(review, readChoice);
     active.put(review.site(), run);
     if (handoff) awaitingHandoff.add(run);
     history.add(run);

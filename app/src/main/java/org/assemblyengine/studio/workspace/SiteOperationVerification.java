@@ -97,6 +97,11 @@ final class SiteOperationVerification {
     return !closed && state() == expected;
   }
 
+  /// Restored progress has no settlement from this session, even if its operation is identical.
+  boolean ownsSettlement(Path runSite, long settlement) {
+    return !closed && settlement > 0 && settlement == latestSettlement && site.equals(runSite);
+  }
+
   /// Only verified completions advance the order. A later refusal leaves the last completed
   /// operation available to check even if its notification has not arrived yet.
   void completed(Operation operation, boolean refresh, long settlement) {

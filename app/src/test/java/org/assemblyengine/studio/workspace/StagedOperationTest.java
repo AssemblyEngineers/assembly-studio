@@ -22,8 +22,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,12 +37,14 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -52,6 +57,10 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -74,6 +83,221 @@ class StagedOperationTest {
   void prepare() throws Exception {
     fixture = new StagedOperationFixture(temporary);
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
+
+  @Test
+  void earlierDeferredApplyDoesNotOfferTheLatestApplyCheck() throws Exception {
+    var first = fixture.savePlan(7, 7);
+    var second = fixture.savePlan(8, 8);
+    var runs = stagedApplyRuns(first, second);
+    var view = workspace(runs);
+    var panel = onEdt(() -> mutationPanel(MutationReview.Mode.APPLY, runs));
+    try {
+      awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.mutationFormForTest(panel));
+      deferApply(panel, first.id(), 2);
+      awaitDeferredApply(panel, runs, FIRST, 1);
+      var summary = onEdt(() -> text(panel, "mutationSummary"));
+      assertTrue(onEdt(summary::getText).contains("Check completed operation"));
+      SwingUtilities.invokeAndWait(() -> button(panel, "mutationEdit").doClick(0));
+      deferApply(panel, second.id(), 0);
+      awaitDeferredApply(panel, runs, SECOND, 2);
+      SwingUtilities.invokeAndWait(() -> {
+        named(panel, JToggleButton.class, toggle -> "mutationEarlierRuns".equals(toggle.getName()))
+            .doClick(0);
+        var history = picker(panel, "mutationHistory");
+        history.setSelectedIndex(0);
+        var historical = summary.getText();
+        assertTrue(text(panel, "mutationArguments").getText().contains(FIRST));
+        assertTrue(historical.contains("You chose to read the world later."), historical);
+        assertFalse(historical.contains("Check completed operation"), historical);
+        assertFalse(historical.contains("Verification is pending"), historical);
+        assertLatestApplyRead(view);
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "apply-earlier-deferred", panel, onEdt(panel::getPreferredSize));
+      SwingUtilities.invokeAndWait(() -> {
+        picker(panel, "mutationHistory").setSelectedIndex(1);
+        assertTrue(text(panel, "mutationArguments").getText().contains(SECOND));
+        assertTrue(summary.getText().contains("Check completed operation"), summary.getText());
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "apply-current-deferred", panel, onEdt(panel::getPreferredSize));
+      verifyLatestApply(view, panel, second);
+      assertReopenedApply(view, runs);
+      assertRecoveryReadChoice(runs);
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        panel.close();
+        view.dispose();
+      });
+    }
+  }
+
+  private void assertReopenedApply(WorkspaceView view, MutationRuns runs) throws Exception {
+    var reopened = onEdt(() -> mutationPanel(MutationReview.Mode.APPLY, runs));
+    try {
+      SwingUtilities.invokeAndWait(() -> view.mutationFormForTest(reopened));
+      awaitState(() -> picker(reopened, "mutationHistory").getItemCount() == 2, "reopened history");
+      SwingUtilities.invokeAndWait(() -> {
+        var history = picker(reopened, "mutationHistory");
+        var summary = text(reopened, "mutationSummary");
+        history.setSelectedIndex(0);
+        assertEquals(
+            "You chose to read the world later.",
+            summary.getText().lines().findFirst().orElseThrow());
+        history.setSelectedIndex(1);
+        assertTrue(
+            summary.getText().contains("The last operation has been checked."), summary::getText);
+        var latest = runs.history(fixture.site).getLast();
+        var unrelated =
+            new OperationFollowThrough.Operation(
+                true, SERVER, List.of(), List.of(), latest.review().executable(), fixture.site);
+        view.operationCompleted(unrelated, false, latest.settlementOrder() + 1);
+        assertEquals(
+            "Nothing more can be checked for this operation.",
+            view.unavailableReason("operation.verify"));
+        assertEquals(
+            "You chose to read the world later.",
+            summary.getText().lines().findFirst().orElseThrow());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(reopened::close);
+    }
+  }
+
+  private void assertRecoveryReadChoice(MutationRuns runs) throws Exception {
+    var recovery = onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var details = text(recovery, "recoveryRunDetails").getText();
+        assertTrue(details.contains("You chose to read the world later."), details);
+        assertFalse(details.contains("Check completed operation"), details);
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "recovery-apply-deferred", recovery, onEdt(recovery::getPreferredSize));
+    } finally {
+      SwingUtilities.invokeAndWait(recovery::close);
+    }
+  }
+
+  private MutationRuns stagedApplyRuns(
+      StagedOperationFixture.Plan first, StagedOperationFixture.Plan second) {
+    var next = new AtomicInteger();
+    return MutationTestRuns.create(
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(Invocation invocation) {
+                return switch (next.getAndIncrement()) {
+                  case 0 -> reportApply(first, FIRST, 7);
+                  case 1 -> reportApply(second, SECOND, 8);
+                  default -> throw new AssertionError("Unexpected Apply command");
+                };
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1));
+  }
+
+  private ProcessRunner.Completed reportApply(
+      StagedOperationFixture.Plan plan, String receipt, int cells) {
+    try {
+      if (receipt.equals(FIRST)) fixture.saveApplied(plan, cells);
+      else {
+        var index = fixture.site.resolve("index/manifest.json");
+        Files.writeString(index, Files.readString(index).replace(FIRST, SECOND));
+        fixture.replaceMiddleWithAnotherPlansReceipt(plan);
+      }
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+    return new ProcessRunner.Completed(
+        """
+        {"event":"started","command":"apply","server":"sandbox","plan_id":"%1$s"}
+        {"event":"stage_finished","stage":0,"receipt_id":"%2$s","path":"receipts/%2$s","plan_id":"%1$s","cells":%3$d}
+        {"event":"finished","plan_id":"%1$s","cells":%3$d}
+        """
+            .formatted(plan.id(), receipt, cells),
+        "",
+        ProcessLifecycleFixtures.exited());
+  }
+
+  private void deferApply(MutationPanel panel, String plan, int chunkX) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      panel.refreshDefaults(
+          new CommandFixture(fixture.site)
+              .servers(fixture.config, List.of(SERVER), SERVER)
+              .plans(List.of(plan), plan)
+              .regions(new SiteState.Region(DIMENSION, chunkX, 0, 1, 1), Map.of())
+              .build());
+      picker(panel, "mutationArtifactPicker").setSelectedItem(plan);
+    });
+    review(panel);
+    SwingUtilities.invokeAndWait(() -> {
+      var follow = named(panel, JCheckBox.class, box -> "mutationFollowUp".equals(box.getName()));
+      assertTrue(follow.isVisible() && follow.isSelected());
+      follow.doClick(0);
+      acknowledge(panel).doClick(0);
+      assertTrue(panel.button("mutationSubmit").isEnabled());
+      panel.button("mutationSubmit").doClick(0);
+    });
+  }
+
+  private void awaitDeferredApply(MutationPanel panel, MutationRuns runs, String receipt, int count)
+      throws Exception {
+    awaitState(
+        () ->
+            picker(panel, "mutationHistory").getItemCount() == count
+                && text(panel, "mutationArguments").getText().contains("receipt " + receipt)
+                && !runs.awaitingHandoff(fixture.site),
+        "deferred Apply " + receipt);
+    var run = runs.history(fixture.site).getLast();
+    var evidence = run.evidence().orElseThrow();
+    assertEquals(MutationEvidence.Status.CONSISTENT, evidence.status(), evidence::toString);
+    assertEquals(List.of(receipt), evidence.newReceipts());
+  }
+
+  private static void assertLatestApplyRead(WorkspaceView view) {
+    var confirmation = new AtomicReference<String>();
+    view.confirmFollowReadsForTest(command -> {
+      confirmation.set(command);
+      return false;
+    });
+    assertEquals("Check completed operation", view.statusBar().actionLabel("operation.verify"));
+    view.statusBar().runAction("operation.verify");
+    String reviewed = confirmation.get();
+    assertNotNull(reviewed);
+    assertTrue(reviewed.contains("fetch snapshot"), reviewed);
+    assertTrue(reviewed.contains("fetch registry"), reviewed);
+    assertTrue(reviewed.contains("--region 0,0,1,1"), reviewed);
+    assertFalse(reviewed.contains("--region 2,0,1,1"), reviewed);
+  }
+
+  private void verifyLatestApply(
+      WorkspaceView view, MutationPanel panel, StagedOperationFixture.Plan plan) throws Exception {
+    var refreshed = fixture.allowRefresh();
+    fixture.reply(
+        """
+        {"event":"started","command":"check","receipt_id":"%1$s","snapshot":"%2$s"}
+        {"event":"finished","receipt_id":"%1$s","plan_id":"%3$s","verdict":"landed","not_checked":[]}
+        """
+            .formatted(SECOND, refreshed.manifestDigest(), plan.id()));
+    SwingUtilities.invokeAndWait(() -> {
+      view.confirmFollowReadsForTest(command -> true);
+      view.statusBar().runAction("operation.verify");
+    });
+    awaitState(
+        () -> view.statusBar().message().contains("Applied and verified on sandbox."),
+        "the site's verification result for the second Apply");
+    awaitState(
+        () ->
+            text(panel, "mutationSummary")
+                .getText()
+                .contains("The last operation has been checked."),
+        "the selected review's verification result");
+    assertTrue(fixture.arguments().contains(SECOND));
+    assertFalse(fixture.arguments().contains(FIRST));
   }
 
   @Test
@@ -538,7 +762,7 @@ class StagedOperationTest {
       var summary = onEdt(() -> text(panel, "mutationSummary"));
       awaitText(
           summary,
-          value -> value.contains("open Results"),
+          value -> value.contains("You chose to read the world after the command finished."),
           () -> {
             var note = text(panel, "mutationFollowNote").getText();
             assertTrue(note.contains("saved block samples"));

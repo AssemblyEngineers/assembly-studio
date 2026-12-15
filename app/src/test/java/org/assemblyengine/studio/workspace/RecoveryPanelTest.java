@@ -43,7 +43,7 @@ class RecoveryPanelTest {
   }
 
   @Test
-  void completedRollbackPointsToResultsAfterTheReviewedRead(@TempDir Path temporary)
+  void completedRollbackWithoutAFollowUpDoesNotPointToResults(@TempDir Path temporary)
       throws Exception {
     var fixture = new StagedOperationFixture(temporary);
     var plan = fixture.savePlan(27, 10, 10, 7);
@@ -65,19 +65,21 @@ class RecoveryPanelTest {
     var runs = new MutationRuns();
     var run = runs.submit(review);
     run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
-    SwingUtilities.invokeAndWait(() -> {
-      var panel = new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect);
-      try {
+    var panel = onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
         var text = runDetails(panel).getText();
         assertTrue(text.contains("The engine reported 7 cells requested for reversal."), text);
-        assertTrue(
-            text.contains("See the rollback’s Results once the reviewed world read finishes."));
+        assertFalse(text.contains("Results"), text);
+        assertFalse(text.contains("reviewed world read"), text);
         assertFalse(text.contains("snapshot from before"));
         assertFalse(text.contains("Choose a completed Apply receipt"));
-      } finally {
-        panel.close();
-      }
-    });
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "recovery-rollback-without-follow-up", panel, onEdt(panel::getPreferredSize));
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
   }
 
   private static Component named(Container root, String name) {

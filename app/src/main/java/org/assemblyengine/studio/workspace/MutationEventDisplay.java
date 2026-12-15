@@ -3,12 +3,22 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 
-/** Presents bounded contract identifiers without exposing process-supplied diagnostic text. */
+/** Presents reviewed choices and bounded engine reports for command history. */
 final class MutationEventDisplay {
   private static final int LIMIT = 32;
 
   private MutationEventDisplay() {}
+
+  static String readChoice(ReadChoice choice) {
+    return switch (choice) {
+      case UNRECORDED -> "";
+      case NONE -> "No follow-up reads were reviewed for this command.";
+      case AFTER_COMMAND -> "You chose to read the world after the command finished.";
+      case LATER -> "You chose to read the world later.";
+    };
+  }
 
   static void appendReport(
       StringBuilder text, MutationOutcome.Result outcome, MutationReview.Mode mode) {

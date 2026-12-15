@@ -206,8 +206,10 @@ final class RecoveryPanel extends DialogScaffold {
     if (result.completeness() == MutationOutcome.Completeness.PARTIAL)
       text.append("\nOnly part of the engine report could be used.");
     if (!reportedSuccess) text.append('\n').append(result.summary());
-    else if (!apply)
-      text.append("\nSee the rollback’s Results once the reviewed world read finishes.");
+    else {
+      var choice = MutationEventDisplay.readChoice(run.readChoice());
+      if (!choice.isEmpty()) text.append('\n').append(choice);
+    }
     appendProcessFlags(text, observation.cancellationRequested(), observation.deadlineReached());
     MutationEventDisplay.appendReport(text, result, review.mode());
     if (reportedSuccess && apply) text.append("\n\n").append(result.summary());

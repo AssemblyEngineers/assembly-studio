@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -86,6 +87,7 @@ class SiteOperationVerificationTest {
     assertEquals(second, restored.operation());
     assertEquals(Phase.DEFERRED, restored.phase());
     assertEquals(second.reads(), restored.outstandingReads());
+    assertFalse(onEdt(() -> reopened.verification.ownsSettlement(site, 2)));
     assertNothingRan(reopened);
     reopened.close();
     assertSaved(storage, second, Phase.DEFERRED, null);
@@ -103,13 +105,22 @@ class SiteOperationVerificationTest {
           open.verification.completed(second, false, 2);
           return open.verification.state();
         });
-    SwingUtilities.invokeAndWait(() -> open.verification.completed(first, true, 1));
+    SwingUtilities.invokeAndWait(() -> {
+      open.verification.completed(first, true, 1);
+      open.verification.completed(operation(otherSite, FIRST_PLAN, FIRST_RECEIPT), true, 3);
+      assertTrue(open.verification.ownsSettlement(site, 2));
+      assertFalse(open.verification.ownsSettlement(site, 1));
+      assertFalse(open.verification.ownsSettlement(otherSite, 2));
+    });
     assertSame(latest, onEdt(open.verification::state));
     assertNothingRan(open);
     assertSaved(storage, second, Phase.DEFERRED, null);
 
     open.close();
-    SwingUtilities.invokeAndWait(() -> open.verification.completed(first, true, 3));
+    SwingUtilities.invokeAndWait(() -> {
+      open.verification.completed(first, true, 3);
+      assertFalse(open.verification.ownsSettlement(site, 2));
+    });
     assertSame(latest, onEdt(open.verification::state));
     assertNothingRan(open);
     assertSaved(storage, second, Phase.DEFERRED, null);
