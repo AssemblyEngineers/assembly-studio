@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -15,9 +16,11 @@ import javax.swing.SwingWorker;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationRecovery;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
@@ -42,6 +45,7 @@ final class RecoveryPanel extends DialogScaffold {
   private final DefaultListModel<MutationRuns.Run> history = new DefaultListModel<>();
   private final JList<MutationRuns.Run> list = new JList<>(history);
   private final JTextArea runDetails = details("recoveryRunDetails");
+  private final JTextArea savedCommands = details("recoverySavedCommands");
   private final JTextArea records = details("recoveryRecords");
   private final JButton refresh = primary("Inspect local records");
   private SwingWorker<RecoveryInspection.Result, Void> worker;
@@ -61,6 +65,7 @@ final class RecoveryPanel extends DialogScaffold {
     intro("Site: " + this.site);
     list.setName("recoveryHistory");
     list.setVisibleRowCount(HISTORY_ROWS);
+    savedCommands.setRows(HISTORY_ROWS);
     ListRows.install(list, run -> new ListRows.Cell(describe(run), null));
     var form =
         FormLayout.form()
@@ -68,11 +73,20 @@ final class RecoveryPanel extends DialogScaffold {
                 "Commands from this Studio session (up to 100 finished commands)",
                 new JScrollPane(list))
             .field("Selected command and saved results", scroll(runDetails))
+            .field(
+                "Saved uncertain commands",
+                scroll(savedCommands),
+                "Past observations for this folder location. The current world state is unknown."
+                    + " Studio keeps up to "
+                    + MutationRuns.recoveryLimit()
+                    + " uncertain commands across all sites. Large records can reduce that number."
+                    + " Select Inspect local records to look for reported receipts.")
             .field("Local records", scroll(records));
     // Each label belongs to the text a person reads, not to the scroll pane around it.
     form.labelAt(0, 0).setLabelFor(list);
     form.labelAt(1, 0).setLabelFor(runDetails);
-    form.labelAt(2, 0).setLabelFor(records);
+    form.labelAt(2, 0).setLabelFor(savedCommands);
+    form.labelAt(3, 0).setLabelFor(records);
     body(form);
     closeLabel("Close");
     refresh.setName("recoveryInspect");
@@ -91,10 +105,12 @@ final class RecoveryPanel extends DialogScaffold {
       history.addElement(run);
       if (run.running()) run.completion().thenRun(() -> runChanged(run));
     }
-    if (history.isEmpty())
-      runDetails.setText(
-          "No commands are listed in this Studio session. Inspect local records to find receipts from earlier commands.");
-    else list.setSelectedIndex(history.size() - 1);
+    if (history.isEmpty()) {
+      list.setVisibleRowCount(1);
+      runDetails.setRows(1);
+      runDetails.setText("No commands are listed in this Studio session.");
+    } else list.setSelectedIndex(history.size() - 1);
+    loadSavedCommands(runs);
   }
 
   private void runChanged(MutationRuns.Run run) {
@@ -117,13 +133,87 @@ final class RecoveryPanel extends DialogScaffold {
               run.review().server().name());
       status = historyStatus(outcome.status(), stoppedAfterCapture(run));
     }
-    String operation =
-        switch (run.review().mode()) {
-          case APPLY -> "Apply";
-          case ROLLBACK -> "Roll back";
-          case ROLLBACK_STAGED -> "Roll back staged";
-        };
-    return operation + " " + run.review().artifact() + " | " + status;
+    return operationName(run.review().mode()) + " " + run.review().artifact() + " | " + status;
+  }
+
+  private static String operationName(MutationReview.Mode mode) {
+    return switch (mode) {
+      case APPLY -> "Apply";
+      case ROLLBACK -> "Roll back";
+      case ROLLBACK_STAGED -> "Roll back staged";
+    };
+  }
+
+  private void loadSavedCommands(MutationRuns runs) {
+    savedCommands.setText("Reading saved uncertain commands…");
+    runs.readRecovery(site)
+        .whenComplete((saved, failure) -> {
+          Runnable show =
+              () -> {
+                if (!closed) showSavedCommands(saved, failure != null, runs.recoverySaveFailed());
+              };
+          if (SwingUtilities.isEventDispatchThread()) show.run();
+          else SwingUtilities.invokeLater(show);
+        });
+  }
+
+  private void showSavedCommands(
+      List<MutationRecovery> saved, boolean readFailed, boolean saveFailed) {
+    var text = new StringBuilder();
+    if (saveFailed) text.append("Studio could not save some uncertain commands.\n\n");
+    if (readFailed) text.append("Studio could not read saved uncertain commands.");
+    else if (saved.isEmpty()) text.append("No earlier uncertain commands are saved for this site.");
+    else
+      for (var command : saved.reversed()) {
+        appendSavedCommand(text, command);
+        text.append("\n\n");
+      }
+    savedCommands.setText(text.toString().stripTrailing());
+    savedCommands.setCaretPosition(0);
+  }
+
+  private static void appendSavedCommand(StringBuilder text, MutationRecovery command) {
+    text.append(operationName(command.mode()));
+    if (command.reviewedReceipt() != null)
+      text.append(" receipt ").append(command.reviewedReceipt()).append(" from");
+    text.append(" plan ").append(command.plan()).append(" on ").append(command.server());
+    text.append("\nOutcome unknown.");
+    String status = savedStatus(command.capturedStatus());
+    if (!status.isEmpty()) text.append(' ').append(status);
+    text.append("\nSeen by Studio: ").append(Dates.format(command.observedAt()));
+    if (command.reportedReceipt() != null)
+      text.append("\nReported receipt: ").append(command.reportedReceipt());
+    var stages = command.stages();
+    int omitted = Math.max(0, stages.size() - DISPLAY_LIMIT);
+    if (omitted > 0) text.append("\nEarlier reported stages omitted: ").append(omitted);
+    for (var stage : stages.subList(omitted, stages.size())) {
+      boolean rollback = stage.reverses() != null;
+      text.append("\nReported stage ").append(rollback ? stage.index() + 1 : stage.index());
+      text.append(": receipt ").append(stage.receipt());
+      if (rollback)
+        text.append(", rolls back ")
+            .append(stage.reverses())
+            .append(", ")
+            .append(RollbackReport.requested(stage.cells()));
+      else text.append(", cells ").append(stage.cells());
+    }
+  }
+
+  private static String savedStatus(MutationOutcome.Status status) {
+    return switch (status) {
+      case REPORTED_FAULT -> "The engine reported a fault.";
+      case REPORTED_REFUSAL -> "The engine reported a refusal after recording stages.";
+      case REPORTED_SUCCESS ->
+          "The engine reported completion. Studio could not confirm it against saved receipts.";
+      case TERMINATION_UNCONFIRMED ->
+          "Studio later confirmed that the command and its tracked child processes had stopped.";
+      case INTERRUPTED -> "The command was interrupted.";
+      case LIMITED -> "Studio reached the output limit.";
+      case INVALID_UTF8 -> "The output contained invalid text.";
+      case DRAIN_TIMEOUT -> "Studio could not collect all the output in time.";
+      case IO_FAILURE -> "Studio could not read all the output.";
+      case UNKNOWN, REVIEW_REFUSED, STARTUP_FAILURE -> "";
+    };
   }
 
   private static JTextArea details(String name) {

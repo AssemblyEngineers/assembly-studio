@@ -12,17 +12,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -37,6 +43,7 @@ import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -137,7 +144,7 @@ class RecoveryPanelTest {
       assertTrue(
           ((JTextArea) named(panel[0], "recoveryRunDetails"))
               .getText()
-              .contains("Inspect local records to find receipts"));
+              .contains("No commands are listed in this Studio session."));
       assertEquals(1, started.getCount());
       ((JButton) named(panel[0], "recoveryInspect")).doClick();
     });
@@ -306,6 +313,11 @@ class RecoveryPanelTest {
 
   private static WorkspaceView workspaceWithoutWatcher(Path site, MutationRuns runs)
       throws Exception {
+    return workspaceWithoutWatcher(site, null, runs);
+  }
+
+  private static WorkspaceView workspaceWithoutWatcher(
+      Path site, StudioPreferences preferences, MutationRuns runs) throws Exception {
     var local = DemoSite.openLocal(site);
     return onEdt(() -> {
       var workspace =
@@ -314,7 +326,7 @@ class RecoveryPanelTest {
               ignored -> {},
               ignored -> {},
               null,
-              null,
+              preferences,
               runs,
               new LocalCommandRuns(runs.ownership()),
               new SessionOperations(),
@@ -323,6 +335,172 @@ class RecoveryPanelTest {
       workspace.stopWatchingSiteForTest();
       return workspace;
     });
+  }
+
+  @Test
+  void stageFaultSurvivesCloseAndRelaunchWithAnUnreadableReceipt(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(27, 10, 10, 7);
+    var preferences = new StudioPreferences(fixture.root.resolve("settings/preferences"));
+    var expectedStage = "Reported stage 0: receipt " + StagedOperationFixture.FIRST;
+    var command = new StageFault(plan.id());
+    var runs =
+        MutationTestRuns.withRecovery(
+            preferences.directory(), () -> command, Duration.ofSeconds(10));
+    var view = workspaceWithoutWatcher(fixture.site, preferences, runs);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      runToStageFault(fixture, plan.id(), preferences, runs);
+      var recovery =
+          onEdt(() -> new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect));
+      try {
+        var details = onEdt(() -> runDetails(recovery).getText());
+        assertTrue(details.contains(expectedStage), details);
+        assertTrue(details.contains("Status: Reported fault"), details);
+      } finally {
+        SwingUtilities.invokeAndWait(recovery::close);
+      }
+      var closed = new CompletableFuture<Void>();
+      SwingUtilities.invokeAndWait(() ->
+          view.requestClose(
+              () -> {
+                view.dispose();
+                WorkspaceFrame.closeWrites(preferences.flushWrites())
+                    .completion()
+                    .whenComplete((ignored, failure) -> {
+                      if (failure == null) closed.complete(null);
+                      else closed.completeExceptionally(failure);
+                    });
+              },
+              () -> closed.completeExceptionally(new AssertionError("Close was vetoed"))));
+      closed.get(5, TimeUnit.SECONDS);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    assertEquals(1, command.invocations.get());
+    var journal = preferences.directory().resolve("mutation-recovery.json");
+    var saved = Files.readString(journal);
+    var lastWrite = Files.getLastModifiedTime(journal);
+    assertFalse(saved.contains("fixture-only"));
+    assertFalse(saved.contains(fixture.site.toString()));
+    assertFalse(saved.contains(fixture.config.toString()));
+    assertRestoredFault(fixture, preferences, expectedStage, command);
+    assertEquals(saved, Files.readString(journal));
+    assertEquals(lastWrite, Files.getLastModifiedTime(journal));
+  }
+
+  private static void runToStageFault(
+      StagedOperationFixture fixture, String plan, StudioPreferences preferences, MutationRuns runs)
+      throws Exception {
+    var completed = new LinkedBlockingQueue<MutationRuns.Run>();
+    var unsubscribe = runs.onCompletion(fixture.site, completed::add);
+    var panel =
+        onEdt(() -> {
+          var review =
+              new MutationPanel(
+                  fixture.site,
+                  preferences,
+                  runs,
+                  MutationReview.Mode.APPLY,
+                  fixture.engines,
+                  MutationReview::capture);
+          ((JTextField) named(review, "mutationConfiguration")).setText(fixture.config.toString());
+          ((JTextField) named(review, "mutationServer")).setText(StagedOperationFixture.SERVER);
+          ((JTextField) named(review, "mutationArtifact")).setText(plan);
+          ((JButton) named(review, "mutationReview")).doClick();
+          return review;
+        });
+    try {
+      var acknowledge = onEdt(() -> (JCheckBox) named(panel, "mutationAcknowledgement"));
+      SwingTestSignals.awaitEnabled(acknowledge);
+      SwingUtilities.invokeAndWait(() -> {
+        acknowledge.doClick();
+        ((JButton) named(panel, "mutationSubmit")).doClick();
+      });
+      var run = completed.poll(5, TimeUnit.SECONDS);
+      assertNotNull(run, "The confirmed Apply did not finish");
+      SwingTestSignals.awaitState(() -> !runs.awaitingHandoff(fixture.site), "result delivery");
+      assertTrue(run.evidence().orElseThrow().store().acceptedReceipts().isEmpty());
+    } finally {
+      unsubscribe.run();
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static void assertRestoredFault(
+      StagedOperationFixture fixture,
+      StudioPreferences preferences,
+      String stage,
+      StageFault command)
+      throws Exception {
+    var relaunched =
+        MutationTestRuns.withRecovery(
+            preferences.directory(), () -> command, Duration.ofSeconds(10));
+    var view =
+        workspaceWithoutWatcher(
+            fixture.site,
+            new StudioPreferences(preferences.directory().resolve("preferences")),
+            relaunched);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      var panel =
+          onEdt(() -> new RecoveryPanel(fixture.site, relaunched, RecoveryInspection::inspect));
+      try {
+        var savedCommands = onEdt(() -> (JTextArea) named(panel, "recoverySavedCommands"));
+        awaitText(savedCommands, value -> value.contains(stage), () -> {}, "the saved stage");
+        SwingUtilities.invokeAndWait(() -> {
+          var saved = savedCommands.getText();
+          assertTrue(saved.contains("Outcome unknown"), saved);
+          assertTrue(saved.contains("The engine reported a fault"), saved);
+          assertFalse(saved.contains("may still be running"), saved);
+          assertFalse(saved.contains("fixture-only"), saved);
+          assertEquals(0, ((JList<?>) named(panel, "recoveryHistory")).getModel().getSize());
+          assertNotNull(view.unavailableReason("operation.verify"));
+        });
+        ReviewScreenshotTest.shootEveryTheme(
+            "recovery-saved-stage-fault", panel, onEdt(panel::getPreferredSize));
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    assertEquals(1, command.invocations.get(), "Relaunch and Recovery must not run a command");
+  }
+
+  private static final class StageFault implements MutationRuns.Command {
+    private final AtomicInteger invocations = new AtomicInteger();
+    private final String plan;
+
+    private StageFault(String plan) {
+      this.plan = plan;
+    }
+
+    @Override
+    public ProcessRunner.Result run(Invocation invocation) {
+      invocations.incrementAndGet();
+      try {
+        var receipt =
+            Files.createDirectories(
+                invocation.directory().resolve("receipts").resolve(StagedOperationFixture.FIRST));
+        Files.writeString(receipt.resolve("receipt.json"), "{");
+      } catch (IOException failure) {
+        throw new UncheckedIOException(failure);
+      }
+      var events =
+          """
+          {"event":"started","command":"apply","server":"sandbox","plan_id":"%1$s"}
+          {"event":"stage_finished","stage":0,"receipt_id":"%2$s","path":"receipts/%2$s","plan_id":"%1$s","cells":10}
+          {"event":"failed","fault":{"kind":"engine","invariant":"fixture-only","message":"fixture-only"}}
+          """
+              .formatted(plan, StagedOperationFixture.FIRST);
+      return new ProcessRunner.Nonzero(
+          3, events, "fixture-only", ProcessLifecycleFixtures.exited());
+    }
+
+    @Override
+    public void cancel() {}
   }
 
   private static void publishCatalog(LinkedBlockingQueue<Runnable> catalogs) throws Exception {
@@ -599,7 +777,7 @@ class RecoveryPanelTest {
         var form =
             WorkspaceTestSupport.component(
                 panel[0], org.assemblyengine.studio.ui.FormLayout.Form.class);
-        assertEquals(StudioTheme.color("text-secondary"), form.labelAt(2, 0).getForeground());
+        assertEquals(StudioTheme.color("text-secondary"), form.labelAt(3, 0).getForeground());
         var size = panel[0].getPreferredSize();
         panel[0].setSize(size);
         layout(panel[0]);

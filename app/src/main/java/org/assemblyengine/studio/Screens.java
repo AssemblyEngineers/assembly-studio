@@ -77,7 +77,7 @@ public final class Screens {
   private final QuitCoordinator quit;
   private final org.assemblyengine.studio.cli.SiteCommandOwnership ownership =
       new org.assemblyengine.studio.cli.SiteCommandOwnership();
-  private final MutationRuns mutationRuns = new MutationRuns(ownership);
+  private final MutationRuns mutationRuns;
   private final LocalCommandRuns localCommandRuns = new LocalCommandRuns(ownership);
   private final SessionOperations operations = new SessionOperations();
   private final Runnable exit;
@@ -149,6 +149,8 @@ public final class Screens {
     this.root = root;
     example = new ExampleSite(root);
     this.preferences = preferences;
+    mutationRuns =
+        new MutationRuns(ownership, preferences == null ? null : preferences.directory());
     this.exit = exit;
     this.hardExit = hardExit;
     this.quit = quit;

@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -81,6 +82,7 @@ public final class MutationRuns {
     private volatile boolean ownershipRetired;
     private volatile SiteCommandOwnership.Lease lease;
     private volatile Path canonicalSite;
+    private volatile UUID recoveryId;
     private final StageProgress stages;
 
     public int lastReportedStage() {
@@ -300,7 +302,7 @@ public final class MutationRuns {
         finalObservation = observation;
       }
       boolean retained = ownershipUnresolved();
-      if (!retained) retireOwnership();
+      if (!retained) retireOwnership(observation);
       // Listeners may submit another run or touch Swing. Never invoke them under the owner lock.
       completion.complete(observation);
       if (retained
@@ -312,17 +314,19 @@ public final class MutationRuns {
             .lifecycle()
             .terminationConfirmation()
             .ifPresent(confirmation ->
-                confirmation.thenRunAsync(this::retireLateOwnership, Thread::startVirtualThread));
+                confirmation.thenRunAsync(
+                    () -> retireLateOwnership(observation), Thread::startVirtualThread));
       notifyCompletion(this);
     }
 
-    private void retireLateOwnership() {
-      retireOwnership();
+    private void retireLateOwnership(Observation observation) {
+      retireOwnership(observation);
       // This changes admission and what can be read from disk. The captured result stays settled.
       lateExitListeners.publish(canonicalSite, listener -> listener.accept(this));
     }
 
-    private void retireOwnership() {
+    private void retireOwnership(Observation observation) {
+      if (recovery != null && ownership.owns(lease, canonicalSite)) rememberRecovery(observation);
       // Close also checks the shared lease. Mark the run before releasing it so lease listeners
       // see that both blockers have cleared. Admission keeps the active entry until release.
       ownershipRetired = true;
@@ -330,6 +334,23 @@ public final class MutationRuns {
       synchronized (MutationRuns.this) {
         active.remove(review.site(), this);
         trimHistory();
+      }
+    }
+
+    private void rememberRecovery(Observation observation) {
+      var process = observation.process();
+      if (process == null || process.lifecycle().launch() != ProcessRunner.Launch.LAUNCHED) return;
+      try {
+        var outcome =
+            MutationOutcome.interpret(
+                observation, review.mode(), review.artifact(), review.server().name());
+        if (!MutationRecovery.uncertain(outcome, evidence)) return;
+        var record = MutationRecovery.from(canonicalSite, review, outcome);
+        recoveryId = record.invocationId();
+        // Close and Quit can take their disk barriers as soon as the lease is released.
+        recovery.remember(record);
+      } catch (RuntimeException failure) {
+        recovery.reportSaveFailure();
       }
     }
 
@@ -349,6 +370,7 @@ public final class MutationRuns {
   private final SiteCommandOwnership ownership;
   private final Supplier<Command> commands;
   private final Duration timeout;
+  private final MutationRecoveryStore recovery;
   private final BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result>
       inspections;
 
@@ -357,6 +379,11 @@ public final class MutationRuns {
   }
 
   public MutationRuns(SiteCommandOwnership ownership) {
+    this(ownership, null);
+  }
+
+  /// Adds local recovery in the preferences folder. Opening the owner does no journal I/O.
+  public MutationRuns(SiteCommandOwnership ownership, Path preferencesDirectory) {
     this(
         ownership,
         () -> {
@@ -376,7 +403,8 @@ public final class MutationRuns {
           };
         },
         Duration.ofMinutes(2),
-        MutationEvidence::inspect);
+        MutationEvidence::inspect,
+        preferencesDirectory);
   }
 
   MutationRuns(Supplier<Command> commands, Duration timeout) {
@@ -395,12 +423,23 @@ public final class MutationRuns {
       Supplier<Command> commands,
       Duration timeout,
       BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result> inspections) {
+    this(ownership, commands, timeout, inspections, null);
+  }
+
+  MutationRuns(
+      SiteCommandOwnership ownership,
+      Supplier<Command> commands,
+      Duration timeout,
+      BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result> inspections,
+      Path preferencesDirectory) {
     this.ownership = Objects.requireNonNull(ownership);
     this.inspections = Objects.requireNonNull(inspections);
     this.commands = Objects.requireNonNull(commands);
     if (timeout == null || timeout.isNegative() || timeout.isZero() || timeout.toMillis() < 1)
       throw new IllegalArgumentException("timeout must be positive");
     this.timeout = timeout;
+    recovery =
+        preferencesDirectory == null ? null : new MutationRecoveryStore(preferencesDirectory);
   }
 
   /** Called only after deliberate final confirmation; validation and launch run off the EDT. */
@@ -473,6 +512,32 @@ public final class MutationRuns {
   /** Caller resolves the site off the EDT before querying retained canonical observations. */
   public synchronized List<Run> historyForCanonical(Path canonicalSite) {
     return history.stream().filter(run -> canonicalSite.equals(run.canonicalSite)).toList();
+  }
+
+  /// Reads saved observations without bringing them into this session's command history.
+  public CompletableFuture<List<MutationRecovery>> readRecovery(Path canonicalSite) {
+    if (recovery == null) return CompletableFuture.completedFuture(List.of());
+    return recovery
+        .readForSite(canonicalSite)
+        .thenApply(records -> {
+          var current = new HashSet<UUID>();
+          for (var run : historyForCanonical(canonicalSite)) current.add(run.recoveryId);
+          return records.stream()
+              .filter(record -> !current.contains(record.invocationId()))
+              .toList();
+        });
+  }
+
+  public boolean recoverySaveFailed() {
+    return recovery != null && recovery.saveFailed();
+  }
+
+  public static int recoveryLimit() {
+    return MutationRecoveryStore.MAX_RECORDS;
+  }
+
+  public static CompletableFuture<Void> flushRecoveryWrites() {
+    return MutationRecoveryStore.flushWrites();
   }
 
   public boolean active() {

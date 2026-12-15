@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.cli;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
@@ -9,6 +10,16 @@ public final class MutationTestRuns {
 
   public static MutationRuns create(Supplier<MutationRuns.Command> commands, Duration timeout) {
     return new MutationRuns(commands, timeout);
+  }
+
+  public static MutationRuns withRecovery(
+      Path preferencesDirectory, Supplier<MutationRuns.Command> commands, Duration timeout) {
+    return new MutationRuns(
+        new SiteCommandOwnership(),
+        commands,
+        timeout,
+        MutationEvidence::inspect,
+        preferencesDirectory);
   }
 
   public static MutationRuns create(

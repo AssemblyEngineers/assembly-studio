@@ -332,6 +332,7 @@ class MutationRunsTest {
   @Test
   void lateTreeExitReleasesTheLeaseAndStillRequiresResultHandoff() throws Exception {
     var review = review();
+    var preferences = temp.resolve("settings");
     try (var process = new LateProcess(false)) {
       var runner = process.runner();
       var ownership = new SiteCommandOwnership();
@@ -340,7 +341,8 @@ class MutationRunsTest {
               ownership,
               () -> command(runner),
               Duration.ofSeconds(5),
-              (ignored, outcome) -> MutationEvidence.unavailable());
+              (ignored, outcome) -> MutationEvidence.unavailable(),
+              preferences);
       var local = new LocalCommandRuns(ownership);
       var view = openWorkspace(review.site(), runs);
       var exits = new LinkedBlockingQueue<MutationRuns.Run>();
@@ -359,11 +361,17 @@ class MutationRunsTest {
         assertFalse(local.prepareQuit());
         assertTrue(run.ownershipUnresolved());
         assertNull(exits.poll());
+        var saved = new MutationRecoveryStore(preferences);
+        assertEquals(List.of(), saved.readForSite(review.site()).get(5, TimeUnit.SECONDS));
 
         process.exitLast();
         assertSame(run, exits.poll(5, TimeUnit.SECONDS));
         assertFalse(runs.active(review.site()));
         assertFalse(run.ownershipUnresolved());
+        var restored = saved.readForSite(review.site()).get(5, TimeUnit.SECONDS);
+        assertEquals(1, restored.size());
+        assertEquals(
+            MutationOutcome.Status.TERMINATION_UNCONFIRMED, restored.getFirst().capturedStatus());
         assertTrue(local.prepareQuit());
         assertNull(prepareQuit(view));
         SwingUtilities.invokeAndWait(handoff);
@@ -565,10 +573,12 @@ class MutationRunsTest {
   @Test
   void workspaceCloseVetoesWhileAppOwnerRetainsRunningCommand() throws Exception {
     var review = review();
+    var preferences = temp.resolve("settings");
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var runs =
         new MutationRuns(
+            new SiteCommandOwnership(),
             () ->
                 new MutationRuns.Command() {
                   public ProcessRunner.Result run(Invocation invocation) {
@@ -585,7 +595,9 @@ class MutationRunsTest {
                     fail("Closing must not silently cancel a world command.");
                   }
                 },
-            Duration.ofSeconds(20));
+            Duration.ofSeconds(20),
+            MutationEvidence::inspect,
+            preferences);
     var site = org.assemblyengine.studio.demo.DemoSite.openLocal(review.site());
     var ref = new AtomicReference<org.assemblyengine.studio.workspace.WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
@@ -601,6 +613,9 @@ class MutationRunsTest {
     var run = runs.submit(review);
     try {
       assertTrue(entered.await(5, TimeUnit.SECONDS));
+      assertTrue(run.observation().isEmpty());
+      assertEquals(List.of(), runs.readRecovery(review.site()).get(5, TimeUnit.SECONDS));
+      assertFalse(Files.exists(preferences));
       org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(
           () -> view.requestClose(closed::incrementAndGet, vetoed::incrementAndGet));

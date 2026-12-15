@@ -240,6 +240,7 @@ public final class WorkspaceFrame extends JFrame {
             "preferences", preferencesSaved,
             "site state", SiteStateStore.flushWrites(),
             "asset archive choices", AssetArchiveStore.flushWrites(),
+            "uncertain commands", MutationRuns.flushRecoveryWrites(),
             "verification progress", PendingOperationStore.flushWrites(),
             "layouts", LayoutStore.flushWrites()));
   }
