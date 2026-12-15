@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -24,9 +25,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
@@ -253,7 +256,8 @@ class R11ReachLiveTest {
               "A note stayed after the accepted solve checked the level: "
                   + edt(() -> text(view.elementInspector())));
       assertEquals(
-          "Level -60 can't be reached. Reachable levels: -61 only.", typeRefusedLevel(live, "-60"));
+          "Level -60 can't be reached. Reachable levels: -61 only.",
+          typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.LevelRange(-61, -61), "-60"));
       ReviewScreenshotTest.shoot("r11-edge-pad-checked-after-accept", theme, view, WINDOW);
     } finally {
       live.close();
@@ -446,24 +450,13 @@ class R11ReachLiveTest {
         awaitUnchecked(live, level, "Pad 1 needs a ground survey. Solve grade to check its level.");
       solveAndAccept(live.view());
       var range = new Contributions.LevelRange(test.low(), test.high());
-      await(
-          () ->
-              edt(() ->
-                  earthworks(live.view())
-                      .levelRange(level, Optional.empty())
-                      .equals(Optional.of(range))),
-          () ->
-              "Expected "
-                  + range
-                  + "; got "
-                  + edt(() -> earthworks(live.view()).levelRange(level, Optional.empty())));
       assertEquals(
           "Level "
               + test.refused()
               + " can't be reached. "
               + org.assemblyengine.studio.shapes.LevelValidation.text(range)
               + ".",
-          typeRefusedLevel(live, test.row(), Integer.toString(test.refused())));
+          typeRefusedLevel(live, level, range, Integer.toString(test.refused())));
       ReviewScreenshotTest.shoot(
           "r12-" + test.name(),
           theme,
@@ -694,40 +687,77 @@ class R11ReachLiveTest {
       });
       assertEquals(
           "Level -61 can't be reached. No level is reachable here: " + reason,
-          typeRefusedLevel(live, "-61"));
+          typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.NoLevel(reason), "-61"));
       ReviewScreenshotTest.shoot("r11-pad-no-level-reachable", theme, view, WINDOW);
     } finally {
       live.close();
     }
   }
 
-  private static String typeRefusedLevel(Live live, String level) throws Exception {
-    return typeRefusedLevel(live, 1, level);
+  private static String typeRefusedLevel(
+      Live live, Jobs.Subject address, Contributions.ReachableLevels expected, String level)
+      throws Exception {
+    var view = live.view();
+    var source = live.source();
+    String suffix = "pads-" + address.row().orElseThrow() + "-level";
+    SwingUtilities.invokeAndWait(() -> view.dockHost().showPane("inspector"));
+    var refused = new AtomicReference<String>();
+    await(
+        () ->
+            edt(() -> {
+              var inspector = view.elementInspector();
+              if (!(named(inspector, "field-" + suffix) instanceof JTextField field)) return false;
+              if (!showsReach(view, field, suffix, expected)) return false;
+              for (int pass = 0; pass < 6; pass++) layout(view);
+              if (live.window().getFocusOwner() != field) live.window().grant(field);
+              // The provider can answer before the Inspector publishes its range. Focus and
+              // asynchronous survey changes can also replace the field before the next event.
+              if (field != named(inspector, "field-" + suffix)
+                  || !field.isEnabled()
+                  || !field.isEditable()
+                  || !showsReach(view, field, suffix, expected)
+                  || !earthworks(view)
+                      .levelRange(address, Optional.empty())
+                      .equals(Optional.of(expected))) return false;
+              field.scrollRectToVisible(new Rectangle(field.getSize()));
+              assertFalse(
+                  field.getVisibleRect().isEmpty(), "The pad level is in view before typing");
+              refused.set(enterRefusedLevel(inspector, source, field, suffix, level));
+              return true;
+            }),
+        () ->
+            "The Inspector did not publish "
+                + expected
+                + " for "
+                + suffix
+                + ": "
+                + edt(() -> text(view.elementInspector())));
+    return refused.get();
   }
 
-  private static String typeRefusedLevel(Live live, int row, String level) throws Exception {
-    String suffix = "pads-" + row + "-level";
-    SwingUtilities.invokeAndWait(() -> {
-      var view = live.view();
-      view.dockHost().showPane("inspector");
-      for (int pass = 0; pass < 6; pass++) layout(view);
-      var field = (javax.swing.JTextField) named(view.elementInspector(), "field-" + suffix);
-      field.scrollRectToVisible(new java.awt.Rectangle(field.getSize()));
-      assertFalse(field.getVisibleRect().isEmpty(), "The pad level is in view before typing");
-    });
-    var source = live.source();
-    var inspector = live.view().elementInspector();
-    return edt(() -> {
-      var design = source.getText();
-      var field = (javax.swing.JTextField) named(inspector, "field-" + suffix);
-      live.window().grant(field);
-      field.setText(level);
-      field.postActionEvent();
-      var refusal = (JTextComponent) named(inspector, "refusal-" + suffix);
-      assertTrue(refusal.getParent().isVisible(), "The refusal is shown beside the pad level");
-      assertEquals(design, source.getText(), "A refused level leaves the design unchanged");
-      return refusal.getText();
-    });
+  private static boolean showsReach(
+      WorkspaceView view, JTextField field, String suffix, Contributions.ReachableLevels expected) {
+    return switch (expected) {
+      case Contributions.LevelRange range ->
+          (range.lowest() + " to " + range.highest()).equals(numberField(field).rangeText());
+      case Contributions.NoLevel ignored -> levelNote(view, "no-level-" + suffix);
+      case Contributions.UncheckedLevel ignored -> levelNote(view, "unchecked-" + suffix);
+    };
+  }
+
+  private static String enterRefusedLevel(
+      ElementInspector inspector,
+      JTextComponent source,
+      JTextField field,
+      String suffix,
+      String level) {
+    var design = source.getText();
+    field.setText(level);
+    field.postActionEvent();
+    var refusal = (JTextComponent) named(inspector, "refusal-" + suffix);
+    assertTrue(refusal.getParent().isVisible(), "The refusal is shown beside the pad level");
+    assertEquals(design, source.getText(), "A refused level leaves the design unchanged");
+    return refusal.getText();
   }
 
   /// Review's lead compares the cells, not only the counts: a re-solve that fills as many cells

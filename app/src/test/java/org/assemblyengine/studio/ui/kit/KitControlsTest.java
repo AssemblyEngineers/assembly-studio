@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.ActionEvent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -82,6 +83,88 @@ final class KitControlsTest {
       field.commit();
       assertNotNull(field.invalidMessage());
       assertEquals(List.of("1.50", "-2/6", "0"), submitted);
+    });
+  }
+
+  @Test
+  void aRangeRefreshUsesTheCurrentExplanationWithoutSubmittingTheDraft() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var field = new NumberField("Count", 3, "blocks");
+      var submissions = new ArrayList<Long>();
+      field.onCommit(submissions::add);
+      field.setRangeValidation(new NumberField.WholeRange(0, 5), text -> "The limit is 5.");
+      field.input().setText("3 + 3");
+      field.commit();
+      assertEquals("The limit is 5.", field.invalidMessage());
+
+      field.setRangeValidation(new NumberField.WholeRange(0, 4), text -> "The limit is 4.");
+      assertEquals("The limit is 4.", field.invalidMessage());
+      field.setRangeValidation(new NumberField.WholeRange(0, 6), text -> null);
+      assertNull(field.invalidMessage());
+      assertNull(field.input().getClientProperty("JComponent.outline"));
+      assertEquals("3 + 3", field.input().getText());
+      assertTrue(submissions.isEmpty());
+
+      field.commit();
+      assertEquals(List.of(6L), submissions);
+    });
+  }
+
+  @Test
+  void aRangeRefreshKeepsAnIndependentSaveRefusal() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var field = new NumberField("Count", 3, "blocks");
+      field.setRange(0, 5);
+      field.onCommit(value -> field.setInvalidMessage("The design changed."));
+      field.input().setText("4");
+      field.commit();
+
+      field.setRangeValidation(new NumberField.WholeRange(0, 2), text -> "The limit is 2.");
+      assertEquals("The design changed.", field.invalidMessage());
+      assertEquals("error", field.input().getClientProperty("JComponent.outline"));
+      assertEquals("4", field.input().getText());
+      assertTrue(
+          field
+              .input()
+              .getAccessibleContext()
+              .getAccessibleDescription()
+              .contains("The design changed."));
+    });
+  }
+
+  @Test
+  void ratioRangeChangesOnlyRecheckRangeRefusals() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var field = NumberField.ratio("Slope", "1/3", "rise/run");
+      var submissions = new java.util.ArrayList<String>();
+      field.onRatioCommit(submissions::add);
+      field.setRatioRange("0", "1/2");
+      field.input().setText("6/8");
+      field.commit();
+      assertEquals("Enter a value from 0/1 to 1/2.", field.invalidMessage());
+
+      field.setRatioRange("0", "2/3");
+      assertEquals("Enter a value from 0/1 to 2/3.", field.invalidMessage());
+      field.setRatioRange("0", "3/4");
+      assertNull(field.invalidMessage());
+      assertNull(field.input().getClientProperty("JComponent.outline"));
+      assertEquals("6/8", field.input().getText());
+      assertTrue(submissions.isEmpty());
+
+      field.input().setText("1/0");
+      field.commit();
+      String parseError = field.invalidMessage();
+      assertNotNull(parseError);
+      field.clearRange();
+      assertEquals(parseError, field.invalidMessage());
+      assertEquals("error", field.input().getClientProperty("JComponent.outline"));
+      assertTrue(
+          field.input().getAccessibleContext().getAccessibleDescription().contains(parseError));
+      assertEquals("1/0", field.input().getText());
+      assertTrue(submissions.isEmpty());
     });
   }
 

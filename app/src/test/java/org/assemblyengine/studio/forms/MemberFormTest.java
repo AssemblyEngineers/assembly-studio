@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
@@ -639,6 +640,7 @@ class MemberFormTest {
       var answer =
           new AtomicReference<Contributions.ReachableLevels>(
               new Contributions.LevelRange(-61, -61));
+      var reads = new AtomicInteger();
       var form =
           new MemberForm(
               fixture.members,
@@ -648,7 +650,10 @@ class MemberFormTest {
               id -> fail("No action expected"),
               fixture,
               null,
-              levelDrawing(answer::get));
+              levelDrawing(() -> {
+                reads.incrementAndGet();
+                return answer.get();
+              }));
       try {
         var level = named(form, "field-pads-0-level", JTextField.class);
         var refusal = named(form, "refusal-pads-0-level", JTextComponent.class);
@@ -658,12 +663,109 @@ class MemberFormTest {
         level.setText("-59");
         level.postActionEvent();
         assertEquals("Level -59 can't be reached. Reachable levels: -61 only.", refusal.getText());
+        reads.set(0);
         answer.set(new Contributions.LevelRange(-62, -60));
         form.refreshDrawingAvailability();
+        assertEquals(1, reads.get());
+        assertEquals(
+            "Level -59 can't be reached. Reachable levels: -62 to -60.", refusal.getText());
+        assertEquals("error", level.getClientProperty("JComponent.outline"));
+        assertFalse(level.getAccessibleContext().getAccessibleDescription().contains("-61 only"));
+
+        answer.set(new Contributions.LevelRange(-62, -59));
+        form.refreshDrawingAvailability();
+        assertEquals(2, reads.get());
+        assertEquals("-59", level.getText());
+        assertTrue(labels(form).contains("-62 to -59"));
+        assertEquals("", refusal.getText());
+        assertFalse(refusal.getParent().isVisible());
+        assertNull(level.getClientProperty("JComponent.outline"));
+        assertTrue(level.getAccessibleContext().getAccessibleDescription().contains("-62 to -59"));
+        assertFalse(level.getAccessibleContext().getAccessibleDescription().contains("-61 only"));
         level.setText("-58");
         level.postActionEvent();
         assertEquals(
-            "Level -58 can't be reached. Reachable levels: -62 to -60.", refusal.getText());
+            "Level -58 can't be reached. Reachable levels: -62 to -59.", refusal.getText());
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  @Test
+  void fractionalLevelRefreshKeepsExactDraftAndSubmissionChecksAgain() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var initial = Optional.of(EarthworkFixture.written(new MemberValue.NumberValue("1/2")));
+      var member = new Member("level", MemberType.NUMBER, true, List.of(), List.of(), initial);
+      var empty = Optional.<String>empty();
+      var presentation =
+          new MemberPresentation(
+              "Level",
+              empty,
+              empty,
+              empty,
+              Optional.empty(),
+              empty,
+              Optional.empty(),
+              Optional.empty(),
+              List.of(),
+              Map.of(),
+              Optional.of("y"),
+              empty,
+              Optional.empty());
+      var answer =
+          new AtomicReference<Contributions.ReachableLevels>(new Contributions.LevelRange(0, 1));
+      var sent = new ArrayList<MemberValue>();
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                sent.add(value.orElseThrow());
+                done.accept(
+                    new MemberForm.Submission(false, "The design changed during the save."));
+              },
+              id -> fail("No action expected"),
+              ignored -> presentation,
+              null,
+              levelDrawing(answer::get));
+      try {
+        var level = named(form, "field-level", JTextField.class);
+        var refusal = named(form, "refusal-level", JTextComponent.class);
+        level.setText("6/4");
+        level.postActionEvent();
+        assertEquals("Level 6/4 can't be reached. Reachable levels: 0 to 1.", refusal.getText());
+
+        answer.set(new Contributions.LevelRange(0, 2));
+        form.refreshDrawingAvailability();
+        assertEquals("6/4", level.getText());
+        assertFalse(refusal.isVisible());
+        assertNull(level.getClientProperty("JComponent.outline"));
+
+        answer.set(new Contributions.LevelRange(0, 1));
+        level.postActionEvent();
+        assertEquals("Level 6/4 can't be reached. Reachable levels: 0 to 1.", refusal.getText());
+        assertTrue(sent.isEmpty());
+
+        answer.set(new Contributions.UncheckedLevel("Solve to check the level."));
+        form.refreshDrawingAvailability();
+        assertEquals(
+            "Solve to check the level.",
+            named(form, "unchecked-level--1-null", JTextComponent.class).getText());
+        assertFalse(refusal.isVisible());
+        assertTrue(sent.isEmpty());
+        level.postActionEvent();
+        assertEquals(List.of(new MemberValue.NumberValue("6/4")), sent);
+
+        answer.set(new Contributions.LevelRange(0, 2));
+        form.refreshDrawingAvailability();
+        assertEquals("6/4", level.getText());
+        assertEquals("The design changed during the save.", refusal.getText());
+        assertEquals("error", level.getClientProperty("JComponent.outline"));
+        assertTrue(
+            level.getAccessibleContext().getAccessibleDescription().contains(refusal.getText()));
       } finally {
         form.dispose();
       }

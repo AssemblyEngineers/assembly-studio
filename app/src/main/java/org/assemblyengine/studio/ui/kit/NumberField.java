@@ -9,6 +9,9 @@ import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigInteger;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import javax.swing.AbstractAction;
@@ -19,13 +22,12 @@ import javax.swing.KeyStroke;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Tokens;
 import org.assemblyengine.studio.ui.StudioPanel;
 
-/// A whole-number editor. The owner accepts a submitted value with setValue, or reports a refusal.
+/// An exact number editor. The owner accepts a submitted value or reports a refusal.
 public final class NumberField extends StudioPanel {
   private final JFormattedTextField input = new JFormattedTextField();
   private final JLabel unit = new JLabel();
@@ -34,13 +36,12 @@ public final class NumberField extends StudioPanel {
   private Runnable emptyCommit;
   private long accepted;
   private String acceptedRatio;
-  private java.util.function.Consumer<String> ratioCommit = value -> {};
+  private Consumer<String> ratioCommit = value -> {};
   private Ratio ratioMinimum;
   private Ratio ratioMaximum;
   private Ratio scrubRatio;
-  private Long minimum;
-  private Long maximum;
-  private LongFunction<String> rangeRefusal;
+  private WholeRange wholeRange;
+  private Function<String, String> rangeRefusal;
   private boolean mixed;
   private boolean unset;
   private boolean pending;
@@ -48,7 +49,7 @@ public final class NumberField extends StudioPanel {
   private boolean scrubbing;
   private int startX;
   private long startValue;
-  private String invalid;
+  private Refusal refusal;
   private String sourceDescription;
   private boolean commitOnFocusLost = true;
   private boolean selectOnFocus;
@@ -57,6 +58,23 @@ public final class NumberField extends StudioPanel {
   private String submittedText;
   private Runnable cancelPendingSave;
   private Runnable changed = () -> {};
+
+  private record Refusal(String message, boolean rangeBound) {}
+
+  /// Inclusive bounds used for display, stepping and whole-number commits.
+  public record WholeRange(long minimum, long maximum) {
+    public WholeRange {
+      if (minimum > maximum) throw new IllegalArgumentException("Minimum exceeds maximum");
+    }
+
+    private boolean contains(long value) {
+      return value >= minimum && value <= maximum;
+    }
+
+    private BigInteger clamp(BigInteger value) {
+      return value.max(BigInteger.valueOf(minimum)).min(BigInteger.valueOf(maximum));
+    }
+  }
 
   public NumberField(String name, long value, String suffix) {
     super(new BorderLayout());
@@ -77,6 +95,12 @@ public final class NumberField extends StudioPanel {
     installEditingKeys();
     watchFocus();
     watchDraft();
+    watchHover();
+    timer = new Timer(Math.max(1, Tokens.get().millis("motion-loop") / 30), e -> repaint());
+    updateDescription();
+  }
+
+  private void watchHover() {
     input.addMouseListener(
         new MouseAdapter() {
           @Override
@@ -91,8 +115,6 @@ public final class NumberField extends StudioPanel {
             repaint();
           }
         });
-    timer = new Timer(Math.max(1, Tokens.get().millis("motion-loop") / 30), e -> repaint());
-    updateDescription();
   }
 
   private void installEditingKeys() {
@@ -193,7 +215,7 @@ public final class NumberField extends StudioPanel {
     return field;
   }
 
-  public void onRatioCommit(java.util.function.Consumer<String> listener) {
+  public void onRatioCommit(Consumer<String> listener) {
     ratioCommit = listener;
   }
 
@@ -222,9 +244,7 @@ public final class NumberField extends StudioPanel {
     String previous = rangeText();
     ratioMinimum = low;
     ratioMaximum = high;
-    updateDescription();
-    firePropertyChange("kit.rangeText", previous, rangeText());
-    repaint();
+    rangeChanged(previous);
   }
 
   private String acceptedText() {
@@ -292,42 +312,104 @@ public final class NumberField extends StudioPanel {
       setRatioRange(min + "/1", max + "/1");
       return;
     }
-    if (min > max) throw new IllegalArgumentException("Minimum exceeds maximum");
-    String previous = rangeText();
-    minimum = min;
-    maximum = max;
-    rangeRefusal = refusal;
-    updateDescription();
-    firePropertyChange("kit.rangeText", previous, rangeText());
-    repaint();
-  }
-
-  public void setRange(Contributions.LevelRange range) {
-    setRange(range.lowest(), range.highest());
+    var range = new WholeRange(min, max);
+    setRangeValidation(
+        range,
+        refusal == null
+            ? null
+            : text -> {
+              long value;
+              try {
+                value = parse(text);
+              } catch (IllegalArgumentException incomplete) {
+                return null;
+              }
+              return range.contains(value) ? null : refusal.apply(value);
+            });
   }
 
   public void clearRange() {
-    rangeRefusal = null;
     String previous = rangeText();
-    minimum = null;
+    rangeRefusal = null;
+    wholeRange = null;
     ratioMinimum = null;
     ratioMaximum = null;
-    maximum = null;
-    updateDescription();
-    firePropertyChange("kit.rangeText", previous, rangeText());
-    repaint();
+    rangeChanged(previous);
+  }
+
+  /// Installs the display bounds and draft validation together. The callback receives the exact
+  /// draft text and returns null for incomplete or allowed input. Ratio bounds are set separately.
+  /// Owners still check any conditions beyond these bounds when they receive a commit.
+  public void setRangeValidation(WholeRange range, Function<String, String> refusal) {
+    if (acceptedRatio != null && range != null)
+      throw new IllegalArgumentException("Use setRatioRange for a ratio field");
+    String previous = rangeText();
+    wholeRange = range;
+    rangeRefusal = refusal;
+    rangeChanged(previous);
+  }
+
+  private void rangeChanged(String previousRange) {
+    String previousInvalid = invalidMessage();
+    // Only range refusals depend on the published bounds. Parse and save errors belong to the
+    // draft or submission that produced them.
+    if (refusal != null && refusal.rangeBound()) refusal = rangeFailure(draftRangeRefusal());
+    if (Objects.equals(previousInvalid, invalidMessage())) {
+      updateDescription();
+      repaint();
+    } else {
+      publishValidation(previousInvalid);
+    }
+    firePropertyChange("kit.rangeText", previousRange, rangeText());
+  }
+
+  private String draftRangeRefusal() {
+    String text = input.getText();
+    String bounds;
+    try {
+      bounds =
+          acceptedRatio == null
+              ? wholeNumberRangeRefusal(parse(text), text)
+              : ratioRangeRefusal(parseRatio(text));
+    } catch (IllegalArgumentException incomplete) {
+      return null;
+    }
+    return bounds != null || rangeRefusal == null ? bounds : rangeRefusal.apply(text);
+  }
+
+  /// Replaces the previous edit's error with feedback for the draft that is now being typed.
+  public void validateDraft() {
+    refuseRange(rangeRefusal == null ? null : rangeRefusal.apply(input.getText()));
   }
 
   public String rangeText() {
     if (acceptedRatio != null)
       return ratioMinimum == null ? "" : ratioMinimum + " to " + ratioMaximum;
-    return minimum == null ? "" : minimum + " to " + maximum;
+    return wholeRange == null ? "" : wholeRange.minimum() + " to " + wholeRange.maximum();
   }
 
   public void setInvalidMessage(String message) {
-    String previous = invalid;
-    invalid = message;
-    if (message != null) submittedText = null;
+    setRefusal(message == null ? null : new Refusal(message, false));
+  }
+
+  /// Records a range refusal, which can change during a refresh.
+  public void refuseRange(String message) {
+    setRefusal(rangeFailure(message));
+  }
+
+  private static Refusal rangeFailure(String message) {
+    return message == null ? null : new Refusal(message, true);
+  }
+
+  private void setRefusal(Refusal next) {
+    String previous = invalidMessage();
+    refusal = next;
+    if (next != null) submittedText = null;
+    publishValidation(previous);
+  }
+
+  private void publishValidation(String previous) {
+    String message = invalidMessage();
     input.putClientProperty("JComponent.outline", message == null ? null : "error");
     updateDescription();
     firePropertyChange("kit.invalidMessage", previous, message);
@@ -335,7 +417,7 @@ public final class NumberField extends StudioPanel {
   }
 
   public String invalidMessage() {
-    return invalid;
+    return refusal == null ? null : refusal.message();
   }
 
   public void setDisabledReason(String reason) {
@@ -418,7 +500,7 @@ public final class NumberField extends StudioPanel {
     if (unset) parts.add("Not set.");
     if (pending) parts.add("Saving.");
     if (input.getToolTipText() != null) parts.add(input.getToolTipText());
-    if (invalid != null) parts.add(invalid);
+    if (invalidMessage() != null) parts.add(invalidMessage());
     input
         .getAccessibleContext()
         .setAccessibleDescription(parts.length() == 0 ? null : parts.toString());
@@ -473,8 +555,7 @@ public final class NumberField extends StudioPanel {
               return;
             }
             BigInteger next = BigInteger.valueOf(startValue).add(BigInteger.valueOf(delta));
-            if (minimum != null)
-              next = next.max(BigInteger.valueOf(minimum)).min(BigInteger.valueOf(maximum));
+            if (wholeRange != null) next = wholeRange.clamp(next);
             next =
                 next.max(BigInteger.valueOf(Long.MIN_VALUE))
                     .min(BigInteger.valueOf(Long.MAX_VALUE));
@@ -550,13 +631,20 @@ public final class NumberField extends StudioPanel {
       setInvalidMessage("Enter a number or a fraction with a nonzero denominator.");
       return;
     }
-    if (ratioMinimum != null
-        && (next.compareTo(ratioMinimum) < 0 || next.compareTo(ratioMaximum) > 0)) {
-      setInvalidMessage("Enter a value from " + ratioMinimum + " to " + ratioMaximum + ".");
+    String refusal = ratioRangeRefusal(next);
+    if (refusal != null) {
+      refuseRange(refusal);
       return;
     }
     markSubmitted();
     ratioCommit.accept(submittedText.strip());
+  }
+
+  private String ratioRangeRefusal(Ratio value) {
+    return ratioMinimum != null
+            && (value.compareTo(ratioMinimum) < 0 || value.compareTo(ratioMaximum) > 0)
+        ? "Enter a value from " + rangeText() + "."
+        : null;
   }
 
   private void submitWholeNumber(String text) {
@@ -567,16 +655,19 @@ public final class NumberField extends StudioPanel {
       setInvalidMessage("Enter a whole number.");
       return;
     }
-    if (minimum != null && (next < minimum || next > maximum)) {
-      var explanation = rangeRefusal == null ? null : rangeRefusal.apply(next);
-      setInvalidMessage(
-          explanation != null
-              ? explanation
-              : "Enter a value from " + minimum + " to " + maximum + ".");
+    String refusal = wholeNumberRangeRefusal(next, text);
+    if (refusal != null) {
+      refuseRange(refusal);
       return;
     }
     markSubmitted();
     commit.accept(next);
+  }
+
+  private String wholeNumberRangeRefusal(long value, String text) {
+    if (wholeRange == null || wholeRange.contains(value)) return null;
+    String explanation = rangeRefusal == null ? null : rangeRefusal.apply(text);
+    return explanation != null ? explanation : "Enter a value from " + rangeText() + ".";
   }
 
   private void markSubmitted() {
@@ -621,8 +712,7 @@ public final class NumberField extends StudioPanel {
     try {
       long value = parse(input.getText());
       BigInteger next = BigInteger.valueOf(value).add(BigInteger.valueOf(delta));
-      if (minimum != null)
-        next = next.max(BigInteger.valueOf(minimum)).min(BigInteger.valueOf(maximum));
+      if (wholeRange != null) next = wholeRange.clamp(next);
       setUserText(Long.toString(next.longValueExact()));
     } catch (IllegalArgumentException | ArithmeticException ignored) {
       // An incomplete or overflowing edit remains available for correction.
@@ -726,7 +816,7 @@ public final class NumberField extends StudioPanel {
           width,
           StudioTheme.px("progress-compact-height"));
     } else if ((hover || scrubbing || input.hasFocus())
-        && (minimum != null || ratioMinimum != null)
+        && (wholeRange != null || ratioMinimum != null)
         && !mixed) {
       try {
         double fraction;
@@ -744,11 +834,13 @@ public final class NumberField extends StudioPanel {
         } else {
           long value = parse(input.getText());
           fraction =
-              maximum.equals(minimum)
+              wholeRange.maximum() == wholeRange.minimum()
                   ? 1
-                  : BigInteger.valueOf(value).subtract(BigInteger.valueOf(minimum)).doubleValue()
-                      / BigInteger.valueOf(maximum)
-                          .subtract(BigInteger.valueOf(minimum))
+                  : BigInteger.valueOf(value)
+                          .subtract(BigInteger.valueOf(wholeRange.minimum()))
+                          .doubleValue()
+                      / BigInteger.valueOf(wholeRange.maximum())
+                          .subtract(BigInteger.valueOf(wholeRange.minimum()))
                           .doubleValue();
         }
         g.setColor(StudioTheme.color("accent"));

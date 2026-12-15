@@ -298,7 +298,8 @@ final class ExtensionControls implements Controls {
     @Override
     public void setRange(org.assemblyengine.studio.api.Contributions.LevelRange range) {
       check();
-      field.setRange(Objects.requireNonNull(range));
+      Objects.requireNonNull(range);
+      field.setRange(range.lowest(), range.highest());
     }
   }
 
