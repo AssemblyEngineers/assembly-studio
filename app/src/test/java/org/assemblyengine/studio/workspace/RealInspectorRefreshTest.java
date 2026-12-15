@@ -5,12 +5,14 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Point;
+import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.awt.image.BufferedImage;
@@ -36,8 +38,10 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -48,6 +52,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class RealInspectorRefreshTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
+  private static final String DEPTH_DESCRIPTION = "How far the support extends below the surface.";
+  private static final String DEPTH_DEFAULT = "Default 3 blocks.";
   @TempDir Path root;
 
   @Test
@@ -221,13 +227,14 @@ class RealInspectorRefreshTest {
           assertTrue(System.nanoTime() < deadline, "The Inspector did not load the test piece.");
           Thread.sleep(25);
         }
-        for (int width : List.of(1540, 420)) {
-          var image = edt(() -> presentationScreenshot(inspector, width));
+        for (var size :
+            List.of(new Dimension(1540, 460), new Dimension(420, 280), new Dimension(260, 280))) {
+          var image = edt(() -> presentationScreenshot(inspector, size));
           ImageIO.write(
               image,
               "png",
               output
-                  .resolve("inspector-presentation-" + width + "-" + theme.id() + ".png")
+                  .resolve("inspector-presentation-" + size.width + "-" + theme.id() + ".png")
                   .toFile());
         }
       } finally {
@@ -253,13 +260,9 @@ class RealInspectorRefreshTest {
     }
   }
 
-  private static BufferedImage presentationScreenshot(ElementInspector inspector, int width) {
+  private static BufferedImage presentationScreenshot(ElementInspector inspector, Dimension size) {
     var form = assertInstanceOf(JComponent.class, named(inspector, "memberForm"));
-    var choice = assertInstanceOf(DescribedMenu.class, named(form, "field-mode"));
-    var selected = choice.combo().getSelectedItem();
-    assertTrue(selected instanceof DescribedMenu.Option<?>, String.valueOf(selected));
-    assertEquals("bridge", ((DescribedMenu.Option<?>) selected).value());
-    assertEquals(List.of("At ground level", "In a tunnel", "On a bridge"), choiceLabels(choice));
+    assertRouteType(form);
     var number = numberField(form, "field-supports-0-depth");
     assertNotNull(number);
     var depth = number.input();
@@ -267,31 +270,85 @@ class RealInspectorRefreshTest {
     var unit =
         assertInstanceOf(JLabel.class, depth.getClientProperty("JTextField.trailingComponent"));
     assertEquals("blocks", unit.getText());
-    for (var listener : depth.getFocusListeners())
-      listener.focusGained(new FocusEvent(depth, FocusEvent.FOCUS_GAINED));
-    var help =
-        assertInstanceOf(javax.swing.JTextArea.class, named(inspector, "inspectorSettingHelp"));
-    assertTrue(help.isVisible());
-    assertEquals(
-        "How far the support extends below the surface.  Default 3 blocks.", help.getText());
-    int height = width == 420 ? 280 : 460;
-    inspector.setSize(width, height);
-    layout(inspector);
-    var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, depth);
-    var field =
-        SwingUtilities.convertRectangle(depth, new Rectangle(depth.getSize()), viewport.getView());
-    var visible = viewport.getViewRect();
-    if (!visible.contains(field))
-      viewport.setViewPosition(new Point(0, Math.max(0, field.y + field.height - visible.height)));
-    assertTrue(viewport.getViewRect().contains(field));
-    var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-    var graphics = image.createGraphics();
-    try {
-      inspector.printAll(graphics);
-    } finally {
-      graphics.dispose();
+    var note = assertInstanceOf(Prose.class, named(form, "description-supports-0-depth"));
+    var footer = assertInstanceOf(Prose.class, named(inspector, "inspectorSettingHelp"));
+    return ReviewScreenshotTest.capture(
+        inspector,
+        size,
+        () -> {
+          KeyboardFocusManager.getCurrentKeyboardFocusManager()
+              .redispatchEvent(
+                  depth,
+                  new FocusEvent(
+                      depth,
+                      FocusEvent.FOCUS_GAINED,
+                      false,
+                      null,
+                      FocusEvent.Cause.TRAVERSAL_FORWARD));
+          revealDepth(depth, note);
+          assertEquals(new ShapeId("supports", 0, "depth"), inspector.currentAddress());
+          assertEquals(DEPTH_DESCRIPTION, note.getText());
+          assertEquals(DEPTH_DESCRIPTION, note.getAccessibleContext().getAccessibleName());
+          assertEquals(DEPTH_DEFAULT, footer.getText());
+          assertEquals(DEPTH_DEFAULT, footer.getToolTipText());
+          assertEquals("Footing depth", depth.getAccessibleContext().getAccessibleName());
+          String guidance = DEPTH_DESCRIPTION + "  " + DEPTH_DEFAULT;
+          assertEquals(
+              guidance + " Allowed range: 0 to 12.",
+              depth
+                  .getToolTipText()
+                  .replace("<html>", "")
+                  .replace("</html>", "")
+                  .replace("<br>", " "));
+          assertEquals(
+              guidance + " Unit: blocks. Allowed range: 0 to 12.",
+              depth.getAccessibleContext().getAccessibleDescription());
+          assertReadable(note, size.width == 260);
+          assertReadable(footer, false);
+          assertNull(SwingUtilities.getAncestorOfClass(JViewport.class, footer));
+          var footerBounds =
+              SwingUtilities.convertRectangle(footer.getParent(), footer.getBounds(), inspector);
+          assertTrue(
+              new Rectangle(inspector.getSize()).contains(footerBounds),
+              "The footer fits inside the Inspector.");
+        });
+  }
+
+  private static void assertRouteType(JComponent form) {
+    var choice = assertInstanceOf(DescribedMenu.class, named(form, "field-mode"));
+    var selected = choice.combo().getSelectedItem();
+    assertTrue(selected instanceof DescribedMenu.Option<?>, String.valueOf(selected));
+    assertEquals("bridge", ((DescribedMenu.Option<?>) selected).value());
+    assertEquals(List.of("At ground level", "In a tunnel", "On a bridge"), choiceLabels(choice));
+  }
+
+  private static void revealDepth(JTextField depth, Prose note) {
+    var viewport =
+        assertInstanceOf(
+            JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, depth));
+    var page = assertInstanceOf(JComponent.class, viewport.getView());
+    var field = SwingUtilities.convertRectangle(depth, new Rectangle(depth.getSize()), page);
+    var description = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
+    assertTrue(depth.isVisible() && field.width > 0 && field.height > 0);
+    assertTrue(field.y + field.height <= description.y, "The description follows its field.");
+    page.scrollRectToVisible(field.union(description));
+    assertTrue(
+        viewport.getViewRect().contains(field.union(description)), "Both fit in the viewport.");
+  }
+
+  private static void assertReadable(Prose prose, boolean wraps) {
+    assertTrue(prose.isVisible() && prose.getWidth() > 0 && prose.getHeight() > 0, prose::getName);
+    assertTrue(
+        new Rectangle(prose.getParent().getSize()).contains(prose.getBounds()), prose::getName);
+    var insets = prose.getInsets();
+    int width = prose.getWidth() - insets.left - insets.right;
+    var metrics = prose.getFontMetrics(prose.getFont());
+    assertTrue(width > 0);
+    if (wraps) {
+      assertTrue(metrics.stringWidth(prose.getText()) > width, "The narrow note needs wrapping.");
+      assertTrue(prose.getHeight() >= 2 * metrics.getHeight(), "The narrow note wraps.");
     }
-    return image;
+    assertTrue(prose.getHeight() >= prose.getPreferredSize().height, "All lines fit.");
   }
 
   private static NumberField numberField(Component root, String name) {
@@ -313,12 +370,6 @@ class RealInspectorRefreshTest {
       result.add(option.label());
     }
     return result;
-  }
-
-  private static void layout(Container component) {
-    component.doLayout();
-    for (var child : component.getComponents())
-      if (child instanceof Container container) layout(container);
   }
 
   private static void installTraceSolution(Path site) throws Exception {

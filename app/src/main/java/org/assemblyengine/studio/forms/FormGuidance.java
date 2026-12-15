@@ -8,10 +8,13 @@ import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.kit.DescribedMenu;
+import org.assemblyengine.studio.ui.kit.NumberField;
 
 /// Presents persistent notes and the supplementary help shared by hover and keyboard focus.
 final class FormGuidance {
@@ -55,20 +58,35 @@ final class FormGuidance {
     return note;
   }
 
-  static Optional<Prose> description(MemberPresentation presentation) {
-    return presentation.description().filter(text -> !text.isBlank()).map(FormGuidance::note);
+  static Optional<Prose> description(MemberPresentation presentation, String field) {
+    return presentation
+        .description()
+        .filter(text -> !text.isBlank())
+        .map(text -> {
+          var description = note(text);
+          description.setName("description-" + field);
+          return description;
+        });
   }
 
-  static void addFieldDescription(Consumer<JComponent> add, MemberPresentation presentation) {
-    description(presentation)
+  static void addFieldDescription(
+      Consumer<JComponent> add, MemberPresentation presentation, ShapeId field) {
+    description(presentation, MemberInputs.suffix(field))
         .ifPresent(note -> {
           note.setBorder(Ui.pad(0, StudioTheme.px("space-24"), 0, 0));
           add.accept(note);
         });
   }
 
-  /// A described row already has accessible prose. Its help strip only adds the declared default.
-  /// Controls without that prose can still use the full member help.
+  /// The same declaration help is available when exploring the form or focusing its editor.
+  static void describeControl(JComponent control, MemberPresentation presentation) {
+    String help = presentation.help();
+    if (help.isBlank()) return;
+    if (control instanceof NumberField number) number.setGuidance(help);
+    else if (control instanceof DescribedMenu<?> menu) menu.setGuidance(help);
+  }
+
+  /// A row with a persistent description only adds its declared default to the footer.
   static String besideDescription(MemberPresentation presentation) {
     return presentation.defaultValue().map(value -> defaultHint(presentation, value)).orElse("");
   }

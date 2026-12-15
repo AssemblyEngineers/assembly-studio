@@ -5,6 +5,7 @@ import java.awt.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.StringJoiner;
 import java.util.function.Consumer;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JComboBox;
@@ -13,6 +14,7 @@ import javax.swing.JList;
 import javax.swing.JPopupMenu;
 import javax.swing.ListCellRenderer;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 
@@ -36,6 +38,7 @@ public final class DescribedMenu<T> extends StudioPanel {
   private String disabledReason;
   private String invalidMessage;
   private String sourceDescription;
+  private String guidance = "";
   private Option<T> beforeMixed;
   private boolean searchable;
   private ChoicePopup<Option<T>> activePopup;
@@ -159,7 +162,7 @@ public final class DescribedMenu<T> extends StudioPanel {
       if (mixed) {
         if (combo.getSelectedIndex() >= 0) beforeMixed = combo.getItemAt(combo.getSelectedIndex());
         combo.setSelectedIndex(-1);
-        description.setText("Mixed values. Choosing sets all.");
+        setDescription("Mixed values. Choosing sets all.");
       } else if (beforeMixed != null) {
         combo.setSelectedItem(beforeMixed);
         beforeMixed = null;
@@ -173,16 +176,29 @@ public final class DescribedMenu<T> extends StudioPanel {
   public void setUnset() {
     setMixed(true);
     setDescription("Not set.");
-    combo.getAccessibleContext().setAccessibleDescription("Not set.");
+  }
+
+  /// Adds guidance about the choice as a whole to the description of its current value.
+  public void setGuidance(String text) {
+    guidance = text;
+    updateTooltip();
+    updateAccessibleDescription();
   }
 
   private void updateEnabled() {
     combo.setEnabled(disabledReason == null && !pending);
     if (!combo.isEnabled()) combo.setPopupVisible(false);
-    combo.setToolTipText(disabledReason);
+    updateTooltip();
     status.setText(disabledReason != null ? disabledReason : pending ? "Saving…" : "");
     status.setVisible(disabledReason != null || pending);
     revalidate();
+  }
+
+  private void updateTooltip() {
+    if (guidance.isEmpty()) combo.setToolTipText(disabledReason);
+    else
+      combo.setToolTipText(
+          Html.literal(disabledReason == null ? guidance : disabledReason + " " + guidance));
   }
 
   private void selectionChanged() {
@@ -202,27 +218,31 @@ public final class DescribedMenu<T> extends StudioPanel {
     error.setVisible(message != null && !message.isEmpty());
     revalidate();
     combo.putClientProperty("JComponent.outline", message == null ? null : "error");
-    showDescription();
+    updateAccessibleDescription();
   }
 
   void setSourceDescription(String sourceDescription) {
     this.sourceDescription = sourceDescription;
-    showDescription();
+    updateAccessibleDescription();
   }
 
   private void showDescription() {
-    if (combo.getSelectedItem() instanceof Option<?> option) {
-      setDescription(option.description());
-      String spoken = option.description();
-      if (sourceDescription != null) spoken += " " + sourceDescription;
-      if (invalidMessage != null) spoken += " " + invalidMessage;
-      combo.getAccessibleContext().setAccessibleDescription(spoken);
-    }
+    if (combo.getSelectedItem() instanceof Option<?> option) setDescription(option.description());
   }
 
   private void setDescription(String text) {
     description.setText(text);
     description.getAccessibleContext().setAccessibleName(text);
+    updateAccessibleDescription();
+  }
+
+  private void updateAccessibleDescription() {
+    var spoken = new StringJoiner(" ");
+    if (!guidance.isEmpty()) spoken.add(guidance);
+    if (!description.getText().isEmpty()) spoken.add(description.getText());
+    if (sourceDescription != null) spoken.add(sourceDescription);
+    if (invalidMessage != null) spoken.add(invalidMessage);
+    combo.getAccessibleContext().setAccessibleDescription(spoken.toString());
   }
 
   private void openOptions() {

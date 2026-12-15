@@ -1114,7 +1114,7 @@ public final class MemberForm extends StudioPanel {
     } else {
       scalarRows(rows, m, p, value, defaultValue, inactive);
     }
-    FormGuidance.description(p).ifPresent(rows::add);
+    FormGuidance.description(p, m.name()).ifPresent(rows::add);
     if (!errors.containsKey(memberAddress)) rows.add(refusalRow(memberAddress, false));
     return Ui.column(0, rows.toArray(Component[]::new));
   }
@@ -1144,7 +1144,7 @@ public final class MemberForm extends StudioPanel {
     onRowAction(add, new ShapeId(m.name(), -1, null), "inspector.addRow");
     focusTargets.put(m.name(), add);
     var label = line(add, Ui.small("Required", "text-secondary"));
-    return FormGuidance.description(p)
+    return FormGuidance.description(p, m.name())
         .map(description -> Ui.column(0, label, description))
         .orElse(label);
   }
@@ -1161,7 +1161,7 @@ public final class MemberForm extends StudioPanel {
     }
     rows.add(note(inactive));
     rows.add(refusalRow(memberAddress, false));
-    FormGuidance.description(p).ifPresent(rows::add);
+    FormGuidance.description(p, m.name()).ifPresent(rows::add);
     return Ui.column(0, rows.toArray(Component[]::new));
   }
 
@@ -1214,7 +1214,8 @@ public final class MemberForm extends StudioPanel {
     } else if (!hasShape) {
       fieldRows(rows::add, m, index, field, record.get(field.name()), inactiveField, true);
     } else {
-      FormGuidance.addFieldDescription(rows::add, p.field(field.name()));
+      FormGuidance.addFieldDescription(
+          rows::add, p.field(field.name()), new ShapeId(m.name(), index, field.name()));
     }
   }
 
@@ -1540,7 +1541,7 @@ public final class MemberForm extends StudioPanel {
     add.accept(row);
     add.accept(refusalRow(address, true));
     addLevelNote(add, control, binding, true);
-    if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp);
+    if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp, address);
   }
 
   private void addLevelNote(
@@ -1595,6 +1596,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private FormRow memberRow(MemberPresentation presentation, JComponent control, ShapeId address) {
+    FormGuidance.describeControl(control, presentation);
     var label = Html.literal(presentation.label());
     if (!(control instanceof NumberField number)) return new FormRow(label, control);
     var lifetime = inputs;

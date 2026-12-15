@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,8 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.FocusEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,9 +26,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JSplitPane;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
@@ -34,8 +37,10 @@ import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -285,31 +290,74 @@ class EditorAndInspectorLiveTest {
           () -> text(view.elementInspector()).contains("Bowl floor not set"),
           () -> text(view.elementInspector()),
           "the bowl floor message");
-      SwingUtilities.invokeAndWait(() -> {
-        for (int pass = 0; pass < 4; pass++) layout(view);
-        var row = named(view.elementInspector(), "shape-facts-points--1");
-        if (row != null) assertTrue(text(row).contains("Bowl floor not set"), text(row));
-        var shape = (DescribedMenu<?>) named(view.elementInspector(), "field-shape");
-        assertNotNull(shape);
-        var target = shape.combo();
-        target.dispatchEvent(
-            new MouseEvent(target, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
-        for (int pass = 0; pass < 4; pass++) layout(view);
-        var help = (JTextArea) named(view.elementInspector(), "inspectorSettingHelp");
-        assertTrue(help.isShowing() || help.isVisible());
-        assertTrue(help.getText().startsWith("Choose whether to raise or lower"), help.getText());
-        var metrics = help.getFontMetrics(help.getFont());
-        assertTrue(
-            metrics.stringWidth(help.getText()) > help.getWidth(),
-            "The help is longer than one line at the dock's width");
-        assertTrue(
-            help.getHeight() >= 2 * metrics.getHeight(), "The help wraps: " + help.getBounds());
-        assertTrue(help.getWidth() <= help.getParent().getWidth());
-      });
-      ReviewScreenshotTest.shoot("bowl-floor-not-set-help", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot(
+          "bowl-floor-not-set-help", theme, view, WINDOW, () -> assertBowlHelp(view));
+      ReviewScreenshotTest.shoot(
+          "bowl-floor-not-set-help-compact",
+          theme,
+          view,
+          new Dimension(960, 640),
+          () -> assertBowlHelp(view));
     } finally {
       live.close();
     }
+  }
+
+  private static void assertBowlHelp(WorkspaceView view) {
+    view.dockHost().showPane("inspector");
+    for (int pass = 0; pass < 4; pass++) layout(view);
+    assertEquals("inspector", view.dockHost().selectedTaskPane());
+    var inspector = view.elementInspector();
+    var row = named(inspector, "shape-facts-points--1");
+    assertNotNull(row);
+    assertTrue(text(row).contains("Bowl floor not set"), text(row));
+    var shape = assertInstanceOf(DescribedMenu.class, named(inspector, "field-shape"));
+    var target = shape.combo();
+    var note = assertInstanceOf(Prose.class, named(inspector, "description-shape"));
+    var footer = assertInstanceOf(Prose.class, named(inspector, "inspectorSettingHelp"));
+    String description =
+        "Choose whether to raise or lower the ground along a line or inside an outline.";
+    assertEquals(description, note.getText());
+    assertEquals(description, note.getAccessibleContext().getAccessibleName());
+    var inspectorText = text(inspector);
+    assertTrue(inspectorText.contains(description));
+    assertEquals(inspectorText.indexOf(description), inspectorText.lastIndexOf(description));
+    target.dispatchEvent(new MouseEvent(target, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
+    assertEquals("", footer.getText());
+    assertNull(footer.getToolTipText());
+    var visibleHelp = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), target);
+    target.scrollRectToVisible(new Rectangle(target.getSize()).union(visibleHelp));
+    row.dispatchEvent(new MouseEvent(row, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
+    assertEquals(new ShapeId("points", -1, null), view.shapesForTest().hovered().orElseThrow());
+    assertTrue(target.isFocusable() && target.isEnabled());
+    KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .redispatchEvent(
+            target,
+            new FocusEvent(
+                target, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.TRAVERSAL_FORWARD));
+    assertTrue(view.shapesForTest().hovered().isEmpty(), "Keyboard focus has reached the menu.");
+    assertEquals("", footer.getText());
+    assertEquals("Landform shape", target.getAccessibleContext().getAccessibleName());
+    assertEquals(description, target.getToolTipText());
+    assertEquals(
+        description
+            + " Lower ground inside an outline, with the deepest cut farthest from its edge.",
+        target.getAccessibleContext().getAccessibleDescription());
+    assertBowlHelpFits(target, note);
+    var center = SwingUtilities.convertPoint(note, note.getWidth() / 2, note.getHeight() / 2, view);
+    assertEquals(note, SwingUtilities.getDeepestComponentAt(view, center.x, center.y));
+  }
+
+  private static void assertBowlHelpFits(JComponent target, Prose note) {
+    assertEquals(new Rectangle(target.getSize()), target.getVisibleRect(), "The menu fits.");
+    assertTrue(note.isVisible());
+    assertTrue(note.getWidth() > 0 && note.getWidth() <= note.getParent().getWidth());
+    var metrics = note.getFontMetrics(note.getFont());
+    assertTrue(metrics.stringWidth(note.getText()) > note.getWidth(), "The dock needs wrapping.");
+    assertTrue(note.getHeight() >= 2 * metrics.getHeight(), "The note wraps: " + note.getBounds());
+    assertTrue(note.getHeight() >= note.getPreferredSize().height, "All lines fit.");
+    assertEquals(
+        new Rectangle(note.getSize()), note.getVisibleRect(), "The whole note is visible.");
   }
 
   private static Rectangle rect(JTextComponent source, int offset) {

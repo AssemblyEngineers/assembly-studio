@@ -54,6 +54,7 @@ public final class NumberField extends StudioPanel {
   private Refusal refusal;
   private String disabledReason;
   private String sourceDescription;
+  private String guidance = "";
   private boolean commitOnFocusLost = true;
   private boolean selectOnFocus;
   private boolean updatingText;
@@ -505,6 +506,13 @@ public final class NumberField extends StudioPanel {
     updateDescription();
   }
 
+  /// Keeps declaration help alongside the range and edit state, which can change while focused.
+  public void setGuidance(String text) {
+    guidance = text;
+    updateTooltip();
+    updateDescription();
+  }
+
   private String rangeDescription() {
     String range = rangeText();
     return range.isEmpty() ? null : "Allowed range: " + range + ".";
@@ -512,12 +520,15 @@ public final class NumberField extends StudioPanel {
 
   private void updateTooltip() {
     String range = rangeDescription();
-    if (range == null) {
+    if (range == null && guidance.isEmpty()) {
       input.setToolTipText(disabledReason);
-    } else {
-      input.setToolTipText(
-          tooltipText(disabledReason == null ? range : disabledReason + " " + range));
+      return;
     }
+    var parts = new StringJoiner(" ");
+    if (disabledReason != null) parts.add(disabledReason);
+    if (!guidance.isEmpty()) parts.add(guidance);
+    if (range != null) parts.add(range);
+    input.setToolTipText(tooltipText(parts.toString()));
   }
 
   private String tooltipText(String text) {
@@ -530,6 +541,7 @@ public final class NumberField extends StudioPanel {
 
   private void updateDescription() {
     var parts = new StringJoiner(" ");
+    if (!guidance.isEmpty()) parts.add(guidance);
     if (!unit.getText().isEmpty()) parts.add("Unit: " + unit.getText() + ".");
     String range = rangeDescription();
     if (range != null) parts.add(range);
