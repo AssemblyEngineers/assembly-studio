@@ -151,7 +151,8 @@ class HorizontalPathGripIntegrationTest {
     layout(workspace);
     assertEquals(EDIT_IN_TOP, workspace.unavailableReason("inspector.editWithKeys"));
     var solver = assertInstanceOf(JTextArea.class, visibleNotice(pane, "previewSolvingElements"));
-    assertEquals("Solved with prepare.", solver.getText());
+    assertEquals("Go to prepare for this element’s solve controls.", solver.getText());
+    assertEquals(solver.getText(), solver.getAccessibleContext().getAccessibleName());
     var guidance = assertInstanceOf(JLabel.class, visibleNotice(pane, "previewReadout"));
     assertTrue(guidance.getText().contains(EDIT_IN_TOP), guidance.getText());
     assertTrue(guidance.getAccessibleContext().getAccessibleName().contains(EDIT_IN_TOP));

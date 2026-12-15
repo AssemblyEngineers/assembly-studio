@@ -18,6 +18,7 @@ import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +45,7 @@ import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -527,18 +529,19 @@ class LiveSelectionTest {
       assertEquals(
           "berm", edt(() -> view.elementInspector().currentMembers().members().element().name()));
       ReviewScreenshotTest.shootEveryTheme("select-landform-grip", view, WINDOW);
+      editLandformHeight(live);
       await(
           () -> edt(() -> named(view.view3dPane(), "previewGoToSolvingElement") != null),
           () -> "The landform did not name its solving element");
       SwingUtilities.invokeAndWait(() -> {
         var sentence = (JTextComponent) named(view.view3dPane(), "previewSolvingElements");
-        assertEquals("Solved with grade.", sentence.getText());
+        assertEquals("Go to grade for this element’s solve controls.", sentence.getText());
+        assertEquals(sentence.getText(), sentence.getAccessibleContext().getAccessibleName());
         assertNotEquals(
             "Solve to make cells.", view.view3dPane().designState().preview().orElse(""));
       });
       ReviewScreenshotTest.shootEveryTheme("landform-solving-element", view, WINDOW);
-      SwingUtilities.invokeAndWait(
-          () -> ((JButton) named(view.view3dPane(), "previewGoToSolvingElement")).doClick(0));
+      SwingUtilities.invokeAndWait(() -> goToSolveOwnerWithSpace(live));
       await(() ->
           edt(() ->
               view.elementInspector().currentMembers() != null
@@ -547,6 +550,31 @@ class LiveSelectionTest {
                           view.elementInspector().currentMembers().members().element().name())));
     } finally {
       live.close();
+    }
+  }
+
+  private static void editLandformHeight(Earthwork live) throws Exception {
+    var view = live.view();
+    SwingUtilities.invokeAndWait(() -> {
+      var height =
+          assertInstanceOf(JTextField.class, named(view.elementInspector(), "field-height"));
+      live.window().grant(height);
+      height.setText("2");
+      height.postActionEvent();
+    });
+    await(
+        () -> live.engine().diagnostics().stream().anyMatch(d -> SolveStanding.of(d).direct()),
+        () -> "The landform edit did not make grade need a solve: " + live.engine().diagnostics());
+  }
+
+  private static void goToSolveOwnerWithSpace(Earthwork live) {
+    var button = (JButton) named(live.view().view3dPane(), "previewGoToSolvingElement");
+    assertEquals("Go to element", button.getText());
+    assertTrue(button.isFocusable());
+    live.window().grant(button);
+    for (int phase : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED}) {
+      var event = new KeyEvent(button, phase, 0, 0, KeyEvent.VK_SPACE, ' ');
+      assertTrue(SwingUtilities.processKeyBindings(event));
     }
   }
 

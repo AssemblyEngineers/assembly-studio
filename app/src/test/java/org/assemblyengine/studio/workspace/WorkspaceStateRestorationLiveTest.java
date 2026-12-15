@@ -29,6 +29,7 @@ import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -52,6 +53,7 @@ class WorkspaceStateRestorationLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String OUT_OF_DATE = "The design changed after this solve. Solve again.";
+  private static final String BERM_SOLVE_REASON = "Select grade for berm’s solve controls.";
 
   @TempDir Path temporary;
 
@@ -224,24 +226,97 @@ class WorkspaceStateRestorationLiveTest {
       await(
           () -> edt(() -> solve.isVisible() && "Solve grade".equals(solve.getText())),
           () -> "Solve grade did not appear: " + edt(solve::getText));
+      assertTrue(
+          edt(() ->
+              view.elementInspector()
+                  .currentMembers()
+                  .members()
+                  .solved()
+                  .containsValue(SolveState.CURRENT)),
+          "The saved grade solve is current");
       var placed = edt(() -> place(view, solve));
       SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
       await(
-          () -> edt(() -> "berm is solved with grade.".equals(solve.getToolTipText())),
+          () -> edt(() -> BERM_SOLVE_REASON.equals(solve.getToolTipText())),
           () -> "Solve did not name berm's solver: " + edt(solve::getToolTipText));
+      var preview = view.view3dPane();
+      await(
+          () -> edt(() -> named(preview, "previewSolvingElements") != null),
+          () -> "The preview did not show where to find the current solve controls");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertTrue(solve.isVisible() && solve.getParent().isVisible(), "Solve keeps its place");
         assertFalse(solve.isEnabled());
         assertEquals("Solve", solve.getText());
         assertEquals(
-            "Solve. berm is solved with grade.", solve.getAccessibleContext().getAccessibleName());
+            "Solve. " + BERM_SOLVE_REASON, solve.getAccessibleContext().getAccessibleName());
+        var ownerNotice = (JTextComponent) named(preview, "previewSolvingElements");
+        assertEquals("Go to grade for this element’s solve controls.", ownerNotice.getText());
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
       ReviewScreenshotTest.shoot("landform-run-widget", theme, view, WINDOW);
     } finally {
       live.close();
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void severalEarthworksCanProvideSolveControlsForOneLandform(Theme theme) throws Exception {
+    var live =
+        open(
+            theme,
+            design ->
+                design
+                    + """
+
+                    earthwork finish {
+                      areas = [{ box = { min = [4, -64, 4] max = [10, -56, 10] } }]
+                      replant = none
+                      fits = [berm]
+                    }
+                    """);
+    var view = live.view();
+    var preview = view.view3dPane();
+    try {
+      var solve = live.solve();
+      String reason = "Select grade or finish for berm’s solve controls.";
+      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+      await(
+          () -> edt(() -> reason.equals(solve.getToolTipText())),
+          () -> "Solve did not name both earthworks: " + edt(solve::getToolTipText));
+      await(
+          () -> edt(() -> named(preview, "previewSolvingElements") != null),
+          () -> "The preview did not show both earthworks: " + live.engine().diagnostics());
+      ReviewScreenshotTest.shoot(
+          "landform-solving-elements-narrow",
+          theme,
+          preview,
+          new Dimension(250, 520),
+          () -> {
+            assertFalse(solve.isEnabled());
+            assertEquals("Solve. " + reason, solve.getAccessibleContext().getAccessibleName());
+            assertNarrowSolveOwnerNotice(preview);
+          });
+    } finally {
+      live.close();
+    }
+  }
+
+  private static void assertNarrowSolveOwnerNotice(Container preview) {
+    var sentence = (JTextComponent) named(preview, "previewSolvingElements");
+    var action = (JButton) named(preview, "previewGoToSolvingElement");
+    assertEquals("Go to grade or finish for this element’s solve controls.", sentence.getText());
+    assertEquals(sentence.getText(), sentence.getAccessibleContext().getAccessibleName());
+    assertEquals("Go to element…", action.getText());
+    assertEquals(action.getText(), action.getAccessibleContext().getAccessibleName());
+    assertEquals("scene.go-to-solving-element", action.getClientProperty("studio.actionId"));
+    assertTrue(action.isFocusable());
+    assertTrue(sentence.getHeight() > sentence.getFontMetrics(sentence.getFont()).getHeight());
+    assertEquals(sentence.getHeight(), sentence.getPreferredSize().height);
+    assertEquals(new Rectangle(sentence.getSize()), sentence.getVisibleRect());
+    assertEquals(new Rectangle(action.getSize()), action.getVisibleRect());
+    assertFalse(bounds(sentence, preview).intersects(bounds(action, preview)));
   }
 
   @ParameterizedTest
@@ -285,7 +360,7 @@ class WorkspaceStateRestorationLiveTest {
       }
       var solve = live.solve();
       await(
-          () -> edt(() -> "berm is solved with grade.".equals(solve.getToolTipText())),
+          () -> edt(() -> BERM_SOLVE_REASON.equals(solve.getToolTipText())),
           () ->
               "Solve did not name berm's solver: "
                   + edt(solve::getToolTipText)

@@ -25,6 +25,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.SolveOwnerText;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
@@ -202,7 +203,7 @@ final class PreviewNotices {
 
   void solveOwners(List<String> owners) {
     hasSolveOwners = !owners.isEmpty();
-    solveText.setText(hasSolveOwners ? "Solved with " + String.join(", ", owners) + "." : "");
+    solveText.setText(SolveOwnerText.preview(owners));
     solveText.getAccessibleContext().setAccessibleName(solveText.getText());
     solveAction.setText(owners.size() > 1 ? "Go to element…" : "Go to element");
   }

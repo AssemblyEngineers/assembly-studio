@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -89,9 +90,12 @@ class PreviewNoticesTest {
       throws Exception {
     onEdt(fixture -> {
       var notices = fixture.notices;
-      notices.solveOwners(List.of("prepare"));
+      notices.solveOwners(List.of("prepare", "grade", "finish"));
       fixture.refreshPathHint(ViewMode.ELEVATION, true);
-      assertNotNull(named(notices.slot(), "previewSolvingElements"));
+      var guidance =
+          assertInstanceOf(JTextArea.class, named(notices.slot(), "previewSolvingElements"));
+      assertEquals(
+          "Go to prepare, grade, or finish for this element’s solve controls.", guidance.getText());
       var owner =
           assertInstanceOf(JButton.class, named(notices.slot(), "previewGoToSolvingElement"));
       assertEquals("scene.go-to-solving-element", owner.getClientProperty("studio.actionId"));

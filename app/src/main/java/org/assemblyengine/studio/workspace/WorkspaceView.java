@@ -2320,10 +2320,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var name = selection.current();
     if (name == null) return ElementSelection.SELECT_TO_SOLVE;
     if (!solveOwners.isEmpty())
-      return name
-          + " is solved with "
-          + String.join(", ", solveOwners.stream().map(LanguageServer.Element::name).toList())
-          + ".";
+      return org.assemblyengine.studio.ui.SolveOwnerText.disabledSolve(
+          name, solveOwners.stream().map(LanguageServer.Element::name).toList());
     return extensions.missingSolveReason(true);
   }
 
