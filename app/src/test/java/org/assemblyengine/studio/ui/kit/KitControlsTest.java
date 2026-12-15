@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -331,7 +334,7 @@ final class KitControlsTest {
   }
 
   @Test
-  void boxRejectsConflictingAxis() throws Exception {
+  void boxRejectsMaximumBelowAcceptedMinimum() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var box =
@@ -341,10 +344,67 @@ final class KitControlsTest {
       box.maximum().axis(0).input().setText("2");
       box.maximum().axis(0).commit();
       assertNull(result.get());
-      assertTrue(box.maximum().axis(0).invalidMessage().contains("Max X"));
+      assertEquals("Max X must be 4 or more.", box.maximum().axis(0).invalidMessage());
       box.maximum().axis(0).input().setText("12");
       box.maximum().axis(0).commit();
       assertEquals(12, result.get().x());
+    });
+  }
+
+  @Test
+  void boxCorrectsTheSubmittedMinimumWithoutIncludingOtherDrafts() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var acceptedMin = new BoxField.Point(34, 66, 99);
+      var acceptedMax = new BoxField.Point(34, 69, 99);
+      var box = new BoxField("Box", acceptedMin, acceptedMax);
+      var minY = box.minimum().axis(1);
+      var maxY = box.maximum().axis(1);
+      var commits = new AtomicInteger();
+      box.onCommit((min, max) -> {
+        assertEquals(acceptedMax, min);
+        assertEquals(acceptedMax, max);
+        commits.incrementAndGet();
+      });
+
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var previousOwner = previous.getFocusOwner();
+      var focus =
+          new DefaultKeyboardFocusManager() {
+            void assign(Component component) {
+              setGlobalFocusOwner(component);
+            }
+          };
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      try {
+        maxY.input().setText("75");
+        focus.assign(minY.input());
+        minY.input().setText("74");
+        minY.input().postActionEvent();
+        assertEquals("Min Y must be 69 or less.", minY.invalidMessage());
+        assertNull(maxY.invalidMessage());
+        assertTrue(minY.input().isFocusOwner());
+        assertEquals("74", minY.input().getText());
+        assertEquals(66, minY.value());
+        assertEquals(acceptedMin, box.minimumValue());
+        assertEquals(acceptedMax, box.maximumValue());
+        assertEquals("1 × 4 × 1", box.sizeText());
+        assertEquals(0, commits.get());
+
+        focus.assign(maxY.input());
+        maxY.input().postActionEvent();
+        assertEquals(0, commits.get());
+        focus.assign(minY.input());
+        minY.input().setText("69");
+        minY.input().postActionEvent();
+        minY.input().postActionEvent();
+        assertEquals(1, commits.get());
+        assertNull(minY.invalidMessage());
+        assertEquals("75", maxY.input().getText());
+      } finally {
+        focus.assign(previousOwner);
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
     });
   }
 

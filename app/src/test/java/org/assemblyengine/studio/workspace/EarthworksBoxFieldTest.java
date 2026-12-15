@@ -83,7 +83,7 @@ final class EarthworksBoxFieldTest {
     var axis = box.maximum().axis(0);
     axis.input().setText("3");
     axis.input().postActionEvent();
-    assertEquals("Max X must be at least min X (4).", axis.invalidMessage());
+    assertEquals("Max X must be 4 or more.", axis.invalidMessage());
     assertEquals("3", axis.input().getText());
     assertEquals(ORIGINAL_MAX, box.maximumValue());
     assertEquals("7 × 9 × 7", box.sizeText());

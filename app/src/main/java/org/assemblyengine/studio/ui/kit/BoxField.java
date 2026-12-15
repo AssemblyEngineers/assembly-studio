@@ -140,20 +140,22 @@ public final class BoxField extends StudioPanel {
     revalidate();
   }
 
-  private void submit(boolean low, int axis, long value) {
+  private void submit(boolean editingMinimum, int axis, long value) {
     for (int index = 0; index < 3; index++) {
       if (minimum.axis(index).invalidMessage() != null
           || maximum.axis(index).invalidMessage() != null) return;
     }
-    // Other axes may contain drafts. Only the submitted axis changes in the proposal.
+    // Other drafts cannot change the proposal or the limit it is checked against.
     var base = accepted;
-    Point lo = low ? base.minimum().with(axis, value) : base.minimum();
-    Point hi = low ? base.maximum() : base.maximum().with(axis, value);
+    Point lo = editingMinimum ? base.minimum().with(axis, value) : base.minimum();
+    Point hi = editingMinimum ? base.maximum() : base.maximum().with(axis, value);
     if (lo.axis(axis) > hi.axis(axis)) {
-      String letter = "XYZ".substring(axis, axis + 1);
+      char letter = "XYZ".charAt(axis);
       String text =
-          "Max " + letter + " must be at least min " + letter + " (" + lo.axis(axis) + ").";
-      (low ? minimum : maximum).axis(axis).setInvalidMessage(text);
+          editingMinimum
+              ? "Min " + letter + " must be " + hi.axis(axis) + " or less."
+              : "Max " + letter + " must be " + lo.axis(axis) + " or more.";
+      (editingMinimum ? minimum : maximum).axis(axis).setInvalidMessage(text);
       return;
     }
     setInvalidMessage(null);
