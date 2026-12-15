@@ -480,7 +480,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     return marks.after();
   }
 
-  /// What the checkpoint's view says under its title, for tests.
+  /// The checkpoint's cell explanation, for tests.
   String beforeSays() {
     return before.explanation.isVisible() ? before.explanation.getText() : "";
   }
@@ -495,12 +495,12 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     return after.detailsText();
   }
 
-  /// What the proposal's view says under its title, for tests.
+  /// The proposal's cell explanation, for tests.
   String afterSays() {
     return after.explanation.isVisible() ? after.explanation.getText() : "";
   }
 
-  /// Whether both views draw the world and marks even when they have no design cells.
+  /// Whether both sides have received the comparison, even when cells are missing.
   boolean bothAvailable() {
     return before.available && after.available;
   }
@@ -537,6 +537,8 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     private final java.util.List<Runnable> listeners =
         new java.util.concurrent.CopyOnWriteArrayList<>();
     final Prose explanation = Prose.small("", "text-secondary");
+    private final Prose graphicsNotice =
+        Prose.small("3D view unavailable. Leave Review and return to try again.", "warning-text");
     // The exact answer behind missing cells, under Details; empty while there is none.
     final StudioPanel details = new StudioPanel(new BorderLayout());
     private Optional<Review.Unread> shownUnread = Optional.empty();
@@ -544,6 +546,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     private final FrameMailbox frameMailbox =
         new FrameMailbox(this::presentLatestFrame, this::showGraphicsFailure);
     private volatile RenderThread renderer;
+    private boolean graphicsFailed;
     RenderThread.Frame frame;
     RenderThread.Params lastParams;
     boolean available;
@@ -560,12 +563,19 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       super(new BorderLayout());
       this.was = was;
       StudioTheme.bg(this, "surface-canvas");
+      graphicsNotice.setName(was ? "reviewBeforeGraphicsNotice" : "reviewAfterGraphicsNotice");
+      graphicsNotice.setVisible(false);
       explanation.setVisible(false);
       details.setOpaque(false);
       details.setVisible(false);
       caption =
           PaneContent.header(
-              Ui.column(StudioTheme.px("space-4"), Ui.title(title), explanation, details));
+              Ui.stack(
+                  StudioTheme.px("space-4"),
+                  Ui.title(title),
+                  graphicsNotice,
+                  explanation,
+                  details));
       setName(was ? "reviewBeforeCanvas" : "reviewAfterCanvas");
       add(caption, BorderLayout.NORTH);
       getAccessibleContext().setAccessibleName(title);
@@ -602,8 +612,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
         String missing,
         String caution,
         Optional<Review.Unread> unread) {
-      // Both views always draw the world and the marks: a missing set of cells is said under the
-      // title, and never leaves one view empty beside a view that shows the change.
+      // Missing cells have their own explanation. The world and marks can still be drawn.
       available = true;
       var say = file.isPresent() ? caution : missing;
       explanation.setText(say);
@@ -664,9 +673,16 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
 
     private void showGraphicsFailure(Throwable cause) {
-      if (closed) return;
-      explanation.setText("3D view unavailable");
-      explanation.setToolTipText(cause.toString());
+      if (closed || graphicsFailed) return;
+      // Only a new comparison can attach another renderer. Seal this mailbox before a late
+      // readback can appear under outlines from a subsequent cell refresh.
+      graphicsFailed = true;
+      closeFrames();
+      stopRenderer();
+      graphicsNotice.setToolTipText(cause.toString());
+      graphicsNotice.setVisible(true);
+      revalidate();
+      repaint();
     }
 
     @Override
@@ -674,6 +690,12 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       super.paintComponent(graphics);
       if (closed || !available || getWidth() <= 0 || getHeight() <= 0) return;
       fit(getWidth(), getHeight(), caption.getHeight());
+      if (!graphicsFailed) updateRenderer();
+      if (frame != null) graphics.drawImage(frame.image(), 0, 0, getWidth(), getHeight(), null);
+      paintOutlines((Graphics2D) graphics);
+    }
+
+    private void updateRenderer() {
       var bg = getBackground();
       if (lastParams == null
           || lastParams.width() != getWidth()
@@ -697,8 +719,6 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
           renderer = RenderThread.start(this, lastParams, this::attachFrameSink);
         else renderer.update(lastParams);
       }
-      if (frame != null) graphics.drawImage(frame.image(), 0, 0, getWidth(), getHeight(), null);
-      paintOutlines((Graphics2D) graphics);
     }
 
     /// Draws the outlines of the changed shapes over the view, on this side's own mark: the dashed
@@ -726,11 +746,19 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     }
 
     void closeSide() {
+      closeFrames();
+      cells.close();
+      marks.close();
+      stopRenderer();
+    }
+
+    private void closeFrames() {
       var shown = frame;
       frame = null;
       frameMailbox.close(shown);
-      cells.close();
-      marks.close();
+    }
+
+    private void stopRenderer() {
       var old = renderer;
       renderer = null;
       if (old != null) old.requestStop();

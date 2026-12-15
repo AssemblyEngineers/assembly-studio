@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -11,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,8 +30,11 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.RenderThread.Frame;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// The two views of a review show the same thing: the same camera, framed on what changed, and the
 /// same layers, whether or not the engine has the cells yet.
@@ -115,14 +120,7 @@ class ReviewComparisonTest {
 
   @Test
   void eachSideKeepsOnlyTheNewestPendingFrameAndReturnsItsFramesOnClose() throws Exception {
-    var open =
-        new FutureTask<>(() -> {
-          StudioTheme.install(Theme.DARK);
-          return new ReviewComparison(
-              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
-        });
-    SwingUtilities.invokeAndWait(open);
-    var comparison = open.get();
+    var comparison = openComparison(Theme.DARK);
     var beforeFrames = List.of(new Frame(), new Frame(), new Frame());
     var afterFrames = List.of(new Frame(), new Frame(), new Frame());
     var beforePending = new Frame();
@@ -178,6 +176,147 @@ class ReviewComparisonTest {
     } finally {
       SwingUtilities.invokeAndWait(comparison::close);
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void graphicsFailureRetiresOnlyItsSideAndSurvivesCellRefresh(Theme theme) throws Exception {
+    var file = Optional.of(DesignCellsFile.readAt(CHANGES.resolve("after.json")));
+    var read = review("", file, file);
+    var comparison = openComparison(theme);
+    var shown = new Frame();
+    var pending = new Frame();
+    var late = new Frame();
+    var checkpoint = new Frame();
+    var updatedCheckpoint = new Frame();
+    var failure = new IllegalStateException("Cannot draw a frame");
+    try {
+      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
+      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      SwingUtilities.invokeAndWait(
+          () -> comparison.showReview(read, List.of(), moved(), null, false));
+      before.sink().frame(checkpoint);
+      after.sink().frame(shown);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(comparison.drawn());
+        assertSame(shown, after.side().frame);
+        assertEquals("", comparison.afterSays(), "a clean read has no cell explanation");
+        // Queue failure before the pending frame's presentation, so both frames are owned at
+        // failure.
+        publishWhileEdtIsBusy(() -> {
+          after.sink().failed(failure);
+          after.sink().frame(pending);
+        });
+      });
+      var paintRefresh =
+          new FutureTask<>(() -> {
+            assertNull(after.side().frame, "failure must retire the displayed frame");
+            assertEquals(List.of(pending, shown), after.returned());
+            assertSame(checkpoint, before.side().frame);
+            assertGraphicsNotice(after.side(), failure);
+            return paintDuringCellRefresh(comparison, after.side(), read, failure);
+          });
+      SwingUtilities.invokeAndWait(paintRefresh);
+      var image = paintRefresh.get();
+
+      after.sink().frame(late);
+      before.sink().frame(updatedCheckpoint);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(after.side().frame, "a late frame must not reappear after refresh");
+        assertSame(updatedCheckpoint, before.side().frame);
+        assertEquals(List.of(checkpoint), before.returned());
+        assertFalse(named(before.side(), "reviewBeforeGraphicsNotice").isVisible());
+        comparison.close();
+        comparison.close();
+        assertEquals(List.of(pending, shown, late), after.returned());
+        assertEquals(List.of(checkpoint, updatedCheckpoint), before.returned());
+      });
+      View3dPaneTest.write(image, "review-graphics-failure-" + theme.id());
+    } finally {
+      SwingUtilities.invokeAndWait(comparison::close);
+    }
+  }
+
+  private static BufferedImage paintDuringCellRefresh(
+      ReviewComparison comparison, ReviewComparison.Side after, Review read, Throwable failure) {
+    var refreshed = new ReviewMarks(List.of(span(96)), List.of(span(115)));
+    comparison.showReview(read, List.of(), refreshed, null, true);
+    assertEquals("Some cells are from the last solve.", comparison.afterSays());
+    assertGraphicsNotice(after, failure);
+
+    var unread =
+        review(Review.CELLS_UNREAD, read.before(), Optional.empty())
+            .withUnread(
+                Optional.empty(),
+                Optional.of(
+                    new Review.Unread("No block list is chosen.", "ae/scene/designCells: no")));
+    comparison.showReview(unread, List.of(), refreshed, null, false);
+    assertEquals(Review.CELLS_UNREAD + " No block list is chosen.", comparison.afterSays());
+    assertEquals("ae/scene/designCells: no", comparison.afterDetails());
+    assertGraphicsNotice(after, failure);
+    // Painting the refreshed side would try to attach to the sealed mailbox if it could restart.
+    var image = paintSide(after);
+
+    comparison.showReview(read, List.of(), refreshed, null, false);
+    assertEquals("", comparison.afterSays());
+    assertGraphicsNotice(after, failure);
+    return image;
+  }
+
+  private static BufferedImage paintSide(ReviewComparison.Side side) {
+    side.setSize(300, 320);
+    for (int pass = 0; pass < 3; pass++) layout(side);
+    var image = new BufferedImage(side.getWidth(), side.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      side.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    return image;
+  }
+
+  private static void assertGraphicsNotice(ReviewComparison.Side after, Throwable failure) {
+    var notice = assertInstanceOf(Prose.class, named(after, "reviewAfterGraphicsNotice"));
+    assertTrue(notice.isVisible());
+    assertEquals("3D view unavailable. Leave Review and return to try again.", notice.getText());
+    assertEquals(failure.toString(), notice.getToolTipText());
+  }
+
+  @Test
+  void queuedGraphicsFailureLeavesAClosedComparisonUntouched() throws Exception {
+    var comparison = openComparison(Theme.DARK);
+    try {
+      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      SwingUtilities.invokeAndWait(() -> {
+        comparison.showReview(
+            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty()),
+            List.of(),
+            moved(),
+            null,
+            false);
+        publishWhileEdtIsBusy(
+            () -> after.sink().failed(new IllegalStateException("Renderer stopped")));
+        comparison.close();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(Review.CELLS_UNREAD, comparison.afterSays());
+        assertFalse(named(after.side(), "reviewAfterGraphicsNotice").isVisible());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(comparison::close);
+    }
+  }
+
+  private static ReviewComparison openComparison(Theme theme) throws Exception {
+    var open =
+        new FutureTask<>(() -> {
+          StudioTheme.install(theme);
+          return new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+        });
+    SwingUtilities.invokeAndWait(open);
+    return open.get();
   }
 
   private record FramePublisher(
