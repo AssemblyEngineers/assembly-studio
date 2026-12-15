@@ -69,7 +69,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final JScrollPane railScroll = sidebar(rail);
   private final JPanel top = surface(new BorderLayout(), "surface-panel");
   private final Map<String, Command> nav = new LinkedHashMap<>();
-  private final Map<String, JComponent> pages = new HashMap<>();
+  private final Map<String, PanePage> pages = new HashMap<>();
   private final List<Command> contextual = new ArrayList<>();
   private final JPanel left = deck(), right = deck(), drawer = deck(), source = deck();
   private final JPanel preview = surface(new BorderLayout(), "surface-panel");
@@ -91,7 +91,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private boolean historic, expanded, placing, disposed;
   private String active = "site", pinned, output, document = "editor";
   private final Map<String, PaneRegion> moved = new HashMap<>();
-  private final Map<String, JDialog> floating = new LinkedHashMap<>();
+  private final Map<String, FloatingPane> floating = new LinkedHashMap<>();
   private final Deque<String> closed = new ArrayDeque<>();
   private final DeskLayouts layouts;
   private final OperationStrip operations;
@@ -419,13 +419,13 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var content = pane.component();
     if (pane.id().equals("view3d")) {
       preview.add(content);
-      pages.put(pane.id(), preview);
+      pages.put(pane.id(), new PanePage(preview, List.of()));
       sceneDeck.add(preview, pane.id());
       return;
     }
     if (content instanceof ToolWindow window) window.hideTitle();
     var page = surface(new BorderLayout(), "surface-panel");
-    pages.put(pane.id(), page);
+    var dockedControls = new ArrayList<Command>();
     if (pane.region() != PaneRegion.CENTER) {
       var title = Ui.title(Html.literal(pane.title()));
       title.setIcon(Icons.get(pane.tabIcon()));
@@ -436,18 +436,25 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         case "run", "findings" -> {
           var other = registry.find(pane.id().equals("run") ? "findings" : "run");
           if (other != null)
-            actions.add(command(owner, other.viewAction(), other.title(), other.icon()));
+            addDockedControl(
+                actions,
+                dockedControls,
+                command(owner, other.viewAction(), other.title(), other.icon()));
           if (content instanceof RunPane run) {
             var controls =
                 ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
             if (controls != null) actions.add(controls);
           }
-          actions.add(command(owner, "studio.expand-drawer", "Expand", "axes"));
-          actions.add(command(owner, "studio.close-drawer", "Close", "close"));
+          addDockedControl(
+              actions, dockedControls, command(owner, "studio.expand-drawer", "Expand", "axes"));
+          addDockedControl(
+              actions, dockedControls, command(owner, "studio.close-drawer", "Close", "close"));
         }
         case "site" -> actions.add(link("file.new-design", "New file", "design-file"));
         case "inspector" ->
-            actions.add(
+            addDockedControl(
+                actions,
+                dockedControls,
                 link(
                     "view.pin-inspector",
                     pane.region() == PaneRegion.RIGHT ? "Unpin" : "Pin",
@@ -475,7 +482,29 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     }
     if (pane.id().equals("agent")) page.add(handoff, BorderLayout.SOUTH);
     if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
+    pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls)));
     deck(pane).add(page, pane.id());
+  }
+
+  private static void addDockedControl(JPanel toolbar, List<Command> docked, Command control) {
+    toolbar.add(control);
+    docked.add(control);
+  }
+
+  /// Reparent the same page to retain its controls, listeners and selection. The drawer and
+  /// Inspector placement controls only apply while the page is part of the desk.
+  private record PanePage(JComponent component, List<Command> dockedControls) {
+    void attach(JPanel deck, String id) {
+      if (component.getParent() != deck) deck.add(component, id);
+      dockedControls.forEach(control -> control.setVisible(true));
+    }
+
+    void detachInto(JDialog window) {
+      window.add(component);
+      dockedControls.forEach(control -> control.setVisible(false));
+      // CardLayout hides the outgoing card while removing it. The dialog has no card selector.
+      component.setVisible(true);
+    }
   }
 
   private void rebuildRail() {
@@ -539,8 +568,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     moved.remove(pane.id());
     closed.remove(pane.id());
     if (pane.id().equals(maximized)) maximized = null;
-    var page = pages.remove(pane.id());
-    if (page != null) {
+    var removed = pages.remove(pane.id());
+    if (removed != null) {
+      var page = removed.component();
       contextual.removeIf(button -> SwingUtilities.isDescendingFrom(button, page));
       if (page.getParent() != null) page.getParent().remove(page);
     }
@@ -689,9 +719,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     if (pane == null) return;
     revision++;
     closed.remove(id);
-    var window = floating.get(id);
-    if (window != null) {
-      window.toFront();
+    var detached = floating.get(id);
+    if (detached != null) {
+      detached.window.toFront();
       return;
     }
     if (!id.equals(maximized)) maximized = null;
@@ -794,10 +824,12 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   public String paneContaining(Component focus) {
     if (focus != null) {
       var window = SwingUtilities.getWindowAncestor(focus);
-      for (var entry : floating.entrySet()) if (window == entry.getValue()) return entry.getKey();
+      for (var entry : floating.entrySet())
+        if (window == entry.getValue().window) return entry.getKey();
       for (var pane : registry.panes()) {
-        if (SwingUtilities.isDescendingFrom(focus, pages.getOrDefault(pane.id(), pane.component())))
-          return pane.id();
+        var page = pages.get(pane.id());
+        var surface = page == null ? pane.component() : page.component();
+        if (SwingUtilities.isDescendingFrom(focus, surface)) return pane.id();
       }
     }
     return null;
@@ -920,8 +952,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var id = spec.id();
     if (spec.region() == region) moved.remove(id);
     else moved.put(id, region);
-    var page = pages.get(id);
-    if (page.getParent() != home(spec)) home(spec).add(page, id);
+    pages.get(id).attach(home(spec), id);
   }
 
   @Override
@@ -935,34 +966,30 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private void unfloat(String id) {
-    var dialog = floating.remove(id);
-    if (dialog == null) return;
+    var detached = floating.remove(id);
+    if (detached == null) return;
     var spec = registry.find(id);
-    if (spec != null) home(spec).add(pages.get(id), id);
-    dialog.dispose();
+    if (spec != null) pages.get(id).attach(home(spec), id);
+    detached.window.dispose();
   }
 
   @Override
   public void floatPane(String id) {
     var pane = registry.find(id);
-    if (pane == null || !pane.floatable() || isFloating(id) || GraphicsEnvironment.isHeadless())
-      return;
+    if (pane == null
+        || !pane.floatable()
+        || !pane.closable()
+        || isFloating(id)
+        || GraphicsEnvironment.isHeadless()) return;
     revision++;
-    var dialog =
-        DialogScaffold.floatingPane(
-            this,
-            pane.title(),
-            () -> {
-              dockPane(id);
-              arranged.run();
-            });
     var page = pages.get(id);
-    var size = page.getSize();
+    var size = page.component().getSize();
+    var detached = new FloatingPane(pane);
+    var dialog = detached.window;
     clearSlot(id);
     closed.remove(id);
-    floating.put(id, dialog);
-    dialog.add(page);
-    dialog.add(bar(command(owner, DockActions.DOCK, "Dock pane", "snap")), BorderLayout.SOUTH);
+    floating.put(id, detached);
+    page.detachInto(dialog);
     dialog.setSize(
         Math.max(px("dock-properties-width"), size.width),
         Math.max(px("layout-preview-min-height"), size.height));
@@ -970,6 +997,29 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     sync();
     dialog.setVisible(true);
     DockHost.focusIn(pane.component());
+  }
+
+  private final class FloatingPane {
+    private final String id;
+    private final JDialog window;
+
+    FloatingPane(PaneSpec pane) {
+      id = pane.id();
+      window = DialogScaffold.floatingPane(StudioDesk.this, pane.title(), this::dock);
+      var button = command(owner, DockActions.DOCK, "Dock pane", "snap");
+      button.beforeDispatch(() -> {
+        dock();
+        return true;
+      });
+      window.add(bar(button), BorderLayout.SOUTH);
+    }
+
+    private void dock() {
+      // A dialog's own controls address that pane, even if focus has moved to another window.
+      if (floating.get(id) != this) return;
+      dockPane(id);
+      arranged.run();
+    }
   }
 
   @Override
@@ -1221,7 +1271,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     if (disposed) return;
     disposed = true;
     layouts.close();
-    for (var dialog : floating.values()) dialog.dispose();
+    for (var detached : floating.values()) detached.window.dispose();
     floating.clear();
     stopPanes.run();
     stopActions.run();
