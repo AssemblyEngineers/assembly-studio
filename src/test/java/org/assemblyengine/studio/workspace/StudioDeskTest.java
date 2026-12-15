@@ -21,6 +21,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeListener;
 import java.io.IOException;
@@ -1828,21 +1829,9 @@ class StudioDeskTest {
       SwingUtilities.updateComponentTreeUI(owner);
       owner.dockHost().focusPane("explore");
       if (focus != null) owner.toolsForTest().focusRequest(focus::grant);
-      paint(owner, "earthworks-tools", 1440, 900);
-      var explore = find(owner, Explore.class, null);
-      var description = find(explore, JTextArea.class, area + ".description");
-      description.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              description,
-              java.awt.event.MouseEvent.MOUSE_CLICKED,
-              1,
-              0,
-              1,
-              1,
-              1,
-              false,
-              java.awt.event.MouseEvent.BUTTON1));
     });
+    // Solve and Pad can be ready while Area still waits for the drawing catalog.
+    await("Area ready in Explore", () -> clickAreaDescriptionIfReady(owner, area));
     await(
         "Explore drawing step",
         () -> {
@@ -1858,6 +1847,21 @@ class StudioDeskTest {
     });
     await("drawing cancelled", () -> find(owner, JTextArea.class, "drawingGuide") == null);
     SwingUtilities.invokeAndWait(() -> owner.run("view.preview-labels"));
+  }
+
+  private static boolean clickAreaDescriptionIfReady(WorkspaceView owner, String area) {
+    var explore = find(owner, Explore.class, null);
+    if (explore == null) return false;
+    var command = find(explore, JButton.class, area);
+    var description = find(explore, JTextArea.class, area + ".description");
+    if (command == null || !command.isEnabled() || description == null) return false;
+    paint(owner, "earthworks-tools", 1440, 900);
+    // The Engine can invalidate the catalog while Swing is still showing the enabled row.
+    if (owner.unavailableReason(area) != null) return false;
+    description.dispatchEvent(
+        new MouseEvent(
+            description, MouseEvent.MOUSE_CLICKED, 1, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+    return true;
   }
 
   private static void verifyAreaResize(WorkspaceView view, DeskFocus focus) {
