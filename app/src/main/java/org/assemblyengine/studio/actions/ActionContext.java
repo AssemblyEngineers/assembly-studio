@@ -45,10 +45,25 @@ public interface ActionContext {
     }
   }
 
-  /// The captured identity must remain verifiable until the choice is dispatched. While it is
-  /// current, a fresh capture for the same action refers to the same target. The caller supplies
-  /// the instruction to reopen its own surface.
+  /// While a present capture is current, a fresh capture for the same action binds the same target.
+  /// An absent capture has no dispatchable target, even when a menu can reuse its item.
   record DisplayedTarget(BooleanSupplier current, String changedReason) {
+    private static final BooleanSupplier ABSENT = () -> false;
+
+    public static DisplayedTarget absent(String changedReason) {
+      return new DisplayedTarget(ABSENT, changedReason);
+    }
+
+    boolean isAbsent() {
+      return current == ABSENT;
+    }
+
+    boolean sameBinding(DisplayedTarget other) {
+      if (other == null) return false;
+      if (isAbsent()) return other.isAbsent();
+      return !other.isAbsent() && current.getAsBoolean();
+    }
+
     String unavailableReason() {
       return current.getAsBoolean() ? null : changedReason;
     }

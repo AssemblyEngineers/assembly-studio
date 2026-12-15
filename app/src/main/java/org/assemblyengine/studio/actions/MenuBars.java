@@ -198,13 +198,21 @@ public final class MenuBars {
 
   /// A native callback can outlive the item in the popup. Its target travels with that item.
   private record MenuChoice(JMenu menu, DisplayedTarget target) {
-    private String refusal(JMenuItem item) {
+    private String refusal(JMenuItem item, ActionContext context, String id) {
       // A Swing accelerator runs during its shortcut key event. A mouse or keyboard menu choice
       // uses the displayed target, including when Aqua delivers it later as an action event.
       if (EventQueue.getCurrentEvent() instanceof KeyEvent key
           && KeyStroke.getKeyStrokeForEvent(key).equals(item.getClientProperty(KeyStroke.class)))
         return null;
-      var reason = target.unavailableReason();
+      if (target.isAbsent()) {
+        var unavailable = context.unavailableReason(id);
+        if (unavailable != null) return unavailable;
+      }
+      // A replaced item may still receive the callback even if its target comes back later.
+      var reason =
+          item.getParent() == menu.getPopupMenu()
+              ? target.unavailableReason()
+              : target.changedReason();
       return reason == null ? null : reason + " Reopen the " + menu.getText() + " menu.";
     }
   }
@@ -954,8 +962,10 @@ public final class MenuBars {
         continue;
       var target = targets.target(action.id());
       if (previous.getClientProperty(MenuChoice.class) instanceof MenuChoice choice) {
-        // A valid choice already binds this item's callback to the target of this opening.
-        if (target != null && choice.target().current().getAsBoolean()) continue;
+        if (choice.target().sameBinding(target)) {
+          updateReviewDecisionTitle(previous, context, action, choice.target());
+          continue;
+        }
       } else if (target == null) {
         continue;
       }
@@ -1044,10 +1054,13 @@ public final class MenuBars {
     item.putClientProperty("studio.actionId", id);
     item.putClientProperty(StudioAction.class, action);
     item.putClientProperty(KeyStroke.class, action.keyStroke());
-    if (choice != null) item.putClientProperty(MenuChoice.class, choice);
+    if (choice != null) {
+      item.putClientProperty(MenuChoice.class, choice);
+      updateReviewDecisionTitle(item, context, action, choice.target());
+    }
     updateAvailability(item, context, surface, surface.focusOwner().get());
     item.addActionListener(e -> {
-      var refusal = choice == null ? null : choice.refusal(item);
+      var refusal = choice == null ? null : choice.refusal(item, context, id);
       if (refusal != null) {
         context.status(refusal);
         return;
@@ -1169,6 +1182,16 @@ public final class MenuBars {
       item.setText(title);
       item.getAccessibleContext().setAccessibleName(title);
     }
+  }
+
+  private static void updateReviewDecisionTitle(
+      JMenuItem item, ActionContext context, StudioAction action, DisplayedTarget target) {
+    if (!action.id().equals("proposal.accept") && !action.id().equals("proposal.reject")) return;
+    // Read the caption when presenting this binding. Availability refreshes can see another review
+    // while the original item is still open or waiting for a native callback.
+    var title = target.isAbsent() ? action.name() : context.paletteActionName(action);
+    item.setText(title);
+    item.getAccessibleContext().setAccessibleName(title);
   }
 
   private static void updateFullScreenTitle(

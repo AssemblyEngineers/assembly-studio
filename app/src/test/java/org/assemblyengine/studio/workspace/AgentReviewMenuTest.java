@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -14,10 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.ActiveEvent;
 import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
@@ -34,6 +38,7 @@ import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -59,6 +64,134 @@ class AgentReviewMenuTest {
   private WorkspaceView view;
   private ProposalController review;
   private JMenuBar bar;
+
+  @Test
+  void unchangedAgentMenuKeepsEveryItemWithoutAnOpenReview() throws Exception {
+    openWorkspace();
+    SwingUtilities.invokeAndWait(() -> {
+      bar = MenuBars.build(view);
+      bar.addNotify();
+      var agent = selectAgentMenu();
+      var replaced = new ArrayList<Long>();
+      for (int opening = 0; opening < 3; opening++) {
+        var previous = List.of(agent.getMenuComponents());
+        MenuSelectionManager.defaultManager().clearSelectedPath();
+        selectAgentMenu();
+        replaced.add(
+            Arrays.stream(agent.getMenuComponents())
+                .filter(item -> !previous.contains(item))
+                .count());
+      }
+      assertEquals(List.of(0L, 0L, 0L), replaced);
+    });
+  }
+
+  @Test
+  void wholeReviewChoicesKeepTheirCaptionsAndDoNotCrossAnAbsentTarget() throws Exception {
+    openWorkspace();
+    var absent =
+        onEdt(() -> {
+          bar = MenuBars.build(view);
+          bar.addNotify();
+          var item = menuItem(selectAgentMenu(), ProposalController.ACCEPT);
+          assertTitle(item, "Accept changes");
+          assertFalse(item.isEnabled());
+          assertEquals(ProposalController.NO_PROPOSAL, item.getToolTipText());
+          deliverQueuedChoice(item);
+          assertEquals(ProposalController.NO_PROPOSAL, statusText());
+          return item;
+        });
+
+    publishAgentReview();
+    var present =
+        onEdt(() -> {
+          assertTitle(absent, "Accept changes");
+          var agent = reopenAgentMenu();
+          var accept = menuItem(agent, ProposalController.ACCEPT);
+          assertNotSame(absent, accept);
+          assertTitle(accept, "Keep changes");
+          assertTitle(menuItem(agent, ProposalController.REJECT), "Undo changes…");
+          assertEquals(Actions.get(ProposalController.ACCEPT).keyStroke(), accept.getAccelerator());
+          deliverQueuedChoice(absent);
+          assertStaleReviewChoice();
+          assertFalse(review.busy());
+          assertSame(accept, menuItem(reopenAgentMenu(), ProposalController.ACCEPT));
+          clickMenuItem(accept);
+          return accept;
+        });
+    awaitState(() -> !review.isOpen() && !review.busy(), "the agent review to close");
+
+    SwingUtilities.invokeAndWait(() -> {
+      var accept = menuItem(reopenAgentMenu(), ProposalController.ACCEPT);
+      assertNotSame(present, accept);
+      assertTitle(accept, "Accept changes");
+      assertTitle(present, "Keep changes");
+      deliverQueuedChoice(present);
+      assertStaleReviewChoice();
+    });
+  }
+
+  @Test
+  void checkpointDecisionUsesTheVisibleRestoreCaption() throws Exception {
+    openWorkspace();
+    SwingUtilities.invokeAndWait(() -> view.run("checkpoint.save"));
+    awaitState(
+        () -> review.proposal().manualCheckpoint() && !review.busy(), "the checkpoint to save");
+    Files.writeString(site.resolve(PLATFORM), AFTER);
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REVIEW));
+    awaitState(() -> review.pane().showingCheckpoint() && !review.busy(), "the checkpoint review");
+    SwingUtilities.invokeAndWait(() -> {
+      bar = MenuBars.build(view);
+      var agent = selectAgentMenu();
+      assertTitle(menuItem(agent, ProposalController.ACCEPT), "Keep changes");
+      assertTitle(menuItem(agent, ProposalController.REJECT), "Restore checkpoint…");
+    });
+  }
+
+  @Test
+  void agentFinishKeepsTheCaptionForItsVisibleDecision() throws Exception {
+    openReview();
+    keepFile(PLATFORM);
+    keepFile(APPROACH);
+    Files.delete(site.resolve(MARKER));
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REFRESH));
+    awaitState(
+        () -> review.isOpen() && !review.busy() && pendingPaths().isEmpty(),
+        "the agent review to show its finish decision");
+    SwingUtilities.invokeAndWait(() -> {
+      bar = MenuBars.build(view);
+      var agent = selectAgentMenu();
+      var keep = menuItem(agent, ProposalController.ACCEPT);
+      var reject = menuItem(agent, ProposalController.REJECT);
+      assertTrue(keep.isEnabled());
+      assertTitle(keep, "Keep changes");
+      assertFalse(reject.isEnabled());
+      assertTitle(reject, "Reject changes…");
+      assertSame(keep, menuItem(reopenAgentMenu(), ProposalController.ACCEPT));
+    });
+  }
+
+  @Test
+  void aChangedComparisonReplacesTheWholeReviewChoice() throws Exception {
+    openReview();
+    var accept =
+        onEdt(() -> {
+          bar = MenuBars.build(view);
+          bar.addNotify();
+          return menuItem(selectAgentMenu(), ProposalController.ACCEPT);
+        });
+    var publication = onEdt(() -> review.proposal().view());
+    refreshMarker("# New contents\n");
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(publication, review.proposal().view());
+      var current = menuItem(reopenAgentMenu(), ProposalController.ACCEPT);
+      assertNotSame(accept, current);
+      assertTrue(current.isEnabled());
+      deliverQueuedChoice(accept);
+      assertStaleReviewChoice();
+      assertFalse(review.busy());
+    });
+  }
 
   @Test
   void undoKeepFromAnOpenMenuCannotMoveToTheFallbackRow() throws Exception {
@@ -132,6 +265,38 @@ class AgentReviewMenuTest {
   }
 
   @Test
+  void aFileChoiceRetiredByAnAbsentOpeningCannotActWhenTheFileReturns() throws Exception {
+    openReview();
+    SwingUtilities.invokeAndWait(() -> {
+      selectFile(PLATFORM);
+      bar = MenuBars.build(view);
+      var id = ProposalController.ACCEPT_CHANGE;
+      var original = menuItem(selectAgentMenu(), id);
+      assertTrue(original.isEnabled());
+
+      reviewFileList().clearSelection();
+      var absent = menuItem(reopenAgentMenu(), id);
+      assertNotSame(original, absent);
+      assertFalse(absent.isEnabled());
+      assertSame(absent, menuItem(reopenAgentMenu(), id));
+
+      selectFile(PLATFORM);
+      var current = menuItem(reopenAgentMenu(), id);
+      assertNotSame(absent, current);
+      assertTrue(current.isEnabled());
+      for (var retired : List.of(original, absent)) {
+        deliverQueuedChoice(retired);
+        assertEquals("The selected review changed. Reopen the Agent menu.", statusText());
+        assertFalse(review.busy());
+      }
+      clickMenuItem(current);
+    });
+    awaitState(
+        () -> !review.busy() && review.proposal().decidedFiles().get(PLATFORM) == FileDecision.KEPT,
+        "the newly presented choice to keep the platform");
+  }
+
+  @Test
   void theSamePendingFileWithADifferentDigestInvalidatesTheChoice() throws Exception {
     openReview();
     var before =
@@ -186,6 +351,11 @@ class AgentReviewMenuTest {
   }
 
   private void openReview() throws Exception {
+    openWorkspace();
+    publishAgentReview();
+  }
+
+  private void openWorkspace() throws Exception {
     site = Files.createDirectory(temporary.resolve("site")).toRealPath();
     Files.writeString(site.resolve("site.ae"), "site station {\n  language = 1\n}\n");
     for (var path : List.of(PLATFORM, APPROACH)) Files.writeString(site.resolve(path), BEFORE);
@@ -213,7 +383,9 @@ class AgentReviewMenuTest {
     review = view.proposals();
     WorkspaceTestSupport.awaitLoaded(view);
     awaitState(() -> review.agentTurnUnavailableReason() == null, "the agent checkpoint controls");
+  }
 
+  private void publishAgentReview() throws Exception {
     var turn = onEdt(review::prepareAgentTurn).get(10, TimeUnit.SECONDS);
     for (var path : List.of(PLATFORM, APPROACH, MARKER))
       Files.writeString(site.resolve(path), AFTER);
@@ -256,16 +428,23 @@ class AgentReviewMenuTest {
   }
 
   private JMenuItem openAgentMenu() {
-    var agent = selectAgentMenu();
-    var undo =
-        Arrays.stream(agent.getMenuComponents())
-            .filter(JMenuItem.class::isInstance)
-            .map(JMenuItem.class::cast)
-            .filter(item -> UNDO_KEEP.equals(item.getClientProperty("studio.actionId")))
-            .findFirst()
-            .orElseThrow();
+    var undo = menuItem(selectAgentMenu(), UNDO_KEEP);
     assertTrue(undo.isEnabled());
     return undo;
+  }
+
+  private static JMenuItem menuItem(JMenu menu, String id) {
+    return Arrays.stream(menu.getMenuComponents())
+        .filter(JMenuItem.class::isInstance)
+        .map(JMenuItem.class::cast)
+        .filter(item -> id.equals(item.getClientProperty("studio.actionId")))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private JMenu reopenAgentMenu() {
+    MenuSelectionManager.defaultManager().clearSelectedPath();
+    return selectAgentMenu();
   }
 
   private JMenu selectAgentMenu() {
@@ -309,6 +488,24 @@ class AgentReviewMenuTest {
     assertEquals(0, MenuSelectionManager.defaultManager().getSelectedPath().length);
   }
 
+  private static void assertTitle(JMenuItem item, String expected) {
+    assertEquals(expected, item.getText());
+    assertEquals(expected, item.getAccessibleContext().getAccessibleName());
+  }
+
+  private static void deliverQueuedChoice(JMenuItem item) {
+    var event = new ActionEvent(item, ActionEvent.ACTION_PERFORMED, item.getActionCommand());
+    for (var listener : item.getActionListeners()) listener.actionPerformed(event);
+  }
+
+  private void assertStaleReviewChoice() {
+    assertEquals("The review changed. Reopen the Agent menu.", statusText());
+  }
+
+  private String statusText() {
+    return assertInstanceOf(JLabel.class, named(view, "statusMessage")).getText();
+  }
+
   /// Enters the Swing accelerator binding with a real current key event and no focused window.
   private static final class AcceleratorPress extends KeyEvent implements ActiveEvent {
     private final FutureTask<Boolean> handled;
@@ -336,7 +533,7 @@ class AgentReviewMenuTest {
   }
 
   private void selectFile(String path) {
-    var rows = assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
+    var rows = reviewFileList();
     for (int i = 0; i < rows.getModel().getSize(); i++) {
       if (rows.getModel().getElementAt(i) instanceof FileDiff row && row.path().equals(path)) {
         rows.setSelectedIndex(i);
@@ -344,6 +541,10 @@ class AgentReviewMenuTest {
       }
     }
     throw new AssertionError("Missing review file " + path);
+  }
+
+  private JList<?> reviewFileList() {
+    return assertInstanceOf(JList.class, named(review.pane(), "proposalFiles"));
   }
 
   private List<String> pendingPaths() {

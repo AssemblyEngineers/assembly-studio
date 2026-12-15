@@ -101,6 +101,10 @@ import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 final class ProposalController implements AutoCloseable {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
   private static final String REVIEW_PROBLEM = "review-problem";
+  private static final String REVIEW_FILE_CHANGED = "The selected review changed.";
+  private static final String REVIEW_CHANGED = "The review changed.";
+  private static final DisplayedTarget NO_REVIEW_FILE = DisplayedTarget.absent(REVIEW_FILE_CHANGED);
+  private static final DisplayedTarget NO_REVIEW = DisplayedTarget.absent(REVIEW_CHANGED);
   static final String SAVE_CHECKPOINT = "checkpoint.save";
   static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
@@ -858,11 +862,7 @@ final class ProposalController implements AutoCloseable {
   CommandTargets captureReviewFileTarget() {
     var sameReview = captureReviewPublication();
     var file = captureSelectedReviewFile(sameReview);
-    var redo = new WeakReference<>(redoKeep);
-    var displayedRedo =
-        new DisplayedTarget(
-            () -> file.current().getAsBoolean() && redoKeep != null && redo.get() == redoKeep,
-            file.changedReason());
+    var displayedRedo = captureRedoKeep(file);
     var wholeReview = captureWholeReview(sameReview);
     var decision = captureSolveDecision(wholeReview);
     return id ->
@@ -882,9 +882,11 @@ final class ProposalController implements AutoCloseable {
 
   private BooleanSupplier captureReviewPublication() {
     var owner = proposal;
+    var publication = owner == null ? null : owner.view();
+    if (publication == null || !publication.isOpen()) return null;
     var generation = agentReviewGeneration;
     var savedOwner = new WeakReference<>(owner);
-    var shown = new WeakReference<>(owner == null ? null : owner.view());
+    var shown = new WeakReference<>(publication);
     return () ->
         !closed
             && proposal != null
@@ -896,20 +898,30 @@ final class ProposalController implements AutoCloseable {
   private DisplayedTarget captureSelectedReviewFile(BooleanSupplier sameReview) {
     // The publication fixes the checkpoint side. The path and digest identify the saved side
     // even when a refresh replaces the row.
-    var row = pane.showingAgent() ? pane.proposalFiles.selectedRow() : null;
-    var file = row == null ? null : new ReviewFileVersion(row.path(), row.digest());
+    if (sameReview == null || !pane.showingAgent()) return NO_REVIEW_FILE;
+    var row = pane.proposalFiles.selectedRow();
+    if (row == null) return NO_REVIEW_FILE;
+    var file = new ReviewFileVersion(row.path(), row.digest());
     boolean visible = reviewSelected();
     return new DisplayedTarget(
         () ->
-            file != null
-                && pane.showingAgent()
+            pane.showingAgent()
                 && visible == reviewSelected()
                 && sameReview.getAsBoolean()
                 && file.matches(pane.proposalFiles.selectedRow()),
-        "The selected review changed.");
+        REVIEW_FILE_CHANGED);
+  }
+
+  private DisplayedTarget captureRedoKeep(DisplayedTarget file) {
+    if (file == NO_REVIEW_FILE || redoKeep == null) return NO_REVIEW_FILE;
+    var redo = new WeakReference<>(redoKeep);
+    return new DisplayedTarget(
+        () -> file.current().getAsBoolean() && redoKeep != null && redo.get() == redoKeep,
+        REVIEW_FILE_CHANGED);
   }
 
   private DisplayedTarget captureWholeReview(BooleanSupplier sameReview) {
+    if (sameReview == null || solves.open()) return NO_REVIEW;
     var finish = agentFinish();
     var revision = reviewComparisonRevision;
     return new DisplayedTarget(
@@ -918,7 +930,7 @@ final class ProposalController implements AutoCloseable {
                 && sameReview.getAsBoolean()
                 && revision == reviewComparisonRevision
                 && finish == agentFinish(),
-        "The review changed.");
+        REVIEW_CHANGED);
   }
 
   private DisplayedTarget captureSolveDecision(DisplayedTarget proposalDecision) {

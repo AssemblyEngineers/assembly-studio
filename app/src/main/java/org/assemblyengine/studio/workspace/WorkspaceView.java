@@ -3988,13 +3988,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var review = proposals == null ? CommandTargets.LIVE : proposals.captureReviewFileTarget();
     var selected = runLog.selected();
     Integer runId = selected == null ? null : selected.id();
+    var changed = "The selected run changed.";
     var selectedRun =
-        new DisplayedTarget(
-            () -> {
-              var run = runLog.selected();
-              return Objects.equals(runId, run == null ? null : run.id());
-            },
-            "The selected run changed.");
+        runId == null
+            ? DisplayedTarget.absent(changed)
+            : new DisplayedTarget(
+                () -> {
+                  var run = runLog.selected();
+                  return run != null && run.id() == runId;
+                },
+                changed);
     return id -> id.equals("run.cancel") ? selectedRun : review.target(id);
   }
 
