@@ -38,6 +38,7 @@ final class RenderThread implements AutoCloseable {
   ///   drawn translucent, or zero for none
   /// @param marks the color of each mark and swatch from 1, as `0xRRGGBB`: the design's five, the
   ///   highlight, then the layers' swatches. See [MarkStyle].
+  /// @param placement the opening authority this draw belongs to
   record Params(
       Camera camera,
       int cutLevel,
@@ -48,7 +49,22 @@ final class RenderThread implements AutoCloseable {
       float green,
       float blue,
       float seeThrough,
-      List<Integer> marks) {
+      List<Integer> marks,
+      long placement) {
+    Params(
+        Camera camera,
+        int cutLevel,
+        int width,
+        int height,
+        float scale,
+        float red,
+        float green,
+        float blue,
+        float seeThrough,
+        List<Integer> marks) {
+      this(camera, cutLevel, width, height, scale, red, green, blue, seeThrough, marks, 0);
+    }
+
     Params {
       Objects.requireNonNull(camera);
       width = Math.max(MIN_SIZE, width);
@@ -119,6 +135,7 @@ final class RenderThread implements AutoCloseable {
   static final class Frame {
     private BufferedImage image;
     private boolean empty;
+    private long placement;
 
     /// The rendered pixels, valid until the frame is returned.
     BufferedImage image() {
@@ -128,6 +145,10 @@ final class RenderThread implements AutoCloseable {
     /// Whether the scene had nothing to draw, so the pixels are only the background.
     boolean isEmpty() {
       return empty;
+    }
+
+    long placement() {
+      return placement;
     }
   }
 
@@ -405,7 +426,7 @@ final class RenderThread implements AutoCloseable {
     drawNanos = System.nanoTime() - drawBegun;
 
     long readBegun = System.nanoTime();
-    frameBuffer.issue(scene.isEmpty(), started);
+    frameBuffer.issue(scene.isEmpty(), started, p.placement());
     readNanos = System.nanoTime() - readBegun;
     deliver(frameBuffer);
   }
@@ -426,6 +447,7 @@ final class RenderThread implements AutoCloseable {
     frameBuffer.copy(done, frame.image);
     readNanos += System.nanoTime() - copyBegun;
     frame.empty = done.empty();
+    frame.placement = done.placement();
     frames++;
     var watcher = timing;
     if (watcher != null) watcher.delivered(System.nanoTime() - done.started());

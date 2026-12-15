@@ -1,75 +1,155 @@
 package org.assemblyengine.studio.view3d;
 
-import java.awt.BorderLayout;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
-import java.util.OptionalLong;
-import javax.swing.JComponent;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
-import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Icons;
-import org.assemblyengine.studio.ui.Progress;
-import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 
-final class OpeningPreview extends StudioPanel {
-  private final JLabel title = Ui.heading("");
-  private final JLabel designLabel = Ui.small("Drawing design", "text-primary");
-  private final javax.swing.Icon designIcon =
-      Icons.get("layer-plan", StudioTheme.px("icon-sm"), "text-secondary");
-  private final JLabel waiting = Ui.small("Waiting", "text-secondary");
-  private final JLabel tileCount = Ui.small("", "text-primary");
-  private final Progress world = Progress.bar("Loading world");
-  private final Progress design = Progress.bar("Drawing design");
-  private final JComponent drawingSpinner = Progress.spinner("Drawing design");
-  private final JPanel loadingStage;
-
-  OpeningPreview() {
-    super(new GridBagLayout());
-    StudioTheme.bg(this, "surface-canvas");
-    int gap = StudioTheme.px("space-6");
-    tileCount.setFont(StudioTheme.font("numeric"));
-    var load = new StudioPanel(new BorderLayout(gap, 0));
-    load.setOpaque(false);
-    load.add(
-        Ui.row(gap, Progress.spinner("Loading world"), Ui.title("Loading world")),
-        BorderLayout.CENTER);
-    load.add(tileCount, BorderLayout.EAST);
-    loadingStage = Ui.column(gap, load, world);
-    var drawing = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
-    drawing.setOpaque(false);
-    drawing.add(Ui.row(gap, drawingSpinner, designLabel), BorderLayout.CENTER);
-    drawing.add(waiting, BorderLayout.EAST);
-    var stages =
-        Ui.column(
-            gap,
-            title,
-            Ui.small("The preview appears as tiles arrive.", "text-secondary"),
-            loadingStage,
-            drawing,
-            design);
-    int inset = StudioTheme.px("space-32");
-    var cell = new GridBagConstraints();
-    cell.fill = GridBagConstraints.HORIZONTAL;
-    cell.weightx = 1;
-    cell.insets = new Insets(0, inset, 0, inset);
-    add(stages, cell);
-    setVisible(false);
+/// Owns the first published drawing. The render worker may prepare meshes before a usable camera
+/// exists. Only a readback for the current placement can take over the empty view.
+final class OpeningPreview {
+  private enum Stage {
+    ORDINARY,
+    PREPARING,
+    SETTLED
   }
 
-  void setStage(String site, boolean drawing, int completed, int total) {
-    title.setText("Opening " + site);
-    waiting.setVisible(!drawing);
-    designLabel.setIcon(drawing ? null : designIcon);
-    drawingSpinner.setVisible(drawing);
-    design.setVisible(drawing);
-    loadingStage.setVisible(!drawing);
-    if (!drawing) {
-      tileCount.setText(total > 0 ? completed + " of " + total + " tiles" : "");
-      world.setCount(
-          completed, total > 0 ? OptionalLong.of(total) : OptionalLong.empty(), "tiles", false);
+  enum Readback {
+    DISCARD,
+    FIRST,
+    CONTINUING
+  }
+
+  record Presentation(boolean empty, boolean preparing) {}
+
+  private final SceneFraming framing;
+  private Stage stage = Stage.ORDINARY;
+  private PreviewProgress progress;
+  private String explicitProgress;
+  private boolean endAfterOutlines;
+  private boolean waitingForWorld;
+  private Camera camera;
+  private boolean placed;
+  private boolean builderPlaced;
+  private long placement;
+
+  OpeningPreview(SceneFraming framing, Camera camera) {
+    this.framing = framing;
+    this.camera = camera;
+    placed = framing.readyToDraw();
+    builderPlaced = framing.moved();
+  }
+
+  /// Admission is attached to where a frame came from. Consecutive builder moves belong to one
+  /// placement so a drag can use completed frames while newer ones are still in flight.
+  void cameraPlaced(Camera next) {
+    boolean nowPlaced = framing.readyToDraw();
+    boolean nowBuilder = framing.moved();
+    if (guarded()
+        && (placed != nowPlaced
+            || builderPlaced != nowBuilder
+            || nowPlaced && !nowBuilder && !camera.equals(next))) placement++;
+    camera = next;
+    placed = nowPlaced;
+    builderPlaced = nowBuilder;
+  }
+
+  long placement() {
+    return placement;
+  }
+
+  boolean guarded() {
+    return stage != Stage.ORDINARY;
+  }
+
+  boolean needsPlacement() {
+    return guarded() && !placed;
+  }
+
+  boolean progress(PreviewProgress next, boolean hasMesh) {
+    progress = next != null && next.stop() != null ? next : null;
+    return progress != null && begin(hasMesh);
+  }
+
+  boolean siteOpening(String site, boolean drawing, int completed, int total, boolean hasMesh) {
+    if (site != null) {
+      endAfterOutlines = false;
+      explicitProgress = siteStage(site, drawing, completed, total);
+      return begin(hasMesh);
     }
+    endAfterOutlines = framing.waitingForOutlines() && explicitProgress != null;
+    if (!endAfterOutlines) finish();
+    return false;
+  }
+
+  private static String siteStage(String site, boolean drawing, int completed, int total) {
+    if (drawing) return "Drawing the design";
+    return total > 0
+        ? "Loading the world: " + completed + " of " + total + " tiles"
+        : "Opening " + site;
+  }
+
+  private boolean begin(boolean hasMesh) {
+    if (hasMesh || stage == Stage.PREPARING) return false;
+    stage = Stage.PREPARING;
+    placement++;
+    return true;
+  }
+
+  void outlinesSettled() {
+    if (endAfterOutlines) finish();
+  }
+
+  /// A terminal or empty result retires the progress surface. A later partial draw still needs
+  /// authority, so settling cannot let provisional pixels through.
+  boolean finish() {
+    boolean changed = stage == Stage.PREPARING;
+    if (changed) stage = Stage.SETTLED;
+    explicitProgress = null;
+    endAfterOutlines = false;
+    return changed;
+  }
+
+  boolean explicitOpening() {
+    return explicitProgress != null;
+  }
+
+  void waitingForWorld(boolean waiting, boolean hasMesh) {
+    waitingForWorld = waiting && !hasMesh;
+  }
+
+  Presentation presentation(boolean mesh, boolean outlines, boolean drawing, boolean retaining) {
+    boolean showsOutlines = outlines && drawsLayers(drawing);
+    boolean empty = !showsOutlines && !drawing && (!mesh || waitingForWorld && !retaining);
+    boolean waiting = stage == Stage.PREPARING && !showsOutlines && !drawing && !mesh;
+    return new Presentation(empty, waiting);
+  }
+
+  String caption(boolean footerShowsProgress) {
+    if (!footerShowsProgress) {
+      if (progress != null) return progress.message();
+      if (explicitProgress != null) return explicitProgress;
+    }
+    return "Preparing the 3D view";
+  }
+
+  boolean canStop() {
+    return progress != null;
+  }
+
+  boolean drawsLayers(boolean drawing) {
+    return !guarded() || placed || drawing;
+  }
+
+  boolean picksMeshes() {
+    return !guarded() || builderPlaced;
+  }
+
+  boolean showsPose(boolean engineStarting, boolean drawing) {
+    return !guarded() && !engineStarting || placed || drawing;
+  }
+
+  Readback readback(long drawnPlacement, boolean empty, boolean sameSize) {
+    if (!guarded()) return Readback.CONTINUING;
+    if (!placed || empty || !sameSize || drawnPlacement != placement) return Readback.DISCARD;
+    stage = Stage.ORDINARY;
+    return Readback.FIRST;
   }
 }

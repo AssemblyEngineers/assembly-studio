@@ -125,6 +125,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneSource source;
   private final Consumer<String> status;
   private final AtomicReference<RenderThread.Frame> latest = new AtomicReference<>();
+  private final AtomicBoolean frameQueued = new AtomicBoolean();
   private final JLabel emptyTitle = Ui.title("No scene yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction = Buttons.secondary("", Buttons.Height.COMPACT);
@@ -169,7 +170,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel sourceRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
   private final PaneContent planStateBar =
       StudioTheme.bg(PaneContent.bar(sourceRow), "surface-header");
-  private final OpeningPreview opening = new OpeningPreview();
+  private final JLabel openingText = Ui.small("", "text-secondary");
+  private final JButton openingStop = Buttons.secondary("Cancel", Buttons.Height.COMPACT);
+  private final PaneContent opening =
+      PaneContent.fill(new EmptyState("axes", null, openingText, openingStop));
   private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
   private final JLabel checkedCaption = olderCellsCaption();
   // A warning background keeps the caption readable over any scene. When a check blocks the
@@ -347,7 +351,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             readoutCard.doLayout();
             return;
           }
-          boolean scene = mode == ViewMode.SCENE;
+          boolean scene = showsScenePose();
           // The cell under the pointer is what the builder asked for by pointing, so its
           // coordinates keep their place and the notes take what is left.
           boolean pointing = scene && pointer.shown() != null && drawingPointer == null;
@@ -510,6 +514,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final ElementPicker elementPicker;
 
   private final SceneFraming framing;
+  private final OpeningPreview openingPreview;
   private Camera camera;
   private String notice = "";
   // What the design layer says (stale, missing, hidden layers) and what the last pick found, each
@@ -525,14 +530,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private int cutLevel = RenderThread.NO_CUT;
   private String lastGoToCoordinates = "";
   private String lastCutHeight = "";
-  private RenderThread.Frame shown;
+  private volatile RenderThread.Frame shown;
   private volatile RenderThread thread;
   private volatile boolean closed;
   private volatile String failure;
-  private volatile boolean sceneEmpty = true;
-  private boolean waitingForScene;
   private Span shownStop;
-  private boolean openingRequested;
   private HandleLayer handles;
   private ToolLayer toolLayer;
   private final ExtensionOverlayLayer extensionOverlays =
@@ -630,6 +632,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void showPreviewProgress(TileStreamer.PreviewProgress progress) {
     previewNotices.loading().world(progress);
+    if (openingPreview.progress(progress, hasShownMesh())) {
+      push();
+      showReadout();
+    }
     refreshPreviewProgress();
     refreshEmptyState();
   }
@@ -752,7 +758,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private Sight sceneSight(SliceSource.Extent box) {
-    if (emptyState.isVisible() || openingRequested) return Sight.UNKNOWN;
+    if (emptyState.isVisible() || openingShown()) return Sight.UNKNOWN;
     return sceneProjection().sight(box, StudioTheme.px("icon-sm"));
   }
 
@@ -908,7 +914,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean editHint = !gripEditingGuidance().isEmpty();
     return new PreviewNotices.Context(
         mode,
-        openingRequested,
+        openingPreview.explicitOpening() && openingShown(),
         tools != null,
         gripReadout.isVisible(),
         editHint,
@@ -918,7 +924,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void refreshNoticeSlot() {
-    previewNotices.refresh(noticeContext(), statusRow.getParent());
+    mountPreviewNotice(noticeContext());
   }
 
   public void previewTools(JComponent strip) {
@@ -1100,6 +1106,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     this.status = status;
     this.camera = home;
     framing = new SceneFraming(home, homeReady, this::place);
+    openingPreview = new OpeningPreview(framing, home);
     setFocusable(true);
     // A card layout asks for the largest size of its cards, and the mode bar and the controls above
     // Top and Side add to it. The dock sizes the editor's tab row from the tabs' preferred
@@ -1122,7 +1129,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             this,
             sliceView(),
             this::elementPickNames,
-            ray -> sceneElementAt.apply(ray),
+            this::pickDrawnElement,
             new PickPresentation());
     previewNotices = new PreviewNotices(this, slices, this::dispatchPreviewAction);
     slices.outlines(outlines, this::toggleOutlines);
@@ -1237,6 +1244,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     sceneCard.add(sceneHeader, BorderLayout.NORTH);
     var sceneStates = new StudioPanel(new CardLayout());
     sceneStates.setOpaque(false);
+    openingText.setName("previewOpeningText");
+    openingStop.setVisible(false);
+    openingStop.setName("previewOpeningStop");
+    openingStop.getAccessibleContext().setAccessibleName("Cancel preview loading");
+    openingStop.putClientProperty("studio.actionId", PreviewLoading.CANCEL);
+    openingStop.addActionListener(event ->
+        dispatchPreviewAction(
+            PreviewLoading.CANCEL, () -> runPreviewProgress(PreviewLoading.CANCEL)));
     sceneStates.add(PaneContent.fill(emptyState), "empty");
     sceneStates.add(PaneContent.fill(slowEngineLink(this::openEngineDetails)), "slow-engine");
     sceneStates.add(opening, "opening");
@@ -1412,9 +1427,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
         });
     // A display of another scale draws the same camera's picture with other tiles.
-    addPropertyChangeListener("graphicsConfiguration", event -> pointerGeometryChanged());
+    addPropertyChangeListener(
+        "graphicsConfiguration",
+        event -> {
+          pointerGeometryChanged();
+          push();
+        });
     addHierarchyListener(e -> {
-      if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) start();
+      if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) {
+        start();
+        push();
+      }
     });
   }
 
@@ -1601,7 +1624,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Whether the opening shows in place of the scene, for tests.
   boolean isOpeningShown() {
-    return openingRequested;
+    return openingShown();
   }
 
   /// Whether the empty state is showing in place of a frame, for tests.
@@ -1679,12 +1702,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         ground,
         outlines.authoredFramingExtent(),
         framingView())) {
-      heldFrameDeadline.restart();
+      if (!heldFrameDeadline.isRunning()) heldFrameDeadline.start();
     } else finishFrameWait();
+    refreshEmptyState();
   }
 
-  // Whether the opening ended while the first frame was held, so it ends when the frame is placed.
-  private boolean openingEndedWhileHeld;
   private final Timer heldFrameDeadline = heldFrameDeadline();
 
   private Timer heldFrameDeadline() {
@@ -1695,6 +1717,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             event -> {
               framing.finishWaitingForOutlines(outlines.authoredFramingExtent(), framingView());
               finishFrameWait();
+              refreshEmptyState();
             });
     timer.setRepeats(false);
     return timer;
@@ -1708,10 +1731,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void finishFrameWait() {
     if (framing.waitingForOutlines()) return;
     heldFrameDeadline.stop();
-    if (openingEndedWhileHeld) {
-      openingEndedWhileHeld = false;
-      siteOpening(null, false, 0, 0);
-    }
+    openingPreview.outlinesSettled();
   }
 
   /// Keeps a Reset pending if terrain is still being checked for the new home pose.
@@ -1757,11 +1777,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean changed = !next.equals(camera);
     if (mode == ViewMode.SCENE && changed) elementPicker.clearTarget();
     camera = next;
+    openingPreview.cameraPlaced(next);
     if (changed) pointer.cameraMoved(anchor);
     refreshOutOfView();
     extensionOverlays.invalidate();
     showReadout();
     push();
+    if (openingPreview.guarded()) refreshEmptyState();
     for (var listener : cameraListeners) listener.accept(next);
   }
 
@@ -1772,9 +1794,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     emptyTitle.setText(title);
     showEmptyReason(reason);
     emptyState.setIcon("axes", "text-secondary");
-    openingRequested = false;
-    if (opening.isVisible())
-      ((CardLayout) opening.getParent().getLayout()).show(opening.getParent(), "empty");
     refreshEmptyState();
     emptyAction.setVisible(false);
     emptyAction.putClientProperty("studio.actionId", null);
@@ -1794,6 +1813,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     emptyAction.getAccessibleContext().setAccessibleName(action);
     emptyAction.putClientProperty("studio.actionId", actionId);
     emptyAction.setVisible(true);
+    syncOpeningActions();
   }
 
   public void noWorldSnapshot(String reason, Runnable fetch) {
@@ -1819,21 +1839,40 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Keeps the loading state over early frames until the scene supplies its first world tiles.
   public void waitingForScene(boolean waiting) {
-    waitingForScene = waiting;
+    openingPreview.waitingForWorld(waiting, hasShownMesh());
     refreshEmptyState();
   }
 
-  /// The opening surface is replaced by the first drawable frame, not by a timer.
+  /// Reports an opening stage supplied by the caller. The camera may still be held for outlines.
   public void siteOpening(String site, boolean drawing, int completed, int total) {
-    // Nothing is drawn before the first frame of the design is placed.
-    if (site == null && framing.waitingForOutlines() && openingRequested) {
-      openingEndedWhileHeld = true;
-      return;
-    }
-    openingEndedWhileHeld = false;
-    openingRequested = failure == null && site != null;
-    if (openingRequested) opening.setStage(site, drawing, completed, total);
+    if (openingPreview.siteOpening(site, drawing, completed, total, hasShownMesh())) push();
+    showReadout();
     refreshEmptyState();
+  }
+
+  /// Ends the preparation surface when the source has no more work for it. A subsequent draw still
+  /// needs camera authority, so an empty, interrupted or failed opening cannot expose the unplaced
+  /// startup camera.
+  public void finishSceneOpening() {
+    framing.cancelWait();
+    heldFrameDeadline.stop();
+    if (openingPreview.finish()) {
+      showReadout();
+      refreshEmptyState();
+    }
+  }
+
+  /// Releases any outline wait when loading stops. An already computed terrain home can show the
+  /// part that arrived.
+  public void interruptSceneOpening() {
+    framing.openingInterrupted(outlines.authoredFramingExtent(), framingView());
+    finishSceneOpening();
+  }
+
+  /// With no usable terrain, actual design meshes can establish the first scene on their own.
+  public void frameResidentDesign() {
+    if (openingPreview.needsPlacement())
+      framing.frameResidentDesign(source.designMeshes(), framingView());
   }
 
   /// Optional, per-site setup. The Show menu and command palette keep the archive chooser.
@@ -2262,6 +2301,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshOutOfView();
     syncTerrain();
     refreshPreviewProgress();
+    refreshEmptyState();
     syncBadge();
     showReadout();
     revalidate();
@@ -2311,14 +2351,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncBadge();
     refreshEmptyState();
     syncTerrain();
-    if (!pending) push();
+    if (!pending) {
+      presentLatestFrame();
+      push();
+    }
   }
 
   private void syncBadge() {
     updateBadge.setVisible(
         updating
             && !engineStarting
-            && !opening.isVisible()
+            && !openingShown()
             && (mode == ViewMode.SCENE || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION));
   }
 
@@ -2694,6 +2737,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   void designHasNoElements() {
     framing.noDesignElements(outlines.authoredFramingExtent(), framingView());
     finishFrameWait();
+    refreshEmptyState();
   }
 
   void useOutlines(List<OutlineLayer.Declaration> declarations) {
@@ -2913,7 +2957,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     requirePickEdt();
     Objects.requireNonNull(atRay);
     if (closed) return;
-    pointer.sceneCells(atRay);
+    pointer.sceneCells(
+        ray -> openingPreview.picksMeshes() ? atRay.apply(ray) : cancelled -> Optional.empty());
     pointerSceneChanged();
   }
 
@@ -3496,7 +3541,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       extensionOverlays.clearChrome((Graphics2D) graphics, getSize(), this::repaint);
       return;
     }
-    if (mode == ViewMode.SCENE) paintSceneLayers(graphics);
+    if (mode == ViewMode.SCENE && openingPreview.drawsLayers(drawingActive))
+      paintSceneLayers(graphics);
     paintOverlayChrome((Graphics2D) graphics);
   }
 
@@ -3653,15 +3699,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       if (canPickSceneElementAt(x, y)) elementPicker.chooseScene(rayAt(x, y));
       return;
     }
-    if ((scenePick == null && declarationPick == null && pickClaims.isEmpty())
-        || getWidth() <= 0
-        || getHeight() <= 0) return;
-    if (drawingPromptInset() > 0 && !editBounds().contains(x, y)) return;
+    if (scenePick == null && declarationPick == null && pickClaims.isEmpty()) return;
+    if (!sceneClickInDrawingArea(x, y)) return;
     var ray = rayAt(x, y);
     for (var claim : pickClaims) if (claim.test(ray)) return;
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
-    if (scenePick != null)
+    if (scenePick != null && openingPreview.picksMeshes())
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+  }
+
+  private boolean sceneClickInDrawingArea(int x, int y) {
+    return openingPreview.drawsLayers(drawingActive)
+        && getWidth() > 0
+        && getHeight() > 0
+        && (drawingPromptInset() == 0 || editBounds().contains(x, y));
   }
 
   private boolean declarationPickingAllowed() {
@@ -3698,7 +3749,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         outlines.pickScene(
             x, y, ray, camera, getWidth(), getHeight(), editBounds(), lines::containsKey);
     // The existing scene picker owns real cells, including their ordering and conflict readout.
-    return identity != null && sceneElementAt.apply(ray).isEmpty() && chooseDeclaration(identity);
+    return identity != null && pickDrawnElement(ray).isEmpty() && chooseDeclaration(identity);
   }
 
   private boolean pickSliceOutline(MouseEvent event) {
@@ -3727,7 +3778,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return mode == ViewMode.SCENE
         && comparison == null
         && failure == null
+        && openingPreview.picksMeshes()
         && editBounds().contains(x, y);
+  }
+
+  private Optional<DesignLayer.Picked> pickDrawnElement(Ray ray) {
+    return openingPreview.picksMeshes() ? sceneElementAt.apply(ray) : Optional.empty();
   }
 
   Ray rayAt(int x, int y) {
@@ -3751,7 +3807,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         background.getGreen() / 255f,
         background.getBlue() / 255f,
         seeThrough ? SEE_THROUGH_RADIUS : 0f,
-        MarkStyle.fromTheme());
+        MarkStyle.fromTheme(),
+        openingPreview.placement());
   }
 
   private void push() {
@@ -3767,17 +3824,58 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       if (closed || running == null) return;
       var replaced = latest.getAndSet(frame);
       if (replaced != null) running.release(replaced);
-      if (frame.isEmpty() != sceneEmpty) {
-        sceneEmpty = frame.isEmpty();
-        SwingUtilities.invokeLater(View3dPane.this::refreshEmptyState);
-      }
-      repaint();
+      if (frameQueued.compareAndSet(false, true))
+        SwingUtilities.invokeLater(View3dPane.this::framesAvailable);
     }
 
     @Override
     public void failed(Throwable cause) {
       SwingUtilities.invokeLater(() -> fail(cause));
     }
+  }
+
+  private void framesAvailable() {
+    frameQueued.set(false);
+    presentLatestFrame();
+  }
+
+  private void presentLatestFrame() {
+    // During a compile, leave the most recent drawing in the mailbox for the handoff.
+    if (closed || failure != null || updating && hasShownMesh()) return;
+    var fresh = latest.getAndSet(null);
+    if (fresh == null) return;
+    var running = thread;
+    var readback =
+        openingPreview.readback(
+            fresh.placement(),
+            fresh.isEmpty(),
+            !openingPreview.guarded() || frameMatchesPane(fresh));
+    if (readback == OpeningPreview.Readback.DISCARD) {
+      if (running != null) running.release(fresh);
+      return;
+    }
+    boolean wasShown = hasShownMesh();
+    if (shown != null && running != null) running.release(shown);
+    shown = fresh;
+    if (readback == OpeningPreview.Readback.FIRST) {
+      showReadout();
+      pointer.sceneInputsChanged();
+      SwingUtilities.invokeLater(this::refreshOutOfView);
+    }
+    if (wasShown != hasShownMesh()) refreshEmptyState();
+    else repaint();
+  }
+
+  private boolean frameMatchesPane(RenderThread.Frame frame) {
+    if (getWidth() <= 0 || getHeight() <= 0) return false;
+    var expected = params();
+    return frame.image().getWidth() == expected.width()
+        && frame.image().getHeight() == expected.height();
+  }
+
+  private boolean hasShownMesh() {
+    var frame = shown;
+    return frame != null && !frame.isEmpty();
   }
 
   private void fail(Throwable cause) {
@@ -3798,17 +3896,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           else setMode(ViewMode.PLAN);
         };
     emptyAction.setVisible(true);
-    siteOpening(null, false, 0, 0);
+    finishSceneOpening();
+    refreshEmptyState();
   }
 
   private void refreshEmptyState() {
-    boolean blank = sceneIsBlank();
+    var presentation =
+        openingPreview.presentation(
+            hasShownMesh(), outlines.hasSceneGeometry(), drawingActive, updating);
+    boolean blank = failure != null || presentation.empty();
     var cards = opening.getParent();
-    String card = sceneStateCard();
-    boolean offSite = !blank && siteOutOfView;
+    boolean loading = failure == null && presentation.preparing();
+    String card = loading ? "opening" : emptySceneCard();
+    boolean offSite = !blank && siteOutOfView && !loading;
     if (offSite) card = "off-site";
     ((CardLayout) cards.getLayout()).show(cards, card);
-    cards.setVisible(blank || offSite);
+    cards.setVisible(blank || offSite || loading);
     boolean wasEmpty = emptyState.isVisible();
     emptyState.setVisible(blank && "empty".equals(card));
     // While the empty state shows, the view cannot tell where anything is, so the notice is read
@@ -3823,23 +3926,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     repaint();
   }
 
-  private boolean sceneIsBlank() {
-    boolean holding = updating && shown != null && !shown.isEmpty();
-    return failure != null
-        || (!previewNotices.loading().hasWorldProgress()
-            && !outlines.hasSceneGeometry()
-            && !drawingActive
-            && !holding
-            && (waitingForScene || sceneEmpty));
+  private boolean openingShown() {
+    return mode == ViewMode.SCENE
+        && comparison == null
+        && opening.isVisible()
+        && opening.getParent().isVisible();
   }
 
-  private String sceneStateCard() {
-    boolean showOpening =
-        openingRequested
-            || (opening.isVisible() && !waitingForScene && sceneEmpty && failure == null);
-    return showOpening
-        ? "opening"
-        : engineStartingSlowly && actions != null && failure == null ? "slow-engine" : "empty";
+  private String emptySceneCard() {
+    return engineStartingSlowly && actions != null && failure == null ? "slow-engine" : "empty";
   }
 
   private void openEngineDetails() {
@@ -3891,11 +3986,36 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                 && (tools == null
                     || !previewNotices.hasNotice()
                     || previewNotices.keepsReadout(context))
-                && !(mode == ViewMode.SCENE
-                    && opening.getParent().isVisible()
-                    && opening.isVisible()));
+                && (!openingPreview.explicitOpening() || !openingShown()));
     previewNotices.syncBanner(context);
+    mountPreviewNotice(context);
+  }
+
+  private void mountPreviewNotice(PreviewNotices.Context context) {
+    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     previewNotices.refresh(context, statusRow.getParent());
+    syncOpeningActions();
+    keepLoadingFocus(owner, openingStop, previewNotices.cancelLoadingButton());
+    if (offersOpeningRetry())
+      keepLoadingFocus(owner, emptyAction, previewNotices.retryLoadingButton());
+  }
+
+  private void syncOpeningActions() {
+    boolean footerHasProgress = previewNotices.showsWorldProgress();
+    if (openingShown()) openingText.setText(openingPreview.caption(footerHasProgress));
+    openingStop.setVisible(openingShown() && openingPreview.canStop() && !footerHasProgress);
+    if (offersOpeningRetry()) emptyAction.setVisible(!footerHasProgress);
+  }
+
+  private boolean offersOpeningRetry() {
+    return PreviewLoading.RETRY.equals(emptyAction.getClientProperty("studio.actionId"));
+  }
+
+  private static void keepLoadingFocus(Component previous, JButton center, JButton footer) {
+    if (previous == center && !center.isShowing() && footer.isShowing())
+      footer.requestFocusInWindow();
+    else if (previous == footer && !footer.isShowing() && center.isShowing())
+      center.requestFocusInWindow();
   }
 
   private void syncGripHint(boolean eligible) {
@@ -3913,7 +4033,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean leads = noticeLeads();
     String grip = updateGripReadout(canEdit, leads);
     boolean showGrip = !grip.isEmpty();
-    boolean scene = mode == ViewMode.SCENE && !footprintReadout();
+    boolean scene = showsScenePose() && !footprintReadout();
     coordinates.setVisible(
         !showGrip
             && (scene
@@ -3957,6 +4077,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     gripReadout.getAccessibleContext().setAccessibleName(grip);
     readoutCard.revalidate();
     sceneNumbers.getAccessibleContext().setAccessibleName(details);
+  }
+
+  private boolean showsScenePose() {
+    return mode == ViewMode.SCENE && openingPreview.showsPose(engineStarting, drawingActive);
   }
 
   private String updateGripReadout(boolean canEdit, boolean leads) {
@@ -4334,14 +4458,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void paintComponent(Graphics graphics) {
     super.paintComponent(graphics);
-    // Leave the newest frame in its mailbox while holding. The producer recycles superseded
-    // frames, and completion can consume the newest one without a black intermediate paint.
-    var fresh = updating && shown != null && !shown.isEmpty() ? null : latest.getAndSet(null);
-    if (fresh != null) {
-      var running = thread;
-      if (shown != null && running != null) running.release(shown);
-      shown = fresh;
-    }
     if (mode != ViewMode.SCENE || shown == null || shown.isEmpty()) return;
     var g = (Graphics2D) graphics.create();
     // When a frame is smaller than the pane, as it is for a moment after a resize, pixels are

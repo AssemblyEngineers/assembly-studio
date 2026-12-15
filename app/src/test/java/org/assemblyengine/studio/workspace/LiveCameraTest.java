@@ -1946,6 +1946,34 @@ class LiveCameraTest {
     assertAreaFilled(view, null, when);
   }
 
+  @Test
+  void reopeningRestoresTheFirstAutomaticCameraWithoutAUserMove() throws Exception {
+    var fixture = fixture();
+    var initial = openWorkspace(Theme.DARK, fixture);
+    Camera placed;
+    try {
+      var view = initial.view();
+      layoutWindow(view);
+      await(() -> edt(() -> previewReady(view, ViewMode.SCENE)));
+      var pane = view.view3dPane();
+      placed = edt(pane::camera);
+      assertFalse(edt(pane::cameraMoved));
+    } finally {
+      initial.close();
+    }
+    SiteStateStore.flushWrites().get(5, TimeUnit.SECONDS);
+
+    var reopened = openWorkspace(Theme.DARK, fixture);
+    try {
+      var pane = reopened.view().view3dPane();
+      layoutWindow(reopened.view());
+      assertTrue(edt(pane::cameraMoved), "the restored pose has builder authority");
+      assertEquals(placed, edt(pane::camera));
+    } finally {
+      reopened.close();
+    }
+  }
+
   /// Area 1 whole and large in the 3D view as `camera` shows it, or as the view's camera does when
   /// it is null.
   private static void assertAreaFilled(WorkspaceView view, Camera camera, String when)

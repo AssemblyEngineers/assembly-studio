@@ -38,6 +38,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.Ray;
+import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileMesh;
@@ -530,7 +531,7 @@ final class LocalScene implements AutoCloseable {
     var previous = opening;
     var from = active;
     // Read before stopping: what was drawn so far stays on screen, and the sentence must say so.
-    boolean partlyDrawn = !failed && from != null && !from.streamer.meshes().isEmpty();
+    boolean partlyDrawn = !failed && from != null && hasQuads(from.streamer.meshes());
     if (from != null) {
       from.opening = false;
       from.failure = failed ? details : "Cancelled";
@@ -541,6 +542,9 @@ final class LocalScene implements AutoCloseable {
     }
     opening(null, 0, 0);
     pane.waitingForScene(false);
+    pane.interruptSceneOpening();
+    if (from != null) requestFraming(from, from.streamer.meshes());
+    showLoadOutcome(failed ? "Preview loading failed" : "Preview loading cancelled");
     var stage = previous == null ? OpeningStage.WORLD : previous.stage();
     String message =
         failed ? loadFailureMessage(from, stage) : partlyDrawn ? LOADING_PARTLY : LOADING_CANCELLED;
@@ -555,8 +559,8 @@ final class LocalScene implements AutoCloseable {
   }
 
   private static String loadFailureMessage(Active from, OpeningStage stage) {
-    boolean world = from != null && !from.streamer.meshes().isEmpty();
-    boolean design = from != null && !from.streamer.designMeshes().isEmpty();
+    boolean world = from != null && hasQuads(from.streamer.meshes());
+    boolean design = from != null && from.streamer.designCells() != DesignCells.NONE;
     return switch (stage) {
       case ARCHIVE -> "Studio could not read the asset settings for the preview.";
       case EXTENT -> "Studio could not prepare the site preview.";
@@ -1059,6 +1063,7 @@ final class LocalScene implements AutoCloseable {
     end();
     pane.updating(pending);
     pane.notice(null);
+    pane.showEmpty("No scene yet", "");
     opening(OpeningStage.EXTENT, 0, 0);
     TileStreamer streamer;
     try {
@@ -1145,6 +1150,7 @@ final class LocalScene implements AutoCloseable {
     pane.showPreviewProblem(LEFT_OUT, null);
     opening(null, 0, 0);
     publishProgress(null);
+    pane.finishSceneOpening();
     pane.waitingForScene(true);
     var old = active;
     active = null;
@@ -1198,7 +1204,7 @@ final class LocalScene implements AutoCloseable {
     var now = active;
     if (closed || now == null || now.failure != null) return;
     if (lsp.state() == LanguageServer.State.RELOADING && lsp.context().isEmpty()) return;
-    if (!now.framed && !pane.cameraMoved()) {
+    if ((!now.framed || !pane.cameraFramed()) && !pane.cameraMoved()) {
       var target = targetExtent(now);
       if (target.isEmpty()) return;
       var extent = target.get();
@@ -1232,7 +1238,14 @@ final class LocalScene implements AutoCloseable {
     var meshes = from.streamer.meshes();
     revealFirstTiles(from, meshes);
     updateOpening(from);
-    if (meshes.isEmpty()) return;
+    requestFraming(from, meshes);
+  }
+
+  private void requestFraming(Active from, List<TileMesh> meshes) {
+    if (!hasQuads(meshes)) {
+      if (!from.opening || !worldShown) noTerrainInView(from);
+      return;
+    }
     boolean ready = lsp.designCurrent();
     var elements = ready ? lsp.elements() : List.<LanguageServer.Element>of();
     if (from.framed && (!ready || elements.equals(from.framedElements))) return;
@@ -1246,9 +1259,13 @@ final class LocalScene implements AutoCloseable {
   /// Design meshes can finish the wait on their own when the world layer is hidden.
   private void revealFirstTiles(Active from, List<TileMesh> meshes) {
     if (from.receivedTiles) return;
-    if (meshes.isEmpty() && (worldShown || from.streamer.designMeshes().isEmpty())) return;
+    if (!hasQuads(meshes) && (worldShown || !hasQuads(from.streamer.designMeshes()))) return;
     from.receivedTiles = true;
     pane.waitingForScene(false);
+  }
+
+  private static boolean hasQuads(List<TileMesh> meshes) {
+    return meshes.stream().anyMatch(mesh -> mesh.quadCount() > 0);
   }
 
   private void enqueueFraming() {
@@ -1285,7 +1302,7 @@ final class LocalScene implements AutoCloseable {
           if (camera.isPresent()) {
             double groundHeight = best.height();
             SwingUtilities.invokeLater(() -> frame(work, camera.get(), groundHeight));
-          }
+          } else SwingUtilities.invokeLater(() -> noTerrainFrame(work));
         } catch (Throwable failure) {
           SwingUtilities.invokeLater(() -> failed(work.scene(), failure));
           if (failure instanceof Error fatal) throw fatal;
@@ -1299,18 +1316,36 @@ final class LocalScene implements AutoCloseable {
 
   private void frame(FramingRequest request, Camera camera, double groundHeight) {
     var from = request.scene();
-    if (closed || from != active || (from.framed && !request.ready())) return;
-    if (request.ready()
-        && (!request.elements().equals(lsp.elements())
-            || !targetExtent(from).filter(request.extent()::equals).isPresent())) return;
+    if (!currentFraming(request)) return;
     boolean firstReadyFrame = request.ready() && !from.framed;
     from.framed = request.ready();
     from.framedExtent = request.extent();
     from.framedElements = request.elements();
     boolean design = SnapshotExtent.design(request.elements()).isPresent();
     var ground = design ? null : groundBox(request.extent(), groundHeight);
-    if (firstReadyFrame) pane.frameCamera(camera, groundHeight, design, ground);
+    boolean interrupted = from.failure != null || from.designFailure != null;
+    boolean terrainOnly = !request.ready() && !from.opening && !PreviewData.updating(lsp);
+    if (interrupted || terrainOnly) pane.frameCamera(camera, groundHeight, false, ground);
+    else if (firstReadyFrame) pane.frameCamera(camera, groundHeight, design, ground);
     else pane.frameCameraHome(camera, ground);
+  }
+
+  private boolean currentFraming(FramingRequest request) {
+    var from = request.scene();
+    if (closed || from != active) return false;
+    if (!request.ready()) return !from.framed;
+    return request.elements().equals(lsp.elements())
+        && targetExtent(from).filter(request.extent()::equals).isPresent();
+  }
+
+  private void noTerrainFrame(FramingRequest request) {
+    var from = request.scene();
+    if (!from.opening && !from.framed && currentFraming(request)) noTerrainInView(from);
+  }
+
+  private void noTerrainInView(Active from) {
+    if (from.streamer.designCells() != DesignCells.NONE) pane.frameResidentDesign();
+    else if (!from.opening) pane.finishSceneOpening();
   }
 
   /// The blocks of `extent` at the level of its ground, which the first view of a site with no
@@ -1356,7 +1391,9 @@ final class LocalScene implements AutoCloseable {
     if (from.designFailure != null) {
       from.opening = false;
       opening(null, 0, 0);
-      var message = designFailureMessage(!from.streamer.meshes().isEmpty());
+      pane.interruptSceneOpening();
+      showLoadOutcome("Preview loading failed");
+      var message = designFailureMessage(hasQuads(from.streamer.meshes()));
       publishProgress(
           new TileStreamer.PreviewProgress(
               message, 0, 0, from.designFailure.toString(), null, retryPreview));
@@ -1395,6 +1432,7 @@ final class LocalScene implements AutoCloseable {
     from.opening = false;
     from.streamer.onWorldSettled(null);
     opening(null, 0, 0);
+    if (!lsp.designCurrent() && from.framedExtent != null) pane.interruptSceneOpening();
     // The tile budget notice already explains terrain that exists but could not be drawn.
     if (!from.receivedTiles && worldShown && world.leftOut() == 0)
       pane.showEmpty(
@@ -1406,6 +1444,11 @@ final class LocalScene implements AutoCloseable {
             if (actions != null) MenuBars.dispatch(actions, "camera.go-to");
             else pane.promptGoTo();
           });
+  }
+
+  private void showLoadOutcome(String title) {
+    String retry = "scene.retry-loading";
+    pane.showEmpty(title, "", "Retry", retry, () -> pane.runPreviewProgress(retry));
   }
 
   private Optional<SnapshotExtent> targetExtent(Active from) {

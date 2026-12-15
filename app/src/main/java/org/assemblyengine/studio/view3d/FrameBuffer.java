@@ -72,14 +72,17 @@ final class FrameBuffer {
     private final int height;
     private final boolean empty;
     private final long started;
+    private final long placement;
 
-    private Readback(int slot, long fence, int width, int height, boolean empty, long started) {
+    private Readback(
+        int slot, long fence, int width, int height, boolean empty, long started, long placement) {
       this.slot = slot;
       this.fence = fence;
       this.width = width;
       this.height = height;
       this.empty = empty;
       this.started = started;
+      this.placement = placement;
     }
 
     int width() {
@@ -104,6 +107,10 @@ final class FrameBuffer {
     /// The time, from [System#nanoTime], at which the frame's turn began.
     long started() {
       return started;
+    }
+
+    long placement() {
+      return placement;
     }
   }
 
@@ -173,6 +180,11 @@ final class FrameBuffer {
   /// @param empty whether the scene had nothing to draw, which the frame carries to its delivery
   /// @param started when the frame's turn began, which the frame carries to its delivery
   void issue(boolean empty, long started) {
+    issue(empty, started, 0);
+  }
+
+  /// Carries the draw's placement through the GPU fence, even if camera authority changes.
+  void issue(boolean empty, long started, long placement) {
     int slot = freeSlot();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[slot]);
@@ -185,7 +197,7 @@ final class FrameBuffer {
     // The fence is only reached once the commands before it are on their way to the GPU.
     glFlush();
     busy[slot] = true;
-    inFlight.addLast(new Readback(slot, fence, width, height, empty, started));
+    inFlight.addLast(new Readback(slot, fence, width, height, empty, started, placement));
   }
 
   /// A slot for a new frame: one that holds none, or the oldest frame's, which is given up.

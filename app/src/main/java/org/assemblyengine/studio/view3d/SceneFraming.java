@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
@@ -33,6 +34,7 @@ final class SceneFraming {
   private boolean resetPending;
   private boolean moved;
   private boolean framed;
+  private boolean provisionalPlacement;
   private boolean seenInScene;
   private boolean firstElementExpected;
 
@@ -43,9 +45,9 @@ final class SceneFraming {
   private DesignFrame designFrame;
   private Double groundHeight;
   private Extent firstGroundedExtent;
-  private Extent groundExtent;
-  private Camera groundFrame;
-  private boolean groundFitted;
+  private Extent terrainOrCells;
+  private Camera extentFrame;
+  private boolean extentFitted;
   private Camera heldSuggestion;
 
   SceneFraming(Camera home, boolean homeReady, Consumer<Camera> place) {
@@ -67,12 +69,18 @@ final class SceneFraming {
     return framed;
   }
 
+  /// A fit in another mode or before layout is useful as Reset home. An automatic opening in 3D
+  /// still needs its measured fit. A builder or restored pose takes authority immediately.
+  boolean readyToDraw() {
+    return moved || framed && !provisionalPlacement;
+  }
+
   void leftMeasurableScene() {
-    if (framed) seenInScene = true;
+    if (readyToDraw()) seenInScene = true;
   }
 
   boolean remember(ViewMode mode) {
-    return moved || framed && (designFrame != null || seenInScene || mode == ViewMode.SCENE);
+    return moved || readyToDraw() && (designFrame != null || seenInScene || mode == ViewMode.SCENE);
   }
 
   void awaitingHome() {
@@ -83,25 +91,27 @@ final class SceneFraming {
     moved = false;
     resetPending = !homeReady;
     framed = homeReady;
+    provisionalPlacement = false;
     return home;
   }
 
   boolean offer(Camera suggestion) {
-    return recordHome(suggestion, designFrame == null);
+    return recordHome(suggestion, designFrame == null, false);
   }
 
   void offerHome(Camera suggestion, Extent ground, Extent authored, View view) {
-    if (ground != null) groundExtent = ground;
+    if (ground != null) terrainOrCells = ground;
     var fitted = view.fitFrom(suggestion, ground != null ? ground : designExtent(authored));
-    recordHome(fitted == null ? suggestion : fitted, false);
+    recordHome(fitted == null ? suggestion : fitted, false, false);
   }
 
-  private boolean recordHome(Camera pose, boolean placeAutomatically) {
+  private boolean recordHome(Camera pose, boolean placeAutomatically, boolean provisional) {
     home = pose;
     homeReady = true;
     if (moved || (!placeAutomatically && !resetPending)) return false;
     resetPending = false;
     framed = true;
+    provisionalPlacement = provisional;
     place.accept(pose);
     return true;
   }
@@ -117,7 +127,7 @@ final class SceneFraming {
     groundHeight = height;
     if (preferOutlines(authored, view)) {
       cancelWait();
-    } else if (outlinesExpected && !moved && !framed) {
+    } else if (outlinesExpected && !readyToDraw()) {
       // Reset can use the suggestion while the opening waits for a single, better first view.
       home = suggestion;
       homeReady = true;
@@ -126,9 +136,7 @@ final class SceneFraming {
     } else if (ground == null || outlinesExpected) {
       offer(suggestion);
     } else {
-      groundExtent = ground;
-      var fitted = view.fit(ground);
-      recordGroundFrame(fitted == null ? suggestion : fitted, fitted != null);
+      frameExtent(ground, suggestion, view);
     }
     return false;
   }
@@ -144,8 +152,45 @@ final class SceneFraming {
   void finishWaitingForOutlines(Extent authored, View view) {
     var suggestion = heldSuggestion;
     cancelWait();
-    if (suggestion != null && !moved && !framed && !preferOutlines(authored, view))
-      offer(suggestion);
+    if (suggestion != null && !readyToDraw() && !preferOutlines(authored, view)) offer(suggestion);
+  }
+
+  /// A stopped opening may still have terrain and a home computed from it before the design
+  /// finished checking. Show that scene without waiting for declarations that may never arrive.
+  void openingInterrupted(Extent authored, View view) {
+    finishWaitingForOutlines(authored, view);
+    if (!readyToDraw() && homeReady) offer(home);
+  }
+
+  void frameResidentDesign(List<TileMesh> meshes, View view) {
+    if (readyToDraw() || waitingForOutlines()) return;
+    Extent extent = null;
+    for (var mesh : meshes) {
+      if (mesh.quadCount() > 0) extent = SlicePane.union(extent, meshExtent(mesh.bounds()));
+    }
+    if (extent != null)
+      frameExtent(extent, roughDesignFrame(extent, view.projection().camera()), view);
+  }
+
+  private static Extent meshExtent(Bounds bounds) {
+    // Mesh bounds end at faces, while a frame extent includes its last cell.
+    return new Extent(
+        cellIndex(bounds.minX()),
+        bounds.minY(),
+        cellIndex(bounds.minZ()),
+        cellIndex(Math.max(bounds.minX(), bounds.maxX() - 1)),
+        Math.max(bounds.minY(), bounds.maxY() - 1),
+        cellIndex(Math.max(bounds.minZ(), bounds.maxZ() - 1)));
+  }
+
+  private static int cellIndex(long coordinate) {
+    return Math.clamp(coordinate, Integer.MIN_VALUE, Integer.MAX_VALUE);
+  }
+
+  private void frameExtent(Extent extent, Camera suggestion, View view) {
+    terrainOrCells = extent;
+    var fitted = view.fit(extent);
+    recordExtentFrame(fitted == null ? suggestion : fitted, fitted != null);
   }
 
   void noDesignElements(Extent authored, View view) {
@@ -191,7 +236,7 @@ final class SceneFraming {
   private void frameUnfittedDesign(Extent extent, View view) {
     // In 3D, layout provides the first fit. Other modes can establish a provisional 3D pose.
     if (designFitPending && !framed && !moved && view.mode() != ViewMode.SCENE)
-      offer(roughDesignFrame(extent, view.projection().camera()));
+      recordHome(roughDesignFrame(extent, view.projection().camera()), true, true);
   }
 
   private static Camera roughDesignFrame(Extent extent, Camera from) {
@@ -224,14 +269,14 @@ final class SceneFraming {
 
   Camera fitWithCurrentFootprints(Extent authored, Extent grounded, View view) {
     var extent = SlicePane.union(authoredWithGround(authored), grounded);
-    return view.fit(extent == null ? groundExtent : extent);
+    return view.fit(extent == null ? terrainOrCells : extent);
   }
 
   void layout(Supplier<Extent> authored, View view, boolean allowRefit) {
     if (moved || view.mode() != ViewMode.SCENE) return;
     if (allowRefit) {
       refitDesign(authored, view);
-      refitGround(view);
+      refitExtent(view);
     }
     frameDesignIfPending(authored, view);
   }
@@ -246,7 +291,7 @@ final class SceneFraming {
     if (fitted == null) return;
     designFitPending = false;
     designFrame = new DesignFrame(fitted, extent);
-    recordHome(fitted, true);
+    recordHome(fitted, true, false);
   }
 
   private void refitDesign(Supplier<Extent> authored, View view) {
@@ -256,20 +301,20 @@ final class SceneFraming {
     if (designFrame.extent().equals(extent) && !view.fits(extent)) placeDesignFrame(extent, view);
   }
 
-  private void recordGroundFrame(Camera pose, boolean fitted) {
-    if (recordHome(pose, designFrame == null)) {
-      groundFrame = pose;
-      groundFitted = fitted;
+  private void recordExtentFrame(Camera pose, boolean fitted) {
+    if (recordHome(pose, designFrame == null, !fitted)) {
+      extentFrame = pose;
+      extentFitted = fitted;
     }
   }
 
-  private void refitGround(View view) {
+  private void refitExtent(View view) {
     if (designFrame != null
-        || groundFrame == null
-        || !groundFrame.equals(view.projection().camera())) return;
+        || extentFrame == null
+        || !extentFrame.equals(view.projection().camera())) return;
     // A rough frame still needs its first fit. An actual fit stays put while it fits the pane.
-    if (groundFitted && view.fits(groundExtent)) return;
-    var fitted = view.fit(groundExtent);
-    if (fitted != null) recordGroundFrame(fitted, true);
+    if (extentFitted && view.fits(terrainOrCells)) return;
+    var fitted = view.fit(terrainOrCells);
+    if (fitted != null) recordExtentFrame(fitted, true);
   }
 }

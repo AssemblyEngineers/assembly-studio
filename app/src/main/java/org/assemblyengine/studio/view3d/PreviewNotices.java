@@ -374,6 +374,18 @@ final class PreviewNotices {
     return slot.getComponentCount() != 0;
   }
 
+  boolean showsWorldProgress() {
+    return loading.hasWorldProgress() && loadingBar.getParent() == slot;
+  }
+
+  JButton cancelLoadingButton() {
+    return cancelLoading;
+  }
+
+  JButton retryLoadingButton() {
+    return retryLoading;
+  }
+
   /// A standing report leaves the pointer readout available. Solve ownership and the asset hint can
   /// share the footer with path editing help.
   boolean keepsReadout(Context context) {
