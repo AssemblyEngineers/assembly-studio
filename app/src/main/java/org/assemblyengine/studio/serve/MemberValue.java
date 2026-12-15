@@ -46,8 +46,11 @@ public sealed interface MemberValue {
     }
   }
 
+  /// Geometry as written in the design, with exact cell coordinates.
+  sealed interface Geometry extends MemberValue permits BoxValue, PositionsValue {}
+
   /// A `BOX`.
-  record BoxValue(Span span) implements MemberValue {
+  record BoxValue(Span span) implements Geometry {
     @Override
     public Object toJson() {
       return span.toJson();
@@ -55,7 +58,7 @@ public sealed interface MemberValue {
   }
 
   /// `POSITIONS`.
-  record PositionsValue(List<Point> points) implements MemberValue {
+  record PositionsValue(List<Point> points) implements Geometry {
     public PositionsValue {
       points = List.copyOf(points);
     }

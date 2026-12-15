@@ -17,7 +17,6 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeKind;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
@@ -81,9 +80,7 @@ class ViewSelectionTest {
   void aStandaloneBoxUsesTheOutlineControlWithoutACellObstruction() {
     var file = Path.of("design.ae");
     var box = new MemberValue.BoxValue(new Span(new Point(2, 80, 3), new Point(2, 89, 3)));
-    var shape =
-        new Shape(
-            new ShapeId("box", -1, null), ShapeKind.BOX, "Box", 0, box, false, false, 0, false);
+    var shape = new Shape(new ShapeId("box", -1, null), "Box", 0, box, false, false, 0, false);
     var outlines = new OutlineLayer();
     outlines.use(List.of(new OutlineLayer.Declaration(file, "post", List.of(shape))));
     outlines.select("post", file);

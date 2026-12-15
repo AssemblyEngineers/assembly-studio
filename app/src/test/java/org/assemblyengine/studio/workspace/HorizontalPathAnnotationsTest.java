@@ -70,9 +70,7 @@ class HorizontalPathAnnotationsTest {
   @Test
   void anOrdinaryPointListKeepsItsAuthoredElevation() {
     var points = new MemberValue.PositionsValue(List.of(new Point(1, 54, 2), new Point(3, -37, 4)));
-    var shape =
-        new ElementShapes.Shape(
-            PATH, ElementShapes.ShapeKind.POINTS, "Waypoints", 1, points, false, false, 0, false);
+    var shape = new ElementShapes.Shape(PATH, "Waypoints", 1, points, false, false, 0, false);
     assertEquals(
         Optional.of(new Annotation.Position(1, 54, 2)), AnnotationsPanel.shapePosition(shape));
   }

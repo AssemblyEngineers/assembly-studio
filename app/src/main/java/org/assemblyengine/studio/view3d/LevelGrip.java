@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.shapes.ElementShapes.Level;
 import org.assemblyengine.studio.theme.StudioTheme;
 
@@ -21,15 +22,21 @@ final class LevelGrip {
   }
 
   record Footprint(double west, double east, double north, double south) {
-    static Footprint of(MemberValue value) {
-      if (value instanceof MemberValue.BoxValue box) {
-        var min = box.span().min();
-        var max = box.span().max();
-        return new Footprint(min.x(), max.x() + 1.0, min.z(), max.z() + 1.0);
-      }
+    static Footprint of(MemberValue.Geometry value) {
+      return switch (value) {
+        case MemberValue.BoxValue box -> {
+          var min = box.span().min();
+          var max = box.span().max();
+          yield new Footprint(min.x(), max.x() + 1.0, min.z(), max.z() + 1.0);
+        }
+        case MemberValue.PositionsValue positions -> aroundPoints(positions.points());
+      };
+    }
+
+    private static Footprint aroundPoints(List<Point> points) {
       long west = Long.MAX_VALUE, east = Long.MIN_VALUE;
       long north = Long.MAX_VALUE, south = Long.MIN_VALUE;
-      for (var point : ((MemberValue.PositionsValue) value).points()) {
+      for (var point : points) {
         west = Math.min(west, point.x());
         east = Math.max(east, point.x());
         north = Math.min(north, point.z());

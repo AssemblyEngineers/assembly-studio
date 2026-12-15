@@ -15,6 +15,7 @@ import java.util.function.Function;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.MemberValue.Geometry;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 
 /// The editable geometry of one selection, shared by its inspector and drawing. EDT only.
@@ -27,19 +28,31 @@ public final class ElementShapes {
     POINTS
   }
 
+  /// The written geometry and its presentation. Footprint elevation is kept separate from the
+  /// file's coordinates so a display at world height cannot change the next authored edit.
   public record Shape(
       ShapeId id,
-      ShapeKind kind,
       String name,
       int role,
-      Object value,
+      Geometry value,
       boolean closed,
       boolean footprint,
       double footprintY,
       boolean hasFootprintLevel) {
+    public Shape {
+      Objects.requireNonNull(value);
+    }
+
+    public ShapeKind kind() {
+      return switch (value) {
+        case MemberValue.BoxValue box -> ShapeKind.BOX;
+        case MemberValue.PositionsValue points -> ShapeKind.POINTS;
+      };
+    }
+
     /// The footprint uses the written X and Z; its display elevation comes from the world.
     public boolean horizontalPath() {
-      return footprint && kind == ShapeKind.POINTS;
+      return footprint && kind() == ShapeKind.POINTS;
     }
   }
 
@@ -381,10 +394,7 @@ public final class ElementShapes {
         if (!members.containsKey(member.name())) continue;
         for (int row = 0; row < records.rows().size(); row++) {
           var values = records.rows().get(row);
-          if (values.values().stream()
-              .noneMatch(field ->
-                  field instanceof MemberValue.BoxValue
-                      || field instanceof MemberValue.PositionsValue)) continue;
+          if (values.values().stream().noneMatch(Geometry.class::isInstance)) continue;
           for (var field : member.fields())
             addLevel(
                 new LevelId(member.name(), row, field.name()),
@@ -417,35 +427,36 @@ public final class ElementShapes {
       String name,
       int role,
       WorkspaceClient.Members reply) {
+    if (!(value instanceof Geometry geometry)) return;
     var facts = facts(reply, id);
     boolean footprint = facts != null && facts.footprint();
-    if (value instanceof MemberValue.BoxValue box) {
-      double y = footprint ? footprintLevel(reply, id) : Double.NaN;
-      boolean hasLevel = !Double.isNaN(y);
-      found.add(
-          new Shape(
-              id,
-              ShapeKind.BOX,
-              name,
-              role,
-              value,
-              false,
-              footprint,
-              hasLevel ? y : box.span().min().y(),
-              hasLevel));
-    } else if (value instanceof MemberValue.PositionsValue) {
-      found.add(
-          new Shape(
-              id,
-              ShapeKind.POINTS,
-              name,
-              role,
-              value,
-              closed(reply, facts),
-              id.row() < 0 && footprint,
-              0,
-              false));
-    }
+    var shape =
+        switch (geometry) {
+          case MemberValue.BoxValue box -> {
+            double y = footprint ? footprintLevel(reply, id) : Double.NaN;
+            boolean hasLevel = !Double.isNaN(y);
+            yield new Shape(
+                id,
+                name,
+                role,
+                box,
+                false,
+                footprint,
+                hasLevel ? y : box.span().min().y(),
+                hasLevel);
+          }
+          case MemberValue.PositionsValue points ->
+              new Shape(
+                  id,
+                  name,
+                  role,
+                  points,
+                  closed(reply, facts),
+                  id.row() < 0 && footprint,
+                  0,
+                  false);
+        };
+    found.add(shape);
   }
 
   private static boolean closed(WorkspaceClient.Members reply, WorkspaceClient.MemberFacts facts) {
@@ -505,7 +516,9 @@ public final class ElementShapes {
         : null;
   }
 
-  public Object withValue(ShapeId id, Object newValue) {
+  /// Builds the whole member value for a print. The current declaration controls which geometry can
+  /// be written, including fields that have no shape yet.
+  public MemberValue withValue(ShapeId id, Geometry newValue) {
     var member = members.get(id.member());
     if (member == null) throw new IllegalArgumentException("Unknown shape member");
     if (id.row() == -1 && id.field() == null) return geometry(member.type(), newValue);
@@ -533,7 +546,7 @@ public final class ElementShapes {
     var rows = new ArrayList<>(records.rows());
     var previous = rows.get(row);
     var record = new LinkedHashMap<String, MemberValue>();
-    // An unwritten optional box can be picked in an existing row. Insert it in declaration
+    // An unwritten optional shape can be picked in an existing row. Insert it in declaration
     // order; never materialise the row's other absent settings.
     for (var field : member.fields()) {
       var value = field.name().equals(name) ? replacement : previous.get(field.name());
@@ -543,10 +556,14 @@ public final class ElementShapes {
     return new MemberValue.RecordsValue(rows);
   }
 
-  private static MemberValue geometry(MemberType type, Object value) {
-    if (type == MemberType.BOX && value instanceof MemberValue.BoxValue box) return box;
-    if (type == MemberType.POSITIONS && value instanceof MemberValue.PositionsValue points)
-      return points;
-    throw new IllegalArgumentException("Wrong geometry type for " + type);
+  private static Geometry geometry(MemberType type, Geometry value) {
+    boolean matches =
+        switch (type) {
+          case BOX -> value instanceof MemberValue.BoxValue;
+          case POSITIONS -> value instanceof MemberValue.PositionsValue;
+          default -> false;
+        };
+    if (!matches) throw new IllegalArgumentException("Wrong geometry type for " + type);
+    return value;
   }
 }

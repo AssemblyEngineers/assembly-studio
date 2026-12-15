@@ -250,10 +250,7 @@ class UndoRealWorkspaceTest {
     var moved = new MemberValue.BoxValue(new Span(eastOf(span.min()), eastOf(span.max())));
     var done = new CompletableFuture<String>();
     SwingUtilities.invokeAndWait(() ->
-        inspector.commit(
-            shape.id().member(),
-            (MemberValue) shapes.withValue(shape.id(), moved),
-            done::complete));
+        inspector.commit(shape.id().member(), shapes.withValue(shape.id(), moved), done::complete));
     assertNull(done.get(30, TimeUnit.SECONDS));
     assertEquals("Undo Move Area 1", edt(() -> view.historyActionName(false, inspector)));
   }

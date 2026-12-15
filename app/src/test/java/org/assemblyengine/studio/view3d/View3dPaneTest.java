@@ -67,7 +67,6 @@ public class View3dPaneTest {
         var shape =
             new org.assemblyengine.studio.shapes.ElementShapes.Shape(
                 new org.assemblyengine.studio.shapes.ElementShapes.ShapeId("area", -1, null),
-                org.assemblyengine.studio.shapes.ElementShapes.ShapeKind.BOX,
                 "Grade",
                 0,
                 new org.assemblyengine.studio.serve.MemberValue.BoxValue(span),
@@ -413,7 +412,6 @@ public class View3dPaneTest {
       String name, SliceSource.Extent extent) {
     return new org.assemblyengine.studio.shapes.ElementShapes.Shape(
         new org.assemblyengine.studio.shapes.ElementShapes.ShapeId("box", -1, null),
-        org.assemblyengine.studio.shapes.ElementShapes.ShapeKind.BOX,
         name,
         0,
         new org.assemblyengine.studio.serve.MemberValue.BoxValue(

@@ -78,15 +78,7 @@ class AnnotationsPanelTest {
     var padBox = shape("pads", 0, "box", -9, -64, -7, -2, -56, 2);
     var pad =
         new org.assemblyengine.studio.shapes.ElementShapes.Shape(
-            padBox.id(),
-            padBox.kind(),
-            padBox.name(),
-            padBox.role(),
-            padBox.value(),
-            false,
-            true,
-            -60,
-            true);
+            padBox.id(), padBox.name(), padBox.role(), padBox.value(), false, true, -60, true);
     var box = shape("bounds", -1, null, 100, 2, 200, 104, 9, 206);
     assertEquals(
         new Annotation.Position(7, -56, 7), AnnotationsPanel.shapePosition(area).orElseThrow());
@@ -204,15 +196,7 @@ class AnnotationsPanelTest {
                 new org.assemblyengine.studio.serve.Point(x1, y1, z1),
                 new org.assemblyengine.studio.serve.Point(x2, y2, z2)));
     return new org.assemblyengine.studio.shapes.ElementShapes.Shape(
-        new ShapeId(member, row, field),
-        org.assemblyengine.studio.shapes.ElementShapes.ShapeKind.BOX,
-        member,
-        1,
-        box,
-        false,
-        false,
-        0,
-        false);
+        new ShapeId(member, row, field), member, 1, box, false, false, 0, false);
   }
 
   @ParameterizedTest

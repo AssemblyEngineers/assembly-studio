@@ -8,7 +8,6 @@ import java.awt.Graphics2D;
 import java.util.List;
 import java.util.function.IntSupplier;
 import javax.swing.JComponent;
-import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.theme.ShapeStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -25,7 +24,7 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
     int name = 0, size = 0, start = 0;
     for (Shape shape : shapes) {
       name = Math.max(name, title.stringWidth(shape.name()));
-      var summary = ShapeNumbers.parts((MemberValue) shape.value());
+      var summary = ShapeNumbers.parts(shape.value());
       size = Math.max(size, numeric.stringWidth(compact(summary.size())));
       start = Math.max(start, numeric.stringWidth(compact(summary.start())));
     }

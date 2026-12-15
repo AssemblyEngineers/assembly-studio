@@ -25,7 +25,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 final class GroundPaths implements AutoCloseable {
   record Column(long x, long z) {
     static Column center(Shape shape) {
-      if (!shape.horizontalPath() || !(shape.value() instanceof MemberValue.PositionsValue path))
+      if (!shape.footprint() || !(shape.value() instanceof MemberValue.PositionsValue path))
         return null;
       return center(path.points());
     }

@@ -1035,16 +1035,20 @@ final class OutlineLayer {
   }
 
   private static String measurement(Shape shape) {
-    if (shape.value() instanceof MemberValue.BoxValue box) {
-      var span = box.span();
-      long width = span.max().x() - span.min().x() + 1;
-      long depth = span.max().z() - span.min().z() + 1;
-      if (shape.footprint()) return width + " × " + depth + " blocks";
-      long height = span.max().y() - span.min().y() + 1;
-      return width + " × " + height + " × " + depth + " blocks";
-    }
-    int count = ((MemberValue.PositionsValue) shape.value()).points().size();
-    return count + (count == 1 ? " point" : " points");
+    return switch (shape.value()) {
+      case MemberValue.BoxValue box -> {
+        var span = box.span();
+        long width = span.max().x() - span.min().x() + 1;
+        long depth = span.max().z() - span.min().z() + 1;
+        if (shape.footprint()) yield width + " × " + depth + " blocks";
+        long height = span.max().y() - span.min().y() + 1;
+        yield width + " × " + height + " × " + depth + " blocks";
+      }
+      case MemberValue.PositionsValue points -> {
+        int count = points.points().size();
+        yield count + (count == 1 ? " point" : " points");
+      }
+    };
   }
 
   private static boolean overlapsLabel(java.awt.Rectangle box, List<java.awt.Rectangle> occupied) {

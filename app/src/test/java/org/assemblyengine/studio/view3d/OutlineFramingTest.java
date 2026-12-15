@@ -9,7 +9,6 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeKind;
 import org.junit.jupiter.api.Test;
 
 /// What the first 3D view fits, taken from the numbers in the Earthworks fixture's `grade.ae`: Area
@@ -24,7 +23,6 @@ class OutlineFramingTest {
     var area =
         new Shape(
             new ShapeId("areas", 0, "box"),
-            ShapeKind.BOX,
             "Area 1",
             0,
             new MemberValue.BoxValue(new Span(new Point(4, -64, 4), new Point(10, -56, 10))),
@@ -35,7 +33,6 @@ class OutlineFramingTest {
     var pad =
         new Shape(
             new ShapeId("pads", 0, "box"),
-            ShapeKind.BOX,
             "Pad 1",
             0,
             new MemberValue.BoxValue(new Span(new Point(6, -64, 6), new Point(7, -56, 7))),
@@ -46,7 +43,6 @@ class OutlineFramingTest {
     var berm =
         new Shape(
             new ShapeId("points", -1, null),
-            ShapeKind.POINTS,
             "Berm",
             0,
             new MemberValue.PositionsValue(
@@ -101,7 +97,6 @@ class OutlineFramingTest {
     var wide =
         new Shape(
             new ShapeId("points", -1, null),
-            ShapeKind.POINTS,
             "Ridge",
             0,
             new MemberValue.PositionsValue(List.of(new Point(1, 40, 2), new Point(14, -90, 13))),

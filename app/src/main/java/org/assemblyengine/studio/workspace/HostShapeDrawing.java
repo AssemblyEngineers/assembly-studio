@@ -219,7 +219,7 @@ final class HostShapeDrawing implements ShapeDrawing {
                     selected,
                     id,
                     "Change height for",
-                    () -> (MemberValue) shapes.withValue(id, boxValue(points)),
+                    () -> shapes.withValue(id, boxValue(points)),
                     report(done, shape.name() + " height changed.")),
             null,
             "Update " + shape.name()),
@@ -258,9 +258,7 @@ final class HostShapeDrawing implements ShapeDrawing {
         existing,
         id,
         shape.horizontalPath() ? new ToolSession.Footprint(null, null) : null,
-        (value, level) ->
-            (MemberValue)
-                shapes.withValue(id, append(existing, (MemberValue.PositionsValue) value)));
+        (points, level) -> shapes.withValue(id, append(existing, points)));
     tools.layer().appendPoints(shape.closed());
   }
 
@@ -277,10 +275,9 @@ final class HostShapeDrawing implements ShapeDrawing {
       return;
     }
     var ghost =
-        switch ((MemberValue) shape.value()) {
+        switch (shape.value()) {
           case MemberValue.BoxValue box -> List.of(box.span().min(), box.span().max());
           case MemberValue.PositionsValue sequence -> sequence.points();
-          default -> throw new IllegalArgumentException("Not a shape");
         };
     shapes.select(id, this);
     boolean box = shape.kind() == ElementShapes.ShapeKind.BOX;
@@ -300,7 +297,7 @@ final class HostShapeDrawing implements ShapeDrawing {
         ghost,
         id,
         redrawFootprint(shape),
-        (value, drawLevel) -> (MemberValue) shapes.withValue(id, value));
+        (points, drawLevel) -> shapes.withValue(id, drawnGeometry(box, points)));
   }
 
   private static ToolSession.Footprint redrawFootprint(ElementShapes.Shape shape) {
@@ -347,7 +344,7 @@ final class HostShapeDrawing implements ShapeDrawing {
         List.of(),
         id,
         box && fieldPresentation.footprint() ? new ToolSession.Footprint(null, null) : null,
-        (value, level) -> (MemberValue) shapes.withValue(id, value));
+        (points, level) -> shapes.withValue(id, drawnGeometry(box, points)));
   }
 
   @Override
@@ -413,7 +410,7 @@ final class HostShapeDrawing implements ShapeDrawing {
         List.of(),
         added,
         draftFootprint,
-        (value, level) -> addition.withGeometry(value, levelField, level));
+        (points, level) -> addition.withPoints(points, levelField, level));
   }
 
   private ToolSession.Footprint draftFootprint(
@@ -458,10 +455,10 @@ final class HostShapeDrawing implements ShapeDrawing {
       return member.type() == MemberType.POSITIONS && presentation.footprint();
     }
 
-    MemberValue withGeometry(MemberValue value, Member.Field levelField, MemberValue level) {
+    MemberValue withPoints(List<Point> points, Member.Field levelField, MemberValue level) {
       if (geometry != null) {
         var row = presentation.recordDefaults(member);
-        row.put(geometry.name(), value);
+        row.put(geometry.name(), drawnGeometry(box(), points));
         if (levelField != null) row.put(levelField.name(), level);
         var rows = new ArrayList<Map<String, MemberValue>>();
         if (existing instanceof MemberValue.RecordsValue records) rows.addAll(records.rows());
@@ -469,18 +466,17 @@ final class HostShapeDrawing implements ShapeDrawing {
         return new MemberValue.RecordsValue(rows);
       }
       if (existing instanceof MemberValue.PositionsValue sequence) {
-        return append(sequence.points(), (MemberValue.PositionsValue) value);
+        return append(sequence.points(), points);
       }
-      return value;
+      return drawnGeometry(box(), points);
     }
   }
 
   /// Only newly placed points are draft input. The prefix owns its written triples verbatim.
-  private static MemberValue.PositionsValue append(
-      List<Point> retained, MemberValue.PositionsValue placed) {
-    var points = new ArrayList<Point>(retained.size() + placed.points().size());
+  private static MemberValue.PositionsValue append(List<Point> retained, List<Point> placed) {
+    var points = new ArrayList<Point>(retained.size() + placed.size());
     points.addAll(retained);
-    points.addAll(placed.points());
+    points.addAll(placed);
     return new MemberValue.PositionsValue(points);
   }
 
@@ -536,11 +532,10 @@ final class HostShapeDrawing implements ShapeDrawing {
       List<Point> ghost,
       ShapeId id,
       ToolSession.Footprint draftFootprint,
-      BiFunction<MemberValue, MemberValue, MemberValue> wholeMember) {
+      BiFunction<List<Point>, MemberValue, MemberValue> wholeMember) {
     var selected = tools.selection();
-    boolean box = placement instanceof ToolClient.Box;
     ToolSession.HeightPrint heightPrint =
-        box && !ghost.isEmpty() && draftFootprint == null
+        placement instanceof ToolClient.Box && !ghost.isEmpty() && draftFootprint == null
             ? (footprint, points, done) -> printHeight(selected, id, footprint, points, done)
             : null;
     tools.startDrawing(
@@ -555,9 +550,7 @@ final class HostShapeDrawing implements ShapeDrawing {
                   selected,
                   id == null ? new ShapeId(member, -1, null) : id,
                   act,
-                  () ->
-                      wholeMember.apply(
-                          box ? boxValue(points) : new MemberValue.PositionsValue(points), level),
+                  () -> wholeMember.apply(points, level),
                   reason -> {
                     if (reason == null && id != null && ghost.isEmpty()) inspector.revealShape(id);
                     var levelText = ToolSession.levelText(level);
@@ -571,6 +564,10 @@ final class HostShapeDrawing implements ShapeDrawing {
             heightPrint,
             finishLabel,
             draftFootprint));
+  }
+
+  private static MemberValue.Geometry drawnGeometry(boolean box, List<Point> points) {
+    return box ? boxValue(points) : new MemberValue.PositionsValue(points);
   }
 
   private static MemberValue.BoxValue boxValue(List<Point> points) {
@@ -602,7 +599,7 @@ final class HostShapeDrawing implements ShapeDrawing {
         selected,
         id,
         "Change height for",
-        () -> (MemberValue) shapes.withValue(id, boxValue(points)),
+        () -> shapes.withValue(id, boxValue(points)),
         report(done, shape.name() + " height changed."));
   }
 

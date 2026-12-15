@@ -15,7 +15,6 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeKind;
 import org.assemblyengine.studio.view3d.OutlineLayer.Declaration;
 import org.assemblyengine.studio.view3d.OutlineLayer.Identity;
 import org.junit.jupiter.api.Test;
@@ -111,7 +110,6 @@ class DeclarationPickTest {
     var shape =
         new Shape(
             new ShapeId("box", -1, null),
-            ShapeKind.BOX,
             "Box",
             0,
             new MemberValue.BoxValue(new Span(min, max)),
