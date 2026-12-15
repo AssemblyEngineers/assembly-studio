@@ -39,7 +39,6 @@ import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
-import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -101,15 +100,12 @@ import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
-import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
-import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.Camera;
@@ -221,6 +217,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final TasksPopover tasks;
   private final EditorPanel editor;
   private final DesignFileWorkflow designFileWorkflow;
+  private final ElementRenameWorkflow elementRename;
   private final ServerBanners banners;
   private final SiteTree tree;
   private final AllFindings findings;
@@ -292,7 +289,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private RecordedScene recordedScene;
   private final LayeredScene layers;
   private final SceneMarks marks;
-  private final ReviewScene reviewScene;
   private final ProposalController proposals;
   private final AgentPanel agent;
   private List<Findings.Finding> agentFindings = List.of();
@@ -525,17 +521,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     connectDrawingAndInspector();
     messages = createDesignMessages();
     connectInspectorMessagesAndSelection();
-    reviewScene = new ReviewScene(view3d, layers, marks);
-    proposals =
-        new ProposalController(
-            site, preferences, lsp, editor, status, selection, reviewScene, new ProposalLinks());
+    proposals = createReview();
     connectSolverJobReporting();
     agent = createAgent(mode);
-    registerWorkspacePanes();
-    if (site.isDemo()) replayRecordedFetch();
-    dock = hostFactory.apply(panes, this);
+    dock = createDock();
     previewCommands = new PreviewCommands(view3d, dock, memory);
     drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
+    elementRename =
+        new ElementRenameWorkflow(
+            site, selection, editor, proposals, this::agentWriting, operations);
     bindCommands();
     connectDock();
 
@@ -1055,7 +1049,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return panel;
   }
 
-  private void registerWorkspacePanes() {
+  private ProposalController createReview() {
+    var scene = new ReviewScene(view3d, layers, marks);
+    return new ProposalController(
+        site, preferences, lsp, editor, status, selection, scene, new ProposalLinks());
+  }
+
+  private DockHost createDock() {
     WorkspacePanes.register(
         panes,
         tree,
@@ -1068,6 +1068,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         planPane,
         annotations,
         findings.pane(this::revealFindings));
+    if (site.isDemo()) replayRecordedFetch();
+    return hostFactory.apply(panes, this);
   }
 
   private void connectDock() {
@@ -1811,179 +1813,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private LanguageServer.Element renameTarget() {
-    var name = selection.current();
-    if (name == null) return null;
-    return renameTarget(name, selection.file());
-  }
-
-  private LanguageServer.Element renameTarget(String name, Path source) {
-    var target = lsp.retainedTarget(name).orElse(null);
-    if (target == null) return null;
-    var file = Path.of(target.path());
-    if (source != null && !file.equals(source)) return null;
-    for (var element : lsp.elements())
-      if (element.name().equals(name) && element.path().equals(target.path())) return element;
-    return null;
-  }
-
-  private String renameElementUnavailableReason() {
-    if (site.isDemo()) return "Renaming elements requires a local site.";
-    if (selection.current() == null) return "Select an element in the design.";
-    var problem = renameOperationUnavailableReason();
-    if (problem != null) return problem;
-    var element = renameTarget();
-    if (element == null) return "Wait for the engine to check the selected element.";
-    if (!site.designFiles().contains(Path.of(element.path())))
-      return "Select an element in an editable design file.";
-    return null;
-  }
-
   /// Whether an agent may be writing the site's files: from the checkpoint its turn reserves, which
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
   boolean agentWriting() {
     return proposals != null && proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
   }
 
-  String renameOperationUnavailableReason() {
-    var problem = editor.elementRenameUnavailableReason();
-    if (problem != null) return problem;
-    if (agentWriting()) return "Wait for the agent to finish before renaming an element.";
-    if (proposals.isOpen()) return "Finish the open review before renaming an element.";
-    return null;
-  }
-
-  private static boolean sameDeclaration(
-      LanguageServer.Element captured, LanguageServer.Element current) {
-    return current != null
-        && captured.kind().equals(current.kind())
-        && captured.component().equals(current.component())
-        && captured.first() == current.first()
-        && captured.firstCharacter() == current.firstCharacter()
-        && captured.last() == current.last()
-        && captured.endCharacter() == current.endCharacter();
-  }
-
-  private void renameElement() {
-    var target = renameTarget();
-    if (target != null) new RenameDialog(target).open();
-  }
-
-  /// The declaration can disappear while the dialog is open. Recheck it before submitting and keep
-  /// the dialog alive until the editor has finished moving the owned files.
-  private final class RenameDialog extends DialogScaffold {
-    private final LanguageServer.Element target;
-    private final Path file;
-    private final JTextField field;
-    private final Prose hint;
-    private final StudioPanel diagnostics = new StudioPanel(new BorderLayout());
-    private final CommandBlock convert = new CommandBlock("renameConvert");
-    private final JButton rename;
-    private final JButton go = Buttons.secondary("Go to element…");
-    private boolean pending;
-
-    RenameDialog(LanguageServer.Element target) {
-      super(Width.COMPACT, Risk.ORDINARY);
-      this.target = target;
-      file = Path.of(target.path());
-      field = new JTextField(target.name());
-      field.setName("messageInput");
-      field.selectAll();
-      var form = FormLayout.form().field("New name", field, " ");
-      hint = form.hintAt(0, 0);
-      diagnostics.setOpaque(false);
-      diagnostics.setVisible(false);
-      form.full(diagnostics);
-      // A conversion command is shown for the builder to run in the site folder.
-      convert.setVisible(false);
-      form.full(convert);
-      heading("What should " + target.name() + " be named?")
-          .intro("Updates references and moves any saved solve files and files the element owns.")
-          .body(form)
-          .closeLabel("Cancel")
-          .initialFocus(field);
-      rename = primary("Rename");
-      rename.setActionCommand("edit.rename-element");
-      rename.addActionListener(event -> submitRename());
-      go.setActionCommand("go.element");
-      go.addActionListener(event -> {
-        dismiss();
-        SwingUtilities.invokeLater(() -> run("go.element"));
-      });
-      secondary(go);
-    }
-
-    @Override
-    protected boolean canDismiss() {
-      return !pending;
-    }
-
-    void open() {
-      var unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::refreshTarget));
-      try {
-        refreshTarget();
-        showModal(WorkspaceView.this, "Rename element");
-      } finally {
-        unsubscribe.run();
-      }
-    }
-
-    private void refreshTarget() {
-      if (disposed || pending) return;
-      boolean checking = lsp.checkingDesign();
-      boolean changed =
-          !checking
-              && (!site.designFiles().contains(file)
-                  || !sameDeclaration(target, renameTarget(target.name(), file)));
-      rename.setEnabled(!checking && !changed);
-      go.setVisible(changed && unavailableReason("go.element") == null);
-      hint.setText(
-          checking
-              ? "The engine is still checking the design."
-              : changed ? target.name() + " changed or was removed." : " ");
-      fit();
-    }
-
-    private void submitRename() {
-      refreshTarget();
-      if (!rename.isEnabled()) return;
-      var problem = renameOperationUnavailableReason();
-      if (problem != null) {
-        hint.setText(problem);
-        fit();
-        return;
-      }
-      pending = true;
-      diagnostics.removeAll();
-      diagnostics.setVisible(false);
-      convert.setVisible(false);
-      rename.setEnabled(false);
-      field.setEditable(false);
-      closeButton().setEnabled(false);
-      editor.renameElement(target, field.getText(), selection::select, this::finished);
-    }
-
-    private void finished(WorkspaceEditApplier.Refused result) {
-      pending = false;
-      if (result == null) {
-        dismiss();
-        return;
-      }
-      field.setEditable(true);
-      closeButton().setEnabled(true);
-      refreshTarget();
-      if (rename.isEnabled()) hint.setText(result.message());
-      if (result.command() != null) {
-        convert.show(result.command());
-        convert.setVisible(true);
-      }
-      if (result.details() != null) {
-        diagnostics.add(ProblemDetails.disclosure("renameElementDetails", result.details()));
-        diagnostics.setVisible(true);
-      }
-      fit();
-      field.requestFocusInWindow();
-    }
+  void renameDisplayForTest(Consumer<DialogScaffold> display) {
+    elementRename.displayForTest(display);
   }
 
   /// The file and 1-based line of the editor's caret, such as `plots/yard.ae:2`.
@@ -2559,11 +2396,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     view3d.solvingElements(true, List.of());
     syncNeedsSolve();
     var reply = selected.members();
-    var element = renameTarget(reply.element().name(), Path.of(selected.target().path()));
-    if (element == null) return;
+    var declaration =
+        RetainedDeclaration.find(lsp, reply.element().name(), Path.of(selected.target().path()));
+    if (declaration == null) return;
     long request = solveOwnerRequest;
     String snapshot = reply.retained().snapshot();
-    SolveOwners.find(site.root(), lsp, element, snapshot)
+    SolveOwners.find(site.root(), lsp, declaration.element(), snapshot)
         .whenComplete((owners, failure) ->
             SwingUtilities.invokeLater(() -> {
               if (disposed
@@ -4586,7 +4424,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindEditing() {
     commands.bind("edit.undo-workspace-edit", this::undoDesignEdit, () -> historyReason(false));
     commands.bind("edit.redo-workspace-edit", this::redoDesignEdit, () -> historyReason(true));
-    commands.bind("edit.rename-element", this::renameElement, this::renameElementUnavailableReason);
+    commands.bind(
+        ElementRenameWorkflow.ACTION,
+        () ->
+            elementRename.open(
+                this, () -> elementNavigationReason() == null, this::showElementNavigator),
+        elementRename::unavailableReason);
     commands.bind(
         "edit.check-format",
         this::checkFormatting,
@@ -5472,6 +5315,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    elementRename.close();
     designFileWorkflow.close();
     closing.close();
     documents.close();

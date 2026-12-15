@@ -107,8 +107,7 @@ class NewDesignFileGuardTest {
     assertEquals(1, dialogs.size(), "no second dialog opens");
     assertEquals(AGENT, ui(() -> view.statusBar().message()));
     assertEquals(
-        "Wait for the agent to finish before renaming an element.",
-        ui(() -> view.renameOperationUnavailableReason()));
+        "Wait for the agent to finish before renaming an element.", renameUnavailableReason());
 
     // Create in the dialog that was already open asks again.
     SwingUtilities.invokeAndWait(() -> dialogs.getFirst().primaryButton().doClick());
@@ -120,7 +119,7 @@ class NewDesignFileGuardTest {
     ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
     assertFalse(ui(() -> view.proposals().isOpen()), "a turn that changed nothing opens no review");
     assertNull(ui(() -> view.unavailableReason(ID)));
-    assertNull(ui(() -> view.renameOperationUnavailableReason()));
+    assertEquals("Wait for the engine to check the selected element.", renameUnavailableReason());
     SwingUtilities.invokeAndWait(() -> dialogs.getFirst().primaryButton().doClick());
     assertEquals(List.of(Path.of("platform.ae")), created);
     assertEquals(List.of("gate.ae", "platform.ae", "site.ae"), designFilesOnDisk());
@@ -139,6 +138,7 @@ class NewDesignFileGuardTest {
     assertFalse(ui(() -> view.proposals().agentOwnsDisk()), "the agent has finished writing");
 
     assertEquals(REVIEW, ui(() -> view.unavailableReason(ID)));
+    assertEquals("Finish the open review before renaming an element.", renameUnavailableReason());
     run(ID);
     assertEquals(1, dialogs.size(), "no second dialog opens");
     assertEquals(REVIEW, ui(() -> view.statusBar().message()));
@@ -161,6 +161,13 @@ class NewDesignFileGuardTest {
 
   private void run(String id) throws Exception {
     SwingUtilities.invokeAndWait(() -> view.run(id));
+  }
+
+  private String renameUnavailableReason() throws Exception {
+    return ui(() -> {
+      view.selectElementForTest("gate");
+      return view.unavailableReason("edit.rename-element");
+    });
   }
 
   private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
