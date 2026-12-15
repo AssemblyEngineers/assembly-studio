@@ -5,19 +5,33 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
 
-/// Holds review replies after the real engine has written their cells. The test controls when the
-/// workspace sees engine notifications so a refresh timer cannot supersede the read under test.
+/// Holds a single Review reply for a named compile after the real engine has written its cells.
+/// Tests can mute workspace notifications before a scenario that drives refreshes explicitly.
 public final class ReviewEngineReplies {
-  public static final class Held implements AutoCloseable {
-    private final CompletableFuture<String> compile = new CompletableFuture<>();
+  public final class Held implements AutoCloseable {
+    private final String compile;
+    private final CompletableFuture<Void> answered = new CompletableFuture<>();
     private final CompletableFuture<Void> released = new CompletableFuture<>();
 
-    private Held() {}
+    private Held(String compile) {
+      this.compile = compile;
+    }
 
-    public CompletableFuture<String> compile() {
-      return compile;
+    public CompletableFuture<Void> answered() {
+      return answered;
+    }
+
+    private CompletableFuture<?> delay(CompletableFuture<?> reply) {
+      return reply
+          .whenComplete((value, failure) -> {
+            if (failure == null) answered.complete(null);
+            else answered.completeExceptionally(failure);
+          })
+          .thenCompose(value -> released.thenApply(ignored -> value));
     }
 
     public void deliver() {
@@ -26,11 +40,12 @@ public final class ReviewEngineReplies {
 
     @Override
     public void close() {
+      next.compareAndSet(this, null);
       deliver();
     }
   }
 
-  private volatile Held held;
+  private final AtomicReference<Held> next = new AtomicReference<>();
   private volatile boolean manualRefresh;
 
   public DemoSite site(Path root, LanguageServer engine) {
@@ -41,38 +56,46 @@ public final class ReviewEngineReplies {
                 new Class<?>[] {LanguageServer.class},
                 (instance, method, args) -> {
                   if (method.getName().equals("onChange") && args[0] instanceof Runnable listener)
-                    return engine.onChange(() -> {
-                      if (!manualRefresh) listener.run();
-                    });
+                    return engine.onChange(() -> publishWorkspaceChange(listener));
+                  var waiting = claim(method.getName(), args);
                   try {
                     var result = method.invoke(engine, args);
-                    if (method.getName().equals("request")
-                        && "ae/scene/designCells".equals(args[0])
-                        && args[1] instanceof Map<?, ?> params
-                        && params.get("compile") instanceof String compile
-                        && result instanceof CompletableFuture<?> reply)
-                      return delay(compile, reply);
-                    return result;
+                    return waiting == null ? result : waiting.delay((CompletableFuture<?>) result);
                   } catch (InvocationTargetException failure) {
-                    throw failure.getCause();
+                    var cause = failure.getCause();
+                    if (waiting != null) waiting.answered.completeExceptionally(cause);
+                    throw cause;
                   }
                 });
     return new DemoSite(root, proxy, false, DemoSite.scanFiles(root));
   }
 
-  private CompletableFuture<?> delay(String compile, CompletableFuture<?> reply) {
-    var waiting = held;
-    if (waiting == null) return reply;
-    return reply.thenCompose(value -> {
-      waiting.compile().complete(compile);
-      return waiting.released.thenApply(ignored -> value);
+  private void publishWorkspaceChange(Runnable listener) {
+    if (manualRefresh) return;
+    // Check again on the EDT so even a notice queued before manual mode cannot arm a timer later.
+    SwingUtilities.invokeLater(() -> {
+      if (!manualRefresh) listener.run();
     });
   }
 
-  public Held hold() {
-    var next = new Held();
-    held = next;
-    return next;
+  private Held claim(String method, Object[] args) {
+    // Review asks on the pinned connection. Background scene reads use a separate request path.
+    if (!method.equals("request")
+        || args.length != 3
+        || !"ae/scene/designCells".equals(args[0])
+        || !(args[1] instanceof Map<?, ?> params)) return null;
+    var waiting = next.get();
+    // Claim at dispatch, before invoking the engine. An in-flight reply belongs to this hold
+    // even if a test arms the next one before it receives the reply.
+    if (waiting == null || !waiting.compile.equals(params.get("compile"))) return null;
+    return next.compareAndSet(waiting, null) ? waiting : null;
+  }
+
+  public Held hold(String compile) {
+    var waiting = new Held(compile);
+    if (!next.compareAndSet(null, waiting))
+      throw new IllegalStateException("Another Review reply is already expected.");
+    return waiting;
   }
 
   public void manualRefresh() {

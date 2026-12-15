@@ -27,6 +27,7 @@ import org.assemblyengine.studio.demo.ReviewEngineReplies;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -56,37 +57,72 @@ class ReviewProvenanceTest {
     else if (engine != null) engine.close();
   }
 
-  @Test
-  void countsWaitForTheSameCompileAsThePublishedCheck() throws Exception {
-    var replies = new ReviewEngineReplies();
-    makeSite();
-    write(PLATFORM, cells("platform", 1, "air"));
-    open(replies);
-    propose(PLATFORM, cells("platform", 2, "air"));
-    awaitState(() -> cellsInReview("platform") == 2 && counts().isEmpty(), "the first comparison");
-    replies.manualRefresh();
-
-    try (var earlier = replies.hold()) {
-      var compileA = changeOverlay(cells("extra", 2, "air"));
+  @ParameterizedTest(name = "Refresh supersedes the held reply: {0}")
+  @ValueSource(booleans = {false, true})
+  void countsWaitForTheSameCompileAsThePublishedCheck(boolean superseded) throws Exception {
+    var replies = openProposalForManualRefresh();
+    var compileA = changeOverlay(cells("extra", 2, "air"));
+    try (var earlier = replies.hold(compileA)) {
       refresh();
-      assertEquals(compileA, earlier.compile().get(20, TimeUnit.SECONDS));
+      earlier.answered().get(20, TimeUnit.SECONDS);
 
-      try (var current = replies.hold()) {
-        var compileB = changeOverlay(cells("extra", 4, "stone"));
-        assertTrue(engine.diagnostics().stream().anyMatch(f -> "extra".equals(f.namedPart())));
+      var compileB = changeOverlay(cells("extra", 4, "stone"));
+      assertTrue(engine.diagnostics().stream().anyMatch(f -> "extra".equals(f.namedPart())));
+      try (var current = replies.hold(compileB)) {
+        // A refresh requested while A is held retires A before its worker can publish.
+        if (superseded) refresh();
         earlier.deliver();
-        awaitState(() -> cellsInReview("extra") == 2, "the cached cells from the earlier check");
-        assertFalse(onEdt(this::afterNote).isBlank(), "the cached cells need a caution");
-        assertEquals(UNCOUNTED, onEdt(this::counts));
-        assertEquals(ProposalFiles.elsewhereText(1), onEdt(this::elsewhere));
+        if (!superseded) {
+          awaitEarlierCells();
+          refresh();
+        }
 
-        refresh();
-        assertEquals(compileB, current.compile().get(20, TimeUnit.SECONDS));
+        current.answered().get(20, TimeUnit.SECONDS);
+        if (superseded) {
+          assertEquals(0, onEdt(() -> cellsInReview("extra")), "the retired read cannot publish");
+        }
         current.deliver();
         awaitState(() -> cellsInReview("extra") == 4, "the cells from the current check");
         assertEquals("", onEdt(this::afterNote));
         assertEquals("", onEdt(this::counts));
       }
+    }
+  }
+
+  private void awaitEarlierCells() throws Exception {
+    awaitState(() -> cellsInReview("extra") == 2, "the cells from the earlier check");
+    assertEquals("These cells are from an earlier design check.", onEdt(this::afterNote));
+    assertEquals(UNCOUNTED, onEdt(this::counts));
+    assertEquals(ProposalFiles.elsewhereText(1), onEdt(this::elsewhere));
+  }
+
+  @Test
+  void aFailedSourceCheckKeepsCachedCellsWithoutCounts() throws Exception {
+    var replies = openProposalForManualRefresh();
+    var compile = changeOverlay(cells("extra", 2, "air"));
+    refresh();
+    awaitState(() -> cellsInReview("extra") == 2 && counts().isEmpty(), "the counted cells");
+
+    engine.changeDocument(AUXILIARY, "cells extra {");
+    EngineWaits.await(
+        engine,
+        () ->
+            !engine.checkingDesign()
+                && engine.completedDesignCheck().filter(check -> !check.bound()).isPresent()
+                && engine.diagnostics().stream()
+                    .anyMatch(f -> f.file().equals(AUXILIARY.toString())),
+        "the failed source check");
+    assertEquals(compile, engine.elementsSnapshot().orElseThrow(), "the retained binding");
+
+    try (var freshRead = replies.hold(compile)) {
+      refresh();
+      awaitState(
+          () ->
+              freshRead.answered().isDone()
+                  || (cellsInReview("extra") == 2 && UNCOUNTED.equals(counts())),
+          "the cached cells with counts withheld");
+      assertFalse(freshRead.answered().isDone(), "Review used the cached cells");
+      assertFalse(onEdt(this::afterNote).isBlank(), "the cached cells need a caution");
     }
   }
 
@@ -526,11 +562,45 @@ class ReviewProvenanceTest {
     awaitState(() -> view.proposals().agentTurnUnavailableReason() == null, "agent turn admission");
   }
 
-  private void propose(Path file, String text) throws Exception {
+  private ReviewEngineReplies openProposalForManualRefresh() throws Exception {
+    var replies = new ReviewEngineReplies();
+    makeSite();
+    write(PLATFORM, cells("platform", 1, "air"));
+    open(replies);
+    SwingUtilities.invokeAndWait(replies::manualRefresh);
+    var before = engine.elementsSnapshot().orElseThrow();
+    var opened = propose(PLATFORM, cells("platform", 2, "air"));
+    assertNotNull(opened);
+    assertTrue(opened.before().isPresent(), "the checkpoint already has its cells");
+    // The agent step clears old refreshes. Adoption still schedules one of its own even when
+    // notifications are muted. Observe its publication before starting any held reads.
+    awaitState(() -> view.proposals().review() != opened, "the refresh after proposal adoption");
+    EngineWaits.await(
+        engine,
+        () -> engine.designCurrent() && !engine.elementsSnapshot().orElseThrow().equals(before),
+        "the engine to check the adopted proposal");
+    var adopted = onEdt(() -> view.proposals().review());
+    refresh();
+    awaitState(
+        () ->
+            view.proposals().review() != adopted
+                && cellsInReview("platform") == 2
+                && counts().isEmpty(),
+        "the first comparison of the checked proposal");
+    return replies;
+  }
+
+  private Review propose(Path file, String text) throws Exception {
     var turn = onEdt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
     write(file, text);
-    onEdt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    var opened =
+        onEdt(() ->
+                view.proposals()
+                    .finishAgentTurn(turn)
+                    .thenApply(message -> view.proposals().review()))
+            .get(20, TimeUnit.SECONDS);
     awaitState(view.view3dPane()::comparisonShowing, "the proposal comparison");
+    return opened;
   }
 
   private void refresh() throws Exception {
