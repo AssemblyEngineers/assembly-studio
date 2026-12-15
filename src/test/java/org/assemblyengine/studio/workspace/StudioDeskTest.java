@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +30,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
-import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -51,15 +51,9 @@ import org.assemblyengine.studio.artifacts.BlockCatalog;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.forms.MemberForm;
-import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
-import org.assemblyengine.studio.serve.ServeChannel;
-import org.assemblyengine.studio.serve.WorkspaceClient;
-import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -1344,101 +1338,165 @@ class StudioDeskTest {
     }
   }
 
-  @Test
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
-  void realCellsAndRegistry() throws Exception {
-    Path site = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
-    Path ae = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
-    var selected = StoredInputs.list(site).newestRegistry().orElseThrow();
-    var blocks = BlockCatalog.load(site.resolve(".ae/registry/" + selected.digest() + ".json"));
+  void realCellsAndRegistry(Theme theme, @TempDir Path root) throws Exception {
+    var fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
+    var file = Path.of("platform_east.ae");
+    var selected = StoredInputs.list(fixture).newestRegistry().orElseThrow();
+    var registry = Path.of(".ae/registry", selected.digest() + ".json");
+    var blocks = BlockCatalog.load(fixture.resolve(registry));
     assertTrue(blocks.containsAll(List.of("minecraft:stone", "minecraft:glass")));
-    var icons = new java.util.HashMap<String, Icon>();
-    String archive = System.getenv("STUDIO_NEXT_TEXTURES");
-    if (archive != null) {
-      try (var textures = new org.assemblyengine.studio.view3d.BlockSwatches(Path.of(archive))) {
-        for (var block : blocks)
-          if (block.contains("glass")) {
-            var image = textures.image(block, StudioTheme.px("icon-md"));
-            if (image != null) icons.put(block, new ImageIcon(image));
-          }
-      }
-      assertTrue(icons.containsKey("minecraft:glass"));
-    }
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      server.openDocument(
-          Path.of("platform_east.ae"), Files.readString(site.resolve("platform_east.ae")));
-      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(35);
-      while (!server
-          .status()
-          .map(status -> "passed".equals(status.checks().get("source")))
-          .orElse(false)) {
-        assertTrue(System.nanoTime() < end, () -> server.status().toString());
-        Thread.sleep(25);
-      }
-      var client = new WorkspaceClient(ServeChannel.over(server));
-      var reply =
-          client
-              .members("platform_east.ae", new WorkspaceEdit.Position(5, 0))
-              .get(15, TimeUnit.SECONDS);
-      for (var theme : Theme.values())
-        SwingUtilities.invokeAndWait(() -> testInspector(theme, reply, blocks, icons));
+    Files.createDirectories(root.resolve(registry).getParent());
+    for (var path : List.of(Path.of("site.ae"), file, registry))
+      Files.copy(fixture.resolve(path), root.resolve(path));
+    var local = DemoSite.openLocal(root);
+    var surface = CellEditorWorkspaceTest.open(local, theme);
+    try {
+      CellEditorWorkspaceTest.connect(local)
+          .setContext(Change.KEEP, Change.select(selected.digest()))
+          .get(12, TimeUnit.SECONDS);
+      var archive = Optional.ofNullable(System.getenv("STUDIO_NEXT_TEXTURES")).map(Path::of);
+      if (archive.isPresent())
+        SwingUtilities.invokeAndWait(() -> {
+          surface.view().localScene().chooseWith(() -> archive);
+          surface.view().run("scene.choose-assets");
+        });
+      testInspector(
+          surface, file, Files.readString(root.resolve(file)), theme, archive.isPresent());
+    } finally {
+      surface.close();
     }
   }
 
   private static void testInspector(
+      CellEditorWorkspaceTest.Surface surface,
+      Path file,
+      String original,
       Theme theme,
-      WorkspaceClient.Members reply,
-      List<String> blocks,
-      java.util.Map<String, Icon> icons) {
-    var view = open(theme);
-    var active = new AtomicReference<MemberForm>();
-    var edit = new AtomicReference<String>();
-    try {
-      var form =
-          MemberForm.elementSettings(
-              reply.members(),
-              List.of(),
-              null,
-              (member, value, valid, done) -> {
-                assertTrue(valid.getAsBoolean());
-                edit.set(member + "=" + value.orElseThrow().toJson());
-                done.accept(MemberForm.Submission.APPLIED);
-              },
-              id -> active.get().runAction(id),
-              MemberPresentation.from(reply),
-              null,
-              null,
-              control -> {},
-              fresh -> fresh.cellControls(view.elementInspector().cellControls),
-              null);
-      active.set(form);
-      paint(form, "cells-" + theme.id(), 300, 380);
-      var block = find(form, JTextField.class, "field-block");
-      assertNotNull(find(form, JButton.class, "studio.choose-block"));
-      assertEquals("minecraft:stone", block.getText());
-      var editor = (CellEditor) view.elementInspector().cellControls;
-      var stale = editor.picker(blocks, block, () -> false, icons);
-      stale.search().setText("Smooth stone");
-      stale.chooseSelected();
-      assertNull(edit.get());
-      var picker = editor.picker(blocks, block, () -> true, icons);
+      boolean textured)
+      throws Exception {
+    var element = "platform_east_leg_nw";
+    var view = surface.view();
+    var inspector = view.elementInspector();
+    surface.inspect(file, element);
+    SwingUtilities.invokeAndWait(() -> {
+      assertNotNull(surface.choose());
+      assertEquals("minecraft:stone", surface.block().getText());
+      paint(inspector, "cells-" + theme.id(), 300, 380);
+    });
+    verifyStalePicker(surface, file, original);
+    surface.inspect(file, element);
+    var picker = browseBlocks(surface);
+    SwingUtilities.invokeAndWait(() -> {
       picker.search().setText("glass");
       assertEquals("minecraft:glass", picker.rows().getFirst());
+    });
+    if (textured)
+      await(
+          "glass textures in picker",
+          () ->
+              texturedBlock(picker, "minecraft:glass")
+                  && texturedBlock(picker, "minecraft:cyan_stained_glass"));
+    SwingUtilities.invokeAndWait(() -> {
       paint(
           picker,
           "picker-" + theme.id(),
           picker.getPreferredSize().width,
           picker.getPreferredSize().height);
-      picker.chooseSelected();
-      assertEquals("block=minecraft:glass", edit.get());
-      var adoption = find(form, JButton.class, "addSetting");
+      CellEditorWorkspaceTest.key(picker.search(), "ENTER");
+    });
+    int start = original.indexOf("cells " + element);
+    var changed =
+        original.substring(0, start)
+            + original.substring(start).replaceFirst("minecraft:stone", "minecraft:glass");
+    await(
+        "glass written only in the selected element",
+        () -> changed.equals(view.editorPanel().currentText()));
+    await("glass in current Inspector settings", () -> glassReadyForAdoption(surface));
+    verifyAdoption(surface, theme, changed);
+  }
+
+  private static boolean glassReadyForAdoption(CellEditorWorkspaceTest.Surface surface) {
+    return currentInspectorSettings(surface)
+        && surface.block() != null
+        && "minecraft:glass".equals(surface.block().getText())
+        && surface.view().unavailableReason("inspector.addSetting") == null;
+  }
+
+  private static boolean currentInspectorSettings(CellEditorWorkspaceTest.Surface surface) {
+    var view = surface.view();
+    var lsp = surface.model().lsp();
+    var current = view.elementInspector().currentMembers();
+    if (current == null || !lsp.designCurrent()) return false;
+    var retained = current.members().retained();
+    return retained.versions().equals(lsp.fileVersions())
+        && lsp.elementsSnapshot().filter(retained.snapshot()::equals).isPresent();
+  }
+
+  private static void verifyStalePicker(
+      CellEditorWorkspaceTest.Surface surface, Path file, String original) throws Exception {
+    var stale = browseBlocks(surface);
+    surface.inspect(file, "platform_east_leg_ne");
+    SwingUtilities.invokeAndWait(() -> {
+      stale.search().setText("Smooth stone");
+      assertEquals("minecraft:smooth_stone", stale.rows().getFirst());
+      CellEditorWorkspaceTest.key(stale.search(), "ENTER");
+      assertEquals(original, surface.view().editorPanel().currentText());
+      assertEquals("minecraft:stone", surface.block().getText());
+    });
+  }
+
+  private static QuickPicker<String> browseBlocks(CellEditorWorkspaceTest.Surface surface)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      surface.picker().set(null);
+      surface.choose().doClick(0);
+    });
+    await("block picker opens", () -> surface.picker().get() != null);
+    return surface.picker().get();
+  }
+
+  private static boolean texturedBlock(QuickPicker<String> picker, String block) {
+    int index = picker.rows().indexOf(block);
+    if (index < 0) return false;
+    var list = picker.results();
+    var row = list.getCellRenderer().getListCellRendererComponent(list, block, index, true, false);
+    if (!(row instanceof Container container)) return false;
+    var label = find(container, JLabel.class, null);
+    return label != null
+        && label.getIcon() instanceof ImageIcon icon
+        && icon.getClass() == ImageIcon.class
+        && icon.getIconWidth() == StudioTheme.px("icon-md");
+  }
+
+  private static void verifyAdoption(
+      CellEditorWorkspaceTest.Surface surface, Theme theme, String before) throws Exception {
+    var view = surface.view();
+    var inspector = view.elementInspector();
+    SwingUtilities.invokeAndWait(() -> {
+      var adoption = find(inspector, JButton.class, "addSetting");
+      assertNotNull(adoption);
       assertEquals("Adopt matching blocks", adoption.getText());
       adoption.doClick(0);
-      assertEquals("adopt=in_place", edit.get());
-      paint(form, "adopted-" + theme.id(), 300, 380);
-    } finally {
-      if (active.get() != null) active.get().dispose();
-      view.dispose();
-    }
+    });
+    await(
+        "adoption in the selected element",
+        () -> {
+          var text = view.editorPanel().currentText();
+          int start = text.indexOf("cells platform_east_leg_nw");
+          int end = text.indexOf("cells platform_east_leg_ne");
+          return !text.equals(before)
+              && start >= 0
+              && end > start
+              && text.substring(start, end).contains("adopt = in_place");
+        });
+    await(
+        "adopted settings in inspector",
+        () ->
+            currentInspectorSettings(surface)
+                && find(inspector, JButton.class, "addSetting") == null);
+    SwingUtilities.invokeAndWait(() -> paint(inspector, "adopted-" + theme.id(), 300, 420));
   }
 }

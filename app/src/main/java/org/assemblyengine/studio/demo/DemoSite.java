@@ -94,7 +94,11 @@ public final class DemoSite {
   /// The recordings are found by that layout, as siblings of `sites` named for the site.
   public static DemoSite open(Path siteDir) {
     var root = siteDir.toAbsolutePath().normalize();
-    var recordedReplies = demoDir(root).resolve("lsp").resolve(root.getFileName());
+    var demo = demoDir(root);
+    if (demo == null)
+      throw new IllegalArgumentException(
+          "Choose a site folder under the recorded demo’s sites folder.");
+    var recordedReplies = demo.resolve("lsp").resolve(root.getFileName());
     return new DemoSite(root, new DemoLanguageServer(recordedReplies), true, scan(root, 0, true));
   }
 
@@ -449,6 +453,7 @@ public final class DemoSite {
 
   /// The demo directory that holds `sites/` and the recordings, given a site's root.
   private static Path demoDir(Path siteRoot) {
-    return siteRoot.getParent().getParent();
+    var parent = siteRoot.getParent();
+    return parent == null ? null : parent.getParent();
   }
 }
