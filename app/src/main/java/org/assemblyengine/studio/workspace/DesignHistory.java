@@ -21,6 +21,8 @@ import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 /// One shared operation occupies a place in the native undo history of every file it affects. A
 /// preview action chooses the latest shared step, not the typing in an unrelated editor.
 final class DesignHistory {
+  private static final String TYPING_CHANGED = "The typing history changed. Your changes are kept.";
+
   @FunctionalInterface
   interface Replay {
     void run(boolean redo, Discard discard, Consumer<String> complete);
@@ -114,16 +116,32 @@ final class DesignHistory {
       return editor.file();
     }
 
-    void roll(boolean redo) {
-      for (int i = 0; i < count; i++) editor.completeLinkedEdit(redo);
+    Tail rewind() {
+      return new Tail(editor, move(false), originalText);
+    }
+
+    boolean restore() {
+      return move(true) == count && originalText.equals(editor.area().getText());
+    }
+
+    private int move(boolean redo) {
+      int moved = 0;
+      while (moved < count && editor.tryCompleteTyping(redo)) moved++;
+      return moved;
     }
   }
 
   private static final class ActiveReplay {
     // A null revision means the replay deleted the file.
     final Map<Path, String> revisions = new HashMap<>();
-    final Map<Path, Typing> drafts = new HashMap<>();
+    final Map<Path, Typing> drafts;
+    // The counts here are actual cursor moves. An older Redo entry may follow these groups.
+    final LinkedHashMap<Path, Tail> rewound = new LinkedHashMap<>();
     final Set<Path> restoredBeforeRefusal = new LinkedHashSet<>();
+
+    ActiveReplay(Map<Path, Typing> bundledTyping) {
+      drafts = new HashMap<>(bundledTyping);
+    }
   }
 
   private final Function<Path, AeEditor> open;
@@ -442,84 +460,122 @@ final class DesignHistory {
       Discard discard,
       Map<Path, Tail> tails,
       CompletableFuture<Optional<String>> result) {
-    activeReplay = new ActiveReplay();
-    if (!redo) rewindTyping(step.bundledTyping, tails.values(), activeReplay.drafts);
+    // Check every tail against its source before the first cursor or document changes.
+    if (tails.values().stream()
+        .anyMatch(tail -> !tail.editor().canRewindTyping(step, tail.count()))) {
+      result.complete(Optional.of(TYPING_CHANGED));
+      return;
+    }
+    activeReplay = new ActiveReplay(step.bundledTyping);
+    if (!redo && !rewindTyping(tails.values())) {
+      try {
+        recoverRefusedRewind(step);
+      } finally {
+        endReplay();
+      }
+      result.complete(Optional.of(TYPING_CHANGED));
+      return;
+    }
     step.replay.run(
         redo,
         discard,
         problem -> {
           try {
-            if (problem == null) finishReplay(step, redo, discard, tails.values());
-            else recoverRefusedReplay(step, tails, problem);
+            if (problem == null) finishReplay(step, redo, discard);
+            else recoverRefusedReplay(step, redo, problem);
           } finally {
-            activeReplay = null;
-            changed.run();
+            endReplay();
           }
           result.complete(Optional.ofNullable(problem));
         });
   }
 
-  private void finishReplay(Step step, boolean redo, Discard discard, Collection<Tail> tails) {
+  private void endReplay() {
+    activeReplay = null;
+    changed.run();
+  }
+
+  private void finishReplay(Step step, boolean redo, Discard discard) {
     recordReplay(step, redo, discard);
     if (redo) {
-      applyTyping(step.bundledTyping, true);
-    } else if (!tails.isEmpty()) {
+      applyTyping(activeReplay.drafts, true);
+    } else if (!activeReplay.rewound.isEmpty()) {
       // Only a successful undo can move the typing out of the native redo stacks.
-      for (var tail : tails) tail.editor().discardRedoAfterHistoryStep(step);
+      for (var tail : activeReplay.rewound.values())
+        tail.editor().discardRedoAfterHistoryStep(step);
       step.bundledTyping = Map.copyOf(activeReplay.drafts);
     }
   }
 
-  private void rewindTyping(
-      Map<Path, Typing> typing, Collection<Tail> tails, Map<Path, Typing> drafts) {
-    tails.forEach(tail -> tail.roll(false));
-    applyTyping(typing, false);
-    drafts.putAll(typing);
+  private boolean rewindTyping(Collection<Tail> tails) {
+    for (var tail : tails) {
+      var rewound = tail.rewind();
+      if (rewound.count() > 0) activeReplay.rewound.put(tail.file(), rewound);
+      if (rewound.count() != tail.count()) return false;
+    }
+    var drafts = activeReplay.drafts;
+    applyTyping(drafts, false);
     for (var tail : tails)
       drafts.put(tail.file(), new Typing(tail.editor().area().getText(), tail.originalText()));
+    return true;
   }
 
-  private void recoverRefusedReplay(Step step, Map<Path, Tail> tails, String problem) {
+  private void recoverRefusedRewind(Step step) {
+    // A document listener can intervene after preflight. Only native groups have moved so far.
+    for (var rewound : activeReplay.rewound.reversed().values()) {
+      if (rewound.restore()) continue;
+      restoreDraft(rewound.editor(), rewound.originalText());
+      step.stoppedReplay = TYPING_CHANGED;
+    }
+  }
+
+  private void recoverRefusedReplay(Step step, boolean redo, String problem) {
     var restored = activeReplay.restoredBeforeRefusal;
+    if (redo && restored.isEmpty()) return;
     if (!restored.isEmpty()) {
       // The link still separates native edits made on either side of the acceptance in tabs
       // that kept their baseline. The shared step can no longer move all those cursors together.
       step.stoppedReplay = problem;
       restored.forEach(closedSaved::remove);
     }
-    for (var file : restored) {
+    var resetHistory = new LinkedHashSet<>(restored);
+    // An interrupted redo cannot bring the bundle back through the shared link. Publish every
+    // draft as editor text, including those whose saved baseline did not advance.
+    if (redo) resetHistory.addAll(activeReplay.drafts.keySet());
+    for (var file : resetHistory) {
       var editor = open.apply(file);
-      if (editor != null) restoreDraft(editor, activeReplay.drafts.get(file));
+      var draft = activeReplay.drafts.get(file);
+      if (editor != null) restoreDraft(editor, draft == null ? null : draft.after());
     }
+    if (redo) return;
     activeReplay.drafts.forEach((file, draft) -> {
       if (!restored.contains(file)
-          && !recoverTyping(file, draft, step.bundledTyping, tails.get(file)))
+          && !recoverTyping(
+              file, draft, step.bundledTyping.get(file), activeReplay.rewound.get(file)))
         step.stoppedReplay = problem;
     });
   }
 
-  private boolean recoverTyping(Path file, Typing draft, Map<Path, Typing> bundle, Tail tail) {
+  private boolean recoverTyping(Path file, Typing draft, Typing bundled, Tail rewound) {
     var editor = open.apply(file);
     if (editor == null) return false;
-    if (!draft.before().equals(editor.area().getText())
-        || tail != null && tail.editor() != editor) {
-      restoreDraft(editor, draft);
-      return false;
+    if (draft.before().equals(editor.area().getText())
+        && (rewound == null || rewound.editor() == editor)) {
+      if (bundled != null) bundled.apply(editor, true);
+      if (rewound == null || rewound.restore()) return true;
     }
-    var bundled = bundle.get(file);
-    if (bundled != null) bundled.apply(editor, true);
-    if (tail != null) tail.roll(true);
-    return true;
+    restoreDraft(editor, draft.after());
+    return false;
   }
 
-  private void restoreDraft(AeEditor editor, Typing draft) {
+  private void restoreDraft(AeEditor editor, String draft) {
     // Native offsets belong to the previous baseline. Keep the exact draft and the shared
     // links, while retiring native edits that could now target different text.
     editor.area().discardAllEdits();
     attach(editor);
-    if (draft != null && !draft.after().equals(editor.area().getText()))
-      editor.withoutHistory(() ->
-          editor.area().replaceRange(draft.after(), 0, editor.area().getDocument().getLength()));
+    if (draft != null && !draft.equals(editor.area().getText()))
+      editor.withoutHistory(
+          () -> editor.area().replaceRange(draft, 0, editor.area().getDocument().getLength()));
   }
 
   private void applyTyping(Map<Path, Typing> typing, boolean redo) {

@@ -2134,9 +2134,7 @@ class ProposalWorkspaceTest {
     String firstDraft = appendDraft("gate.ae", "# Draft café\n");
     String secondDraft = appendDraft(second, "# Draft shed  \n");
     if (bundled) {
-      confirmUndoKeep(() -> run("edit.undo-workspace-edit"));
-      until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
-      until(() -> reason("edit.redo-workspace-edit") == null);
+      undoKeepWithTyping();
       run("edit.redo-workspace-edit");
       until(() -> ui(() -> !view.proposals().isOpen() && !view.editorPanel().writes().pending()));
       assertEquals(firstDraft, ui(openForDecision("gate.ae")::currentText));
@@ -2162,6 +2160,90 @@ class ProposalWorkspaceTest {
       pressSourceHistory("edit.redo", "Redo Typing");
       assertEquals(secondDraft, ui(editor::currentText));
     }
+  }
+
+  @Test
+  void partialRedoKeepRestoresBundledDraftsOnBothBaselines() throws Exception {
+    String second = "plots/east.ae";
+    String secondBefore = read(second);
+    String firstAccepted = GATE + "# Accepted change\n";
+    String outside = secondBefore + "# Saved by another editor\n";
+    keepAgentFiles(
+        Map.of("gate.ae", firstAccepted, second, secondBefore + "# Accepted companion\n"));
+    String firstDraft = appendDraft("gate.ae", "# Draft café\n");
+    String secondDraft = appendDraft(second, "# Draft shed  \n");
+    undoKeepWithTyping();
+    var editor = view.editorPanel();
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(secondBefore, read(second));
+    assertEquals(secondBefore, ui(editor::currentText));
+    assertFalse(ui(editor::currentDirty));
+
+    stopCheckpointAt(second, outside);
+    pressSourceHistory("edit.redo", "Redo Keep agent changes");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+
+    var problem = ui(() -> view.statusBar().message());
+    assertTrue(problem.contains("Studio changed 1 file before stopping."), problem);
+    assertEquals(problem, reason("edit.redo-workspace-edit"));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(firstDraft, ui(editor::currentText));
+    assertEquals(firstAccepted, ui(() -> editor.current().buffer.savedText()));
+    assertTrue(ui(editor::currentDirty));
+
+    assertTrue(ui(() -> editor.selectPath(Path.of(second))));
+    assertEquals(secondDraft, ui(editor::currentText));
+    assertEquals(secondBefore, ui(() -> editor.current().buffer.savedText()));
+    assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
+    assertTrue(ui(editor::currentDirty));
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> editor.saveCurrent(saved::complete));
+    assertNotNull(saved.get(5, TimeUnit.SECONDS).conflict());
+    assertEquals(firstAccepted, read("gate.ae"));
+    assertEquals(outside, read(second));
+    String addition = "# More typing\n";
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(addition));
+    assertEquals(secondDraft + addition, ui(editor::currentText));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(firstDraft, ui(editor::currentText));
+  }
+
+  @Test
+  void redoKeepCanRetryWithItsBundledDraftsAfterRefusalBeforeWriting() throws Exception {
+    String second = "plots/east.ae";
+    String secondBefore = read(second);
+    String firstAccepted = GATE + "# Accepted change\n";
+    String secondAccepted = secondBefore + "# Accepted companion\n";
+    keepAgentFiles(Map.of("gate.ae", firstAccepted, second, secondAccepted));
+    String firstDraft = appendDraft("gate.ae", "# Draft for first file\n");
+    String secondDraft = appendDraft(second, "# Draft for second file\n");
+    undoKeepWithTyping();
+    var editor = view.editorPanel();
+
+    String outside = secondBefore + "# Saved by another editor\n";
+    write(second, outside);
+    run("edit.redo-workspace-edit");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(outside, read(second));
+    assertEquals(secondBefore, ui(editor::currentText));
+    assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
+    assertNull(reason("edit.redo-workspace-edit"));
+
+    write(second, secondBefore);
+    run("edit.redo-workspace-edit");
+    until(() -> ui(() -> !view.proposals().isOpen() && !editor.writes().pending()));
+    assertEquals(firstAccepted, read("gate.ae"));
+    assertEquals(secondAccepted, read(second));
+    assertEquals(secondDraft, ui(editor::currentText));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(firstDraft, ui(editor::currentText));
+  }
+
+  private void undoKeepWithTyping() throws Exception {
+    confirmUndoKeep(() -> run("edit.undo-workspace-edit"));
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    until(() -> reason("edit.redo-workspace-edit") == null);
   }
 
   @Test
