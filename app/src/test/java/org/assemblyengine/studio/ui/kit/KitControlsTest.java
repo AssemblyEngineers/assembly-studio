@@ -10,6 +10,8 @@ import java.awt.Component;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +22,9 @@ import javax.accessibility.AccessibleRole;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JRadioButton;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -28,6 +32,8 @@ import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 final class KitControlsTest {
   @Test
@@ -519,6 +525,90 @@ final class KitControlsTest {
       second.doClick(0);
       assertEquals(List.of("all"), submissions);
     });
+  }
+
+  @ParameterizedTest
+  @CsvSource({"false, all", "true, changed"})
+  void aHeldSpaceCannotSelectAnUnselectedSegmentAfterSaving(boolean mixed, String expectedValue)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var choice = clearChoice();
+      choice.setMixed(mixed);
+      var first = (JRadioButton) choice.focusTarget();
+      var second = (JRadioButton) first.getParent().getComponent(1);
+      var target = mixed ? first : second;
+      var actions = new AtomicInteger();
+      var submissions = new ArrayList<String>();
+      target.addActionListener(event -> actions.incrementAndGet());
+      choice.onCommit(submissions::add);
+
+      space(target, KeyEvent.KEY_PRESSED);
+      assertTrue(target.getModel().isPressed());
+      assertFalse(target.isSelected());
+      choice.setPending(true);
+      choice.setPending(false);
+      space(target, KeyEvent.KEY_PRESSED);
+      space(target, KeyEvent.KEY_RELEASED);
+
+      assertEquals(mixed ? null : "changed", choice.value());
+      assertEquals(!mixed, first.isSelected());
+      assertFalse(second.isSelected());
+      assertEquals(0, actions.get());
+      assertTrue(submissions.isEmpty());
+
+      space(target, KeyEvent.KEY_PRESSED);
+      space(target, KeyEvent.KEY_RELEASED);
+      assertEquals(expectedValue, choice.value());
+      assertTrue(target.isSelected());
+      assertEquals(1, actions.get());
+      assertEquals(List.of(expectedValue), submissions);
+    });
+  }
+
+  @Test
+  void losingFocusCancelsAPressedSegmentBeforeSwingReleasesIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var choice = clearChoice();
+      choice.setMixed(true);
+      var segment = (JRadioButton) choice.focusTarget();
+      var submissions = new ArrayList<String>();
+      choice.onCommit(submissions::add);
+      var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var other = new JPanel();
+
+      space(segment, KeyEvent.KEY_PRESSED);
+      assertTrue(segment.getModel().isArmed());
+      focus.redispatchEvent(segment, new FocusEvent(segment, FocusEvent.FOCUS_LOST, false, other));
+      assertFalse(segment.getModel().isPressed());
+      assertFalse(segment.getModel().isArmed());
+      assertFalse(segment.isSelected());
+      assertNull(choice.value());
+      assertTrue(submissions.isEmpty());
+
+      focus.redispatchEvent(
+          segment, new FocusEvent(segment, FocusEvent.FOCUS_GAINED, false, other));
+      space(segment, KeyEvent.KEY_PRESSED);
+      space(segment, KeyEvent.KEY_RELEASED);
+      assertTrue(segment.isSelected());
+      assertEquals(List.of("changed"), submissions);
+    });
+  }
+
+  private static SegmentedChoice<String> clearChoice() {
+    return new SegmentedChoice<>(
+        "Clear",
+        List.of(
+            new SegmentedChoice.Option<>("changed", "Changed", "Changes only."),
+            new SegmentedChoice.Option<>("all", "All", "Everything.")),
+        "changed");
+  }
+
+  private static void space(JRadioButton button, int event) {
+    assertTrue(
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
   }
 
   @Test

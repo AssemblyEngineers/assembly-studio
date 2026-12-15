@@ -13,7 +13,6 @@ import javax.accessibility.AccessibleRole;
 import javax.swing.AbstractAction;
 import javax.swing.ButtonGroup;
 import javax.swing.JLabel;
-import javax.swing.JRadioButton;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -129,7 +128,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
   public void setPending(boolean pending) {
     if (this.pending == pending) return;
     this.pending = pending;
-    // The segments retain focus during a save. Release must still belong to a fresh press.
+    // A focused segment can receive repeated Space key-down events after the save completes.
     for (var button : buttons) Buttons.cancelPress(button);
     strip.setRunning(pending);
     updateEnabled();
@@ -242,7 +241,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     }
   }
 
-  private static final class RadioSegment extends JRadioButton {
+  private static final class RadioSegment extends Buttons.RadioButton {
     RadioSegment(String title) {
       super(title);
     }

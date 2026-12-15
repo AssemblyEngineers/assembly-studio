@@ -20,6 +20,7 @@ import javax.accessibility.AccessibleRole;
 import javax.swing.AbstractButton;
 import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JRadioButton;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -273,6 +274,7 @@ public final class Buttons {
   public static void cancelPress(AbstractButton button) {
     if (button instanceof PushButton push) push.gesture.cancelSpace();
     else if (button instanceof ToggleButton toggle) toggle.gesture.cancelSpace();
+    else if (button instanceof RadioButton radio) radio.gesture.cancelSpace();
     ButtonGesture.disarm(button);
   }
 
@@ -357,6 +359,28 @@ public final class Buttons {
 
     @Override
     protected void processFocusEvent(FocusEvent event) {
+      gesture.beforeFocusEvent(this, event);
+      super.processFocusEvent(event);
+    }
+  }
+
+  /// A radio button with Swing's radio accessibility and Studio's press cancellation.
+  public abstract static class RadioButton extends JRadioButton {
+    private final ButtonGesture gesture = new ButtonGesture();
+
+    protected RadioButton(String text) {
+      super(text);
+    }
+
+    @Override
+    protected final boolean processKeyBinding(
+        KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+      return gesture.consumeSpaceBinding(this, stroke, condition, pressed)
+          || super.processKeyBinding(stroke, event, condition, pressed);
+    }
+
+    @Override
+    protected final void processFocusEvent(FocusEvent event) {
       gesture.beforeFocusEvent(this, event);
       super.processFocusEvent(event);
     }
