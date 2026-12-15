@@ -1,8 +1,11 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -13,6 +16,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
@@ -23,6 +28,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.RenderThread.Frame;
 import org.junit.jupiter.api.Test;
 
 /// The two views of a review show the same thing: the same camera, framed on what changed, and the
@@ -105,6 +111,93 @@ class ReviewComparisonTest {
         comparison.close();
       }
     });
+  }
+
+  @Test
+  void eachSideKeepsOnlyTheNewestPendingFrameAndReturnsItsFramesOnClose() throws Exception {
+    var open =
+        new FutureTask<>(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+        });
+    SwingUtilities.invokeAndWait(open);
+    var comparison = open.get();
+    var beforeFrames = List.of(new Frame(), new Frame(), new Frame());
+    var afterFrames = List.of(new Frame(), new Frame(), new Frame());
+    var beforePending = new Frame();
+    var afterPending = new Frame();
+    var beforeLate = new Frame();
+    var afterLate = new Frame();
+    try {
+      var before = FramePublisher.attach(comparison, "reviewBeforeCanvas");
+      var after = FramePublisher.attach(comparison, "reviewAfterCanvas");
+      SwingUtilities.invokeAndWait(() -> {
+        publishWhileEdtIsBusy(() -> {
+          beforeFrames.forEach(before.sink()::frame);
+          afterFrames.forEach(after.sink()::frame);
+        });
+        assertNull(before.side().frame);
+        assertNull(after.side().frame);
+        assertEquals(beforeFrames.subList(0, 2), before.returned());
+        assertEquals(afterFrames.subList(0, 2), after.returned());
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertSame(beforeFrames.getLast(), before.side().frame);
+        assertSame(afterFrames.getLast(), after.side().frame);
+        publishWhileEdtIsBusy(() -> {
+          before.sink().frame(beforePending);
+          after.sink().frame(afterPending);
+        });
+        comparison.close();
+        publishWhileEdtIsBusy(() -> {
+          before.sink().frame(beforeLate);
+          after.sink().frame(afterLate);
+        });
+        assertEquals(
+            List.of(
+                beforeFrames.get(0),
+                beforeFrames.get(1),
+                beforePending,
+                beforeFrames.getLast(),
+                beforeLate),
+            before.returned());
+        assertEquals(
+            List.of(
+                afterFrames.get(0),
+                afterFrames.get(1),
+                afterPending,
+                afterFrames.getLast(),
+                afterLate),
+            after.returned());
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(before.side().frame);
+        assertNull(after.side().frame);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(comparison::close);
+    }
+  }
+
+  private record FramePublisher(
+      ReviewComparison.Side side, RenderThread.Sink sink, List<Frame> returned) {
+    static FramePublisher attach(ReviewComparison comparison, String name) throws Exception {
+      var attach =
+          new FutureTask<>(() -> {
+            var side = (ReviewComparison.Side) named(comparison, name);
+            var returned = new ArrayList<Frame>();
+            return new FramePublisher(side, side.attachFrameSink(returned::add), returned);
+          });
+      SwingUtilities.invokeAndWait(attach);
+      return attach.get();
+    }
+  }
+
+  private static void publishWhileEdtIsBusy(Runnable publish) {
+    var task = new FutureTask<Void>(publish, null);
+    Thread.ofVirtual().start(task);
+    assertDoesNotThrow(() -> task.get(5, TimeUnit.SECONDS));
   }
 
   @Test
