@@ -1,18 +1,18 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
-/**
- * A launcher that exits during bounded cleanup and leaves two independently controlled children.
- */
+/** A launcher with two independently controlled children that can outlive its result. */
 public final class LateProcess extends Process implements AutoCloseable {
   private final AtomicBoolean launcher = new AtomicBoolean(true);
   private final AtomicBoolean first = new AtomicBoolean(true);
@@ -32,9 +32,20 @@ public final class LateProcess extends Process implements AutoCloseable {
         return last.get();
       });
   private final boolean loseObservation;
+  private final byte[] stdout;
 
   public LateProcess(boolean loseObservation) {
+    this(loseObservation, null);
+  }
+
+  /// Exits normally with terminal output while the children stay alive.
+  public LateProcess(String stdout) {
+    this(false, stdout.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private LateProcess(boolean loseObservation, byte[] stdout) {
     this.loseObservation = loseObservation;
+    this.stdout = stdout;
   }
 
   public ProcessRunner runner() {
@@ -79,14 +90,14 @@ public final class LateProcess extends Process implements AutoCloseable {
 
       @Override
       public void close() throws IOException {
-        throw new IOException("Cannot close standard input");
+        if (stdout == null) throw new IOException("Cannot close standard input");
       }
     };
   }
 
   @Override
   public InputStream getInputStream() {
-    return InputStream.nullInputStream();
+    return stdout == null ? InputStream.nullInputStream() : new ByteArrayInputStream(stdout);
   }
 
   @Override

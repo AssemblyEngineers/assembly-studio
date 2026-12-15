@@ -99,6 +99,7 @@ public final class RunLog {
     private State state = State.RUNNING;
     private long endNanos;
     private boolean cancelRequested;
+    private boolean outcomeUnknown;
 
     private Run(int id, String title, String command, Runnable canceller, boolean recorded) {
       this(id, title, command, canceller, recorded, clock.getAsLong(), null);
@@ -246,6 +247,17 @@ public final class RunLog {
             case ProcessRunner.Cancelled _ -> State.CANCELLED;
             default -> State.FAILED;
           });
+    }
+
+    /// Keeps the row active for cancellation while Studio waits for process confirmation.
+    void holdForTermination() {
+      outcomeUnknown = true;
+      changed();
+    }
+
+    void finishWithUnknownOutcome() {
+      cancelRequested = false;
+      end(State.FAILED);
     }
 
     /// Ends a run whose command reported nothing, such as one refused before it launched. Call it
@@ -507,6 +519,8 @@ public final class RunLog {
     if (run.reportOnly()) return "Result available";
     if (run.local != null && !run.local.running() && run.local.terminationWasUnconfirmed())
       return run.local.processTerminationUnconfirmed() ? "May still be running" : "Outcome unknown";
+    if (run.outcomeUnknown)
+      return run.state() == State.RUNNING ? "May still be running" : "Outcome unknown";
     return run.state().label();
   }
 }

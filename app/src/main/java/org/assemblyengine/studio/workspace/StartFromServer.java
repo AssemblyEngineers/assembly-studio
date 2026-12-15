@@ -13,6 +13,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineLocator;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -108,13 +109,23 @@ public final class StartFromServer extends DialogScaffold {
   /// @param openSite called with the site's folder when the person chooses to open it
   public static JDialog show(
       Component parent, StudioPreferences preferences, Consumer<Path> openSite) {
+    return show(parent, preferences, new SiteCommandOwnership(), openSite);
+  }
+
+  /// Shares admission with the session so an active wizard command also blocks Quit.
+  public static JDialog show(
+      Component parent,
+      StudioPreferences preferences,
+      SiteCommandOwnership ownership,
+      Consumer<Path> openSite) {
     var journey =
         new Journey(
             preferences,
             ServerEditPanel::show,
             Journey.CHOOSERS,
             () -> discover(preferences),
-            openSite);
+            openSite,
+            ownership);
     var wizard = new StartFromServer(journey);
     wizard.closeAction =
         () -> {
@@ -204,7 +215,7 @@ public final class StartFromServer extends DialogScaffold {
   }
 
   private void go(int to) {
-    if (journey.closed() || to < 0 || to >= steps.size()) return;
+    if (journey.closed() || journey.running() || to < 0 || to >= steps.size()) return;
     index = to;
     var step = steps.get(to);
     cards.show(deck, CARD_PREFIX + to);

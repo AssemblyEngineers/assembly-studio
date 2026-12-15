@@ -38,6 +38,9 @@ final class Streamed {
       return new EngineOutcome.NotRun<>("Studio cannot run this command: " + pathError);
     }
     var result = runner.run(invocation, listener);
+    if (result.lifecycle().releaseBlocked()) {
+      return EngineOutcome.NotRun.terminationUnconfirmed();
+    }
     String stdout;
     String stderr;
     int exit;

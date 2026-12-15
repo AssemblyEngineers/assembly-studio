@@ -19,9 +19,11 @@ import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineOutcome;
+import org.assemblyengine.studio.cli.FetchTiles;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServersFile;
@@ -87,6 +89,7 @@ final class Journey {
   final Supplier<Optional<Engine>> finder;
   final RunLog log = new RunLog();
   final GameAssets games;
+  final SiteCommandOwnership ownership;
   private final Consumer<Path> openSite;
 
   Component owner;
@@ -134,6 +137,7 @@ final class Journey {
 
   FetchedSnapshot fetchedSnapshot;
   String registry;
+  Supplier<FetchTiles> tileFetch = FetchTiles::new;
 
   private volatile boolean closed;
   private volatile Thread starterReader;
@@ -145,11 +149,22 @@ final class Journey {
       Browser browser,
       Supplier<Optional<Engine>> finder,
       Consumer<Path> openSite) {
+    this(preferences, editor, browser, finder, openSite, new SiteCommandOwnership());
+  }
+
+  Journey(
+      StudioPreferences preferences,
+      Editor editor,
+      Browser browser,
+      Supplier<Optional<Engine>> finder,
+      Consumer<Path> openSite,
+      SiteCommandOwnership ownership) {
     this.preferences = preferences;
     this.editor = editor;
     this.browser = browser;
     this.finder = finder;
     this.openSite = openSite;
+    this.ownership = ownership;
     this.games = GameAssets.in(preferences.directory());
   }
 
@@ -182,6 +197,7 @@ final class Journey {
     closed = true;
     var reader = starterReader;
     if (reader != null) reader.interrupt();
+    if (command != null) command.cancel();
     log.dispose();
     if (memory != null) {
       memory.close();
@@ -388,7 +404,7 @@ final class Journey {
 
   // ---- running commands ----
 
-  /// Whether a command is running.
+  /// Whether a command still owns this wizard, including while its process exit is unconfirmed.
   boolean running() {
     return command != null;
   }
@@ -399,8 +415,14 @@ final class Journey {
     if (!closed && command != null) command.cancel();
   }
 
-  /// Retains what the engine actually returned, even when cancellation superseded the result.
-  record CommandResult<T>(EngineOutcome<T> outcome, boolean cancelled) {
+  /// Retains a settled outcome even when cancellation superseded it. Output captured without
+  /// confirmed termination cannot establish an outcome.
+  record CommandResult<T>(
+      EngineOutcome<T> outcome, boolean cancelled, boolean terminationWasUnconfirmed) {
+    CommandResult {
+      if (terminationWasUnconfirmed) outcome = EngineOutcome.NotRun.terminationUnconfirmed();
+    }
+
     EngineOutcome<T> acceptedOutcome() {
       return cancelled && outcome instanceof EngineOutcome.Done<T> ? cancelledOutcome() : outcome;
     }
@@ -437,7 +459,9 @@ final class Journey {
     }
     if (active.cancelled()) active.cancel();
     changed.run();
-    Thread.ofVirtual().name("studio-start-from-server").start(() -> active.perform(work));
+    Thread.ofVirtual()
+        .name("studio-start-from-server")
+        .start(() -> active.perform(invocation, work));
   }
 
   private final class Command<T> implements StreamingRunner.Listener {
@@ -446,6 +470,8 @@ final class Journey {
     private RunLog.Run entry;
     private volatile boolean stopRequested;
     private boolean receivedLine;
+    private SiteCommandOwnership.Lease lease;
+    private ProcessRunner.Lifecycle lifecycle;
     private EngineOutcome<T> outcome;
 
     Command(Consumer<CommandResult<T>> done, Consumer<StreamingRunner.Event> progress) {
@@ -462,21 +488,43 @@ final class Journey {
       return stopRequested || entry.cancelRequested();
     }
 
-    void perform(Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
-      // A queued worker still needs admission. After admission close requests process cancellation
-      // without waiting for the runner to start or stop.
-      if (closed || stopRequested) {
+    void perform(Invocation invocation, Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
+      if (launchWithdrawn()) {
         SwingUtilities.invokeLater(this::skipLaunch);
         return;
       }
       EngineOutcome<T> result;
       try {
-        result = work.apply(this);
-      } catch (RuntimeException failure) {
+        lease = reserve(invocation.directory());
+        if (launchWithdrawn()) {
+          SwingUtilities.invokeLater(this::skipLaunch);
+          return;
+        }
+        result =
+            lease == null
+                ? new EngineOutcome.NotRun<>(
+                    "Another command is using this site. Wait for it to finish.")
+                : work.apply(this);
+      } catch (IOException | RuntimeException failure) {
         result = new EngineOutcome.NotRun<>("The command could not start.", failure.toString());
       }
       var completed = result;
       SwingUtilities.invokeLater(() -> returned(completed));
+    }
+
+    private boolean launchWithdrawn() {
+      return closed || stopRequested;
+    }
+
+    private SiteCommandOwnership.Lease reserve(Path directory) throws IOException {
+      // Resolve the site off the EDT. Pending admission and the lease overlap so Quit cannot
+      // pass between resolving the directory and reserving it.
+      ownership.begin();
+      try {
+        return ownership.acquire(ownership.resolve(directory));
+      } finally {
+        ownership.end();
+      }
     }
 
     void skipLaunch() {
@@ -494,24 +542,42 @@ final class Journey {
 
     @Override
     public void finished(ProcessRunner.Result result) {
-      entry.finished(result);
-      if (outcome != null) finish();
+      lifecycle = result.lifecycle();
+      if (lifecycle.releaseBlocked()) {
+        lifecycle
+            .terminationConfirmation()
+            .ifPresent(stage -> stage.thenRunAsync(this::finish, SwingUtilities::invokeLater));
+        entry.holdForTermination();
+      } else {
+        entry.finished(result);
+      }
+      finish();
     }
 
     private void returned(EngineOutcome<T> result) {
       outcome = result;
-      // The terminal notification is queued before the outcome, but a burst of events can move
-      // it to a later EDT batch. A command with no stream has no terminal notification to await.
-      if (!receivedLine || entry.state() != RunLog.State.RUNNING) finish();
+      // StreamingRunner queues its result before returning. If delivery spans batches, the
+      // first batch has delivered a line by now. Preflight can return without using the runner.
+      if (!receivedLine || lifecycle != null) finish();
     }
 
     private void finish() {
-      if (command != this) return;
-      entry.settle("The command did not start.");
-      command = null;
+      if (command != this || outcome == null) return;
+      boolean uncertain = lifecycle != null && lifecycle.releaseBlocked();
+      if (uncertain && !lifecycle.terminationConfirmed()) return;
+      var completed = new CommandResult<>(outcome, cancelled(), uncertain);
+      outcome = null;
+      // A late exit releases the site. It cannot make previously captured output usable.
+      try {
+        if (uncertain) entry.finishWithUnknownOutcome();
+        else entry.settle("The command did not start.");
+      } finally {
+        if (lease != null) lease.release();
+        command = null;
+      }
       if (closed) return;
       changed.run();
-      if (!closed) done.accept(new CommandResult<>(outcome, cancelled()));
+      if (!closed) done.accept(completed);
     }
   }
 }

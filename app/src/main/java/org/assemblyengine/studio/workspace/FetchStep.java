@@ -216,7 +216,7 @@ final class FetchStep implements WizardStep {
     progress.setIndeterminate(true);
     progressText.setText("Waiting for the first tile");
     stop.setVisible(true);
-    var tiles = new FetchTiles();
+    var tiles = journey.tileFetch.get();
     journey.run(
         "Fetch world snapshot",
         reviewed.snapshot(),
@@ -261,7 +261,7 @@ final class FetchStep implements WizardStep {
     progress.setVisible(true);
     progress.setIndeterminate(true);
     progressText.setText("Fetching the block list");
-    var tiles = new FetchTiles();
+    var tiles = journey.tileFetch.get();
     journey.run(
         "Fetch block list",
         reviewed.registry(),
@@ -270,13 +270,14 @@ final class FetchStep implements WizardStep {
             reviewed.sameFolder()
                 ? tiles.runRegistry(reviewed.registry(), listener)
                 : new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED),
-        completion -> registryFinished(reviewed, snapshot, completion.acceptedOutcome()),
+        completion -> registryFinished(reviewed, snapshot, completion),
         null);
   }
 
   private void registryFinished(
-      FetchReview reviewed, FetchedSnapshot snapshot, EngineOutcome<String> outcome) {
+      FetchReview reviewed, FetchedSnapshot snapshot, Journey.CommandResult<String> completion) {
     if (!checkFolder(reviewed)) return;
+    var outcome = completion.acceptedOutcome();
     if (outcome instanceof EngineOutcome.Done<String> stored) {
       var registry = FetchTiles.digest(stored.value());
       if (!finishFetchSetup(reviewed, snapshot.digest(), registry)) return;
@@ -292,7 +293,9 @@ final class FetchStep implements WizardStep {
     }
     stopped(
         outcome,
-        "The world snapshot was saved, but the block list was not. Fetch again to finish setting up the preview.");
+        completion.terminationWasUnconfirmed()
+            ? "Fetch the block list again to continue."
+            : "The world snapshot was saved, but the block list was not. Fetch again to finish setting up the preview.");
   }
 
   private boolean checkFolder(FetchReview reviewed) {

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /// Runs the fetches a new site starts with: `ae fetch snapshot --region`, which stores the tiles of
@@ -14,8 +15,16 @@ public final class FetchTiles {
   private static final Pattern REGION = Pattern.compile("-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+");
   private static final Pattern STORED = Pattern.compile("\\.ae/[a-z]+/([0-9a-f]{64})\\.json");
 
-  // A tiled fetch reports each of up to 4,096 tiles, so the bound is larger than a single run's.
-  private final StreamingRunner runner = new StreamingRunner(8 * 1024 * 1024);
+  private final StreamingRunner runner;
+
+  public FetchTiles() {
+    // A tiled fetch reports each of up to 4,096 tiles, so the bound is larger than a single run's.
+    this(new StreamingRunner(8 * 1024 * 1024));
+  }
+
+  FetchTiles(StreamingRunner runner) {
+    this.runner = Objects.requireNonNull(runner);
+  }
 
   /// The fetch of `regions`, each as `cx,cz,count-x,count-z`, in `dimension`. It runs in `site`,
   /// and the server is read from `servers`.

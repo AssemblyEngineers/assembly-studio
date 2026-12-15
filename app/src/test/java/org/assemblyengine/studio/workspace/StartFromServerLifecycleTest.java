@@ -220,9 +220,13 @@ class StartFromServerLifecycleTest {
       assertTrue(h.journey.running(), "the last batch has not reached the Run pane");
       h.wizard.removeNotify();
       stream.listener().event(StreamingRunner.parse("{\"event\":\"progress\"}"));
-      stream
-          .listener()
-          .finished(new ProcessRunner.Completed("", "", ProcessRunner.Lifecycle.unknown()));
+      var exited =
+          new ProcessRunner.Lifecycle(
+              ProcessRunner.Launch.LAUNCHED,
+              ProcessRunner.DirectTermination.EXIT_OBSERVED,
+              ProcessRunner.Descendants.NONE_OBSERVED,
+              true);
+      stream.listener().finished(new ProcessRunner.Completed("", "", exited));
 
       assertTrue(h.closed);
       assertFalse(h.journey.running());

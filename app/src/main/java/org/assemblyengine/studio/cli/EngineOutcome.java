@@ -31,10 +31,15 @@ public sealed interface EngineOutcome<T> {
   /// @param message the Engine's sentence
   record Failed<T>(String kind, String detail, String message) implements EngineOutcome<T> {}
 
-  /// The command did not run to its end, such as one that could not start or was cancelled.
+  /// Studio could not run the command to completion or confirm how it ended.
   record NotRun<T>(String problem, String details) implements EngineOutcome<T> {
     public NotRun(String problem) {
       this(problem, null);
+    }
+
+    /// The outcome stays unknown even if Studio confirms termination later.
+    public static <T> NotRun<T> terminationUnconfirmed() {
+      return new NotRun<>("Studio could not confirm the command’s outcome.");
     }
   }
 

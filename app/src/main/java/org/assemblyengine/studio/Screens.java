@@ -987,7 +987,10 @@ public final class Screens {
         case "file.open-plan" -> PlanBrowser.chooseDirectory(frame, this);
         case "file.start-from-server" ->
             StartFromServer.show(
-                frame, preferences, site -> open.accept(new SiteSelection(site, false, null)));
+                frame,
+                preferences,
+                ownership,
+                site -> open.accept(new SiteSelection(site, false, null)));
         case "file.open-site" -> chooseSite(null);
         case "file.open-recent-site" -> {
           var site = panel.selectedRecent().site();
