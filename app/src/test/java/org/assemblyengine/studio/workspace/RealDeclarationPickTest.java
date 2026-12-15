@@ -57,8 +57,102 @@ class RealDeclarationPickTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String OUTLINES_ONLY =
       "Showing design outlines. No compiled cells are shown.";
+  private static final Path POSTS = Path.of("yard_posts.ae");
+  private static final String POSTS_SOURCE =
+      """
+      # Accès 🚧
+      cells west_post { box = { min = [48, 64, 107] max = [48, 69, 107] } block = "minecraft:stone" } \
+      cells east_post { box = { min = [54, 64, 107] max = [54, 69, 107] } block = "minecraft:stone" }
+      """;
 
   @TempDir Path temporary;
+
+  @Test
+  void aPickInAClosedTabRevealsTheSecondDeclarationOnTheLine() throws Exception {
+    var view = openYardWithPosts();
+    try {
+      SwingUtilities.invokeAndWait(() -> pickEastPostFromClosedTab(view));
+      awaitState(() -> !view.editorPanel().opening(), "the picked source read", 30);
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = view.editorPanel();
+        assertEquals(POSTS, editor.currentFile());
+        int start = POSTS_SOURCE.indexOf("cells east_post");
+        assertEquals(2, editor.caretLine());
+        assertEquals(start - POSTS_SOURCE.indexOf('\n'), editor.caretColumn());
+        assertEquals(start, editor.selectedEditor().area().getCaretPosition());
+        assertEquals("east_post", view.previewSlice().selected());
+        assertEquals("east_post", view.elementInspector().shownElement());
+      });
+      awaitMembers(view, "east_post");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aNewerCaretChoiceSupersedesADeclarationPickReadingItsSource() throws Exception {
+    var view = openYardWithPosts();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        pickEastPostFromClosedTab(view);
+        // The disk result cannot reach Swing until this newer caret choice has taken effect.
+        var area = view.editorPanel().selectedEditor().area();
+        area.setCaretPosition(area.getText().indexOf("cells " + PREFIX + "ne"));
+        assertSelected(view, "ne", 11);
+      });
+      awaitState(() -> !view.editorPanel().opening(), "the superseded source read", 30);
+      SwingUtilities.invokeAndWait(() -> {
+        assertSelected(view, "ne", 11);
+        assertEquals(1, view.editorPanel().caretColumn());
+        assertEquals(PREFIX + "ne", view.elementInspector().shownElement());
+      });
+      awaitMembers(view, PREFIX + "ne");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private WorkspaceView openYardWithPosts() throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
+    var root = materializeYard();
+    Files.writeString(root.resolve(POSTS), POSTS_SOURCE);
+    var site = DemoSite.openLocal(root);
+    var view = openWorkspace(site, engine);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      selectBlockList((LanguageServerSession) site.lsp());
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN));
+      awaitState(() -> DESIGN.equals(view.editorPanel().currentFile()), "the platform tab", 30);
+      awaitState(
+          () ->
+              view.view3dPane().hasSceneDeclarationsToPick()
+                  && new SliceSource.Extent(34, 63, 99, 54, 70, 107)
+                      .equals(view.view3dPane().outlinesExtent()),
+          "the yard and both posts are pickable",
+          30);
+      return view;
+    } catch (Exception | Error failure) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      throw failure;
+    }
+  }
+
+  private static void pickEastPostFromClosedTab(WorkspaceView view) {
+    var editor = view.editorPanel();
+    assertEquals(DESIGN, editor.currentFile());
+    assertFalse(editor.hasTab(POSTS));
+    view.setSize(WINDOW);
+    layout(view);
+    var pane = view.view3dPane();
+    pane.moveTo(new Camera(54.5, 66.5, 107.5, 0, 0.25, 20));
+    var pixel = project(pane, 54.5, 66.5, 107.5);
+    assertTrue(pane.editBounds().contains(pixel), pixel.toString());
+    click(pane, pixel);
+    assertTrue(editor.opening(), "the picked declaration needs a source read");
+    assertEquals("east_post", view.previewSlice().selected());
+    assertEquals("east_post", view.elementInspector().shownElement());
+  }
 
   @Test
   void aWorldFreeRailYardSelectsAnUnselectedLegInTheWorkspace() throws Exception {

@@ -1458,8 +1458,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void selectPreviewDeclaration(View3dPane.DeclarationPick declaration) {
     rememberedSelection.supersede();
-    editor.open(declaration.file(), declaration.line() + 1, 1);
-    selection.select(declaration.name(), declaration.file());
+    if (lsp.designCurrent()) {
+      var element =
+          lsp.elements().stream()
+              .filter(candidate ->
+                  candidate.name().equals(declaration.name())
+                      && declaration.file().equals(Path.of(candidate.path()))
+                      && candidate.first() == declaration.line())
+              .findFirst()
+              .orElse(null);
+      var location = ElementLocation.from(element, site.designFiles()).orElse(null);
+      if (location == null) return;
+      // The reveal captures the selection revision, so publish this pick before it starts reading.
+      selection.select(element.name(), location.file());
+      editor.reveal(element, location);
+    } else {
+      // With a refused binding, the pick's document symbol supplies the current source line.
+      editor.open(declaration.file(), declaration.line() + 1, 1);
+      selection.select(declaration.name(), declaration.file());
+    }
     inspector.showElementTab();
   }
 
