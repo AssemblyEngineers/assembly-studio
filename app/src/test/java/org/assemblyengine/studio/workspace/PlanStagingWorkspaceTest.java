@@ -57,6 +57,7 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -716,7 +717,7 @@ class PlanStagingWorkspaceTest {
       if (child instanceof Container nested) layout(nested);
   }
 
-  private static DemoSite localModel(Path root, String snapshot, String registry) throws Exception {
+  private static DemoSite localModel(Path root, String snapshot, String registry) {
     var context =
         new LanguageContext(
             1,
@@ -734,11 +735,7 @@ class PlanStagingWorkspaceTest {
                       case "context", "chosenContext" -> Optional.of(context);
                       default -> method.invoke(fallback, args);
                     });
-    var constructor =
-        DemoSite.class.getDeclaredConstructor(
-            Path.class, LanguageServer.class, boolean.class, List.class);
-    constructor.setAccessible(true);
-    return constructor.newInstance(root, language, false, DemoSite.scanFiles(root));
+    return DemoSiteFixture.localWithFakeLanguage(root, language, DemoSite.scanFiles(root));
   }
 
   private record Site(

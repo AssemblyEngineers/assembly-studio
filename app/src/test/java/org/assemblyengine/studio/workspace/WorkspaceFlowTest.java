@@ -26,6 +26,7 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.FakeServers;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
@@ -642,13 +643,9 @@ class WorkspaceFlowTest {
 
   private WorkspaceView workspace(LanguageServer language, Theme theme, boolean chosen)
       throws Exception {
-    var constructor =
-        DemoSite.class.getDeclaredConstructor(
-            Path.class, LanguageServer.class, boolean.class, java.util.List.class);
-    constructor.setAccessible(true);
     var local =
-        constructor.newInstance(
-            site.toRealPath(), language, false, java.util.List.of(Path.of("site.ae")));
+        DemoSiteFixture.localWithFakeLanguage(
+            site.toRealPath(), language, List.of(Path.of("site.ae")));
     var engines = WorkspaceEngine.none();
     var runs = new MutationRuns();
     var created = new AtomicReference<WorkspaceView>();

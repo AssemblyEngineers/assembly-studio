@@ -30,6 +30,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -895,16 +896,12 @@ class FindingSurfacesTest {
                   .replace("test_piece sample", "test_piece " + element)
               + trailer);
       Files.writeString(root.resolve("site.ae"), "site test {}\n");
-      var constructor =
-          DemoSite.class.getDeclaredConstructor(
-              Path.class, LanguageServer.class, boolean.class, List.class);
-      constructor.setAccessible(true);
-      var demo =
-          constructor.newInstance(
-              root, language.server, false, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+      var site =
+          DemoSiteFixture.localWithFakeLanguage(
+              root, language.server, List.of(Path.of("site.ae"), Path.of("piece.ae")));
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        view = new WorkspaceView(demo);
+        view = new WorkspaceView(site);
         view.setSize(WINDOW);
         editor = view.editorPanel();
       });

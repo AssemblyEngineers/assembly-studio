@@ -27,6 +27,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -221,13 +222,9 @@ class HorizontalPathGripIntegrationTest {
     });
   }
 
-  private static DemoSite site(Path path, LanguageServer language) throws Exception {
-    var constructor =
-        DemoSite.class.getDeclaredConstructor(
-            Path.class, LanguageServer.class, boolean.class, List.class);
-    constructor.setAccessible(true);
-    return constructor.newInstance(
-        path, language, false, List.of(Path.of("site.ae"), Path.of(FILE)));
+  private static DemoSite site(Path path, LanguageServer language) {
+    return DemoSiteFixture.localWithFakeLanguage(
+        path, language, List.of(Path.of("site.ae"), Path.of(FILE)));
   }
 
   private static void layout(Component component) {

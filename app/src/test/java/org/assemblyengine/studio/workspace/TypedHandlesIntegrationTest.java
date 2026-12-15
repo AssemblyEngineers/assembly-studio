@@ -11,6 +11,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.MouseEvent;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -28,6 +29,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -221,24 +223,20 @@ class TypedHandlesIntegrationTest {
       assertTrue(members.await(10, TimeUnit.SECONDS), "element members did not reach the handles");
     }
 
-    private DemoSite createSite() throws Exception {
+    private DemoSite createSite() throws IOException {
       Files.writeString(root.resolve("piece.ae"), original);
       Files.writeString(root.resolve("site.ae"), "site test {}\n");
-      var constructor =
-          DemoSite.class.getDeclaredConstructor(
-              Path.class, LanguageServer.class, boolean.class, List.class);
-      constructor.setAccessible(true);
-      return constructor.newInstance(
-          root, language(), false, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+      return DemoSiteFixture.localWithFakeLanguage(
+          root, language(), List.of(Path.of("site.ae"), Path.of("piece.ae")));
     }
 
-    private void openWorkspace(DemoSite demo, Theme theme) throws Exception {
+    private void openWorkspace(DemoSite site, Theme theme) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var runs = new MutationRuns();
         view =
             new WorkspaceView(
-                demo,
+                site,
                 path -> {},
                 StudioTheme::switchTo,
                 null,

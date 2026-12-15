@@ -26,7 +26,7 @@ import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -983,13 +983,9 @@ class PlanSnapshotLineTest {
                       }
                       default -> method.invoke(unavailable, args);
                     });
-    var constructor =
-        DemoSite.class.getDeclaredConstructor(
-            Path.class, LanguageServer.class, boolean.class, List.class);
-    constructor.setAccessible(true);
     var local =
-        constructor.newInstance(
-            site, language, false, List.of(Path.of("site.ae"), Path.of("floor.ae")));
+        DemoSiteFixture.localWithFakeLanguage(
+            site, language, List.of(Path.of("site.ae"), Path.of("floor.ae")));
     var runs = new org.assemblyengine.studio.cli.MutationRuns();
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {

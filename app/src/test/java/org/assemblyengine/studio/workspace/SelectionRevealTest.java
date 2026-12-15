@@ -12,38 +12,37 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.view3d.Bounds;
 import org.assemblyengine.studio.view3d.Camera;
-import org.assemblyengine.studio.view3d.SceneSource;
-import org.assemblyengine.studio.view3d.SwitchingScene;
-import org.assemblyengine.studio.view3d.TextureAtlas;
-import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.junit.jupiter.api.Test;
@@ -59,7 +58,8 @@ class SelectionRevealTest {
   private static final String PATH = "bend";
   private static final String BOX = "platform";
   private static final ShapeId VERTICES = new ShapeId("vertices", -1, null);
-  private static final Camera AWAY = new Camera(400, 25, 400, 2 + Math.PI, 0.5, 20);
+  // The outline is off screen, but the origin tile is still within streaming range.
+  private static final Camera AWAY = new Camera(70, 25, 70, 2 + Math.PI, 0.5, 20);
   private static final Span SPAN = new Span(new Point(4, -61, 4), new Point(10, -58, 10));
   private static final MemberValue.PositionsValue POINTS =
       new MemberValue.PositionsValue(List.of(new Point(4, 23, 4), new Point(10, -35, 10)));
@@ -69,7 +69,7 @@ class SelectionRevealTest {
   @Test
   void thePathRevealsAtItsSavedTopFaceAndRestoresOnlyItsCutAndCamera() throws Exception {
     try (var fixture = open(PATH)) {
-      fixture.ground(-60);
+      fixture.loadGround();
       SwingUtilities.invokeAndWait(() -> {
         var view = fixture.view();
         var pane = fixture.pane();
@@ -143,7 +143,7 @@ class SelectionRevealTest {
   @Test
   void pendingRevealExpiresWhenTheElementOrAddressChanges() throws Exception {
     try (var fixture = open(PATH)) {
-      fixture.ground(-60);
+      fixture.loadGround();
       SwingUtilities.invokeAndWait(() -> {
         var view = fixture.view();
         var pane = fixture.pane();
@@ -168,7 +168,7 @@ class SelectionRevealTest {
   @Test
   void aReplacementReferenceAtTheSameHeightCannotReviveRestore() throws Exception {
     try (var fixture = open(PATH)) {
-      fixture.ground(-60);
+      fixture.loadGround();
       SwingUtilities.invokeAndWait(() -> {
         fixture.pane().cutAbove(-62);
         fixture.view().run(SHOW);
@@ -176,8 +176,7 @@ class SelectionRevealTest {
         assertNull(fixture.view().unavailableReason(RESTORE));
       });
       var framed = onEdt(fixture.pane()::camera);
-      SwingUtilities.invokeAndWait(() -> fixture.world().use(null));
-      fixture.ground(-60);
+      fixture.reloadGround();
       SwingUtilities.invokeAndWait(() -> {
         assertNotNull(fixture.view().unavailableReason(RESTORE));
         fixture.view().run(RESTORE);
@@ -267,17 +266,15 @@ class SelectionRevealTest {
           region = { min = [4, -61, 4] max = [10, -58, 10] }
         }
         """);
-    var constructor =
-        DemoSite.class.getDeclaredConstructor(
-            Path.class, LanguageServer.class, boolean.class, List.class);
-    constructor.setAccessible(true);
-    var demo =
-        constructor.newInstance(
-            site, language(), false, List.of(Path.of("site.ae"), Path.of(FILE)));
+    var terrain = new Terrain(site);
+    terrain.writeFiles();
+    var local =
+        DemoSiteFixture.localWithFakeLanguage(
+            site, language(terrain), List.of(Path.of("site.ae"), Path.of(FILE)));
     var view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          var workspace = new WorkspaceView(demo, path -> {}, StudioTheme::switchTo, null, null);
+          var workspace = new WorkspaceView(local, path -> {}, StudioTheme::switchTo, null, null);
           workspace.setSize(1440, 900);
           layout(workspace);
           workspace.view3dPane().moveTo(AWAY);
@@ -294,9 +291,7 @@ class SelectionRevealTest {
                       .filter(shape -> shape.horizontalPath() == name.equals(PATH))
                       .isPresent(),
           "the selected member of " + name);
-      var scene = LocalScene.class.getDeclaredField("scene");
-      scene.setAccessible(true);
-      return new Fixture(view, (SwitchingScene) scene.get(view.localScene()));
+      return new Fixture(view, terrain);
     } catch (Exception | AssertionError failure) {
       SwingUtilities.invokeAndWait(view::dispose);
       throw failure;
@@ -310,7 +305,7 @@ class SelectionRevealTest {
     }
   }
 
-  private static LanguageServer language() {
+  private static LanguageServer language(Terrain terrain) {
     var elements =
         List.of(
             new LanguageServer.Element(PATH, "trail", "example", FILE, 0, 2, null),
@@ -331,40 +326,42 @@ class SelectionRevealTest {
             (proxy, method, args) ->
                 switch (method.getName()) {
                   case "state" -> LanguageServer.State.READY;
+                  case "context", "chosenContext" -> Optional.ofNullable(terrain.context);
                   case "elements", "shownElements" -> elements;
                   case "elementVersions", "fileVersions" -> versions;
                   case "elementsSnapshot" -> Optional.of(SNAPSHOT);
                   case "request", "backgroundRequest" ->
-                      reply((String) args[0], (Map<?, ?>) args[1]);
+                      reply((String) args[0], (Map<?, ?>) args[1], terrain);
                   default -> method.invoke(unavailable, args);
                 });
   }
 
-  private static CompletableFuture<Object> reply(String method, Map<?, ?> params) {
-    if (!method.equals("ae/workspace/members"))
-      return CompletableFuture.failedFuture(new UnsupportedOperationException(method));
+  private static CompletableFuture<Object> reply(String method, Map<?, ?> params, Terrain terrain) {
+    return switch (method) {
+      case "ae/workspace/members" -> CompletableFuture.completedFuture(members(params));
+      case "ae/scene/tiles" -> CompletableFuture.completedFuture(terrain.tiles(params));
+      case "ae/scene/designCells" -> terrain.designCells(params);
+      default -> CompletableFuture.failedFuture(new UnsupportedOperationException(method));
+    };
+  }
+
+  private static Map<String, Object> members(Map<?, ?> params) {
     var start = (Map<?, ?>) params.get("start");
     boolean path = ((Number) start.get("line")).intValue() == 0;
-    return CompletableFuture.completedFuture(
+    return Map.of(
+        "compile",
+        1L,
+        "snapshot",
+        SNAPSHOT,
+        "stale",
+        false,
+        "versions",
+        Map.of(FILE, 1L, "site.ae", 1L),
+        "element",
         Map.of(
-            "compile",
-            1L,
-            "snapshot",
-            SNAPSHOT,
-            "stale",
-            false,
-            "versions",
-            Map.of(FILE, 1L, "site.ae", 1L),
-            "element",
-            Map.of(
-                "name",
-                path ? PATH : BOX,
-                "kind",
-                path ? "trail" : "volume",
-                "component",
-                "example"),
-            "members",
-            List.of(member(path))));
+            "name", path ? PATH : BOX, "kind", path ? "trail" : "volume", "component", "example"),
+        "members",
+        List.of(member(path)));
   }
 
   private static Map<String, Object> member(boolean path) {
@@ -386,46 +383,159 @@ class SelectionRevealTest {
     return member;
   }
 
-  private static TileMesh topFace(String key, int y) {
-    var vertices =
-        ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
-    for (var corner :
-        List.of(new Point(7, y, 7), new Point(7, y, 8), new Point(8, y, 8), new Point(8, y, 7))) {
-      vertices.putShort((short) (corner.x() * VertexLayout.UNITS));
-      vertices.putShort((short) (corner.y() * VertexLayout.UNITS));
-      vertices.putShort((short) (corner.z() * VertexLayout.UNITS));
-      vertices.putInt(0).putShort((short) VertexLayout.FLAG_UNTEXTURED).putInt(-1);
-    }
-    return new TileMesh(key, 0, vertices.flip(), 1, new Bounds(0, 0, y - 1, y));
-  }
+  /// Serves one tile in each layer. The path crosses both faces at (7, 7), so using the higher
+  /// design face as its reference would be observable.
+  private static final class Terrain {
+    private static final String WORLD_SNAPSHOT = "a".repeat(64);
+    private static final int SAVED_FACE = -60;
+    private static final String SAVED_TILE = "b".repeat(64);
+    private static final String PROPOSED_TILE = "d".repeat(64);
+    private final Path site;
+    private final AtomicLong cellReplies = new AtomicLong();
+    private volatile LanguageContext context;
 
-  private record Terrain(List<TileMesh> meshes, List<TileMesh> designMeshes)
-      implements SceneSource {
-    @Override
-    public TextureAtlas atlas() {
-      return null;
+    Terrain(Path site) {
+      this.site = site;
     }
 
-    @Override
-    public void onChange(Runnable listener) {}
+    void writeFiles() throws IOException {
+      Files.createDirectories(site.resolve(".ae/snapshots"));
+      Files.createDirectories(site.resolve(".ae/scene/tiles"));
+      Files.createDirectories(site.resolve(".ae/scene/cells"));
+      Files.writeString(
+          site.resolve(".ae/snapshots/" + WORLD_SNAPSHOT + ".json"),
+          """
+          {"box":{"count_x":4,"count_z":4,"cx":0,"cz":0},"chunks":[]}
+          """);
+      writeFace(SAVED_TILE, Layer.WORLD, SAVED_FACE);
+      writeFace(PROPOSED_TILE, Layer.DESIGN, SAVED_FACE + 1);
+    }
+
+    private void writeFace(String key, Layer layer, int y) throws IOException {
+      var vertices = new ArrayList<Integer>();
+      for (var corner :
+          List.of(new Point(7, y, 7), new Point(7, y, 8), new Point(8, y, 8), new Point(8, y, 7))) {
+        vertices.add((int) corner.x() * VertexLayout.UNITS);
+        vertices.add((int) corner.y() * VertexLayout.UNITS);
+        vertices.add((int) corner.z() * VertexLayout.UNITS);
+        vertices.add(0);
+        vertices.add(0);
+      }
+      Files.writeString(
+          site.resolve(tilePath(key)),
+          """
+          {"assets":null,"count":1,"detail":0,"layer":"%s","tx":0,"tz":0,
+           "unit":64,"unknown":0,"textures":[],
+           "quads":{"marks":[%d],"shades":[0],"textures":[-1],"tints":[16777215],
+                    "translucent":[0],"vertices":%s}}
+          """
+              .formatted(layer.word(), layer == Layer.WORLD ? 0 : 1, Json.encode(vertices)));
+    }
+
+    private static String tilePath(String key) {
+      return ".ae/scene/tiles/" + key + ".json";
+    }
+
+    Map<String, Object> tiles(Map<?, ?> params) {
+      var layers = Json.array(params.get("layers"));
+      var layer = layers.contains("world") ? Layer.WORLD : Layer.DESIGN;
+      var key = layer == Layer.WORLD ? SAVED_TILE : PROPOSED_TILE;
+      var region = Json.object(params.get("region"));
+      var min = Json.array(region.get("min"));
+      var max = Json.array(region.get("max"));
+      boolean includesOrigin =
+          (long) min.get(0) <= 0
+              && (long) max.get(0) >= 0
+              && (long) min.get(2) <= 0
+              && (long) max.get(2) >= 0;
+      var tile =
+          Map.of(
+              "built",
+              false,
+              "detail",
+              0L,
+              "key",
+              "sha256:" + key,
+              "layer",
+              layer.word(),
+              "path",
+              tilePath(key),
+              "quads",
+              1L,
+              "tx",
+              0L,
+              "tz",
+              0L);
+      var reply = new HashMap<String, Object>();
+      reply.put("assets", null);
+      reply.put("compile", params.get("compile"));
+      reply.put("stale", false);
+      reply.put("tiles", includesOrigin ? List.of(tile) : List.of());
+      reply.put("versions", layer == Layer.DESIGN ? Map.of(FILE, 1L, "site.ae", 1L) : Map.of());
+      return reply;
+    }
+
+    // Selection reveal uses the outline and top faces, so the cell index is empty in any region.
+    CompletableFuture<Object> designCells(Map<?, ?> params) {
+      var content = Json.encode(Map.of("region", params.get("region"), "runs", List.of()));
+      // Give concurrent requests separate files so a reader never sees a partially rewritten reply.
+      var path = ".ae/scene/cells/%064x.json".formatted(cellReplies.incrementAndGet());
+      try {
+        Files.writeString(site.resolve(path), content);
+        return CompletableFuture.completedFuture(
+            Map.of(
+                "built",
+                true,
+                "compile",
+                params.get("compile"),
+                "path",
+                path,
+                "runs",
+                0L,
+                "stale",
+                false,
+                "versions",
+                Map.of(FILE, 1L, "site.ae", 1L)));
+      } catch (IOException failure) {
+        return CompletableFuture.failedFuture(failure);
+      }
+    }
   }
 
-  private record Fixture(WorkspaceView view, SwitchingScene world) implements AutoCloseable {
+  private record Fixture(WorkspaceView view, Terrain terrain) implements AutoCloseable {
     View3dPane pane() {
       return view.view3dPane();
     }
 
-    void ground(int face) throws Exception {
-      SwingUtilities.invokeAndWait(() ->
-          world.use(
-              new Terrain(
-                  List.of(topFace("saved", face)), List.of(topFace("proposed", face + 1)))));
+    void loadGround() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        terrain.context =
+            new LanguageContext(
+                1, new LanguageContext.Input(Terrain.WORLD_SNAPSHOT, "client"), null);
+        view.localScene().reconcile();
+      });
+      awaitGround();
+    }
+
+    void reloadGround() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        view.localScene().retry();
+        assertNull(
+            pane().selectionShown(), "the reference is lost while the same snapshot reloads");
+      });
+      awaitGround();
+    }
+
+    private void awaitGround() throws Exception {
       awaitState(
           () -> {
             var shown = pane().selectionShown();
-            return shown != null && shown.horizontalPath() && shown.bottom() == face;
+            return shown != null
+                && shown.horizontalPath()
+                && shown.bottom() == Terrain.SAVED_FACE
+                && !view.sceneLayers().designMeshes().isEmpty();
           },
-          "the saved ground face");
+          "the saved ground face and the higher design tile");
     }
 
     @Override
