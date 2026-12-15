@@ -191,6 +191,7 @@ final class ProposalController implements AutoCloseable {
 
   private final SolveReviews solves = new SolveReviews();
   private final SolveResults results;
+  private SolveResults.JobQuery openingJob;
 
   /// Answers `ae solve --stale` in place of the engine.
   void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
@@ -748,9 +749,9 @@ final class ProposalController implements AutoCloseable {
               ? "No file has both your edits and the agent’s changes."
               : editorReason(false);
       case "proposal.accept-file", "proposal.reject-file" ->
-          !open || !pane.showingAgent() || pane.proposalFiles.selectedFile() == null
+          !open || !pane.showingAgent()
               ? "Select a file that needs review."
-              : proposalDecisionReason(open, id.equals("proposal.accept-file"));
+              : proposalDecisionReason(open, id.equals("proposal.accept-file"), false);
       case SEND_BACK ->
           !open
               ? NO_PROPOSAL
@@ -759,7 +760,7 @@ final class ProposalController implements AutoCloseable {
                   : !proposal.agentProposal()
                       ? "Only changes from the agent can be sent back."
                       : null;
-      case ACCEPT, REJECT -> proposalDecisionReason(open, id.equals(ACCEPT));
+      case ACCEPT, REJECT -> proposalDecisionReason(open, id.equals(ACCEPT), true);
       case UNDO_ACCEPT ->
           open
               ? "A proposal is open, so there is no accept to undo."
@@ -770,12 +771,17 @@ final class ProposalController implements AutoCloseable {
     };
   }
 
-  private String proposalDecisionReason(boolean open, boolean keep) {
+  private String proposalDecisionReason(boolean open, boolean keep, boolean all) {
     if (!open) return NO_PROPOSAL;
     if (keep && !hasPublishedComparison()) return "Wait for the comparison to appear in Review.";
-    if (pane.showingAgent() && pane.proposalFiles.pending().isEmpty())
-      return "Wait for the changed files to appear.";
-    return conflicted() ? RESOLVE_AGENT_CONFLICT : editorReason(keep);
+    if (pane.showingAgent()) {
+      var scope = pane.proposalFiles.decisionScope(all);
+      if (scope.isEmpty()) {
+        return all ? "Wait for the changed files to appear." : "Select a file that needs review.";
+      }
+      if (!proposal.reopened() && agentConflict(scope) != null) return RESOLVE_AGENT_CONFLICT;
+    }
+    return editorReason(keep);
   }
 
   private boolean hasPublishedComparison() {
@@ -1170,11 +1176,8 @@ final class ProposalController implements AutoCloseable {
     if (jobId == null || !JOB_ID.matcher(jobId).matches())
       throw new IllegalArgumentException("A job's id is 64 lowercase hexadecimal digits.");
     results.suggest(jobId);
-    var why = unavailableReason(PREVIEW_JOB);
-    if (why == null) {
-      previewJob(jobId);
-      return;
-    }
+    var why = previewJob(jobId);
+    if (why == null) return;
     var source = previews.origin(jobId, lsp.connectionGeneration());
     String title = source == null ? "The job result" : source.source().title();
     // A solve Review can no longer accept says "Solve again", so the new result takes its place.
@@ -1195,7 +1198,7 @@ final class ProposalController implements AutoCloseable {
       waitingJobQueued = false;
       if (closed) return;
       var waiting = previews.waiting(lsp.connectionGeneration());
-      if (waiting != null && unavailableReason(PREVIEW_JOB) == null) previewJob(waiting);
+      if (waiting != null) previewJob(waiting);
     });
   }
 
@@ -1319,16 +1322,34 @@ final class ProposalController implements AutoCloseable {
       status.message("A job's id is 64 lowercase hexadecimal digits.");
       return;
     }
-    previewJob(id);
+    var refusal = previewJob(id);
+    if (refusal != null) status.message(refusal);
   }
 
-  /// Nothing is installed until the builder accepts and every guard still holds.
-  private void previewJob(String id) {
+  /// The chooser runs a nested event loop. A module can offer the same result, or another proposal
+  /// can take Review, before the builder confirms the job id.
+  private String previewJob(String id) {
+    if (openingJob != null && openingJob.id().equals(id) && results.current(openingJob))
+      return null;
+    var reason = unavailableReason(PREVIEW_JOB);
+    if (reason != null) return reason;
+    var open = solves.single();
+    if (open != null) {
+      if (!open.offer().job().equals(id) || !results.owns(open))
+        return "Accept or discard the open job result first.";
+      showReviewTab(true);
+      return null;
+    }
     var query = results.query(id);
+    openingJob = query;
     background(
         () -> results.prepare(proposal, query),
-        prepared -> preview(prepared, query),
+        prepared -> {
+          openingJob = null;
+          preview(prepared, query);
+        },
         problem -> {
+          openingJob = null;
           if (retired(query)) return;
           previews.decide(id, query.origin(), "discarded");
           if (problem instanceof ServeError.Unknown) {
@@ -1358,6 +1379,7 @@ final class ProposalController implements AutoCloseable {
                 this::previewJob);
           }
         });
+    return null;
   }
 
   private boolean retired(SolveResults.JobQuery query) {
@@ -1980,7 +2002,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void decideFiles(boolean keep, boolean all) {
-    var scope = all ? pane.proposalFiles.pending() : List.of(pane.proposalFiles.selectedFile());
+    var scope = pane.proposalFiles.decisionScope(all);
     if (scope.isEmpty()) return;
     boolean agent = proposal.agentReview();
     var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
@@ -1996,7 +2018,7 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     var plan = restorationFor(scope);
-    var approval = new RestoreApproval(editor, plan);
+    var approval = new RestoreApproval(editor, plan, proposal.checkpoint());
     if (!confirmation.reject(plan, approval.unsaved())) return;
     restore(
         approval,
@@ -2039,7 +2061,7 @@ final class ProposalController implements AutoCloseable {
     boolean agent = proposal.agentReview();
     boolean held = proposal.reopened();
     var plan = confirmed.plan();
-    var approval = new RestoreApproval(editor, plan);
+    var approval = new RestoreApproval(editor, plan, proposal.checkpoint());
     if (!plan.empty() && !confirmation.reject(plan, approval.unsaved())) {
       status.message("The proposal is kept.");
       return;
@@ -2067,13 +2089,21 @@ final class ProposalController implements AutoCloseable {
         + ".";
   }
 
-  /// Whole proposals, file decisions and saved copies share the same two guards. The editor
-  /// reserves the approved tabs on the event thread. The store verifies the bytes on its worker.
+  /// Swing can dispatch another action during confirmation. Recheck ownership and the approved
+  /// checkpoint before reserving the tabs. The store verifies the bytes on its worker.
   private void restore(
       RestoreApproval approval,
       ProposalWork.Operation<CheckpointReview.Restored> operation,
       Consumer<CheckpointReview.Restored> complete) {
-    if (closed || busy() || !editor.beginRestore(approval)) {
+    if (closed) return;
+    if (agentOwnsDisk()) {
+      status.message("Wait for the agent to finish, then review the changes before restoring.");
+      return;
+    }
+    if (busy()
+        || solves.open()
+        || !approval.covers(proposal.checkpoint())
+        || !editor.beginRestore(approval)) {
       status.message("The open files changed or are busy. Review them before restoring.");
       return;
     }
@@ -2678,7 +2708,7 @@ final class ProposalController implements AutoCloseable {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var approval = new RestoreApproval(editor, plan);
+    var approval = new RestoreApproval(editor, plan, proposal.checkpoint());
     var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(
@@ -2926,8 +2956,12 @@ final class ProposalController implements AutoCloseable {
   }
 
   private Path agentConflict(Review made) {
+    return agentConflict(made.files());
+  }
+
+  private Path agentConflict(List<Review.FileDiff> files) {
     for (var path : editor.dirtyFiles()) {
-      if (made.files().stream().anyMatch(file -> Path.of(file.path()).equals(path))) return path;
+      if (files.stream().anyMatch(file -> Path.of(file.path()).equals(path))) return path;
     }
     return null;
   }

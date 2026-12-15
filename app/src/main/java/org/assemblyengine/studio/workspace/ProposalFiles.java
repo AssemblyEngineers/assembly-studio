@@ -712,6 +712,14 @@ final class ProposalFiles extends StudioPanel {
         : review.files().stream().filter(f -> !decisions.containsKey(f.path())).toList();
   }
 
+  /// The approval dialog and the availability check cover the same undecided files. Rows for
+  /// decisions already made remain visible only so the builder can inspect their history.
+  List<Review.FileDiff> decisionScope(boolean all) {
+    if (all) return pending();
+    var file = selectedFile();
+    return file == null ? List.of() : List.of(file);
+  }
+
   Review.FileDiff selectedFile() {
     var f = list.getSelectedValue();
     return f != null && !decisions.containsKey(f.path()) ? f : null;

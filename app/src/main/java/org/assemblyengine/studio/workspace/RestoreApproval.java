@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.workspace.EditorPanel.Tab;
 
@@ -12,11 +14,13 @@ import org.assemblyengine.studio.workspace.EditorPanel.Tab;
 /// during the dialog. Typing after approval belongs to the builder, even while the worker is
 /// replacing the saved file.
 final class RestoreApproval {
+  private final Optional<Long> checkpoint;
   private final Set<Path> affected;
   private final TabRevisions revisions;
   private final List<Path> unsaved;
 
-  RestoreApproval(EditorPanel editor, Restoration plan) {
+  RestoreApproval(EditorPanel editor, Restoration plan, Optional<Checkpoint> current) {
+    checkpoint = current.map(Checkpoint::id);
     affected =
         Stream.concat(plan.written().stream(), plan.deleted().stream())
             .map(Path::of)
@@ -31,6 +35,11 @@ final class RestoreApproval {
 
   List<Path> unsaved() {
     return unsaved;
+  }
+
+  /// A dialog can remain open across a review decision or the start of an agent turn.
+  boolean covers(Optional<Checkpoint> current) {
+    return checkpoint.equals(current.map(Checkpoint::id));
   }
 
   boolean current(EditorPanel editor) {

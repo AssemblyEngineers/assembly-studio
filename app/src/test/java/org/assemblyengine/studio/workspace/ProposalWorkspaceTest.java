@@ -652,6 +652,83 @@ class ProposalWorkspaceTest {
     assertEquals("gate.ae:5", ui(() -> view.caretPlace()));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject", "proposal.reject-file"})
+  void undoCannotTakeAProposalsCheckpointFromAnAgentDuringConfirmation(String command)
+      throws Exception {
+    startAgentReview();
+    var controller = view.proposals();
+    var original = ui(() -> controller.proposal().checkpoint().orElseThrow().id());
+    var proposed = read("gate.ae");
+    var pending = new AtomicReference<ProposalController.AgentTurn>();
+    SwingUtilities.invokeAndWait(() -> {
+      controller.pane().selectFile("gate.ae");
+      controller.confirmationForTest((plan, unsaved) -> {
+        // A confirmation dialog continues dispatching UI events while it waits for an answer.
+        var loop = java.awt.Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+        var turn = controller.prepareAgentTurn();
+        turn.whenComplete((ready, problem) -> SwingUtilities.invokeLater(loop::exit));
+        assertTrue(loop.enter());
+        pending.set(turn.join());
+        return true;
+      });
+    });
+
+    step(command);
+
+    var turn = pending.get();
+    assertNotNull(turn);
+    assertEquals(original.longValue(), turn.checkpoint());
+    assertEquals(proposed, read("gate.ae"));
+    assertTrue(ui(controller::agentOwnsDisk));
+    assertEquals(original, ui(() -> controller.proposal().checkpoint().orElseThrow().id()));
+    assertTrue(statusText().contains("agent"), statusText());
+    ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    assertTrue(ui(controller::isOpen));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject-file", "proposal.reject"})
+  void undoForThePendingFileIgnoresNewTypingInAKeptFile(String command) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var controller = view.proposals();
+    var other = "plots/east.ae";
+    var original = read(other);
+    var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    write("gate.ae", GATE + "# kept\n");
+    write(other, original + "# proposed\n");
+    ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() -> ui(() -> !controller.agentOwnsDisk()));
+    SwingUtilities.invokeAndWait(() -> {
+      controller.confirmationForTest((plan, dirty) -> true);
+      controller.pane().selectFile("gate.ae");
+    });
+    step("proposal.accept-file");
+    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 1));
+
+    var editor = openForDecision("gate.ae");
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# still typing\n"));
+    openForDecision(other);
+    SwingUtilities.invokeAndWait(() -> {
+      var files =
+          (javax.swing.JList<?>) ExtensionUiFixture.named(controller.pane(), "proposalFiles");
+      files.setSelectedIndex(1);
+      assertEquals(other, controller.pane().proposalFiles.selectedFile().path());
+      editor.selectedEditor().area().append("# conflict\n");
+    });
+    assertTrue(reason(command).contains("both your edits"), reason(command));
+    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    assertNull(reason(command));
+    assertNotNull(reason("proposal.accept"), "Keep still requires saved files");
+
+    step(command);
+    assertEquals(original, read(other));
+    assertEquals(GATE + "# kept\n", read("gate.ae"));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(GATE + "# kept\n# still typing\n", ui(editor::currentText));
+    assertTrue(ui(editor::dirty));
+  }
+
   @Test
   void rejectAsksWithTheFilesItWritesAndDeletesThenRestoresThemAndTheOpenTabs() throws Exception {
     startProposal();

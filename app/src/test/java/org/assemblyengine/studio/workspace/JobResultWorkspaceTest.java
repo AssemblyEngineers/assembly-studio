@@ -763,6 +763,28 @@ class JobResultWorkspaceTest {
   }
 
   @Test
+  void theJobChooserJoinsAnOfferForTheSameResultDuringSelection() throws Exception {
+    var comparison = new SolveComparison(Theme.DARK);
+    channel.sent.clear();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .jobChoiceForTest(suggested -> {
+              prepareComparison(comparison.result, comparison.comparison, comparison.decisions);
+              return Optional.of(JobSite.DONE);
+            }));
+
+    step("job.preview-result");
+    awaitSolveReview();
+    assertEquals(
+        1,
+        channel.methods().stream().filter("ae/job/result"::equals).count(),
+        channel.methods().toString());
+    assertNull(ui(() -> view.proposals().previewUnavailable()));
+    assertEquals(List.of(Jobs.PreviewSide.PROPOSED), comparison.shown);
+    assertTrue(comparison.decisions.isEmpty());
+  }
+
+  @Test
   void theJobChooserCannotSendAnIdToAReplacementConnection() throws Exception {
     SwingUtilities.invokeAndWait(() ->
         view.proposals()
