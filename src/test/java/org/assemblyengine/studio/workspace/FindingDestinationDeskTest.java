@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -20,12 +21,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JTree;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.PaletteSelection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
@@ -95,29 +99,74 @@ class FindingDestinationDeskTest {
       find(drawer, JList.class, list -> true).setSelectedIndex(0);
       assertTrue(dock.isOpen("view3d"));
       assertEquals(sizes, dock.sizes());
-      click(drawer, SOURCE);
+      activateSourceLink(drawer);
       assertSourceVisible();
 
       click(view, DockActions.focusId("view3d"));
       assertFalse(dock.isOpen("editor"));
-      click(view.elementInspector(), SOURCE);
+      activateSourceLink(view.elementInspector());
       assertSourceVisible();
 
       click(view, DockActions.focusId("view3d"));
-      click(view.view3dPane(), SOURCE);
+      activateSourceLink(view.view3dPane());
       assertSourceVisible();
 
+      var finding = view.allFindings().selectedFinding();
+      assertTrue(PreviewData.isConflict(finding.diagnostic()));
+      assertFalse(view.view3dPane().isDisplayable(), "No render surface has been attached");
       view.run("scene.show-finding");
-      PaletteSelection.forAction(view, "scene.finding-source", focus.getFocusOwner())
-          .chooseSelected();
+      view.run("scene.mode-profile");
+      assertNull(view.unavailableReason("scene.finding-source"));
+      var palette = PaletteSelection.forAction(view, "scene.finding-source", focus.getFocusOwner());
+      focus.grant(palette.search());
+      pressKey(palette.search(), KeyStroke.getKeyStroke("ENTER"));
       layout(view);
       assertSourceVisible();
+      assertEquals(finding, view.allFindings().selectedFinding());
+      assertEquals(ViewMode.PROFILE, view.view3dPane().mode());
+      assertNotNull(view.unavailableReason("scene.finding-source"));
       assertEquals("inspector", dock.selectedTaskPane());
       assertEquals("findings", dock.selectedDrawerPane());
       assertEquals(sizes, dock.sizes());
       assertEquals(workingText, editor.currentText());
       assertTrue(editor.selectedEditor().unsaved());
       assertSame(area, sourceArea());
+    });
+  }
+
+  @Test
+  void switchingTabsAndCompactSurfacesKeepsTheWorkingTextAndCaretSelection() throws Exception {
+    openDemo();
+    SwingUtilities.invokeAndWait(() -> {
+      prepareCompactProfile();
+      click(view, "view.editor");
+      var editor = view.editorPanel();
+      var area = sourceArea();
+      area.setCaretPosition(area.getDocument().getLength());
+      area.replaceSelection("\n// Keep these edits\n");
+      var text = area.getText();
+      int dot = text.indexOf("east_approach");
+      int mark = dot + "east_approach".length();
+      area.setCaretPosition(mark);
+      area.moveCaretPosition(dot);
+      var key = Actions.get("file.next-tab").keyStroke();
+      int tabCount = editor.openTabs().size();
+      assertTrue(tabCount > 1);
+      pressKey(area, key);
+      assertNull(sourceArea(), "The shortcut selected a different tab");
+
+      click(view, DockActions.focusId("view3d"));
+      assertFalse(view.dockHost().isOpen("editor"));
+      click(view, "view.editor");
+      assertNull(sourceArea(), "Revealing the editor kept the selected tab");
+      for (int i = 1; i < tabCount; i++) view.run("file.next-tab");
+
+      assertSame(area, sourceArea());
+      assertTrue(editor.selectedEditor().unsaved());
+      assertEquals(text, area.getText());
+      assertEquals(mark, area.getCaret().getMark());
+      assertEquals(dot, area.getCaret().getDot());
+      assertEquals("east_approach", view.selectedElementForTest());
     });
   }
 
@@ -417,15 +466,44 @@ class FindingDestinationDeskTest {
   }
 
   private void click(Container surface, String action) {
+    var button = actionButton(surface, action);
+    focus.grant(button);
+    button.doClick(0);
+    layout(view);
+  }
+
+  private void activateSourceLink(Container surface) {
+    var button = actionButton(surface, SOURCE);
+    assertTrue(button.isFocusable());
+    focus.grant(button);
+    pressKey(button, KeyStroke.getKeyStroke("SPACE"));
+    pressKey(button, KeyStroke.getKeyStroke("released SPACE"));
+    layout(view);
+  }
+
+  private static void pressKey(JComponent control, KeyStroke key) {
+    var event =
+        new KeyEvent(
+            control,
+            key.getKeyEventType(),
+            0,
+            key.getModifiers(),
+            key.getKeyCode(),
+            key.getKeyChar());
+    var binding = control.getInputMap(JComponent.WHEN_FOCUSED).get(key);
+    assertNotNull(binding, key.toString());
+    assertTrue(
+        SwingUtilities.notifyAction(control.getActionMap().get(binding), key, event, control, 0));
+  }
+
+  private static AbstractButton actionButton(Container surface, String action) {
     var button =
         find(
             surface,
             AbstractButton.class,
             item -> action.equals(item.getName()) || action.equals(item.getActionCommand()));
     assertNotNull(button, action);
-    focus.grant(button);
-    button.doClick(0);
-    layout(view);
+    return button;
   }
 
   private void resize(int width, int height) {

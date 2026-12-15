@@ -209,6 +209,7 @@ class WorkspaceAvailabilityTest {
           window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
           edit.cut edit.copy edit.paste finding.open-line go.select-element-in-preview
           finding.fix finding.close finding.open-element
+          finding.review-fixes finding.apply-reviewed-fix finding.open-reviewed-source finding.close-fix-review
           diff.next-change diff.prev-change
           view.material
           run.cancel run.clear-finished
@@ -299,6 +300,7 @@ class WorkspaceAvailabilityTest {
           window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
           edit.cut edit.copy edit.paste finding.open-line
           finding.close finding.fix
+          finding.review-fixes finding.apply-reviewed-fix finding.open-reviewed-source finding.close-fix-review
           diff.next-change diff.prev-change
           run.cancel
           scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-world scene.toggle-design scene.select-at-target
@@ -410,6 +412,7 @@ class WorkspaceAvailabilityTest {
       disabled.remove("agent.configure");
     }
     assertAvailabilityMatrix(view, enabled, disabled);
+    assertFixReviewRequiresContext(view, "Enter a filter to narrow the live findings.");
     assertNull(view.unavailableReason("file.save"));
     assertNull(view.unavailableReason("file.open-plan"));
     assertEquals("Select an element in the design.", view.unavailableReason("edit.rename-element"));
@@ -491,6 +494,7 @@ class WorkspaceAvailabilityTest {
       awaitPreviewLoads(view);
       SwingUtilities.invokeAndWait(() -> {
         assertAvailabilityMatrix(view, DEMO_ENABLED, DEMO_DISABLED);
+        assertFixReviewRequiresContext(view, "Recorded findings have no live fixes.");
         view.reveal("old_shed");
         assertNotNull(view.unavailableReason("finding.open-element"));
         view.reveal("east_approach");
@@ -534,6 +538,14 @@ class WorkspaceAvailabilityTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void assertFixReviewRequiresContext(WorkspaceView view, String startReason) {
+    assertEquals(startReason, view.unavailableReason("finding.review-fixes"));
+    assertEquals("Open a fix review first.", view.unavailableReason("finding.apply-reviewed-fix"));
+    assertEquals(
+        "Open a fix comparison first.", view.unavailableReason("finding.open-reviewed-source"));
+    assertEquals("Open a fix review first.", view.unavailableReason("finding.close-fix-review"));
   }
 
   private static void awaitPreviewLoads(WorkspaceView view) throws Exception {

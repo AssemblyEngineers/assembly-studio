@@ -3681,6 +3681,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         && PreviewData.isConflict(finding.diagnostic())) {
       for (var element : lsp.shownElements()) {
         if (ElementInspector.isConflictOn(finding.diagnostic(), element.name())) {
+          marks.rememberConflictSource(finding);
           showConflict(element.name());
           return;
         }

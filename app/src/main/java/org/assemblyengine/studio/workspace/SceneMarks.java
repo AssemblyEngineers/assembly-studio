@@ -108,9 +108,21 @@ final class SceneMarks {
     if (finding.equals(sourceFinding)) clearFindingProblem();
   }
 
+  /// A conflict can have a source while its preview cells are still being read. The workspace
+  /// presents the conflict outcome, and the palette can use this target as soon as it is known.
+  void rememberConflictSource(Finding finding) {
+    clearFindingProblem();
+    rememberSource(finding);
+  }
+
+  private boolean rememberSource(Finding finding) {
+    if (goToSource == null || DiagnosticLocation.fromFinding(finding).isEmpty()) return false;
+    sourceFinding = finding;
+    return true;
+  }
+
   private void showSourceAction(Finding finding, String message, String details) {
-    if (goToSource != null && DiagnosticLocation.fromFinding(finding).isPresent()) {
-      sourceFinding = finding;
+    if (rememberSource(finding)) {
       pane.noticeAction(message, "Go to source", FINDING_SOURCE, this::goToFindingSource, details);
     } else if (details != null) {
       pane.showPreviewProblem(
