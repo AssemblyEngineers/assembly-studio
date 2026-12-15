@@ -15,10 +15,14 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.JFrame;
 import javax.swing.JTabbedPane;
@@ -26,6 +30,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.Screens;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,141 +56,120 @@ class ShellScreenshotTest {
   @EnumSource(Theme.class)
   void shell(Theme theme) throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
-    var frame = new JFrame[1];
-    var view = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(theme);
-      view[0] = new Screens(ROOT).workspaceView(DEMO_SITE);
-      frame[0] = new JFrame("Shell");
-      frame[0].setContentPane(view[0]);
-      view[0].setPreferredSize(SIZE);
-      frame[0].pack();
-    });
-    WorkspaceTestSupport.awaitLoaded(view[0]);
-    var worldReady = new java.util.concurrent.CountDownLatch(1);
+    withShell(
+        theme,
+        ShellWindow.PACKED,
+        fixture -> {
+          awaitWorldSlice(fixture.view);
+          for (String scene : List.of("authoring", "conversation", "compact")) {
+            edt(() -> {
+              fixture.view.run(scene.equals("conversation") ? "view.agent" : "view.inspector");
+              fixture.view.setPreferredSize(
+                  scene.equals("compact") ? new Dimension(960, 640) : SIZE);
+              fixture.frame.pack();
+              layout(fixture.frame.getRootPane());
+            });
+            var image = new BufferedImage[1];
+            edt(() -> image[0] = paintShell(fixture.view, scene));
+            Files.createDirectories(OUT);
+            ImageIO.write(
+                image[0],
+                "png",
+                OUT.resolve("shell-" + scene + "-" + theme.id() + ".png").toFile());
+          }
+        });
+  }
+
+  private static void awaitWorldSlice(WorkspaceView view) throws Exception {
+    var worldReady = new CountDownLatch(1);
     edt(() -> {
-      var slice =
-          WorkspaceTestSupport.component(
-              view[0], org.assemblyengine.studio.schematic.SchematicView.class);
+      var slice = WorkspaceTestSupport.component(view, SchematicView.class);
       slice.addPropertyChangeListener(
           "worldPatches",
           event -> {
             if (!((List<?>) event.getNewValue()).isEmpty()) worldReady.countDown();
           });
-      view[0].run("scene.mode-plan");
+      view.run("scene.mode-plan");
     });
-    assertTrue(
-        worldReady.await(60, java.util.concurrent.TimeUnit.SECONDS),
-        "demo world slice did not load");
-    try {
-      for (String scene : List.of("authoring", "conversation", "compact")) {
-        edt(() -> {
-          view[0].run(scene.equals("conversation") ? "view.agent" : "view.inspector");
-          view[0].setPreferredSize(scene.equals("compact") ? new Dimension(960, 640) : SIZE);
-          frame[0].pack();
-          layout(frame[0].getRootPane());
-        });
-        var image = new BufferedImage[1];
-        edt(() -> {
-          var shell = view[0];
-          layout(shell);
-          assertTrue(hasRootPanel(shell));
-          assertEquals(PANES, registeredPanes());
-          assertFalse(Docking.isDocked(dockable("run")));
-          var preview = (Component) dockable("view3d");
-          var source = (Component) dockable("editor");
-          assertNativeHeaderHidden(source);
-          assertNativeHeaderHidden(preview);
-          var bounds = DockAreaTest.boundsIn(preview, shell);
-          var editorBounds = DockAreaTest.boundsIn(source, shell);
-          // The pair stays side by side down to the single-surface width, 960 included.
-          assertTrue(bounds.x >= editorBounds.getMaxX(), scene + " " + bounds);
-          if (scene.equals("conversation")) {
-            var transcript = (javax.swing.JTextArea) find(shell, "agentTranscript");
-            assertTrue(transcript.getVisibleRect().height >= 200, "readable conversation");
-          } else {
-            var inspector = (Component) dockable("inspector");
-            assertTrue(
-                inspector.getHeight() > shell.getHeight() * 0.25,
-                scene + " Inspector " + inspector.getSize());
-          }
-          assertTrue(bounds.height > shell.getHeight() * 0.39, scene + " preview " + bounds);
-          var size = shell.getSize();
-          image[0] = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
-          var graphics = image[0].createGraphics();
-          try {
-            shell.printAll(graphics);
-          } finally {
-            graphics.dispose();
-          }
-        });
-        Files.createDirectories(OUT);
-        ImageIO.write(
-            image[0], "png", OUT.resolve("shell-" + scene + "-" + theme.id() + ".png").toFile());
-      }
-    } finally {
-      edt(() -> {
-        view[0].dispose();
-        frame[0].dispose();
-      });
+    assertTrue(worldReady.await(60, TimeUnit.SECONDS), "demo world slice did not load");
+  }
+
+  private static BufferedImage paintShell(WorkspaceView shell, String scene) {
+    layout(shell);
+    assertTrue(hasRootPanel(shell));
+    assertEquals(PANES, registeredPanes());
+    assertFalse(Docking.isDocked(dockable("run")));
+    var preview = (Component) dockable("view3d");
+    var source = (Component) dockable("editor");
+    assertNativeHeaderHidden(source);
+    assertNativeHeaderHidden(preview);
+    var bounds = DockAreaTest.boundsIn(preview, shell);
+    var editorBounds = DockAreaTest.boundsIn(source, shell);
+    // The pair stays side by side down to the single-surface width, 960 included.
+    assertTrue(bounds.x >= editorBounds.getMaxX(), scene + " " + bounds);
+    if (scene.equals("conversation")) {
+      var transcript = (javax.swing.JTextArea) find(shell, "agentTranscript");
+      assertTrue(transcript.getVisibleRect().height >= 200, "readable conversation");
+    } else {
+      var inspector = (Component) dockable("inspector");
+      assertTrue(
+          inspector.getHeight() > shell.getHeight() * 0.25,
+          scene + " Inspector " + inspector.getSize());
     }
+    assertTrue(bounds.height > shell.getHeight() * 0.39, scene + " preview " + bounds);
+    var size = shell.getSize();
+    var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      shell.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    return image;
   }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void focusedCanvasShowsItsRingInAWindow(Theme theme) throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
-    var frame = new JFrame[1];
-    var view = new WorkspaceView[1];
-    edt(() -> {
-      StudioTheme.install(theme);
-      view[0] = new Screens(ROOT).workspaceView(DEMO_SITE);
-      frame[0] = new JFrame("Canvas focus");
-      frame[0].setContentPane(view[0]);
-      frame[0].setSize(SIZE);
-      frame[0].setVisible(true);
-    });
-    try {
-      WorkspaceTestSupport.awaitLoaded(view[0]);
-      edt(() -> {
-        view[0].run("scene.mode-plan");
-        frame[0].toFront();
-        view[0].view3dPane().sliceView().requestFocusInWindow();
-      });
-      var focused = new boolean[1];
-      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-      while (!focused[0] && System.nanoTime() < deadline) {
-        edt(() -> focused[0] = view[0].view3dPane().sliceView().isFocusOwner());
-        if (!focused[0]) Thread.sleep(20);
-      }
-      assertTrue(focused[0], "The visible canvas owns native focus");
-      var image = new BufferedImage[1];
-      edt(() -> {
-        var canvas = view[0].view3dPane().sliceView();
-        int width = canvas.getWidth(), height = canvas.getHeight();
-        assertTrue(width > 4 && height > 4);
-        image[0] = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        var graphics = image[0].createGraphics();
-        try {
-          canvas.printAll(graphics);
-        } finally {
-          graphics.dispose();
-        }
-        int ring = StudioTheme.color("focus-ring").getRGB();
-        assertEquals(ring, image[0].getRGB(width / 2, 0));
-        assertEquals(ring, image[0].getRGB(width / 2, height - 1));
-        assertEquals(ring, image[0].getRGB(0, height / 2));
-        assertEquals(ring, image[0].getRGB(width - 1, height / 2));
-      });
-      Files.createDirectories(OUT);
-      ImageIO.write(
-          image[0], "png", OUT.resolve("canvas-focus-window-" + theme.id() + ".png").toFile());
-    } finally {
-      edt(() -> {
-        view[0].dispose();
-        frame[0].dispose();
-      });
-    }
+    withShell(
+        theme,
+        ShellWindow.VISIBLE,
+        fixture -> {
+          edt(() -> {
+            fixture.view.run("scene.mode-plan");
+            fixture.frame.toFront();
+            fixture.view.view3dPane().sliceView().requestFocusInWindow();
+          });
+          var focused = new boolean[1];
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+          while (!focused[0] && System.nanoTime() < deadline) {
+            edt(() -> focused[0] = fixture.view.view3dPane().sliceView().isFocusOwner());
+            if (!focused[0]) Thread.sleep(20);
+          }
+          assertTrue(focused[0], "The visible canvas owns native focus");
+          var image = new BufferedImage[1];
+          edt(() -> {
+            var canvas = fixture.view.view3dPane().sliceView();
+            int width = canvas.getWidth(), height = canvas.getHeight();
+            assertTrue(width > 4 && height > 4);
+            image[0] = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            var graphics = image[0].createGraphics();
+            try {
+              canvas.printAll(graphics);
+            } finally {
+              graphics.dispose();
+            }
+            int ring = StudioTheme.color("focus-ring").getRGB();
+            assertEquals(ring, image[0].getRGB(width / 2, 0));
+            assertEquals(ring, image[0].getRGB(width / 2, height - 1));
+            assertEquals(ring, image[0].getRGB(0, height / 2));
+            assertEquals(ring, image[0].getRGB(width - 1, height / 2));
+          });
+          Files.createDirectories(OUT);
+          ImageIO.write(
+              image[0], "png", OUT.resolve("canvas-focus-window-" + theme.id() + ".png").toFile());
+        });
   }
 
   /// The review pane is one of the window's panes: registered with the docking library and docked
@@ -193,57 +177,34 @@ class ShellScreenshotTest {
   @org.junit.jupiter.api.Test
   void theReviewPaneIsDockedWithTheRightColumn() throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
-    var frame = new JFrame[1];
-    var view = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      view[0] = new Screens(ROOT).workspaceView(DEMO_SITE);
-      frame[0] = new JFrame("Shell");
-      frame[0].setContentPane(view[0]);
-      view[0].setPreferredSize(SIZE);
-      frame[0].pack();
-    });
-    WorkspaceTestSupport.awaitLoaded(view[0]);
-    SwingUtilities.invokeAndWait(() -> {
-      layout(frame[0].getRootPane());
-      try {
-        assertTrue(Docking.isDocked(dockable("review")), "the review pane is docked");
-        assertTrue(Docking.isDocked(dockable("agent")), "and sits in the column of the agent");
-        assertTrue(view[0].viewPaneActions().contains("view.review"));
-      } finally {
-        view[0].dispose();
-        frame[0].dispose();
-      }
-    });
+    withShell(
+        Theme.DARK,
+        ShellWindow.PACKED,
+        fixture ->
+            SwingUtilities.invokeAndWait(() -> {
+              layout(fixture.frame.getRootPane());
+              assertTrue(Docking.isDocked(dockable("review")), "the review pane is docked");
+              assertTrue(
+                  Docking.isDocked(dockable("agent")), "and sits in the column of the agent");
+              assertTrue(fixture.view.viewPaneActions().contains("view.review"));
+            }));
   }
 
   @ParameterizedTest
   @EnumSource(value = Theme.class, names = "DARK")
   void bottomIsClosedUntilRequested(Theme theme) throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
-    var frame = new JFrame[1];
-    var view = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(theme);
-      view[0] = new Screens(ROOT).workspaceView(DEMO_SITE);
-      frame[0] = new JFrame("Shell");
-      frame[0].setContentPane(view[0]);
-      view[0].setPreferredSize(SIZE);
-      frame[0].pack();
-    });
-    WorkspaceTestSupport.awaitLoaded(view[0]);
-    SwingUtilities.invokeAndWait(() -> {
-      layout(frame[0].getRootPane());
-      layout(frame[0].getRootPane());
-      try {
-        assertFalse(view[0].dockHost().isOpen("run"));
-        view[0].run("view.runs");
-        assertTrue(view[0].dockHost().isOpen("run"));
-      } finally {
-        view[0].dispose();
-        frame[0].dispose();
-      }
-    });
+    withShell(
+        theme,
+        ShellWindow.PACKED,
+        fixture ->
+            SwingUtilities.invokeAndWait(() -> {
+              layout(fixture.frame.getRootPane());
+              layout(fixture.frame.getRootPane());
+              assertFalse(fixture.view.dockHost().isOpen("run"));
+              fixture.view.run("view.runs");
+              assertTrue(fixture.view.dockHost().isOpen("run"));
+            }));
   }
 
   @ParameterizedTest
@@ -255,14 +216,14 @@ class ShellScreenshotTest {
     // back below.
     var screenMenu = System.getProperty("apple.laf.useScreenMenuBar");
     System.setProperty("apple.laf.useScreenMenuBar", "true");
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(theme);
-      frame[0] = new WorkspaceFrame(DemoSite.open(DEMO_SITE));
-      frame[0].setVisible(true);
-    });
-    var view = (WorkspaceView) frame[0].getContentPane();
-    WorkspaceTestSupport.awaitLoaded(view);
     try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        frame[0] = new WorkspaceFrame(DemoSite.open(DEMO_SITE));
+        frame[0].setVisible(true);
+      });
+      var view = (WorkspaceView) frame[0].getContentPane();
+      WorkspaceTestSupport.awaitLoaded(view);
       awaitFocus();
       edt(() -> assertFalse(restoreItem(frame[0]).isEnabled(), "nothing is maximized yet"));
 
@@ -296,9 +257,66 @@ class ShellScreenshotTest {
         });
       }
     } finally {
-      edt(() -> frame[0].dispose());
-      if (screenMenu == null) System.clearProperty("apple.laf.useScreenMenuBar");
-      else System.setProperty("apple.laf.useScreenMenuBar", screenMenu);
+      try {
+        edt(() -> {
+          if (frame[0] != null) frame[0].dispose();
+        });
+      } finally {
+        if (screenMenu == null) System.clearProperty("apple.laf.useScreenMenuBar");
+        else System.setProperty("apple.laf.useScreenMenuBar", screenMenu);
+      }
+    }
+  }
+
+  private enum ShellWindow {
+    PACKED,
+    VISIBLE
+  }
+
+  @FunctionalInterface
+  private interface ShellTest {
+    void run(ShellFixture fixture) throws Exception;
+  }
+
+  private static void withShell(Theme theme, ShellWindow window, ShellTest test) throws Exception {
+    var fixture = new ShellFixture();
+    try {
+      Runnable open = () -> fixture.open(theme, window);
+      if (window == ShellWindow.VISIBLE) edt(open);
+      else SwingUtilities.invokeAndWait(open);
+      WorkspaceTestSupport.awaitLoaded(fixture.view);
+      test.run(fixture);
+    } finally {
+      edt(fixture::dispose);
+    }
+  }
+
+  /// Owns the view and the plain frame on the event thread, including partially completed setup.
+  private static final class ShellFixture {
+    private WorkspaceView view;
+    private JFrame frame;
+
+    private void open(Theme theme, ShellWindow window) {
+      StudioTheme.install(theme);
+      view = new Screens(ROOT).workspaceView(DEMO_SITE);
+      frame = new JFrame(window == ShellWindow.VISIBLE ? "Canvas focus" : "Shell");
+      frame.setContentPane(view);
+      if (window == ShellWindow.VISIBLE) {
+        frame.setSize(SIZE);
+        frame.setVisible(true);
+      } else {
+        view.setPreferredSize(SIZE);
+        frame.pack();
+      }
+    }
+
+    private void dispose() {
+      try {
+        // Peer removal releases docking, but the view owns the focus listener and preview work.
+        if (view != null) view.dispose();
+      } finally {
+        if (frame != null) frame.dispose();
+      }
     }
   }
 
@@ -434,27 +452,32 @@ class ShellScreenshotTest {
   @EnumSource(value = Theme.class, names = "DARK")
   void secondWorkspaceReusesDocking(Theme theme) throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless());
-    for (int round = 0; round < 2; round++) {
-      var frame = new JFrame[1];
-      var view = new WorkspaceView[1];
+    var baseline = new FutureTask<>(ShellScreenshotTest::permanentFocusListenerCount);
+    SwingUtilities.invokeAndWait(baseline);
+    int listenersBeforeOpen = baseline.get();
+    for (int round = 1; round <= 2; round++) {
+      withShell(
+          theme,
+          ShellWindow.PACKED,
+          fixture ->
+              SwingUtilities.invokeAndWait(() -> {
+                assertTrue(hasRootPanel(fixture.view), "the workspace is hosted by ModernDocking");
+                assertEquals(PANES, registeredPanes());
+                assertTrue(
+                    permanentFocusListenerCount() > listenersBeforeOpen,
+                    "the open workspace registers focus listeners");
+              }));
+      String closed = "focus listeners after closing workspace " + round;
       SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(theme);
-        view[0] = new Screens(ROOT).workspaceView(DEMO_SITE);
-        frame[0] = new JFrame("Shell");
-        frame[0].setContentPane(view[0]);
-        view[0].setPreferredSize(SIZE);
-        frame[0].pack();
-      });
-      WorkspaceTestSupport.awaitLoaded(view[0]);
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(hasRootPanel(view[0]), "the workspace is hosted by ModernDocking");
-        assertEquals(PANES, registeredPanes());
-        // Closing the window disposes it before its close event arrives, so the next
-        // workspace is built while the old one still looks like the owner.
-        frame[0].dispose();
+        assertEquals(listenersBeforeOpen, permanentFocusListenerCount(), closed);
       });
     }
-    SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  private static int permanentFocusListenerCount() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .getPropertyChangeListeners("permanentFocusOwner")
+        .length;
   }
 
   /// A closed dialog leaves no caret blinking.
