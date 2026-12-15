@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve column probe",
+  "description": "The params and result of ae/scene/probeColumns. The request reads an exact saved snapshot or tiled manifest and registry from the session site. It needs no compile. Invalid parameters give JSON-RPC -32602. An unusable stored file gives the same error with a stored-file finding in data.finding, checking the snapshot before the registry.",
+  "oneOf": [
+    { "$ref": "#/$defs/params" },
+    { "$ref": "#/$defs/result" }
+  ],
+  "$defs": {
+    "params": {
+      "type": "object",
+      "required": ["snapshot", "registry", "columns", "blockIds"],
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": { "$ref": "#/$defs/fingerprint" },
+        "registry": { "$ref": "#/$defs/fingerprint" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/column" }
+        },
+        "blockIds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/resourceId" }
+        }
+      }
+    },
+    "result": {
+      "description": "Echoes the digests and column coordinates. Columns and block membership entries follow request order, including repeats.",
+      "type": "object",
+      "required": ["snapshot", "registry", "dimension", "columns", "blocks"],
+      "additionalProperties": false,
+      "properties": {
+        "snapshot": { "$ref": "#/$defs/fingerprint" },
+        "registry": { "$ref": "#/$defs/fingerprint" },
+        "dimension": { "$ref": "#/$defs/resourceId" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/observation" }
+        },
+        "blocks": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "required": ["id", "listed"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/resourceId" },
+              "listed": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "column": {
+      "description": "An inclusive vertical interval. Engine requires 1 to 512 cells and validates the span before reading any stored file.",
+      "type": "object",
+      "required": ["x", "z", "minY", "maxY"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "$ref": "#/$defs/integerFact" },
+        "z": { "$ref": "#/$defs/integerFact" },
+        "minY": { "$ref": "#/$defs/integerFact" },
+        "maxY": { "$ref": "#/$defs/integerFact" }
+      }
+    },
+    "observation": {
+      "description": "Read from maxY down through minY, stopping at the first unknown cell or non-air block. Clear requires the whole interval to be known air. Unknown means the read encountered missing coverage or a non-air state the registry could not classify. Sturdy and blocked describe the upward face of the first non-air block, at the returned y inside the interval. Overall stability and occupancy remain planning decisions.",
+      "type": "object",
+      "required": ["x", "z", "minY", "maxY", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "$ref": "#/$defs/integerFact" },
+        "z": { "$ref": "#/$defs/integerFact" },
+        "minY": { "$ref": "#/$defs/integerFact" },
+        "maxY": { "$ref": "#/$defs/integerFact" },
+        "status": { "enum": ["clear", "unknown", "sturdy", "blocked"] },
+        "y": { "$ref": "#/$defs/integerFact" },
+        "block": { "$ref": "#/$defs/resourceId" }
+      },
+      "if": { "properties": { "status": { "enum": ["sturdy", "blocked"] } } },
+      "then": { "required": ["y", "block"] },
+      "else": { "not": { "anyOf": [{ "required": ["y"] }, { "required": ["block"] }] } }
+    },
+    "integerFact": { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 },
+    "fingerprint": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
+    "resourceId": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+(?![\\s\\S])"
+    }
+  }
+}
