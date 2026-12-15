@@ -26,6 +26,7 @@ import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.AbstractButton;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -48,6 +50,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -132,12 +135,13 @@ class LiveCameraTest {
   }
 
   /// Where the fixed marks stand on screen, and how big the drawing is.
-  private record Frame(String mode, List<double[]> pixels, Rectangle area, Object camera) {
+  private record Frame(ViewMode mode, List<double[]> pixels, Rectangle area, Camera camera) {
     void assertSame(Frame before, String after) {
       assertEquals(before.mode, mode, after + ": the view changed");
       assertEquals(before.area, area, after + ": the drawing area was resized");
       assertEquals(before.camera, camera, after + ": the camera moved");
       for (int i = 0; i < pixels.size(); i++) {
+        var mark = MARKS[i];
         var was = before.pixels.get(i);
         var now = pixels.get(i);
         assertArrayEquals(
@@ -146,10 +150,12 @@ class LiveCameraTest {
             0.01,
             () ->
                 after
-                    + ": a fixed point moved from "
-                    + java.util.Arrays.toString(was)
+                    + ": "
+                    + Arrays.toString(mark)
+                    + " moved from "
+                    + Arrays.toString(was)
                     + " to "
-                    + java.util.Arrays.toString(now));
+                    + Arrays.toString(now));
       }
     }
   }
@@ -235,7 +241,7 @@ class LiveCameraTest {
       // At this width the task slot shows one pane, Site first; these checks work in Inspector.
       view.dockHost().showPane("inspector");
       view.setSize(WINDOW);
-      for (int pass = 0; pass < 6; pass++) layout(view);
+      layoutWorkspace(view);
     });
   }
 
@@ -251,12 +257,66 @@ class LiveCameraTest {
   private static void show(WorkspaceView view, ViewMode mode) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       view.view3dPane().setMode(mode);
-      for (int pass = 0; pass < 6; pass++) layout(view);
+      layoutWorkspace(view);
     });
-    Thread.sleep(600);
-    SwingUtilities.invokeAndWait(() -> {
-      for (int pass = 0; pass < 6; pass++) layout(view);
-    });
+    await(
+        () -> edt(() -> previewReady(view, mode)),
+        () -> "Waiting for a frame in " + mode + ": " + edt(() -> previewState(view)));
+    SwingUtilities.invokeAndWait(() -> layoutWorkspace(view));
+  }
+
+  private static void layoutWorkspace(WorkspaceView view) {
+    // A detached Swing tree does not run the window's layout passes for wrapped rows.
+    for (int pass = 0; pass < 6; pass++) layout(view);
+  }
+
+  private static boolean previewReady(WorkspaceView view, ViewMode mode) {
+    var pane = view.view3dPane();
+    return pane.mode() == mode
+        && switch (mode) {
+          // A restored camera is already placed, even before automatic framing. The opening
+          // card can still hide that pose until the world is ready.
+          case SCENE ->
+              pane.rememberCamera()
+                  && pane.outlinesExtent() != null
+                  && !pane.editBounds().isEmpty()
+                  && view.localScene().previewProgress() == null;
+          case PLAN -> sliceReady(pane, SchematicView.Mode.PLAN);
+          case ELEVATION -> sliceReady(pane, SchematicView.Mode.ELEVATION);
+          default -> throw new IllegalArgumentException("No camera frame in " + mode);
+        };
+  }
+
+  private static boolean sliceReady(View3dPane pane, SchematicView.Mode mode) {
+    var slice = pane.sliceView();
+    var saved = pane.rememberSlice(mode);
+    return slice.mode() == mode
+        && saved != null
+        && saved.frame() != null
+        && !slice.drawingBounds().isEmpty();
+  }
+
+  private static String previewState(WorkspaceView view) {
+    var pane = view.view3dPane();
+    var slice = pane.sliceView();
+    return """
+    mode=%s, camera=%s, automatically framed=%s, moved or restored=%s
+    outlines=%s, scene bounds=%s
+    slice=%s %s, drawing bounds=%s
+    world progress=%s, status=%s\
+    """
+        .formatted(
+            pane.mode(),
+            pane.camera(),
+            pane.cameraFramed(),
+            pane.cameraMoved(),
+            pane.outlinesExtent(),
+            pane.editBounds(),
+            slice.mode(),
+            pane.rememberSlice(slice.mode()),
+            slice.drawingBounds(),
+            view.localScene().previewProgress(),
+            view.statusBar().message());
   }
 
   private static Frame frame(WorkspaceView view) throws Exception {
@@ -285,7 +345,7 @@ class LiveCameraTest {
                     / 2
               });
         }
-        return new Frame(mode.name(), pixels, pane.getBounds(), pane.camera());
+        return new Frame(mode, pixels, pane.getBounds(), pane.camera());
       }
       var slice = pane.sliceView();
       for (var mark : MARKS) pixels.add(slice.shapePixel(mark[0], mark[1], mark[2]));
@@ -293,26 +353,62 @@ class LiveCameraTest {
       // drawing starts and how wide it is may not.
       var area = SwingUtilities.convertRectangle(slice, slice.drawingBounds(), view);
       area.height = 0;
-      return new Frame(mode.name(), pixels, area, null);
+      return new Frame(mode, pixels, area, null);
     });
   }
 
   /// The frame holds for a while after something happened: the engine's reply and the form's
   /// rebuild arrive after the event itself.
   private static void holds(WorkspaceView view, Frame before, String after) throws Exception {
-    for (int i = 0; i < 8; i++) {
+    long started = System.nanoTime();
+    for (int sample = 0; sample <= 8; sample++) {
+      if (sample > 0) Thread.sleep(250);
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 3; pass++) layout(view);
       });
-      frame(view).assertSame(before, after);
-      Thread.sleep(250);
+      var current = frame(view);
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+      current.assertSame(before, after + " (" + elapsed + " ms into the frame check)");
     }
   }
 
   private static void pickMember(Earthwork live, ShapeId id) throws Exception {
-    SwingUtilities.invokeAndWait(
-        () -> assertTrue(live.view().elementInspector().revealAddress(id)));
-    Thread.sleep(400);
+    var view = live.view();
+    var inspector = view.elementInspector();
+    SwingUtilities.invokeAndWait(() ->
+        assertTrue(
+            inspector.revealAddress(id),
+            () -> "Could not reveal " + id + ": " + inspectorState(live)));
+    // The form selects the address immediately and queues focus until after layout. Observe both
+    // on the next turn so a focus callback cannot change the address after the test acts on it.
+    await(
+        () ->
+            edt(() -> {
+              var owner = live.window().getFocusOwner();
+              return id.equals(inspector.currentAddress())
+                  && owner != null
+                  && SwingUtilities.isDescendingFrom(owner, inspector);
+            }),
+        () ->
+            "Waiting for the Inspector to select and focus "
+                + id
+                + ": "
+                + edt(() -> inspectorState(live)));
+  }
+
+  private static String inspectorState(Earthwork live) {
+    var view = live.view();
+    var inspector = view.elementInspector();
+    var members = inspector.currentMembers();
+    var focus = live.window().getFocusOwner();
+    return "element=%s, address=%s, focus=%s, editor=%s, engine=%s, status=%s"
+        .formatted(
+            members == null ? null : members.members().element().name(),
+            inspector.currentAddress(),
+            focus == null ? null : focus.getClass().getSimpleName() + "[" + focus.getName() + "]",
+            view.editorPanel().currentFile(),
+            live.engine().state(),
+            view.statusBar().message());
   }
 
   @Test
@@ -349,11 +445,16 @@ class LiveCameraTest {
         var before = frame(view);
         for (var action : List.of("inspector.redraw", "inspector.changeHeight")) {
           SwingUtilities.invokeAndWait(() -> {
-            if (view.unavailableReason(action) == null) view.run(action);
+            assertNull(view.unavailableReason(action), action + " in " + mode);
+            view.run(action);
           });
+          await(
+              () -> edt(() -> view.unavailableReason("tools.cancel") == null),
+              () -> action + " did not start in " + mode + ": " + edt(() -> inspectorState(live)));
           holds(view, before, action + " in " + mode);
           SwingUtilities.invokeAndWait(() -> {
-            if (view.unavailableReason("tools.cancel") == null) view.run("tools.cancel");
+            assertNull(view.unavailableReason("tools.cancel"), "Cancel " + action + " in " + mode);
+            view.run("tools.cancel");
           });
           holds(view, before, "Cancel " + action + " in " + mode);
         }
@@ -627,12 +728,10 @@ class LiveCameraTest {
         // the shape in sight would move now.
         // The grip's span is spent in one direction, so each view takes its own.
         var push = mode == ViewMode.PLAN ? "handles.left" : "handles.right";
+        awaitNudge(live, push, mode);
         for (int nudge = 0; nudge < 6; nudge++) {
-          await(
-              () -> edt(() -> view.unavailableReason(push) == null),
-              () -> push + " in " + mode + ": " + edt(() -> view.unavailableReason(push)));
           SwingUtilities.invokeAndWait(() -> view.run(push));
-          Thread.sleep(150);
+          awaitNudge(live, push, mode);
         }
         await(
             () ->
@@ -646,6 +745,25 @@ class LiveCameraTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void awaitNudge(Earthwork live, String action, ViewMode mode) throws Exception {
+    var view = live.view();
+    // An arrow can reach the grip's limit without a write. Wait for the next editable grip
+    // and an idle editor, which cover both a completed edit and a move that stayed at the limit.
+    await(
+        () -> edt(() -> view.unavailableReason(action) == null && !view.editorPanel().isBusy()),
+        () ->
+            action
+                + " did not become ready in "
+                + mode
+                + ": "
+                + edt(() ->
+                    view.unavailableReason(action)
+                        + ", editor busy="
+                        + view.editorPanel().isBusy()
+                        + ", "
+                        + inspectorState(live)));
   }
 
   @Test
@@ -730,8 +848,13 @@ class LiveCameraTest {
       // Nothing but the builder moves a frame they made.
       pickMember(live, new ShapeId("pads", 0, "box"));
       holds(view, zoomed, "Another shape after a zoom");
-      SwingUtilities.invokeAndWait(() -> view.run("view.zoom-reset"));
-      Thread.sleep(400);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(view.unavailableReason("view.zoom-reset"));
+        view.run("view.zoom-reset");
+        // Fit installs the slice framing in the command's EDT turn.
+        assertEquals(1.0, view.view3dPane().sliceView().zoom(), "Fit reset the slice zoom");
+        layoutWorkspace(view);
+      });
       var fitted = frame(view);
       assertNotEquals(zoomed.pixels().get(1)[0], fitted.pixels().get(1)[0], "Fit reframed");
       SwingUtilities.invokeAndWait(() -> {
@@ -1508,7 +1631,6 @@ class LiveCameraTest {
         var area = new ShapeId("areas", 0, "box");
         pickMember(live, area);
         assertNull(outOfView(view), "In sight in " + mode + ": " + outOfView(view));
-        var before = frame(view);
         // The builder looks somewhere else.
         SwingUtilities.invokeAndWait(() -> {
           if (mode == ViewMode.SCENE)
@@ -1518,6 +1640,7 @@ class LiveCameraTest {
                         400, 0, 400, AWAY_FROM_SITE, 0.5, 20));
           else view.view3dPane().sliceView().panBy(5000, 0);
         });
+        var panned = frame(view);
         await(
             () -> "Area 1 is out of view".equals(outOfView(view)),
             () -> "No notice in " + mode + ": " + outOfView(view));
@@ -1527,9 +1650,11 @@ class LiveCameraTest {
             () -> "Pad 1 is out of view".equals(outOfView(view)),
             () -> "Pad 1 in " + mode + ": " + outOfView(view));
         pickMember(live, area);
-        SwingUtilities.invokeAndWait(() -> {
-          for (int pass = 0; pass < 6; pass++) layout(view);
-        });
+        await(
+            () -> "Area 1 is out of view".equals(outOfView(view)),
+            () -> "Selecting Area 1 again in " + mode + ": " + outOfView(view));
+        SwingUtilities.invokeAndWait(() -> layoutWorkspace(view));
+        frame(view).assertSame(panned, "Changing the selection out of view in " + mode);
         ReviewScreenshotTest.shootEveryTheme(
             "camera-out-of-view-" + mode.name().toLowerCase(), view, WINDOW);
         var away = frame(view);
@@ -2289,6 +2414,7 @@ class LiveCameraTest {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
     while (!condition.ready()) {
       if (System.nanoTime() >= deadline) fail(message.text());
+      // Give the engine and the event thread a turn between observations.
       Thread.sleep(20);
     }
   }
