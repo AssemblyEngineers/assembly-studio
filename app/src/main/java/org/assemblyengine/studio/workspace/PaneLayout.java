@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.theme.StudioTheme.px;
+
+import com.formdev.flatlaf.util.UIScale;
 import java.util.List;
-import org.assemblyengine.studio.theme.StudioTheme;
 
 /// The three stable columns and the preview which shares the centre with the editor.
 record PaneLayout(
@@ -25,9 +27,7 @@ record PaneLayout(
   static boolean compact(int width, int left, int right, boolean selectedShape) {
     return width > 0
         && width
-            < Math.max(
-                compactWidth(left, right, selectedShape),
-                com.formdev.flatlaf.util.UIScale.scale(WorkspaceFit.ROOMY));
+            < Math.max(compactWidth(left, right, selectedShape), UIScale.scale(WorkspaceFit.ROOMY));
   }
 
   /// The narrowest a task pane in the left slot stays readable: Inspector's fields need more than
@@ -40,9 +40,7 @@ record PaneLayout(
   /// breakpoint where a pinned Inspector shares the row.
   static int defaultNavigationWidth(int width) {
     return DockOverlay.px(
-        width >= com.formdev.flatlaf.util.UIScale.scale(WorkspaceFit.WIDE)
-            ? "layout-site-wide-width"
-            : "layout-site-width");
+        width >= UIScale.scale(WorkspaceFit.WIDE) ? "layout-site-wide-width" : "layout-site-width");
   }
 
   /// The editor's share of a fresh split `extent` wide in a window `width` wide, both in scaled
@@ -50,24 +48,48 @@ record PaneLayout(
   /// its minimum. A saved user fraction replaces this.
   static double freshEditorShare(int extent, int width) {
     if (extent <= 0) return 1 - previewShare(false);
-    int pair = com.formdev.flatlaf.util.UIScale.unscale(extent);
-    int window = com.formdev.flatlaf.util.UIScale.unscale(width);
+    int pair = UIScale.unscale(extent);
+    int window = UIScale.unscale(width);
     int preferred =
-        StudioTheme.px(
+        px(
             window >= WorkspaceFit.WIDE
                 ? "layout-editor-wide-width"
                 : "layout-editor-preferred-width");
     int minPreview =
-        StudioTheme.px(
+        px(
             window < WorkspaceFit.ROOMY
                 ? "layout-preview-compact-min-width"
                 : "dock-preview-min-width");
     int editor =
         Math.max(
-            StudioTheme.px("dock-editor-min-width"),
+            px("dock-editor-min-width"),
             Math.min(Math.max(preferred, (int) Math.round(pair * .46)), pair - minPreview));
     double share = editor / (double) pair;
     return share > 0 && share < 1 ? share : 1 - previewShare(false);
+  }
+
+  /// The desk's center width includes the divider and excludes the rail and open docks.
+  static boolean deskPairFits(int centerWidth) {
+    return deskPairExtent(centerWidth)
+        >= px("dock-editor-min-width") + px("layout-preview-compact-min-width");
+  }
+
+  /// Fits the editor in a side-by-side desk center. A fresh source split prefers a wider preview in
+  /// a roomy window when there is space. The compact floor limits all splits, and fitting a saved
+  /// share leaves that share available when space returns.
+  static int deskEditorWidth(
+      int centerWidth, int windowWidth, double savedShare, boolean comparing) {
+    int extent = deskPairExtent(centerWidth);
+    double share = savedShare;
+    if (Double.isNaN(share)) share = comparing ? 0.53 : freshEditorShare(extent, windowWidth);
+    int minimum = px("dock-editor-min-width");
+    // The first layout can still place the pair before the desk has a size.
+    int maximum = Math.max(minimum, extent - px("layout-preview-compact-min-width"));
+    return Math.clamp((int) Math.round(extent * share), minimum, maximum);
+  }
+
+  private static int deskPairExtent(int centerWidth) {
+    return centerWidth - px("pane-gap");
   }
 
   static int stackWidth(int right, boolean selectedShape) {

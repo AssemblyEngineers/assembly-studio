@@ -1,5 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.theme.StudioTheme.px;
+import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.await;
+import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
+import static org.assemblyengine.studio.workspace.StudioDeskTest.assertPaneWidth;
+import static org.assemblyengine.studio.workspace.StudioDeskTest.assertRailWidth;
+import static org.assemblyengine.studio.workspace.StudioDeskTest.workWidth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -24,6 +30,7 @@ import javax.swing.Action;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTree;
@@ -34,6 +41,7 @@ import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -48,6 +56,107 @@ class StudioDeskLayoutTest {
   @AfterEach
   void dispose() throws Exception {
     if (owner != null) SwingUtilities.invokeAndWait(owner::dispose);
+  }
+
+  @Test
+  void planKeepsItsTaskSlotWhenResizeMovesTheInspector() throws Exception {
+    var root = mountDesk();
+    await("saved plan catalog", () -> owner.unavailableReason("go.newest-plan") == null);
+    SwingUtilities.invokeAndWait(() -> {
+      resize(root, 960, 900);
+      owner.run("go.newest-plan");
+    });
+    await("saved plan is displayed", () -> owner.previewData().displayedPlan() != null);
+    SwingUtilities.invokeAndWait(() -> owner.run("studio.review-plan"));
+
+    assertPlanFit(root, 960, true, 0);
+    assertPlanFit(root, 1920, true, px("dock-properties-width"));
+    SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
+    assertPlanFit(root, 1920, false, px("dock-properties-width"));
+    assertPlanFit(root, 960, false, 0);
+  }
+
+  private void assertPlanFit(JRootPane root, int width, boolean labeled, int inspector)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> resize(root, width, 900));
+    SwingUtilities.invokeAndWait(() -> {
+      layout(root);
+      var dock = owner.dockHost();
+      int rail = assertRailWidth(owner, labeled);
+      int plan = px("layout-plan-width");
+      int gap = px("pane-gap");
+      int expectedWorkWidth = width - rail - plan - gap - (inspector > 0 ? inspector + gap : 0);
+      assertEquals("plan", dock.selectedTaskPane());
+      assertEquals(plan, owner.planPane().getWidth());
+      assertPaneWidth(owner, "inspector", inspector);
+      assertFalse(dock.isOpen("editor"));
+      assertTrue(dock.isOpen("view3d"));
+      assertEquals(expectedWorkWidth, workWidth(owner.view3dPane()), "Work area at " + width);
+      assertEquals(expectedWorkWidth, owner.view3dPane().getWidth(), "Preview at " + width);
+    });
+  }
+
+  @Test
+  void comparisonUsesTheRemainingCenterAndRecoversItsSavedShare() throws Exception {
+    var root = mountDesk();
+    await("demo site is loaded", () -> !owner.loading());
+    SwingUtilities.invokeAndWait(() -> {
+      resize(root, 960, 640);
+      owner.run("view.review");
+      owner.run("view.editor");
+      // Supply a local file comparison through the editor's review entry point.
+      owner.editorPanel().reviewDiff(new DiffView("plots/east.ae", "before\n", "after\n"));
+      assertTrue(owner.editorPanel().comparing());
+      layout(root);
+      assertComparisonFits(root, true);
+      owner.run("view.workspace-labels");
+      layout(root);
+      assertComparisonFits(root, false);
+    });
+  }
+
+  private void assertComparisonFits(JRootPane root, boolean labeled) {
+    int gap = px("pane-gap");
+    int frameWidth = assertRailWidth(owner, labeled) + px("layout-task-width") + gap;
+    int sourceMinimum = px("dock-editor-min-width");
+    int previewMinimum = px("layout-preview-compact-min-width");
+    // The comparison switches one pixel below the room needed for both minima and their gap.
+    assertReviewFit(root, frameWidth, sourceMinimum + gap + previewMinimum - 1, 0);
+    assertReviewFit(root, frameWidth, sourceMinimum, previewMinimum);
+    assertReviewFit(root, frameWidth, 308, 320);
+    assertReviewFit(root, frameWidth, 363, 321);
+
+    var dock = owner.dockHost();
+    var defaults = dock.sizes();
+    var saved = new PaneLayout.Sizes(defaults.left(), defaults.right(), .60, defaults.bottom());
+    dock.sizes(saved);
+    assertReviewFit(root, frameWidth, 364, 320);
+    assertReviewFit(root, frameWidth, 608, 406);
+    assertEquals(saved, dock.sizes());
+    dock.sizes(defaults);
+  }
+
+  private void assertReviewFit(JRootPane root, int frameWidth, int source, int preview) {
+    int expectedWorkWidth = source + preview + (preview > 0 ? px("pane-gap") : 0);
+    int width = frameWidth + expectedWorkWidth;
+    resize(root, width, 640);
+    var dock = owner.dockHost();
+    assertEquals("review", dock.selectedTaskPane());
+    assertPaneWidth(owner, "review", px("layout-task-width"));
+    assertTrue(dock.isOpen("editor"));
+    assertEquals(expectedWorkWidth, workWidth(owner.editorPanel()), "Work area at " + width);
+    assertEquals(source, owner.editorPanel().getWidth(), "Source at " + width);
+    assertEquals(preview > 0, dock.isOpen("view3d"), "Preview at " + width);
+    if (preview > 0) assertEquals(preview, owner.view3dPane().getWidth(), "Preview at " + width);
+  }
+
+  private JRootPane mountDesk() throws Exception {
+    return onEdt(() -> {
+      owner = open(Theme.DARK);
+      var root = new JRootPane();
+      root.setContentPane(owner);
+      return root;
+    });
   }
 
   @Test

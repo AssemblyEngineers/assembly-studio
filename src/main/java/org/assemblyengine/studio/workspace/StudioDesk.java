@@ -732,12 +732,10 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     else if (SwingUtilities.isDescendingFrom(focus, sceneDeck)) lastSurface = "view3d";
   }
 
-  private WorkSurfaces workSurfaces(int width, boolean focused) {
+  private WorkSurfaces workSurfaces(int centerWidth, boolean focused) {
     boolean doc = allowed(document) && (!previewOnly || focused || !previewOpen);
     boolean scene = previewOpen && allowed("view3d") && preview.getParent() == sceneDeck;
-    int minimumPairWidth =
-        px("dock-editor-min-width") + px("layout-preview-compact-min-width") + px("pane-gap");
-    boolean compact = getWidth() > 0 && width < minimumPairWidth;
+    boolean compact = getWidth() > 0 && !PaneLayout.deskPairFits(centerWidth);
     return WorkSurfaces.fit(doc, scene, compact, "view3d".equals(lastSurface));
   }
 
@@ -1418,8 +1416,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       if (applyVisibility(fit.panes())) updateRailSelection();
       placeFrame(fit);
       place(body, fit.columns().task());
-      int center = fit.columns().work();
-      place(tools, center);
+      int centerWidth = fit.columns().work();
+      place(tools, centerWidth);
       int height = fit.bodyHeight();
       place(
           work,
@@ -1427,7 +1425,12 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
               ? height - px("pane-gap") - drawerHeight(height)
               : 0);
       var main = fit.panes().surfaces();
-      place(pair, main.source() && main.preview() ? editorWidth(center - px("pane-gap")) : 0);
+      place(
+          pair,
+          main.source() && main.preview()
+              ? PaneLayout.deskEditorWidth(
+                  centerWidth, getWidth(), saved.editor(), owner.editorPanel().comparing())
+              : 0);
     } finally {
       placing = false;
     }
@@ -1541,16 +1544,5 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             ? WorkspaceFit.drawer(owner.getHeight())
             : (int) Math.round((height - px("pane-gap")) * saved.bottom());
     return Math.clamp(desired, minimum, Math.max(minimum, WorkspaceFit.drawerCap(height)));
-  }
-
-  private int editorWidth(int extent) {
-    double fraction = saved.editor();
-    if (Double.isNaN(fraction)) {
-      fraction =
-          owner.editorPanel().comparing() ? 0.53 : PaneLayout.freshEditorShare(extent, getWidth());
-    }
-    int minimum = px("dock-editor-min-width");
-    int maximum = Math.max(minimum, extent - px("layout-preview-compact-min-width"));
-    return Math.clamp((int) Math.round(extent * fraction), minimum, maximum);
   }
 }

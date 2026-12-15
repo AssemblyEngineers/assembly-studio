@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.theme.StudioTheme.px;
+import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -50,6 +52,9 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JRootPane;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -87,13 +92,38 @@ class StudioDeskTest {
   private static final Path EAST_PLOT = Path.of("plots/east.ae");
   private static final String PLATFORM = "platform_deck";
   private static final int PLATFORM_LAYER = 64;
-  private static final List<Dimension> REFERENCE_SIZES =
+
+  private record WorkWidths(int source, int preview) {
+    int centerWidth() {
+      return source + px("pane-gap") + preview;
+    }
+  }
+
+  private record ReferenceFit(
+      int width,
+      int height,
+      int site,
+      int inspector,
+      int drawer,
+      WorkWidths labeled,
+      WorkWidths icons) {
+    WorkWidths referenceWork(boolean withLabels) {
+      return withLabels ? labeled : icons;
+    }
+  }
+
+  // These allocations hold for reference rails 70 px wide with labels and 40 px with icons.
+  private static final List<ReferenceFit> REFERENCE_FITS =
       List.of(
-          new Dimension(960, 640),
-          new Dimension(1024, 680),
-          new Dimension(1280, 800),
-          new Dimension(1440, 900),
-          new Dimension(1920, 983));
+          new ReferenceFit(960, 640, 0, 0, 157, new WorkWidths(496, 388), new WorkWidths(496, 418)),
+          new ReferenceFit(
+              1024, 680, 0, 0, 167, new WorkWidths(496, 452), new WorkWidths(496, 482)),
+          new ReferenceFit(
+              1280, 800, 284, 0, 196, new WorkWidths(494, 420), new WorkWidths(496, 448)),
+          new ReferenceFit(
+              1440, 900, 284, 0, 221, new WorkWidths(496, 578), new WorkWidths(508, 596)),
+          new ReferenceFit(
+              1920, 983, 240, 340, 241, new WorkWidths(576, 676), new WorkWidths(590, 692)));
 
   @AfterEach
   void finishWorkspaceWrites() throws Exception {
@@ -249,31 +279,126 @@ class StudioDeskTest {
   }
 
   private static void captureReferenceSizes(WorkspaceView owner, Theme theme) throws Exception {
+    var root =
+        onEdt(() -> {
+          var pane = new JRootPane();
+          pane.setContentPane(owner);
+          return pane;
+        });
+    captureRailFits(root, owner, theme, true);
     SwingUtilities.invokeAndWait(() -> owner.run("view.workspace-labels"));
-    for (var size : REFERENCE_SIZES) {
-      SwingUtilities.invokeAndWait(() -> layoutAt(owner, size.width, size.height));
-      // The host's resize event places the Inspector before this layout measures the split.
-      SwingUtilities.invokeAndWait(() -> captureFit(owner, theme, size));
+    captureRailFits(root, owner, theme, false);
+  }
+
+  private static void captureRailFits(
+      JRootPane root, WorkspaceView owner, Theme theme, boolean labeled) throws Exception {
+    for (var fit : REFERENCE_FITS) {
+      SwingUtilities.invokeAndWait(() -> layoutAt(root, fit.width(), fit.height()));
+      // Let the queued resize place the Inspector before measuring pane bounds.
+      int railDelta =
+          onEdt(() -> {
+            layout(root);
+            return captureActualFit(root, owner, theme, fit, labeled);
+          });
+      // Give the desk the reference center width even when its labels have different advances.
+      SwingUtilities.invokeAndWait(() -> layoutAt(root, fit.width() + railDelta, fit.height()));
+      SwingUtilities.invokeAndWait(() -> {
+        layout(root);
+        assertReferenceDocks(owner, fit);
+        assertWorkWidths(owner, fit, fit.referenceWork(labeled));
+      });
     }
   }
 
-  private static void captureFit(WorkspaceView owner, Theme theme, Dimension size) {
-    var desk = assertInstanceOf(StudioDesk.class, owner.dockHost());
-    int width = size.width, height = size.height;
-    layoutAt(owner, width, height);
-    var expected = WorkspaceFit.of(width, height);
-    assertEquals(expected.left() > 0 ? "site" : null, desk.selectedTaskPane());
-    assertEquals(expected.editor(), owner.editorPanel().getWidth(), "Editor at " + width);
-    assertEquals(expected.preview(), owner.view3dPane().getWidth(), "Preview at " + width);
-    assertEquals(expected.right() > 0, desk.isOpen("inspector"));
+  private static int captureActualFit(
+      JRootPane root, WorkspaceView owner, Theme theme, ReferenceFit fit, boolean labeled) {
+    assertEquals(new Dimension(fit.width(), fit.height()), owner.getSize());
+    int railDelta = assertRailWidth(owner, labeled) - (labeled ? 70 : 40);
+    assertReferenceDocks(owner, fit);
+    int workWidth = fit.referenceWork(labeled).centerWidth() - railDelta;
+    // The reference split checks the allocation itself. Here the policy must receive the actual
+    // remaining width at the original window size and place both panes at the resulting split.
+    int source = PaneLayout.deskEditorWidth(workWidth, fit.width(), Double.NaN, false);
+    var expected = new WorkWidths(source, workWidth - px("pane-gap") - source);
+    assertWorkWidths(owner, fit, expected);
     assertDemoSourceVisible(owner);
     assertDemoPreviewVisible(owner);
     String suffix = theme == Theme.DARK ? "" : "-" + theme.id();
-    writeScreenshot(owner, "fit-" + width + suffix);
+    writeScreenshot(owner, (labeled ? "fit-labeled-" : "fit-") + fit.width() + suffix);
+    assertDrawerFit(root, owner, fit, expected);
+    return railDelta;
+  }
+
+  static int assertRailWidth(WorkspaceView owner, boolean labeled) {
+    assertEquals(labeled, owner.dockHost().sidebarSelected("view.workspace-labels"));
+    var siteButton = find(owner, JButton.class, "view.site");
+    assertNotNull(siteButton);
+    assertEquals(labeled, !siteButton.getText().isEmpty(), "Site rail label");
+    var rail = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, siteButton);
+    assertNotNull(rail);
+    var viewport = rail.getViewport();
+    int contentWidth = viewport.getView().getPreferredSize().width;
+    assertEquals(contentWidth, viewport.getWidth(), "Rail viewport fits its controls");
+    if (!labeled) assertEquals(px("stripe-width"), contentWidth, "Icon rail content");
+    var scrollbar = rail.getVerticalScrollBar();
+    int width = contentWidth + (scrollbar.isVisible() ? scrollbar.getWidth() : 0);
+    assertEquals(width, rail.getWidth(), "Rail width");
+    return width;
+  }
+
+  private static void assertReferenceDocks(WorkspaceView owner, ReferenceFit fit) {
+    assertEquals(fit.site() > 0 ? "site" : null, owner.dockHost().selectedTaskPane());
+    assertPaneWidth(owner, "site", fit.site());
+    assertPaneWidth(owner, "inspector", fit.inspector());
+  }
+
+  static void assertPaneWidth(WorkspaceView owner, String id, int width) {
+    assertEquals(width > 0, owner.dockHost().isOpen(id), id);
+    if (width > 0) assertEquals(width, owner.extensionPanes().find(id).component().getWidth(), id);
+  }
+
+  private static void assertWorkWidths(WorkspaceView owner, ReferenceFit fit, WorkWidths expected) {
+    assertTrue(owner.dockHost().isOpen("editor"));
+    assertTrue(owner.dockHost().isOpen("view3d"));
+    var actual = new WorkWidths(owner.editorPanel().getWidth(), owner.view3dPane().getWidth());
+    String atWidth = " at " + owner.getWidth();
+    assertEquals(expected.centerWidth(), workWidth(owner.editorPanel()), "Work area" + atWidth);
+    assertEquals(expected, actual, "Source and preview" + atWidth);
+    assertTrue(actual.source() >= px("dock-editor-min-width"), "Source minimum" + atWidth);
+    int previewMinimum =
+        px(fit.site() > 0 ? "dock-preview-min-width" : "layout-preview-compact-min-width");
+    assertTrue(actual.preview() >= previewMinimum, "Preview minimum" + atWidth);
+  }
+
+  static int workWidth(Component surface) {
+    var split = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, surface);
+    assertNotNull(split);
+    assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
+    return split.getWidth();
+  }
+
+  private static void assertDrawerFit(
+      JRootPane root, WorkspaceView owner, ReferenceFit fit, WorkWidths expected) {
+    owner.run("view.runs");
+    layout(root);
+    var run = find(root, RunPane.class, null);
+    assertNotNull(run);
+    assertEquals(fit.drawer(), run.getParent().getHeight(), "Drawer at " + fit.height());
+    assertFalse(owner.dockHost().bottomExpanded());
+    assertWorkWidths(owner, fit, expected);
+    assertTrue(run.getParent().getHeight() >= px("drawer-min-height"), "Drawer minimum");
+    assertTrue(
+        owner.editorPanel().getHeight() >= px("layout-preview-min-height"),
+        "Split drawer leaves the work area its floor");
+    owner.run("studio.close-drawer");
+    layout(root);
+    assertNull(owner.dockHost().selectedDrawerPane());
   }
 
   private static void verifyLayoutRestore(WorkspaceView owner) {
     var desk = (StudioDesk) owner.dockHost();
+    // The reference checks leave Run in the list of recently closed panes.
+    desk.resetLayout();
     var preview = owner.view3dPane();
     desk.showPane("explore");
     desk.showPane("findings");
