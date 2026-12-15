@@ -39,6 +39,7 @@ final class SolveResults {
       long connection,
       JobPreviews.Origin origin,
       Instant received,
+      JobPreviews.Data data,
       Callable<Jobs.Preview> preparation) {}
 
   record Fetched(JobReport report, WorkspaceEdit edit, SolveReviews.Single store) {}
@@ -118,12 +119,14 @@ final class SolveResults {
     suggest(id);
     long connection = lsp.connectionGeneration();
     var origin = previews.origin(id, connection);
+    var data = previews.offered(id, origin);
     return new JobQuery(
         id,
         connection,
         origin,
         previews.received(id, connection),
-        previews.preparation(id, origin));
+        data,
+        data == null ? null : data.preparation());
   }
 
   boolean current(JobQuery query) {

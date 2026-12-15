@@ -71,7 +71,7 @@ class JobPreviewsTest {
     var decisions = new ArrayList<String>();
     ui(() -> {
       data.onDecision(decisions::add);
-      previews.reviewing(JOB, result.edit().orElseThrow());
+      previews.reviewing(data, result.edit().orElseThrow());
       return null;
     });
     assertThrows(IOException.class, () -> data.read(3));

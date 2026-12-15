@@ -91,22 +91,22 @@ final class JobPreviews {
     return offered;
   }
 
-  Data reviewing(String job, WorkspaceEdit edit) {
-    if (offered == null || !offered.job.equals(job)) return null;
-    if (edit == null || edit.changes().isEmpty() || !offered.result.edit().get().equals(edit)) {
-      offered.end("discarded");
+  Data reviewing(Data expected, WorkspaceEdit edit) {
+    if (expected == null || offered != expected) return null;
+    if (edit == null || edit.changes().isEmpty() || !expected.result.edit().get().equals(edit)) {
+      expected.end("discarded");
       return null;
     }
     if (reviewing != null) reviewing.end("discarded");
-    reviewing = offered;
+    // Ending the previous review can call extension code that replaces the offer.
+    if (offered != expected) return null;
+    reviewing = expected;
     offered = null;
     return reviewing;
   }
 
-  Callable<Jobs.Preview> preparation(String job, Origin owner) {
-    return offered != null && offered.origin == owner && offered.job.equals(job)
-        ? offered.preparation
-        : null;
+  Data offered(String job, Origin owner) {
+    return offered != null && offered.origin == owner && offered.job.equals(job) ? offered : null;
   }
 
   /// The job whose result is still offered but not yet under review, read from the live offer: a
@@ -169,7 +169,7 @@ final class JobPreviews {
     private final Set<Consumer<String>> listeners = new LinkedHashSet<>();
     private volatile boolean pending = true;
     private Callable<Jobs.Preview> preparation;
-    private Consumer<String> endPresentation;
+    private Runnable endPresentation;
 
     private Data(Origin origin, JobClient.Result result) {
       this.origin = origin;
@@ -205,7 +205,8 @@ final class JobPreviews {
     }
 
     private void requirePending() {
-      if (!pending) throw new IllegalStateException("The job no longer has an undecided proposal.");
+      if (!pending)
+        throw new ExtensionCalls.Refusal("The job no longer has an undecided proposal.");
     }
 
     @Override
@@ -235,10 +236,25 @@ final class JobPreviews {
       preparation = Objects.requireNonNull(prepare);
     }
 
-    void onPresentationEnd(Consumer<String> callback) {
+    Callable<Jobs.Preview> preparation() {
+      var prepare = preparation;
+      if (prepare == null) return null;
+      return () -> {
+        // A queued preparation can reach the worker after this offer has been retired.
+        requirePending();
+        return prepare.call();
+      };
+    }
+
+    /// The workspace can release this subscription before the extension's proposal ends.
+    Registration onPresentationEnd(Runnable callback) {
       requireEdt();
       requirePending();
       endPresentation = callback;
+      return () -> {
+        requireEdt();
+        if (endPresentation == callback) endPresentation = null;
+      };
     }
 
     void release() {
@@ -252,14 +268,17 @@ final class JobPreviews {
       preparation = null;
       if (offered == this) offered = null;
       if (reviewing == this) reviewing = null;
-      for (var listener : List.copyOf(listeners)) {
-        if (listeners.remove(listener))
-          ExtensionCalls.run(component, "job review decision", () -> listener.accept(decision));
-      }
-      if (endPresentation != null) {
-        var callback = endPresentation;
-        endPresentation = null;
-        callback.accept(decision);
+      // A decision listener can enter a nested event loop. Retire the Studio comparison before
+      // extension code runs so the ended data cannot still be selected there.
+      var presentation = endPresentation;
+      endPresentation = null;
+      try {
+        if (presentation != null) presentation.run();
+      } finally {
+        for (var listener : List.copyOf(listeners)) {
+          if (listeners.remove(listener))
+            ExtensionCalls.run(component, "job review decision", () -> listener.accept(decision));
+        }
       }
     }
   }

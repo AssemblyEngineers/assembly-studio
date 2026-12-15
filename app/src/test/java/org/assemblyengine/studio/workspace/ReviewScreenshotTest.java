@@ -10,6 +10,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,18 +52,29 @@ class ReviewScreenshotTest {
   static void shoot(
       String name, Theme theme, Component screen, Dimension size, Runnable afterLayout)
       throws Exception {
+    var frame = new AtomicReference<BufferedImage>();
+    SwingUtilities.invokeAndWait(() -> frame.set(capture(screen, size, afterLayout)));
+    writeCapture(name, theme, frame.get());
+  }
+
+  /// Captures a transient state in the same event thread turn as the action that showed it.
+  static BufferedImage capture(Component screen, Dimension size, Runnable afterLayout) {
     var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
-    SwingUtilities.invokeAndWait(() -> {
-      screen.setSize(size);
-      // Wrapped text and wrapped rows settle over a few passes, as they do through the
-      // revalidation a window runs; a picture taken after fewer is not what the app shows.
-      for (int pass = 0; pass < 6; pass++) layout(screen);
-      afterLayout.run();
-      layout(screen);
-      var graphics = image.createGraphics();
+    screen.setSize(size);
+    // Wrapped text and wrapped rows settle over a few passes, as in a visible window.
+    for (int pass = 0; pass < 6; pass++) layout(screen);
+    afterLayout.run();
+    layout(screen);
+    var graphics = image.createGraphics();
+    try {
       screen.printAll(graphics);
+    } finally {
       graphics.dispose();
-    });
+    }
+    return image;
+  }
+
+  static void writeCapture(String name, Theme theme, BufferedImage image) throws IOException {
     Files.createDirectories(OUT);
     ImageIO.write(image, "png", OUT.resolve(name + "-" + theme.id() + ".png").toFile());
     var colors = new HashSet<Integer>();

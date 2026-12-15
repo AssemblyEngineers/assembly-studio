@@ -153,6 +153,7 @@ final class ReviewPane extends ToolWindow {
       Buttons.quietToggle("Before: last accepted solve", Buttons.Height.COMPACT);
   private final JToggleButton previewProposed =
       Buttons.quietToggle("Proposed: this solve", Buttons.Height.COMPACT);
+  private final ButtonGroup previewSides = new ButtonGroup();
   private final Prose solveSummary = Prose.of("", "text-primary");
   private final JPanel previewChoice =
       new WrapRow(StudioTheme.px("space-4"), previewBefore, previewProposed);
@@ -311,9 +312,8 @@ final class ReviewPane extends ToolWindow {
                 context.run(ProposalController.CANCEL_ACCEPT);
               }
             });
-    var compare = new ButtonGroup();
-    compare.add(previewBefore);
-    compare.add(previewProposed);
+    previewSides.add(previewBefore);
+    previewSides.add(previewProposed);
     prepareChoice(previewBefore, Jobs.PreviewSide.BEFORE, "solvePreviewBefore");
     prepareChoice(previewProposed, Jobs.PreviewSide.PROPOSED, "solvePreviewProposed");
     solveSummary.setName("solvePreviewSummary");
@@ -573,6 +573,7 @@ final class ReviewPane extends ToolWindow {
 
   void clearSolvePreview() {
     solveSide = null;
+    previewSides.clearSelection();
     previewChoice.setVisible(false);
     solveSummary.setVisible(false);
   }
@@ -621,7 +622,6 @@ final class ReviewPane extends ToolWindow {
     clearSolvePreview();
     if (preview != null) {
       previewChoice.setVisible(true);
-      previewSide(Jobs.PreviewSide.PROPOSED);
       String result = preview.summary();
       solveSummary.setText(result);
       solveSummary.setToolTipText(result);

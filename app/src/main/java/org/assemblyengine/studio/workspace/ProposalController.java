@@ -16,13 +16,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
-import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
-import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
@@ -33,7 +29,6 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
-import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -53,14 +48,12 @@ import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.view3d.View3dPane.ProposalSlices;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
@@ -115,13 +108,7 @@ final class ProposalController implements AutoCloseable {
   record AgentTurn(long checkpoint, boolean created) {}
 
   /// What the controller asks of its window.
-  interface Links {
-    /// The window's actions, which the pane's buttons run and whose availability they read.
-    ActionContext actions();
-
-    /// Something the actions depend on or the status bar shows has changed.
-    void changed();
-
+  interface Links extends SolvePresentation.Surface {
     /// Brings a pane to the front of its region, without moving focus into it.
     void showPane(String id);
 
@@ -139,10 +126,6 @@ final class ProposalController implements AutoCloseable {
 
     /// The findings now listed, which are the live ones.
     List<Finding> findings();
-
-    Registration showProposalOverlay(Viewport.Overlay overlay);
-
-    void revealProposalOverlay(ProposalSlices slices);
 
     /// A separate check that never sees the builder's open buffers.
     LanguageServer openReviewEngine(LanguageContext context);
@@ -207,9 +190,6 @@ final class ProposalController implements AutoCloseable {
     results.setBindingsForTest(bindings);
   }
 
-  private Jobs.Preview solvePreview;
-  private Jobs.PreviewSide previewSide;
-  private Registration previewOverlay;
   private boolean waitingJobQueued;
 
   private static final Pattern JOB_ID = Pattern.compile("[0-9a-f]{64}");
@@ -222,14 +202,11 @@ final class ProposalController implements AutoCloseable {
   private final LanguageServer lsp;
   private final EditorPanel editor;
   private final StatusBar status;
-  private final JButton undoStatus = Buttons.link("Undo Accept solve", Buttons.Height.COMPACT);
-  private boolean showingSolveConfirmation;
-  private long acceptedDesignGeneration;
-  private long acceptedAtNanos;
   private final ElementSelection selection;
   private final ReviewScene scene;
   private final Links links;
   private final ReviewPane pane;
+  private final SolvePresentation solveView;
   private final Runnable unsubscribeAvailability;
   private final ProposalWork work = new ProposalWork(SwingUtilities::invokeLater);
   private final Timer refreshTimer;
@@ -315,6 +292,7 @@ final class ProposalController implements AutoCloseable {
             links::openReviewEngine);
     this.history = new ProposalHistory(editor, lsp, reviewSession, addresses, new HistoryView());
     this.pane = new ReviewPane(links.actions(), new PaneHost());
+    this.solveView = new SolvePresentation(solves, pane, status, links);
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
     recoveryChoice = dialogs::chooseSavedCopy;
@@ -325,9 +303,6 @@ final class ProposalController implements AutoCloseable {
           pane.updateAbout();
           showComparison();
         };
-    undoStatus.setName("statusUndoSolve");
-    undoStatus.putClientProperty("studio.actionId", UNDO_ACCEPT);
-    undoStatus.addActionListener(e -> links.actions().run(UNDO_ACCEPT));
     this.unsubscribeAvailability = links.actions().onAvailabilityChanged(this::refreshActions);
     this.refreshTimer = new Timer(REFRESH_DELAY_MILLIS, event -> refresh());
     refreshTimer.setRepeats(false);
@@ -411,12 +386,13 @@ final class ProposalController implements AutoCloseable {
   }
 
   void solveStarted() {
-    clearSolveConfirmation();
+    solveView.clearAccepted();
   }
 
   void designFileChanged(long observedAt) {
+    if (closed) return;
     lastDesignChange = observedAt;
-    if (showingSolveConfirmation && observedAt - acceptedAtNanos >= 0) clearSolveConfirmation();
+    solveView.designFileChanged(observedAt);
     if (!changingFiles && solves.designFileChanged(observedAt)) noteSetChanged();
   }
 
@@ -568,39 +544,13 @@ final class ProposalController implements AutoCloseable {
   // ---- commands ----
 
   String previewUnavailable() {
-    if (solvePreview == null) return "Open a job result with a before and proposed preview first.";
+    if (!solveView.canSwitchPreview())
+      return "Open a job result with a before and proposed preview first.";
     return busy() ? "Wait for the current proposal step to finish." : null;
   }
 
   void togglePreview() {
-    if (previewUnavailable() != null) return;
-    showPreviewSide(
-        previewSide == Jobs.PreviewSide.PROPOSED
-            ? Jobs.PreviewSide.BEFORE
-            : Jobs.PreviewSide.PROPOSED);
-  }
-
-  private void showPreviewSide(Jobs.PreviewSide side) {
-    var preview = solvePreview;
-    previewSide = side;
-    var overlay = side == Jobs.PreviewSide.BEFORE ? preview.before() : preview.proposed();
-    if (previewOverlay != null) previewOverlay.close();
-    previewOverlay = links.showProposalOverlay(overlay);
-    pane.previewSide(side);
-    ExtensionCalls.run(
-        solves.single().origin().component(),
-        "show solve preview",
-        () -> preview.shown().accept(side));
-  }
-
-  private void clearSolvePreview() {
-    if (solvePreview == null) return;
-    solvePreview = null;
-    previewSide = null;
-    if (previewOverlay != null) previewOverlay.close();
-    previewOverlay = null;
-    pane.clearSolvePreview();
-    if (!closed) links.changed();
+    if (previewUnavailable() == null) solveView.togglePreview();
   }
 
   /// Why the command with this id cannot run now, or null when it can.
@@ -727,17 +677,18 @@ final class ProposalController implements AutoCloseable {
   }
 
   private String proposalReason(String id) {
-    if (solves.single() != null)
+    var single = solves.single();
+    if (single != null)
       return switch (id) {
         case REJECT, REVIEW -> null;
         case PREVIEW_JOB ->
-            solves.single().offer().job().equals(results.lastJob())
+            single.offer().job().equals(results.lastJob())
                 ? null
                 : "Accept or discard the open job result first.";
         case ACCEPT ->
-            designChangedAfterSolve(solves.single())
+            designChangedAfterSolve(single)
                 ? DESIGN_CHANGED
-                : solves.needsRerun()
+                : solves.needsRerun() || !results.owns(single)
                     ? "This solve is no longer available. Solve again."
                     : solveAcceptanceDeferred()
                         ? EditorPanel.SOLVE_ADMISSION_WAIT
@@ -1195,7 +1146,11 @@ final class ProposalController implements AutoCloseable {
     var source = previews.origin(jobId, lsp.connectionGeneration());
     String title = source == null ? "The job result" : source.source().title();
     // A solve Review can no longer accept says "Solve again", so the new result takes its place.
-    if (solves.single() != null && solves.needsRerun() && !work.busy() && !changingFiles) {
+    var open = solves.single();
+    if (open != null
+        && (solves.needsRerun() || !results.owns(open))
+        && !work.busy()
+        && !changingFiles) {
       declineStore(title + " replaced the out-of-date solve. No files changed.");
       return;
     }
@@ -1326,7 +1281,7 @@ final class ProposalController implements AutoCloseable {
   private void previewJob() {
     long connection = lsp.connectionGeneration();
     var chosen = jobChoice.job(results.lastJob());
-    if (chosen.isEmpty()) return;
+    if (closed || chosen.isEmpty()) return;
     if (connection != lsp.connectionGeneration()) {
       status.message("The engine connection changed. Choose a job from the current connection.");
       return;
@@ -1343,8 +1298,10 @@ final class ProposalController implements AutoCloseable {
   /// The chooser runs a nested event loop. A module can offer the same result, or another proposal
   /// can take Review, before the builder confirms the job id.
   private String previewJob(String id) {
-    if (openingJob != null && openingJob.id().equals(id) && results.current(openingJob))
-      return null;
+    if (openingJob != null
+        && openingJob.id().equals(id)
+        && results.current(openingJob)
+        && (openingJob.data() == null || openingJob.data().pending())) return null;
     var reason = unavailableReason(PREVIEW_JOB);
     if (reason != null) return reason;
     var open = solves.single();
@@ -1359,52 +1316,60 @@ final class ProposalController implements AutoCloseable {
     background(
         () -> results.prepare(proposal, query),
         prepared -> {
-          openingJob = null;
-          preview(prepared, query);
+          if (finishOpeningJob(query)) preview(prepared, query);
         },
         problem -> {
-          openingJob = null;
-          if (retired(query)) return;
-          previews.decide(id, query.origin(), "discarded");
-          if (problem instanceof ServeError.Unknown) {
-            reviewProblem(
-                "The engine doesn’t have a result for job "
-                    + id.substring(0, SolveResults.SHORT_JOB)
-                    + ".",
-                problem.toString(),
-                "Review job result…",
-                PREVIEW_JOB,
-                this::previewJob);
-          } else if (query.origin() != null) {
-            reviewProblem(
-                "Studio couldn’t open this solve result. Solve again.",
-                problem.toString(),
-                null,
-                null,
-                null);
-          } else {
-            reviewProblem(
-                "Studio couldn’t open the result for job "
-                    + id.substring(0, SolveResults.SHORT_JOB)
-                    + ".",
-                problem.toString(),
-                "Review job result…",
-                PREVIEW_JOB,
-                this::previewJob);
-          }
+          if (finishOpeningJob(query)) showJobPreviewFailure(query, problem);
         });
     return null;
   }
 
+  private boolean finishOpeningJob(SolveResults.JobQuery query) {
+    if (openingJob != query) return false;
+    openingJob = null;
+    return !retired(query);
+  }
+
   private boolean retired(SolveResults.JobQuery query) {
-    if (results.current(query)) return false;
+    if (results.current(query)) {
+      // An extension can replace its offer while the engine binding stays current.
+      return query.data() != null && !query.data().pending();
+    }
     previews.revokeData(query.id(), query.origin(), "discarded");
-    status.message("This solve was replaced or disconnected. Solve again.");
+    if (!closed && previews.waiting(lsp.connectionGeneration()) == null)
+      status.message("This solve was replaced or disconnected. Solve again.");
     return true;
   }
 
+  private void showJobPreviewFailure(SolveResults.JobQuery query, Throwable problem) {
+    previews.decide(query.id(), query.origin(), "discarded");
+    if (closed || openingJob != null || isOpen()) return;
+    var shortId = query.id().substring(0, SolveResults.SHORT_JOB);
+    if (problem instanceof ServeError.Unknown) {
+      reviewProblem(
+          "The engine doesn’t have a result for job " + shortId + ".",
+          problem.toString(),
+          "Review job result…",
+          PREVIEW_JOB,
+          this::previewJob);
+    } else if (query.origin() != null) {
+      reviewProblem(
+          "Studio couldn’t open this solve result. Solve again.",
+          problem.toString(),
+          null,
+          null,
+          null);
+    } else {
+      reviewProblem(
+          "Studio couldn’t open the result for job " + shortId + ".",
+          problem.toString(),
+          "Review job result…",
+          PREVIEW_JOB,
+          this::previewJob);
+    }
+  }
+
   private void preview(SolveResults.PreviewResult prepared, SolveResults.JobQuery query) {
-    if (retired(query)) return;
     var fetched = prepared.fetched();
     var report = fetched.report();
     previews.received(report.job(), query.connection(), report.received());
@@ -1415,30 +1380,13 @@ final class ProposalController implements AutoCloseable {
           failure -> finishUnchanged(query, failure));
       return;
     }
-    var data = previews.reviewing(report.job(), fetched.edit());
+    var offered =
+        query.data() == null ? previews.offered(report.job(), query.origin()) : query.data();
+    var data = previews.reviewing(offered, fetched.edit());
+    if (closed || !results.current(query)) return;
+    if (data == null && previews.offered(report.job(), query.origin()) != null) return;
     if (fetched.store() != null) {
-      StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
-      var review = fetched.store();
-      solves.show(review);
-      scene.clear();
-      work.retireRefresh();
-      solvePreview = data == null ? null : prepared.preview();
-      if (solvePreview != null) data.onPresentationEnd(decision -> clearSolvePreview());
-      pane.showStore(
-          reviewSource(review.origin().source(), ReviewPane.Source.JOB),
-          report,
-          review.offer(),
-          review.files(),
-          solvePreview,
-          prepared.previewFailed());
-      showReviewTab(true);
-      if (solvePreview != null) {
-        showPreviewSide(Jobs.PreviewSide.PROPOSED);
-        if (solvePreview != null)
-          links.revealProposalOverlay(
-              new ProposalSlices(prepared.preview().before(), prepared.preview().proposed()));
-      }
-      links.changed();
+      showJobReview(prepared, data);
       return;
     }
     status.message(report.reason());
@@ -1459,9 +1407,33 @@ final class ProposalController implements AutoCloseable {
     }
   }
 
+  private void showJobReview(SolveResults.PreviewResult prepared, JobPreviews.Data data) {
+    StudioDiagnostics.interaction(Interaction.SOLVE_REVIEW);
+    var fetched = prepared.fetched();
+    var review = fetched.store();
+    solveView.clearAccepted();
+    solves.show(review);
+    scene.clear();
+    work.retireRefresh();
+    var preview = solveView.attachPreview(review, data, prepared.preview());
+    pane.showStore(
+        reviewSource(review.origin().source(), ReviewPane.Source.JOB),
+        fetched.report(),
+        review.offer(),
+        review.files(),
+        preview,
+        prepared.previewFailed());
+    noteDesignChangedAfterSolve();
+    if (closed || solves.single() != review) return;
+    showReviewTab(true);
+    solveView.reveal(review);
+    links.changed();
+  }
+
   private void finishUnchanged(SolveResults.JobQuery query, Throwable failure) {
     if (retired(query)) return;
     previews.decide(query.id(), query.origin(), "discarded");
+    if (closed || openingJob != null || isOpen()) return;
     String outcome = "Solved. Same result as before.";
     if (failure == null) status.message(outcome);
     else
@@ -1489,7 +1461,8 @@ final class ProposalController implements AutoCloseable {
 
   boolean deferSolveAcceptance(String reason) {
     // A review set's Accept is pressed again once the design check ends; it is never queued.
-    if (solves.batch() != null || !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason)) return false;
+    if (closed || solves.single() == null || !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason))
+      return false;
     if (!solveAcceptanceDeferred()) {
       noteWorkFocus();
       deferSolveAcceptance(editor.designEditGeneration());
@@ -1499,8 +1472,8 @@ final class ProposalController implements AutoCloseable {
 
   private void deferSolveAcceptance(long designGeneration) {
     var waiting = solves.defer(designGeneration);
-    pane.solveAcceptanceButton(CANCEL_ACCEPT, "Cancel accept");
-    showSolveAcceptanceProgress(EditorPanel.SOLVE_ADMISSION_WAIT);
+    clearSolveAcceptanceMessages();
+    solveView.waiting(waiting);
     refreshActions();
     links.changed();
     // The check might have finished between the original refusal and queuing the press.
@@ -1508,23 +1481,20 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void clearDeferredSolveAcceptance() {
+    var waiting = solves.pending();
     solves.cancelDeferred();
-    resetDeferredPresentation();
-  }
-
-  private void resetDeferredPresentation() {
-    pane.solveAcceptanceButton(ACCEPT, "Accept");
-    status.setSolveConfirmation(null);
+    if (waiting != null) solveView.endProgress(waiting.review());
   }
 
   private void resumeSolveAcceptance(SolveReviews.Deferred waiting) {
     if (closed || editor.solverAcceptanceReason() != null || !solves.claim(waiting)) return;
-    resetDeferredPresentation();
     var review = waiting.review();
     var refusal = solves.deferredRefusal(waiting, editor.designEditGeneration(), results::owns);
     if (refusal != null) {
+      solveView.endProgress(review);
       solves.requireRerun(review);
       previews.revokeData(review.offer().job(), review.origin(), "discarded");
+      if (closed || solves.single() != review) return;
       var problem =
           switch (refusal) {
             case REPLACED -> "This solve was replaced or disconnected. Solve again.";
@@ -1538,24 +1508,20 @@ final class ProposalController implements AutoCloseable {
     acceptSolve(review, waiting.generation());
   }
 
-  private void showSolveAcceptanceProgress(String message) {
+  private void clearSolveAcceptanceMessages() {
     status.clearProblem(REVIEW_PROBLEM);
     status.message(null);
-    var progress = Ui.small(message, "text-secondary");
-    progress.setName("solveAcceptanceProgress");
-    status.setSolveConfirmation(progress);
   }
 
   private void acceptSolve(SolveReviews.Offer review, long designGeneration) {
     changingFiles = true;
-    showSolveAcceptanceProgress("Saving solve files.");
-    pane.solveAcceptanceButton(ACCEPT, "Saving");
+    clearSolveAcceptanceMessages();
+    solveView.saving(review);
     editor.acceptSolvers(
         review.requests(),
         solverHost(review),
         (accepted, problem) -> {
           if (closed) return;
-          pane.solveAcceptanceButton(ACCEPT, "Accept");
           if (problem == null) publishAcceptedSolve(review, accepted);
           else showSolveRefusal(review, designGeneration, problem);
         });
@@ -1572,13 +1538,14 @@ final class ProposalController implements AutoCloseable {
       deferSolveAcceptance(designGeneration);
       return;
     }
-    status.setSolveConfirmation(null);
+    solveView.endProgress(review);
     if (problem.details() == null) status.message(problem.message());
     else {
       solves.requireRerun(review);
       if (review instanceof SolveReviews.Single single)
         previews.revokeData(single.offer().job(), single.origin(), "discarded");
       else pane.solveOutOfDate(problem.message());
+      if (closed) return;
       reviewProblem(problem.message(), problem.details(), null, null, null);
     }
     if (review instanceof SolveReviews.Single) pane.refreshActions();
@@ -1593,29 +1560,37 @@ final class ProposalController implements AutoCloseable {
         proposal.keepAcceptedSolve(),
         accepted.stream().map(SolverOffer::design).distinct().toList());
     var decision = history.last();
-    if (review instanceof SolveReviews.Single single) {
-      discardAcceptedJob(single, decision);
+    var single = review instanceof SolveReviews.Single solve ? solve : null;
+    // Dispatch while the binding still belongs to this solve. Observe failure after publication
+    // because the extension's decision callback can enter a nested event loop in between.
+    var discard = single == null ? null : results.discard(single);
+    if (single != null) {
       previews.decide(single.offer().job(), single.origin(), "accepted");
     }
     solves.clear();
     changingFiles = false;
+    if (closed) return;
     closeReview();
-    showSolveConfirmation();
+    if (closed) return;
+    solveView.accepted(decision, editor.designEditGeneration());
+    refreshActions();
     links.changed();
+    if (single != null) reportDiscardFailure(single.offer().job(), decision, discard);
   }
 
-  private void discardAcceptedJob(SolveReviews.Single review, DesignHistory.Step decision) {
-    // Discard is engine housekeeping after the local acceptance and its undo are durable.
-    var job = review.offer().job();
-    results
-        .discard(review)
-        .whenComplete((ignored, failure) -> {
-          if (failure == null) return;
-          SwingUtilities.invokeLater(() -> {
-            if (!closed && !isOpen() && history.last() == decision && proposal.canUndoSolve())
-              status.message(SolveResults.discardFailure(job, failure).strip());
-          });
-        });
+  private void reportDiscardFailure(
+      String job, DesignHistory.Step decision, CompletableFuture<Void> discard) {
+    discard.whenComplete((ignored, failure) -> {
+      if (failure == null) return;
+      SwingUtilities.invokeLater(() -> {
+        if (!closed
+            && !isOpen()
+            && solveView.confirms(decision)
+            && history.last() == decision
+            && proposal.canUndoSolve())
+          status.message(SolveResults.discardFailure(job, failure).strip());
+      });
+    });
   }
 
   /// The host an acceptance reports its checkpoints to, for one solve or a review set.
@@ -1688,7 +1663,7 @@ final class ProposalController implements AutoCloseable {
                 run,
                 invocation,
                 progress -> {
-                  if (results.running() == run) status.message(progressText(progress));
+                  if (!closed && results.running() == run) status.message(progressText(progress));
                 }),
         prepared -> {
           if (results.finishRun(run)) showSet(prepared.afterCancellation(run), run);
@@ -1869,8 +1844,7 @@ final class ProposalController implements AutoCloseable {
     if (closed) return;
     invalidateSavedEvidence();
     noteSetChanged();
-    if (showingSolveConfirmation && acceptedDesignGeneration != editor.designEditGeneration())
-      clearSolveConfirmation();
+    solveView.designEdited(editor.designEditGeneration());
     noteDesignChangedAfterSolve();
     refreshActions();
     var waiting = solves.pending();
@@ -1905,24 +1879,7 @@ final class ProposalController implements AutoCloseable {
     pane.refreshActions();
     refreshComparisonActions();
     updateAgentReviewNotice();
-    var why = links.actions().unavailableReason(UNDO_ACCEPT);
-    undoStatus.setVisible(why == null);
-  }
-
-  private void showSolveConfirmation() {
-    var saved = Ui.small("Solve accepted.", "text-secondary");
-    saved.setName("solveAcceptanceComplete");
-    status.setSolveConfirmation(Ui.row(StudioTheme.px("space-4"), saved, undoStatus));
-    showingSolveConfirmation = true;
-    acceptedDesignGeneration = editor.designEditGeneration();
-    acceptedAtNanos = System.nanoTime();
-    refreshActions();
-  }
-
-  private void clearSolveConfirmation() {
-    if (!showingSolveConfirmation) return;
-    showingSolveConfirmation = false;
-    status.setSolveConfirmation(null);
+    solveView.refreshUndo(history.last(), !isOpen() && proposal != null && proposal.canUndoSolve());
   }
 
   private void declineStore() {
@@ -1938,6 +1895,7 @@ final class ProposalController implements AutoCloseable {
         discarded -> {
           if (retired(review)) return;
           previews.decide(review.offer().job(), review.origin(), "rejected");
+          if (closed || solves.single() != review) return;
           solves.clear();
           closeReview();
           status.message(outcome);
@@ -1957,8 +1915,10 @@ final class ProposalController implements AutoCloseable {
     if (solves.single() != review) return true;
     if (results.owns(review)) return false;
     previews.revokeData(review.offer().job(), review.origin(), "discarded");
+    if (closed || solves.single() != review) return true;
     solves.clear();
     closeReview();
+    status.clearProblem(REVIEW_PROBLEM);
     status.message("This solve was replaced or disconnected. No files changed.");
     return true;
   }
@@ -2221,8 +2181,12 @@ final class ProposalController implements AutoCloseable {
     changingFiles = false;
     if (problem == null && !closed) {
       if (decision.solve()) {
-        clearSolveConfirmation();
-        showIdleReview();
+        solveView.clearAccepted();
+        // Keyboard history can replay an earlier solve while another result is in Review.
+        // Its receipt must not replace that review's pane or release its comparison.
+        if (!solves.open()) showIdleReview();
+        noteSetChanged();
+        noteDesignChangedAfterSolve();
         status.message(
             redo ? "Solve accepted again." : "Solve undone. The earlier files are back in place.");
       } else if (redo) {
@@ -2314,9 +2278,11 @@ final class ProposalController implements AutoCloseable {
             if (problem != null) failedStep.accept(problem);
             else done.accept(value);
           } finally {
-            pane.refreshActions();
-            links.changed();
-            scheduleWaitingJob();
+            if (!closed) {
+              pane.refreshActions();
+              links.changed();
+              scheduleWaitingJob();
+            }
           }
         });
   }
@@ -2338,7 +2304,7 @@ final class ProposalController implements AutoCloseable {
                 && (editor.comparing()
                     || pane.isShowing()
                     || "review".equals(links.selectedTaskPane()));
-    clearSolvePreview();
+    solveView.clear();
     scheduleWaitingJob();
     reviewSession.closeReview();
     savedReviewPublication = null;
@@ -2424,6 +2390,7 @@ final class ProposalController implements AutoCloseable {
 
   /// The language service changed: when the review is on screen it follows.
   void languageChanged() {
+    if (closed) return;
     previews.languageChanged(lsp);
     addresses.languageChanged();
     invalidateSavedEvidence();
@@ -2987,10 +2954,11 @@ final class ProposalController implements AutoCloseable {
   public void close() {
     if (closed) return;
     closed = true;
+    openingJob = null;
     cancelStaleSolve();
     solves.cancelDeferred();
     solves.clear();
-    clearSolvePreview();
+    solveView.clear();
     reviewSession.cancelSaved();
     addresses.close();
     checkpoints.closeCells();
