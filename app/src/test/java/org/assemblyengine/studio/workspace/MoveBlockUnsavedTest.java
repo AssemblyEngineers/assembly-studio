@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -14,6 +15,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +27,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +47,7 @@ class MoveBlockUnsavedTest {
   private static final String ORIGINAL = SITE + "\n" + BLOCK;
   private static final String TARGET = "# Destination\n";
   private static final String NEWER = "# More typing\n";
+  private static final String OUTSIDE = "# Changed outside Studio\n";
   private static final LanguageServer.Diagnostic FINDING =
       new LanguageServer.Diagnostic(
           "site.ae",
@@ -246,6 +250,108 @@ class MoveBlockUnsavedTest {
     assertTrue(onEdt(() -> panel.replayDesign(true)).get(5, TimeUnit.SECONDS).isEmpty());
     assertEquals(SITE, openText(SOURCE));
     assertEquals(moved, openText(DESTINATION));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void redoOfMoveToNewFileRestoresItsUnsavedDraft(boolean sourceOpen) throws Exception {
+    if (!sourceOpen) SwingUtilities.invokeAndWait(panel::discardCurrent);
+    moveToNewFile();
+    assertEquals(SITE, Files.readString(root.resolve(SOURCE)));
+    assertEquals(BLOCK, Files.readString(root.resolve(DESTINATION)));
+
+    open(DESTINATION);
+    var editor = onEdt(panel::selectedEditor);
+    var link = onEdt(() -> editor.linkedEdit(false));
+    assertNotNull(link);
+    SwingUtilities.invokeAndWait(() -> editor.area().append(NEWER));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+
+    undoBothFromPreview();
+    assertEquals(Optional.empty(), panel.openDesignText(DESTINATION));
+    assertFalse(Files.exists(root.resolve(DESTINATION)));
+    assertEquals(sourceOpen ? SITE : ORIGINAL, Files.readString(root.resolve(SOURCE)));
+    assertEquals(
+        sourceOpen ? Optional.of(ORIGINAL) : Optional.empty(), panel.openDesignText(SOURCE));
+
+    assertEquals(Optional.empty(), onEdt(() -> panel.replayDesign(true)).get(5, TimeUnit.SECONDS));
+    assertEquals(SITE, Files.readString(root.resolve(SOURCE)));
+    assertEquals(BLOCK, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(sourceOpen ? Optional.of(SITE) : Optional.empty(), panel.openDesignText(SOURCE));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.selectPath(DESTINATION));
+      assertSame(editor, panel.selectedEditor());
+      assertSame(link, editor.linkedEdit(false));
+      assertTrue(editor.area().isEditable());
+      assertTrue(panel.currentDirty());
+      assertEquals(BLOCK, panel.current().buffer.savedText());
+    });
+
+    assertEquals(SaveResult.SAVED, saveCurrent().result());
+    assertEquals(BLOCK + NEWER, Files.readString(root.resolve(DESTINATION)));
+    SwingUtilities.invokeAndWait(() -> editor.area().append(TARGET));
+    Files.writeString(root.resolve(DESTINATION), OUTSIDE);
+    var refused = saveCurrent();
+    assertEquals(SaveResult.CONFLICT, refused.result());
+    assertNotNull(refused.conflict());
+    assertEquals(OUTSIDE, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(BLOCK + NEWER + TARGET, openText(DESTINATION));
+  }
+
+  @Test
+  void outsideCreationBlocksRedoAndOpeningItRecoversTheDraft() throws Exception {
+    SwingUtilities.invokeAndWait(panel::discardCurrent);
+    moveToNewFile();
+    open(DESTINATION);
+    var editor = onEdt(panel::selectedEditor);
+    SwingUtilities.invokeAndWait(() -> editor.area().append(NEWER));
+    undoBothFromPreview();
+
+    Files.writeString(root.resolve(DESTINATION), OUTSIDE);
+    var refusal = onEdt(() -> panel.replayDesign(true)).get(5, TimeUnit.SECONDS).orElseThrow();
+    assertTrue(refusal.contains("platform.ae changed after undo"), refusal);
+    assertEquals(ORIGINAL, Files.readString(root.resolve(SOURCE)));
+    assertEquals(OUTSIDE, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(Optional.empty(), panel.openDesignText(DESTINATION));
+
+    open(DESTINATION);
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(editor, panel.selectedEditor());
+      assertEquals(OUTSIDE, panel.current().buffer.diskChange());
+      assertEquals("No design edit to redo.", panel.designHistoryReason(true));
+      assertTrue(panel.currentDirty());
+      assertTrue(editor.area().isEditable());
+    });
+  }
+
+  private void moveToNewFile() throws Exception {
+    var result = new CompletableFuture<BlockMove.Outcome>();
+    SwingUtilities.invokeAndWait(
+        () -> panel.moveBlock(offer(null), NEW, () -> null, result::complete));
+    assertInstanceOf(BlockMove.Outcome.Saved.class, completed(result));
+  }
+
+  private EditorPanel.SaveOutcome saveCurrent() throws Exception {
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> panel.saveCurrent(saved::complete));
+    var outcome = saved.get(5, TimeUnit.SECONDS);
+    DesignEditUndoTest.awaitIdle(operations);
+    return outcome;
+  }
+
+  private void undoBothFromPreview() throws Exception {
+    var confirmation = new CompletableFuture<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> panel.onHistoryConfirmation(confirmation::complete));
+    var undo = onEdt(() -> panel.replayDesign(false));
+    var sheet = confirmation.get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Undo both", sheet.primaryButton().getText());
+      sheet.primaryButton().doClick(0);
+    });
+    assertEquals(Optional.empty(), undo.get(5, TimeUnit.SECONDS));
+    DesignEditUndoTest.awaitIdle(operations);
   }
 
   private record WorkerGate(CompletableFuture<Void> waiting, CompletableFuture<Void> proceed) {}

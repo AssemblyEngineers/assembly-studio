@@ -1204,52 +1204,68 @@ final class EditorPanel extends ToolWindow {
 
   private DesignHistory.Step rememberWorkspaceEdit(
       String title, WorkspaceEditApplier.Applied edit) {
-    boolean textOnly = edit.textOnly();
     var step =
         new DesignHistory.Step(
             title,
             edit.files(),
-            (redo, discard, done) -> {
-              formatEditing(false);
-              fileQueue.submit(deliver -> {
-                var result = edit.replay(redo, title);
-                // An edit that made a file, as Move block does, takes it away again on undo
-                // and brings it back on redo.
-                var gone =
-                    textOnly
-                        ? List.<Path>of()
-                        : edit.files().stream()
-                            .filter(file ->
-                                !Files.exists(site.root().resolve(file), LinkOption.NOFOLLOW_LINKS))
-                            .toList();
-                deliver.accept(
-                    SwingUtilities::invokeLater,
-                    () -> {
-                      formatEditing(true);
-                      if (result.refusal().isEmpty()) {
-                        if (!textOnly) filesReplayed(edit.files(), gone);
-                        lsp.watchedFilesChanged();
-                        publishDiskWrites(result.diskWrites());
-                      } else recheckSiteFiles();
-                      done.accept(result.refusal().orElse(null));
-                    });
-              });
-            },
+            (redo, discard, done) -> replayWorkspaceEdit(title, edit, redo, done),
             () -> {},
-            textOnly,
+            edit.textOnly(),
             null);
     designHistory.remember(step);
     return step;
   }
 
-  /// Tells the engine and the site's file list of the files an undo or redo removed or made. The
-  /// list kept a file the undo of Move block removed, so moving the block again offered that file,
-  /// and the move was refused because the file was gone.
-  private void filesReplayed(List<Path> files, List<Path> gone) {
-    for (var tab : List.copyOf(openTabs)) if (gone.contains(tab.editor.file())) removeTab(tab);
+  private void replayWorkspaceEdit(
+      String title, WorkspaceEditApplier.Applied edit, boolean redo, Consumer<String> done) {
+    boolean textOnly = edit.textOnly();
+    var drafts =
+        textOnly
+            ? List.<Tab>of()
+            : openTabs.stream()
+                .filter(tab -> designHistory.hasReplayDraft(tab.editor.file()))
+                .toList();
+    formatEditing(false);
+    fileQueue.submit(deliver -> {
+      var result = edit.replay(redo, title);
+      var gone =
+          textOnly || result.refusal().isPresent()
+              ? List.<Path>of()
+              : result.diskWrites().stream()
+                  .filter(
+                      file -> !Files.exists(site.root().resolve(file), LinkOption.NOFOLLOW_LINKS))
+                  .toList();
+      deliver.accept(
+          SwingUtilities::invokeLater,
+          () -> {
+            if (result.refusal().isEmpty()) {
+              if (!textOnly) filesReplayed(edit.files(), gone, drafts, result.diskWrites());
+              lsp.watchedFilesChanged();
+              publishDiskWrites(result.diskWrites());
+            } else recheckSiteFiles();
+            formatEditing(true);
+            done.accept(result.refusal().orElse(null));
+          });
+    });
+  }
+
+  /// Publishes file creation and deletion before shared history moves the editor cursors.
+  private void filesReplayed(
+      List<Path> files, List<Path> gone, List<Tab> drafts, List<Path> writes) {
+    var deleted = new HashSet<>(gone);
+    var reopened = designHistory.reopenReplayDrafts(Set.copyOf(writes));
+    for (var editor : reopened) deleted.remove(editor.file());
+    // The transaction detaches a tab for rollback before it removes the file. Only a committed
+    // deletion transfers ownership of the tab and its bundled typing to shared history.
+    for (var tab : drafts) {
+      if (!removedTabs.contains(tab)) continue;
+      deleted.add(tab.editor.file());
+      parkDetachedWorkspaceDraft(tab);
+    }
+    for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
     boolean listed = false;
     for (var file : files) {
-      if (gone.contains(file)) {
+      if (deleted.contains(file)) {
         designHistory.replayedRevision(file, null);
         lsp.watchedFileChanged(file, LanguageServer.FileEvent.DELETED);
         listed = true;
@@ -1259,6 +1275,25 @@ final class EditorPanel extends ToolWindow {
       }
     }
     if (listed) siteFilesChanged.run();
+  }
+
+  private void parkDetachedWorkspaceDraft(Tab tab) {
+    removedTabs.remove(tab);
+    tab.parkedWorkspaceDraft = true;
+    var deletedText = tab.buffer.liveText();
+    designHistory.parkDeletedDraft(
+        tab.editor,
+        () -> {
+          tab.parkedWorkspaceDraft = false;
+          if (designHistory.replaying()) {
+            // The workspace edit recreated the exact text checked at detachment. A disk read
+            // could adopt an outside replacement as the next save's baseline.
+            tab.buffer.publishReload(tab.buffer.document().writtenSnapshot(deletedText));
+            designHistory.replayedRevision(tab.editor.file(), deletedText);
+          }
+          reopenReplayTab(tab);
+        });
+    tab.buffer.removedDuringEdit();
   }
 
   private Runnable siteFilesChanged = () -> {};
@@ -2065,8 +2100,10 @@ final class EditorPanel extends ToolWindow {
     @Override
     public boolean restore() {
       return onEventThread(() -> {
-        if (disposed || !removedTabs.contains(tab) || indexOf(tab.editor.file()) >= 0) return false;
-        removedTabs.remove(tab);
+        if (disposed || indexOf(tab.editor.file()) >= 0) return false;
+        // Shared history will reopen a parked draft after the whole replay succeeds.
+        if (tab.parkedWorkspaceDraft) return true;
+        if (!removedTabs.remove(tab)) return false;
         appendTab(tab);
         lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
         refreshTab(tab);
@@ -2077,8 +2114,10 @@ final class EditorPanel extends ToolWindow {
 
     @Override
     public boolean detached() {
-      return onEventThread(
-          () -> !disposed && removedTabs.contains(tab) && indexOf(tab.editor.file()) < 0);
+      return onEventThread(() ->
+          !disposed
+              && (tab.parkedWorkspaceDraft || removedTabs.contains(tab))
+              && indexOf(tab.editor.file()) < 0);
     }
   }
 
@@ -3948,6 +3987,7 @@ final class EditorPanel extends ToolWindow {
     final TabBanners bannerSlot = new TabBanners();
     private final TabTitle title;
     private final ElementSourceView elementView;
+    private boolean parkedWorkspaceDraft;
 
     void saving(boolean saving) {
       title.saving(saving);
