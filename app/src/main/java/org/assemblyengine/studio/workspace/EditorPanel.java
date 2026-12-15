@@ -2338,6 +2338,7 @@ final class EditorPanel extends ToolWindow {
     return files.deleted().contains(file) && designHistory.hasReplayDraft(file);
   }
 
+  /// Replay confirmed deletion. Publish it before the draft can reopen against a recreated file.
   private void parkReplayTab(Tab tab) {
     designHistory.parkDeletedDraft(tab.editor, () -> reopenReplayTab(tab));
     tab.buffer.removedDuringEdit();
@@ -2940,7 +2941,8 @@ final class EditorPanel extends ToolWindow {
     if (existing != null || disk == null) return existing;
     designHistory.recoverDraftForOpen(file);
     var recovered = openTab(file);
-    if (recovered != null && !disk.text().equals(recovered.buffer.savedText())) {
+    if (recovered != null) {
+      // A parked draft expects absence. Any readable file is a replacement, even with equal text.
       recovered.buffer.showDiskChange(disk.text());
       refreshTab(recovered);
     }

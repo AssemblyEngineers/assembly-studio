@@ -102,6 +102,35 @@ class EditorBufferTest {
     assertTrue(buffer.captureSave().write(null).isPresent());
   }
 
+  @Test
+  void undoOfDiscardRestoresConfirmedAbsenceEvenWhenTheTextMatches() throws IOException {
+    var file = fixture();
+    var buffer = file.buffer();
+    Files.delete(file.path());
+    buffer.removedDuringEdit();
+    var missing = buffer.reloadState();
+    assertTrue(buffer.dirty());
+
+    Files.writeString(file.path(), "original");
+    var recreated = buffer.document().readReload();
+    assertFalse(buffer.document().holds(recreated));
+    buffer.publishReload(recreated);
+    var reloaded = buffer.reloadState();
+    assertFalse(buffer.dirty());
+
+    assertTrue(buffer.restoreReload(reloaded, missing, reloaded.savedText()));
+    assertTrue(buffer.dirty());
+    assertTrue(buffer.captureSave().write(null).isPresent());
+    assertEquals("original", Files.readString(file.path()));
+
+    Files.delete(file.path());
+    var save = buffer.captureSave();
+    assertTrue(save.write(null).isEmpty());
+    buffer.saved(save.text());
+    assertEquals("original", Files.readString(file.path()));
+    assertFalse(buffer.dirty());
+  }
+
   private Fixture fixture() throws IOException {
     var relative = Path.of("site.ae");
     var path = Files.writeString(site.resolve(relative), "original");

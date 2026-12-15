@@ -13,15 +13,14 @@ import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 
-/// A local document buffer and the disk version from which it was loaded or saved. The owner must
-/// serialize access and perform file operations away from the UI thread.
+/// A local document buffer and the disk version its next save expects. The owner must serialize
+/// access and perform file operations away from the UI thread.
 public final class StudioDocument {
   public enum SaveResult {
     SAVED,
@@ -45,12 +44,20 @@ public final class StudioDocument {
 
     /// Compare and reload may only use a staged read of the bytes that blocked this save.
     public boolean matches(ReloadSnapshot snapshot) {
-      return owner == snapshot.owner && disk.equals(versionOf(newDigest().digest(snapshot.bytes)));
+      return owner == snapshot.owner && disk.equals(snapshot.version);
     }
   }
 
   private record DiskVersion(String sha256) {
     private static final DiskVersion MISSING = new DiskVersion(null);
+
+    private static DiskVersion ofBytes(byte[] bytes) {
+      return ofDigest(newDigest().digest(bytes));
+    }
+
+    private static DiskVersion ofDigest(byte[] digest) {
+      return new DiskVersion(HexFormat.of().formatHex(digest));
+    }
   }
 
   public enum ReloadResult {
@@ -68,18 +75,18 @@ public final class StudioDocument {
   private final Path path;
   private final Path siteRoot;
   private final Path requestedPath;
-  private byte[] baseline;
+  private DiskVersion diskBaseline;
   private String savedText;
   private String text;
 
   public static final class ReloadSnapshot {
     private final StudioDocument owner;
-    private final byte[] bytes;
+    private final DiskVersion version;
     private final String text;
 
     private ReloadSnapshot(StudioDocument owner, byte[] bytes, String text) {
       this.owner = owner;
-      this.bytes = bytes;
+      this.version = DiskVersion.ofBytes(bytes);
       this.text = text;
     }
 
@@ -92,24 +99,23 @@ public final class StudioDocument {
   /// Captures the serialized document state before a staged external rewrite.
   public static final class AdoptionBaseline {
     private final StudioDocument owner;
-    private final byte[] baseline;
+    private final DiskVersion diskBaseline;
     private final String savedText;
     private final String text;
 
     private AdoptionBaseline(StudioDocument owner) {
       this.owner = owner;
-      baseline = owner.baseline.clone();
+      diskBaseline = owner.diskBaseline;
       savedText = owner.savedText;
       text = owner.text;
     }
   }
 
-  private StudioDocument(
-      Path path, Path siteRoot, Path requestedPath, byte[] baseline, String text) {
+  private StudioDocument(Path path, Path siteRoot, Path requestedPath, byte[] bytes, String text) {
     this.path = path;
     this.siteRoot = siteRoot;
     this.requestedPath = requestedPath;
-    this.baseline = baseline;
+    this.diskBaseline = DiskVersion.ofBytes(bytes);
     this.savedText = text;
     this.text = text;
   }
@@ -202,7 +208,7 @@ public final class StudioDocument {
   }
 
   public boolean dirty() {
-    return !text.equals(savedText);
+    return diskBaseline.equals(DiskVersion.MISSING) || !text.equals(savedText);
   }
 
   /// Checks the current bytes immediately before replacing the file, including external deletion.
@@ -212,7 +218,7 @@ public final class StudioDocument {
 
   /// Returns the disk version if it prevented the save, or empty if the file was saved.
   public Optional<SaveConflict> trySave() throws IOException {
-    return replace(versionOf(newDigest().digest(baseline)));
+    return replace(diskBaseline);
   }
 
   /// Replaces the disk version approved in the conflict prompt. Returns a new conflict if the disk
@@ -240,7 +246,7 @@ public final class StudioDocument {
     } finally {
       Files.deleteIfExists(temporary);
     }
-    baseline = bytes;
+    diskBaseline = DiskVersion.ofBytes(bytes);
     savedText = text;
     return Optional.empty();
   }
@@ -275,11 +281,7 @@ public final class StudioDocument {
     // Stream the hash because an external edit can be larger than the document buffer.
     var digest = newDigest();
     new DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream());
-    return versionOf(digest.digest());
-  }
-
-  private static DiskVersion versionOf(byte[] digest) {
-    return new DiskVersion(HexFormat.of().formatHex(digest));
+    return DiskVersion.ofDigest(digest.digest());
   }
 
   private static MessageDigest newDigest() {
@@ -325,37 +327,43 @@ public final class StudioDocument {
   public boolean adoptReload(AdoptionBaseline expected, ReloadSnapshot snapshot) {
     if (expected.owner != this || snapshot.owner != this)
       throw new IllegalArgumentException("Snapshot belongs to another document");
-    if (!expected.text.equals(expected.savedText)
+    if (dirty()
+        || !expected.text.equals(expected.savedText)
         || !text.equals(expected.text)
-        || !savedText.equals(expected.savedText)
-        || !Arrays.equals(baseline, expected.baseline)) return false;
+        || !diskBaseline.equals(expected.diskBaseline)) return false;
     publishReload(snapshot);
     return true;
   }
 
-  /// Whether `disk` holds the bytes this document was loaded from or last saved, so nothing has
-  /// changed the file since. Call it where this document's owner serializes access.
+  /// Whether the staged read matches the disk version the next save expects. Call it where this
+  /// document's owner serializes access.
   public boolean holds(ReloadSnapshot disk) {
     if (disk.owner != this)
       throw new IllegalArgumentException("Snapshot belongs to another document");
-    return Arrays.equals(baseline, disk.bytes);
+    return diskBaseline.equals(disk.version);
   }
 
   /// Publishes a replacement only after the owner has checked its UI state.
   public void publishReload(ReloadSnapshot snapshot) {
     if (snapshot.owner != this)
       throw new IllegalArgumentException("Reload belongs to another document");
-    baseline = snapshot.bytes;
+    diskBaseline = snapshot.version;
     savedText = snapshot.text;
     text = snapshot.text;
   }
 
-  /// Puts back a state captured before a reload, so undoing the reload returns to the version the
-  /// builder had and to the disk version it was loaded from, which saving still checks.
+  /// Publishes a completed deletion. Even an exact copy of the old saved text is now a new disk
+  /// version. Keep both texts for history and expect absence when saving.
+  public void publishDeletion() {
+    diskBaseline = DiskVersion.MISSING;
+  }
+
+  /// Puts back the text and disk expectation captured before a reload. Undo must restore what
+  /// saving checks, including confirmed absence.
   public void restore(AdoptionBaseline state) {
     if (state.owner != this)
       throw new IllegalArgumentException("State belongs to another document");
-    baseline = state.baseline.clone();
+    diskBaseline = state.diskBaseline;
     savedText = state.savedText;
     text = state.text;
   }

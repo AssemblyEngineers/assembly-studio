@@ -9,7 +9,7 @@ import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
 
 /// The event thread owns the live text and revision of one tab. A save can advance the saved text
 /// to an earlier revision while the live text keeps moving. The disk baseline belongs to the
-/// StudioDocument and follows the bytes that were actually loaded or written.
+/// StudioDocument and follows the file version confirmed by each operation.
 final class EditorBuffer {
   private final Supplier<String> source;
   private StudioDocument document;
@@ -52,9 +52,10 @@ final class EditorBuffer {
     saved(document.text());
   }
 
-  /// A restore removed the file after the builder resumed editing. Even undoing that typing cannot
-  /// make the old saved text clean while the disk file is absent.
+  /// Keep the text available to history after a confirmed deletion. Even undoing all typing leaves
+  /// a draft to save while the disk file is absent.
   void removedDuringEdit() {
+    document.publishDeletion();
     removed = true;
     baselineChanged();
   }
@@ -195,23 +196,27 @@ final class EditorBuffer {
     }
   }
 
-  /// Undo needs both the edited text and the disk version against which the next save will check.
+  /// Undo also restores the published absence, which keeps even unchanged text dirty.
   record ReloadState(
       StudioDocument document,
       StudioDocument.AdoptionBaseline baseline,
       String savedText,
-      String text) {}
+      String text,
+      boolean removed) {}
 
   ReloadState reloadState() {
-    return new ReloadState(document, document.adoptionBaseline(), savedText, liveText());
+    return new ReloadState(document, document.adoptionBaseline(), savedText, liveText(), removed);
   }
 
   boolean restoreReload(ReloadState from, ReloadState to, String acknowledgedDisk) {
     if (document != from.document()
+        || removed != from.removed()
         || !savedText.equals(from.savedText())
         || !liveText().equals(from.text())) return false;
     document.restore(to.baseline());
-    saved(to.savedText());
+    savedText = to.savedText();
+    removed = to.removed();
+    baselineChanged();
     keepOver(acknowledgedDisk);
     return true;
   }

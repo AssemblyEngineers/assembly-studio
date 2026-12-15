@@ -2322,11 +2322,13 @@ class ProposalWorkspaceTest {
     assertOpenDraft(file, accepted, draft);
   }
 
-  @Test
-  void openingAnExternalReplacementRecoversTheMissingDraftAsAConflict() throws Exception {
+  @ParameterizedTest(name = "External replacement matches kept bytes = {0}")
+  @ValueSource(booleans = {false, true})
+  void openingAnExternalReplacementRecoversTheMissingDraftAsAConflict(boolean sameContent)
+      throws Exception {
     String file = "plots/first.ae";
     String accepted = "# Added by the agent\n";
-    String outside = "# Added outside Studio\n";
+    String outside = sameContent ? accepted : "# Added outside Studio\n";
     keepAgentFiles(Map.of(file, accepted));
     String draft = appendDraft(file, "# My draft\n");
     var editor = view.editorPanel();
@@ -2337,9 +2339,20 @@ class ProposalWorkspaceTest {
     openForDecision(file);
     assertOpenDraft(file, accepted, draft);
     assertSame(original, ui(editor::selectedEditor));
+
+    var prompted = new AtomicReference<Path>();
+    SwingUtilities.invokeAndWait(() ->
+        view.conflictTestHook(path -> {
+          prompted.set(path);
+          return -1;
+        }));
+    run("file.save");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+    assertEquals(outside, read(file));
+    assertEquals(Path.of(file), prompted.get());
+    assertOpenDraft(file, accepted, draft);
     assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
     assertEquals("No design edit to redo.", reason("edit.redo-workspace-edit"));
-    assertEquals(outside, read(file));
   }
 
   @Test
@@ -2393,13 +2406,15 @@ class ProposalWorkspaceTest {
     assertOpenDraft(file, accepted, draft);
   }
 
-  @Test
-  void partialRedoRecoversDraftsForRecreatedAndStillMissingFiles() throws Exception {
+  @ParameterizedTest(name = "External replacement matches kept bytes = {0}")
+  @ValueSource(booleans = {false, true})
+  void partialRedoRecoversDraftsForRecreatedAndStillMissingFiles(boolean sameContent)
+      throws Exception {
     String first = "plots/first.ae";
     String second = "plots/second.ae";
     String firstAccepted = "# First file\n";
     String secondAccepted = "# Second file\n";
-    String outside = "# Added outside Studio\n";
+    String outside = sameContent ? secondAccepted : "# Added outside Studio\n";
     keepAgentFiles(Map.of(first, firstAccepted, second, secondAccepted));
     String firstDraft = appendDraft(first, "# Draft for the first file\n");
     String secondDraft = appendDraft(second, "# Draft for the second file\n");
@@ -2418,8 +2433,16 @@ class ProposalWorkspaceTest {
     assertOpenDraft(second, secondAccepted, secondDraft);
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> editor.saveCurrent(saved::complete));
-    assertNotNull(saved.get(5, TimeUnit.SECONDS).conflict());
+    var outcome = saved.get(5, TimeUnit.SECONDS);
     assertEquals(outside, read(second));
+    assertNotNull(outcome.conflict());
+    assertOpenDraft(second, secondAccepted, secondDraft);
+
+    assertOpenDraft(first, firstAccepted, firstDraft);
+    run("file.save");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+    assertEquals(firstDraft, read(first));
+    assertFalse(ui(editor::currentDirty));
   }
 
   private void assertOpenDraft(String file, String saved, String draft) throws Exception {
