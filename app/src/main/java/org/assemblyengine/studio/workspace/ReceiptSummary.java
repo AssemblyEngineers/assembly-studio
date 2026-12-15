@@ -8,6 +8,7 @@ import static org.assemblyengine.studio.workspace.PlanPane.exactValue;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Rectangle;
+import java.util.Locale;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -15,6 +16,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.Scrollable;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -44,8 +46,11 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   private final JPanel serverRow = artifactFact("Server", server);
   private final JPanel targetRow = artifactFact("Target receipt", target);
   private final JLabel cells = named("receiptCells", Ui.label("", "text-primary"));
+  private final JLabel changesTitle = Ui.title("Recorded changes");
+  private final Prose rollbackDetails =
+      named("receiptRollbackDetails", Prose.small("", "text-primary"));
   private final JPanel changes =
-      Ui.column(StudioTheme.px("space-2"), Ui.title("Recorded changes"), cells);
+      Ui.column(StudioTheme.px("space-2"), changesTitle, cells, rollbackDetails);
   private final Prose note = named("receiptNote", Prose.of("", "text-secondary"));
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
   private final JButton retry =
@@ -134,6 +139,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     viewportWidth = width;
     note.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
     actionReason.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
+    rollbackDetails.setWidthHint(Math.max(1, width - 2 * PaneContent.inset()));
     revalidate();
   }
 
@@ -196,7 +202,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     diagnostic.setVisible(false);
     showIdentity(metadata, receipt);
     if (receipt == null) showUnavailable(result);
-    else showRecorded(receipt);
+    else showRecorded(result);
     updateActions();
     note.getAccessibleContext().setAccessibleName(note.getText());
     details.setVisible(receipt != null);
@@ -215,8 +221,10 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     showFacts(receipt == null ? metadata.planId() : receipt.planId(), receipt);
   }
 
-  private void showRecorded(ReceiptInspection.Receipt receipt) {
+  private void showRecorded(ReceiptInspection.Result result) {
+    var receipt = result.receipt();
     showSavedState(receipt);
+    showCounts(result);
     var checkRefusal = receiptActions.checkRefusal();
     note.setText(
         checkRefusal == null
@@ -226,6 +234,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   private void showUnavailable(ReceiptInspection.Result result) {
     state.removeAll();
+    changes.setVisible(false);
     note.setText(receiptReason);
     if (result != null && !result.reason().isBlank()) {
       diagnostic.add(ProblemDetails.disclosure("receiptProblemDetails", result.reason()));
@@ -243,22 +252,40 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     var targetId = receipt == null ? null : receipt.rollsBack();
     exactText(target, targetId == null ? null : shortReceiptId(targetId), targetId);
     targetRow.setVisible(targetId != null);
-    changes.setVisible(receipt != null);
-    if (receipt == null) return;
+  }
+
+  private void showCounts(ReceiptInspection.Result result) {
+    var receipt = result.receipt();
+    boolean reversing = receipt.kind().equals("rollback");
+    changesTitle.setText(reversing ? "Reversal report" : "Recorded changes");
+    var written = writtenCount(receipt);
+    String count;
+    String details = "";
+    if (reversing) {
+      count = RollbackReport.recordedRequest(result);
+      var left = RollbackReport.recordedLeft(receipt.left());
+      details = written.isEmpty() ? left : "Recorded result (" + written + ").\n" + left;
+      details = details.stripTrailing();
+    } else {
+      count = written.isEmpty() ? "Cell counts not recorded" : written;
+      if (receipt.cells() != null && !receipt.cells().equals(receipt.written()))
+        count += " · " + RollbackReport.cells(receipt.cells()) + " in the request";
+    }
+    cells.setText(count);
+    cells.setToolTipText(count);
+    rollbackDetails.setText(details);
+    rollbackDetails.getAccessibleContext().setAccessibleName(details);
+    rollbackDetails.setVisible(!details.isEmpty());
+    changes.setVisible(true);
+  }
+
+  private static String writtenCount(ReceiptInspection.Receipt receipt) {
     var written = receipt.written();
-    var requested = receipt.cells();
-    String text =
-        written != null && receipt.clears() != null
-            ? String.format(
-                java.util.Locale.ROOT,
-                "%,d writes, %,d clears",
-                written - receipt.clears(),
-                receipt.clears())
-            : written == null ? "Cell counts not recorded" : count(written) + " written";
-    if (requested != null && !requested.equals(written))
-      text += " · " + count(requested) + " in the request";
-    cells.setText(text);
-    cells.setToolTipText(text);
+    if (written == null) return "";
+    return receipt.clears() == null
+        ? RollbackReport.cells(written) + " written"
+        : String.format(
+            Locale.ROOT, "%,d writes, %,d clears", written - receipt.clears(), receipt.clears());
   }
 
   private void showSavedState(ReceiptInspection.Receipt receipt) {
@@ -288,23 +315,33 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
       setAvailable(check, checkRefusal == null ? checkReason : checkRefusal);
     }
     // A receipt can still show its recorded facts when its store cannot support Roll back.
-    String explanation = rollbackExplanation == null ? "" : rollbackExplanation;
+    boolean showExplanation =
+        rollbackExplanation != null && receiptActions != null && !receiptActions.rolledBackApply();
+    String explanation = showExplanation ? rollbackExplanation : "";
     actionReason.setText(explanation);
     actionReason.getAccessibleContext().setAccessibleName(explanation);
-    actionReason.setVisible(rollbackExplanation != null);
+    actionReason.setVisible(showExplanation);
   }
 
   /// Selection metadata can name a receipt for retry. Only inspected data can name a command
   /// target.
   private record ReceiptActions(
-      String receiptId, String version, String rollbackRefusal, String checkRefusal) {
+      String receiptId, String version, String rollbackRefusal, RecordedStatus status) {
+    boolean rolledBackApply() {
+      return status.kind().equals("apply") && status.state().equals("rolled_back");
+    }
+
+    String checkRefusal() {
+      return ReceiptEligibility.checkReason(status);
+    }
+
     static ReceiptActions of(ReceiptInspection.Result result) {
       var receipt = result.receipt();
       return new ReceiptActions(
           receipt.receiptId(),
           result.version(),
           ReceiptEligibility.rollbackReason(receipt),
-          ReceiptEligibility.checkReason(receipt.recordedStatus()));
+          receipt.recordedStatus());
     }
   }
 
@@ -312,10 +349,6 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     button.setEnabled(reason == null);
     button.setToolTipText(reason);
     button.getAccessibleContext().setAccessibleDescription(reason);
-  }
-
-  private static String count(long cells) {
-    return String.format(java.util.Locale.ROOT, "%,d %s", cells, cells == 1 ? "cell" : "cells");
   }
 
   private static String shortReceiptId(String id) {

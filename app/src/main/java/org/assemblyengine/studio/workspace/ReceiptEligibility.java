@@ -6,9 +6,10 @@ import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 /// Rules about one inspected receipt. Rollback also needs the recorded store relationships.
 final class ReceiptEligibility {
   private static final String CHOOSE_COMPLETED_APPLY = " Choose a completed Apply receipt.";
-  static final String CHECK_ROLLBACK = "This is a rollback receipt." + CHOOSE_COMPLETED_APPLY;
+  static final String CHECK_ROLLBACK =
+      "This is a rollback receipt. Check requires a completed Apply receipt.";
   static final String CHECK_ROLLED_BACK =
-      "This Apply has been rolled back." + CHOOSE_COMPLETED_APPLY;
+      "This Apply has been rolled back. Check requires a completed Apply receipt.";
   static final String CHECK_FAILED =
       "This receipt records an Apply failure." + CHOOSE_COMPLETED_APPLY;
   static final String CHECK_PREPARED =

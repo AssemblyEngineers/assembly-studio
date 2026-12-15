@@ -138,8 +138,19 @@ final class FrozenReviewFacts extends StudioPanel {
   private static void addRollbackFacts(Rows facts, MutationReview review) {
     var receipt = review.receiptMetadata().orElseThrow();
     var scope = review.rollbackScope().orElseThrow();
-    if (review.mode() == MutationReview.Mode.ROLLBACK_STAGED) addStagedRollbackFacts(facts, scope);
+    boolean staged = review.mode() == MutationReview.Mode.ROLLBACK_STAGED;
+    if (staged) addStagedRollbackFacts(facts, scope);
     else addSingleRollbackFacts(facts, review, receipt);
+    facts.row("Reversal request", RollbackReport.reviewRequest(scope.total()));
+    facts.row(
+        "World read",
+        "The optional world read lets Results compare cells requested for reversal with the"
+            + " original block states recorded by the rollback. Cells left alone have a separate count.");
+    facts.row(
+        "Afterwards",
+        staged
+            ? "The engine starts with the last stage and saves a receipt for each finished stage."
+            : "A rollback receipt records the result.");
     facts.exact("Target receipt", review.artifact());
     facts.exact("Original server", receipt.originalServer());
     String server = review.server().name();
@@ -151,9 +162,9 @@ final class FrozenReviewFacts extends StudioPanel {
     // The selected receipt can account for only one stage. Show the whole scope up front.
     var total = scope.total();
     facts.row(
-        "Scope",
+        "Original Apply scope",
         total.isPresent()
-            ? total.getAsLong() + " cells across " + stages(scope.stages().size())
+            ? RollbackReport.cells(total.getAsLong()) + " across " + stages(scope.stages().size())
             : "Total unknown. "
                 + (scope.complete()
                     ? "A receipt's cell count is not recorded."
@@ -165,20 +176,17 @@ final class FrozenReviewFacts extends StudioPanel {
           CommandDefaults.shortId(stage.receipt())
               + " · "
               + (stage.cells().isPresent()
-                  ? stage.cells().getAsLong() + " cells"
+                  ? RollbackReport.cells(stage.cells().getAsLong())
                   : "cells not recorded"));
-    facts.row(
-        "Afterwards", "Each stage gets a rollback receipt. The stages are rolled back last first.");
   }
 
   private static void addSingleRollbackFacts(
       Rows facts, MutationReview review, MutationArtifactInspection.Receipt receipt) {
-    if (receipt.clearedCells().isPresent() && receipt.cells().isPresent()) {
-      facts.exact(
-          "Writes",
-          Long.toString(receipt.cells().getAsLong() - receipt.clearedCells().getAsLong()));
-      facts.exact("Clears", Long.toString(receipt.clearedCells().getAsLong()));
-    }
+    facts.row(
+        "Original Apply scope",
+        receipt.cells().isPresent()
+            ? RollbackReport.cells(receipt.cells().getAsLong())
+            : "Cell count unknown.");
     if (receipt.stage().isPresent()) {
       int known = remainingStages(review, receipt);
       facts.row(
@@ -186,10 +194,9 @@ final class FrozenReviewFacts extends StudioPanel {
           "Stage "
               + (receipt.stage().getAsLong() + 1)
               + (known > 0
-                  ? ". " + stages(known) + " of this plan stay applied."
-                  : ". Only this stage is rolled back."));
+                  ? ". The site still records " + stages(known) + " of this plan as applied."
+                  : ". Only this stage is in scope."));
     }
-    facts.row("Afterwards", "A new receipt records the roll back.");
   }
 
   private static void addConnectionFacts(Rows facts, MutationReview review, String recordDate) {
@@ -218,8 +225,8 @@ final class FrozenReviewFacts extends StudioPanel {
         var total = scope.total();
         yield total.isPresent()
             ? "Roll back "
-                + total.getAsLong()
-                + " cells across "
+                + RollbackReport.cells(total.getAsLong())
+                + " across "
                 + stages(scope.stages().size())
                 + " on "
                 + server
@@ -228,8 +235,10 @@ final class FrozenReviewFacts extends StudioPanel {
       }
       case ROLLBACK -> {
         var cells = review.receiptMetadata().orElseThrow().cells();
+        if (cells.isPresent() && cells.getAsLong() == 0)
+          yield "Roll back the Apply on " + server + ".";
         yield "Roll back "
-            + (cells.isPresent() ? cells.getAsLong() + " cells" : "recorded cells")
+            + (cells.isPresent() ? RollbackReport.cells(cells.getAsLong()) : "the recorded Apply")
             + " on "
             + server
             + ".";

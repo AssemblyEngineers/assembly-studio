@@ -1924,29 +1924,31 @@ final class MutationPanel extends DialogScaffold {
               + " recorded"
               + run.evidence().map(seen -> " on " + Dates.format(seen.observedAt())).orElse("")
               + ".";
-    var changes = ReportedChanges.from(result, review.server().name());
-    reportedReceipt = changes.receipt();
-    say(summary, guidance(run, name, result.status()) + changes.text());
+    var report = ReportedResult.from(result, review);
+    reportedReceipt = report.receipt();
+    say(summary, guidance(run, name, result.status()) + report.text());
   }
 
   /// Process output can identify a receipt even when its local evidence still needs recovery.
-  private record ReportedChanges(String receipt, String text) {
-    static ReportedChanges from(MutationOutcome.Result result, String server) {
+  private record ReportedResult(String receipt, String text) {
+    static ReportedResult from(MutationOutcome.Result result, MutationReview review) {
       var events = result.reportedEvents();
-      if (events == null) return new ReportedChanges(null, "");
+      if (events == null) return new ReportedResult(null, "");
       var terminal = events.reportedTerminal();
       String receipt = terminal == null ? null : terminal.receiptId();
-      String text = terminalText(terminal, result.status(), server);
+      var text = new StringBuilder(terminalText(terminal, result.status(), review.server().name()));
+      if (review.mode() != MutationReview.Mode.APPLY)
+        RollbackReport.appendProcess(text, result, false);
       var stages = events.reportedStages();
       if (!stages.isEmpty()) {
         if (receipt == null) receipt = stages.getLast().receiptId();
-        text +=
-            "\nFinished stages: "
-                + stages.stream()
+        text.append("\nFinished stages: ")
+            .append(
+                stages.stream()
                     .map(s -> Long.toString(s.stage() + 1))
-                    .collect(java.util.stream.Collectors.joining(", "));
+                    .collect(java.util.stream.Collectors.joining(", ")));
       }
-      return new ReportedChanges(receipt, text);
+      return new ReportedResult(receipt, text.toString());
     }
 
     private static String terminalText(
@@ -1959,7 +1961,11 @@ final class MutationPanel extends DialogScaffold {
       String text = "\nServer: " + server;
       if (terminal.receiptId() != null)
         text += "\nReceipt: " + CommandDefaults.shortId(terminal.receiptId());
-      if (terminal.cells() != null) text += "\nReported changes: " + terminal.cells() + " cells.";
+      if (terminal.rollsBack() == null && terminal.cells() != null)
+        text +=
+            "\nThe engine reported "
+                + RollbackReport.cells(terminal.cells())
+                + " in the Apply request.";
       return text;
     }
   }
@@ -1973,8 +1979,8 @@ final class MutationPanel extends DialogScaffold {
           + review.server().name()
           + ". Check and stop the command and its child processes before trying again. Its output does not prove what changed in the world.";
     if (needsRecovery(run))
-      return "Inspect the saved command results before trying again. Studio cannot"
-          + " confirm the full change from the saved receipts.";
+      return "Inspect the saved command results before trying again. Studio could not"
+          + " confirm the complete report against the saved receipts.";
     if (status != MutationOutcome.Status.REPORTED_SUCCESS)
       return "Some cells may already have changed on "
           + review.server().name()
@@ -2056,22 +2062,32 @@ final class MutationPanel extends DialogScaffold {
           + r.planId()
           + "\nRecorded dimension: "
           + r.dimension()
-          + "\nRecorded cells: "
-          + (r.cells().isPresent() ? Long.toString(r.cells().getAsLong()) : "Not recorded")
+          + "\nOriginal Apply request: "
+          + (r.cells().isPresent()
+              ? RollbackReport.cells(r.cells().getAsLong())
+              : "Cell count unknown")
           + "\nRecorded stage: "
-          + (r.stage().isPresent() ? Long.toString(r.stage().getAsLong()) : "Not recorded")
+          + (r.stage().isPresent() ? Long.toString(r.stage().getAsLong() + 1) : "Not recorded")
           + "\nLive review present: "
           + r.liveReviewPresent()
-          + (review.mode() == MutationReview.Mode.ROLLBACK_STAGED
-              ? "\nRecorded completed stage candidates, in reverse order: "
-                  + review.receiptStore().stagedCandidates(r.planId()).stream()
-                      .map(candidate ->
-                          candidate.id() + " (stage " + candidate.stage().orElseThrow() + ")")
-                      .toList()
-                  + "\nCandidates describe local records, not eligibility or guaranteed execution scope."
-              : "");
+          + (review.mode() == MutationReview.Mode.ROLLBACK_STAGED ? reviewedStages(review) : "");
     }
     return "";
+  }
+
+  private static String reviewedStages(MutationReview review) {
+    var text = new StringBuilder("\nOriginal Apply receipts in rollback order");
+    for (var stage : review.rollbackScope().orElseThrow().stages())
+      text.append('\n')
+          .append(stage.label())
+          .append(" · ")
+          .append(stage.receipt())
+          .append(" · ")
+          .append(
+              stage.cells().isPresent()
+                  ? RollbackReport.cells(stage.cells().getAsLong())
+                  : "cell count unknown");
+    return text.toString();
   }
 
   private String outcome(MutationRuns.Run run) {
@@ -2085,18 +2101,7 @@ final class MutationPanel extends DialogScaffold {
     var observation = run.observation().orElseThrow();
     if (observation.cancellationRequested()) text.append("\nCancellation was requested.");
     if (observation.deadlineReached()) text.append("\nThe local time limit was reached.");
-    var events = result.reportedEvents();
-    if (events != null) {
-      for (var stage : events.reportedStages().stream().limit(32).toList())
-        text.append("\nReported stage ")
-            .append(stage.stage())
-            .append(": receipt ")
-            .append(stage.receiptId())
-            .append(", cells ")
-            .append(stage.cells());
-      if (events.reportedStages().size() > 32) text.append("\nAdditional reported stages omitted.");
-      MutationEventDisplay.appendTerminal(text, events.reportedTerminal());
-    }
+    MutationEventDisplay.appendReport(text, result, run.review().mode());
     run.evidence()
         .ifPresent(evidence -> {
           text.append("\n\nLocal records read at ").append(evidence.observedAt());

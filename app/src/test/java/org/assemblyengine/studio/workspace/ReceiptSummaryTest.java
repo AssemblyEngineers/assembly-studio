@@ -2,16 +2,19 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -20,9 +23,11 @@ import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -31,6 +36,7 @@ class ReceiptSummaryTest {
   private static final String APPLIED = "r-000000000001";
   private static final String ROLLBACK = "r-000000000002";
   private static final String INDEX_ONLY = "r-000000000003";
+  private static final String LAST_STAGE_ROLLBACK = "r-000000000004";
 
   @ParameterizedTest
   @EnumSource(Theme.class)
@@ -61,6 +67,53 @@ class ReceiptSummaryTest {
 
     SwingUtilities.invokeAndWait(
         () -> assertReadFailures(pane.get(), indexOnly, mismatched, requests));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void zeroRequestAndLeftCellsAreVisibleTogether(Theme theme, @TempDir Path temporary)
+      throws Exception {
+    var selected = allLeftReceipt(temporary);
+    var pane = new AtomicReference<ReceiptSummary>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var summary = new ReceiptSummary(id -> {}, id -> {}, id -> {});
+      summary.viewportChanged(320);
+      summary.showReceipt(selected.metadata(), selected.result());
+      assertEquals("0 cells requested for reversal", label(summary, "receiptCells").getText());
+      var left = named(summary, "receiptRollbackDetails", JTextArea.class);
+      assertTrue(left.isVisible());
+      assertTrue(left.getText().contains("The receipt records 2 cells left in place."));
+      assertTrue(
+          left.getText().contains("the block changed after Apply. Positions include (3, 1, 1)."));
+      assertTrue(
+          left.getText()
+              .contains(
+                  "another cell in the same unit was left in place. Positions include (3, 0, 1)."));
+      assertEquals(left.getText(), left.getAccessibleContext().getAccessibleName());
+      pane.set(summary);
+    });
+    ReviewScreenshotTest.shoot(
+        "receipt-summary-rollback-left", theme, pane.get(), new Dimension(320, 395));
+  }
+
+  private static SelectedReceipt allLeftReceipt(Path site) throws Exception {
+    var source = Path.of("src/test/resources/mutation-evidence/receipt/staged-rolled-back");
+    Path relative = Path.of("receipts", LAST_STAGE_ROLLBACK, "receipt.json");
+    var receipt = new TreeMap<>(Json.object(Json.read(source.resolve(relative))));
+    receipt.remove("request");
+    receipt.remove("result");
+    receipt.put("dimension", "minecraft:overworld");
+    receipt.put(
+        "left",
+        Json.parse(
+            """
+            [{"at":[3,0,1],"cause":"unit"},{"at":[3,1,1],"cause":"changed"}]
+            """));
+    var file = site.toRealPath().resolve(relative);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, Json.encode(receipt));
+    return read(site.toRealPath(), LAST_STAGE_ROLLBACK);
   }
 
   private static void assertCompletedApply(
@@ -119,6 +172,7 @@ class ReceiptSummaryTest {
     check.doClick(0);
     summary.showReceipt(rolledBack.metadata(), rolledBack.result());
     assertEquals("Roll back recorded", label(summary, "receiptState").getText());
+    assertEquals("256 cells requested for reversal", label(summary, "receiptCells").getText());
     var actionReason = named(summary, "receiptActionReason", JTextArea.class);
     assertEquals("A roll back cannot itself be rolled back.", actionReason.getText());
     assertTrue(actionReason.isVisible());
@@ -128,18 +182,45 @@ class ReceiptSummaryTest {
     assertEquals("Roll back", label(summary, "receiptKind").getText());
     assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
     assertFalse(rollback.isEnabled());
-    assertFalse(check.isEnabled());
-    assertEquals(ReceiptEligibility.CHECK_ROLLBACK, check.getToolTipText());
+    assertCheckRefusal(
+        summary,
+        ROLLBACK,
+        APPLIED,
+        "This is a rollback receipt. Check requires a completed Apply receipt.");
     rollback.doClick(0);
     check.doClick(0);
 
     summary.showReceipt(undone.metadata(), undone.result());
     assertEquals("Rolled back", label(summary, "receiptState").getText());
-    assertEquals("This Apply has been rolled back already.", actionReason.getText());
+    assertFalse(actionReason.isVisible());
+    assertEquals("", actionReason.getText());
+    assertFalse(named(summary, "receiptRollbackDetails", JTextArea.class).isVisible());
     assertEquals("Apply", label(summary, "receiptKind").getText());
+    assertFalse(rollback.isEnabled());
+    assertEquals(
+        "This Apply has been rolled back already.",
+        rollback.getAccessibleContext().getAccessibleDescription());
+    assertCheckRefusal(
+        summary,
+        APPLIED,
+        ROLLBACK,
+        "This Apply has been rolled back. Check requires a completed Apply receipt.");
+    rollback.doClick(0);
+    check.doClick(0);
+  }
+
+  private static void assertCheckRefusal(
+      ReceiptSummary summary, String selected, String other, String reason) {
+    var check = named(summary, "receiptCheck", JButton.class);
+    var note = named(summary, "receiptNote", JTextArea.class);
     assertFalse(check.isEnabled());
-    assertEquals(ReceiptEligibility.CHECK_ROLLED_BACK, check.getToolTipText());
-    assertEquals(check.getToolTipText(), named(summary, "receiptNote", JTextArea.class).getText());
+    assertEquals(reason, note.getText());
+    assertEquals(reason, note.getAccessibleContext().getAccessibleName());
+    assertEquals(reason, check.getToolTipText());
+    assertEquals(reason, check.getAccessibleContext().getAccessibleDescription());
+    assertEquals(reason, summary.checkRefusal(selected));
+    assertNull(
+        summary.checkRefusal(other), "a read cannot decide Check eligibility for another receipt");
   }
 
   private static void assertReadFailures(
@@ -187,7 +268,10 @@ class ReceiptSummaryTest {
   }
 
   private static SelectedReceipt read(String fixture, String id) {
-    var site = FIXTURES.resolve(fixture);
+    return read(FIXTURES.resolve(fixture), id);
+  }
+
+  private static SelectedReceipt read(Path site, String id) {
     var metadata =
         SiteArtifacts.read(site).receipts().stream()
             .filter(receipt -> receipt.id().equals(id))

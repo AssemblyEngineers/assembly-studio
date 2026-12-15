@@ -272,7 +272,7 @@ public final class MutationEvidence {
             id, Status.MISMATCH, "Original apply is not recorded as rolled back and indexed");
       var inspected = ReceiptInspection.inspect(review.site(), id);
       if (inspected.receipt() == null)
-        return new Match(id, Status.UNKNOWN, "Receipt request evidence unavailable");
+        return new Match(id, Status.UNKNOWN, "Studio couldn’t read the request for this receipt.");
       return matchCellEvidence(event, receipt, inspected.receipt());
     }
 

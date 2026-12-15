@@ -42,6 +42,44 @@ class RecoveryPanelTest {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
   }
 
+  @Test
+  void completedRollbackPointsToResultsAfterTheReviewedRead(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(27, 10, 10, 7);
+    fixture.saveApplied(plan, 10, 10, 7);
+    fixture.prepareReversal(plan, false);
+    fixture.reply(
+        """
+        {"event":"started","command":"rollback","server":"sandbox","receipt_id":"r-000000000003"}
+        {"event":"finished","receipt_id":"r-000000000004","rolls_back":"r-000000000003","path":"receipts/r-000000000004","cells":7}
+        """);
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.ROLLBACK,
+            fixture.engines.current().orElseThrow(),
+            fixture.site,
+            fixture.config,
+            StagedOperationFixture.SERVER,
+            StagedOperationFixture.THIRD);
+    var runs = new MutationRuns();
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = new RecoveryPanel(fixture.site, runs, RecoveryInspection::inspect);
+      try {
+        var text = runDetails(panel).getText();
+        assertTrue(text.contains("The engine reported 7 cells requested for reversal."), text);
+        assertTrue(
+            text.contains("See the rollback’s Results once the reviewed world read finishes."));
+        assertFalse(text.contains("snapshot from before"));
+        assertFalse(text.contains("Choose a completed Apply receipt"));
+      } finally {
+        panel.close();
+      }
+    });
+  }
+
   private static Component named(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;

@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.nio.file.Files;
@@ -26,7 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.Engine;
@@ -35,6 +38,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -1022,7 +1026,7 @@ class MutationPanelTest {
         """
         #!/bin/sh
         printf '%s\n' '{"command":"rollback","event":"started","receipt_id":"r-000000000001","server":"sandbox"}'
-        printf '%s\n' '{"cells":183,"event":"finished","path":"receipts/r-000000000003","receipt_id":"r-000000000003","rolls_back":"r-000000000001"}'
+        printf '%s\n' '{"cells":0,"event":"finished","path":"receipts/r-000000000003","receipt_id":"r-000000000003","rolls_back":"r-000000000001","left":[{"at":[3,-1,1],"cause":"changed"},{"at":[3,0,1],"cause":"unit"},{"at":[3,1,1],"cause":"changed"}]}'
         """);
     assertTrue(engine.toFile().setExecutable(true));
     String rolledBack = "r-000000000001";
@@ -1030,13 +1034,14 @@ class MutationPanelTest {
     var panel = new MutationPanel[1];
     var handed = new java.util.ArrayList<OperationFollowThrough.Operation>();
     var refresh = new java.util.ArrayList<Boolean>();
+    var runs = new MutationRuns();
     SwingUtilities.invokeAndWait(() -> {
       var p =
           panel[0] =
               new MutationPanel(
                   site,
                   null,
-                  new MutationRuns(),
+                  runs,
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
                   MutationReview::capture);
@@ -1069,8 +1074,32 @@ class MutationPanelTest {
       assertTrue(refresh.isEmpty(), "no automatic refresh without the reported receipt");
       assertTrue(handed.isEmpty(), "a process report alone must not start the follow-up reads");
       assertReportedRollbackSurvivesRefresh(panel[0], site, config);
+      assertRecoveredRollback(site, runs);
     } finally {
       SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
+  private void assertRecoveredRollback(Path site, MutationRuns runs) throws Exception {
+    var panel =
+        SwingTestSignals.onEdt(() -> new RecoveryPanel(site, runs, RecoveryInspection::inspect));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var details = ((javax.swing.JTextArea) named(panel, "recoveryRunDetails")).getText();
+        assertTrue(details.contains("The engine reported 0 cells requested for reversal."));
+        assertTrue(details.contains("The engine reported 3 cells left in place."));
+        assertTrue(
+            details.contains(
+                "1 cell left because another cell in the same unit was left in place"));
+        assertTrue(details.contains("(3, 0, 1)"));
+        assertTrue(
+            details.indexOf("Saved local results read at") > details.indexOf("3 cells left"));
+        assertTrue(details.indexOf("Command:\n") > details.indexOf("Saved local results read at"));
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "recovery-rollback-report", panel, panel.getPreferredSize());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
@@ -1083,8 +1112,22 @@ class MutationPanelTest {
       var reads = (javax.swing.text.JTextComponent) named(p, "mutationFollowCommandPreview");
       assertTrue(reads.getText().contains("fetch snapshot"), reads.getText());
       assertTrue(reads.getText().contains("fetch registry"), reads.getText());
-      ((JCheckBox) named(p, "mutationAcknowledgement")).doClick();
-      ((JButton) named(p, "mutationSubmit")).doClick();
+      var acknowledge = (JCheckBox) named(p, "mutationAcknowledgement");
+      var submit = (JButton) named(p, "mutationSubmit");
+      assertTrue(acknowledge.isFocusable());
+      assertFalse(submit.isEnabled());
+      assertNull(p.defaultButton());
+      for (var key : List.of("pressed SPACE", "released SPACE")) {
+        var binding =
+            acknowledge.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key));
+        var action = acknowledge.getActionMap().get(binding);
+        assertNotNull(action, key);
+        action.actionPerformed(new ActionEvent(acknowledge, ActionEvent.ACTION_PERFORMED, key));
+      }
+      assertTrue(acknowledge.isSelected());
+      assertTrue(submit.isEnabled());
+      assertNull(p.defaultButton());
+      submit.doClick();
     });
   }
 
@@ -1105,7 +1148,12 @@ class MutationPanelTest {
       var summary = (javax.swing.JTextArea) named(p, "mutationSummary");
       assertTrue(summary.isVisible());
       assertTrue(summary.getText().contains("Receipt: r-3"), summary.getText());
-      assertTrue(summary.getText().contains("Reported changes: 183 cells."));
+      assertTrue(summary.getText().contains("The engine reported 0 cells requested for reversal."));
+      assertTrue(summary.getText().contains("The engine reported 3 cells left in place."));
+      assertTrue(summary.getText().contains("2 cells left because the block changed after Apply."));
+      var details = ((javax.swing.JTextArea) named(p, "mutationArguments")).getText();
+      assertTrue(details.contains("The engine reported 3 cells left in place."));
+      assertTrue(details.contains("(3, -1, 1), (3, 1, 1)"));
       assertTrue(summary.getText().contains("Inspect the saved command results"));
       assertTrue(showsText(p, "The engine reported completion"));
       assertEquals("Review the saved command results.", p.headingText());

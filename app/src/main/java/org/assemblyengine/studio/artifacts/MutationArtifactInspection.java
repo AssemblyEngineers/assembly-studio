@@ -120,7 +120,7 @@ public final class MutationArtifactInspection {
       ReceiptSchema.validate(receipt);
       if (!id.equals(receipt.get("receipt_id"))) return refused("Receipt identity changed");
       String dimension;
-      OptionalLong cells = OptionalLong.empty();
+      OptionalLong cells;
       if (receipt.containsKey("request")) {
         byte[] bytes = readBytes(dir.resolve("request.json"), 1_048_576);
         if (!fingerprint(bytes).equals(receipt.get("request")))
@@ -133,7 +133,11 @@ public final class MutationArtifactInspection {
         long count = 0;
         for (Object unit : (List<?>) request.get("units")) count += ((List<?>) unit).size();
         cells = OptionalLong.of(count);
-      } else dimension = (String) receipt.get("dimension");
+      } else {
+        // Full receipt inspection checked that there was no request file without a fingerprint.
+        dimension = (String) receipt.get("dimension");
+        cells = OptionalLong.of(0);
+      }
       Path review = dir.resolve("review.json");
       if (Files.isSymbolicLink(review)) return refused("Symbolic link in receipt review");
       boolean present = Files.exists(review, LinkOption.NOFOLLOW_LINKS);

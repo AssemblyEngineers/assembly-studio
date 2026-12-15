@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -14,9 +13,9 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.cli.Invocation;
-import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -167,17 +166,16 @@ final class RecoveryPanel extends DialogScaffold {
       return;
     }
     var review = run.review();
-    var text = new StringBuilder();
-    text.append("Command:\n")
-        .append(new Invocation(review.executable(), review.site(), review.arguments()).preview());
-    text.append("\nServer: ")
-        .append(review.server().name())
-        .append("\nPlan or receipt: ")
-        .append(review.artifact());
+    var text = new StringBuilder("Server: ").append(review.server().name());
     if (run.running()) appendRunning(text, run);
     else appendFinished(text, run);
+    text.append("\n\nProcess reports and local records do not prove the current world state. ");
+    if (review.mode() == MutationReview.Mode.APPLY)
+      text.append("Fetch a new world snapshot to check an Apply receipt. ");
     text.append(
-        "\n\nProcess reports and local records do not prove the current world state. Fetch a new world snapshot to check a receipt. If a command may still be running, check and stop it and its child processes before trying again.");
+        "If a command may still be running, check and stop it and its child processes before trying again.");
+    text.append("\n\nCommand:\n")
+        .append(new Invocation(review.executable(), review.site(), review.arguments()).preview());
     runDetails.setText(text.toString());
     runDetails.setCaretPosition(0);
   }
@@ -196,14 +194,17 @@ final class RecoveryPanel extends DialogScaffold {
     var result =
         MutationOutcome.interpret(
             observation, review.mode(), review.artifact(), review.server().name());
-    text.append("\nStatus: ")
-        .append(historyStatus(result.status()))
-        .append(" (events: ")
-        .append(result.completeness().name().toLowerCase(Locale.ROOT).replace('_', ' '))
-        .append(")\n")
-        .append(result.summary());
+    boolean reportedSuccess = result.status() == MutationOutcome.Status.REPORTED_SUCCESS;
+    boolean apply = review.mode() == MutationReview.Mode.APPLY;
+    text.append("\nStatus: ").append(historyStatus(result.status()));
+    if (result.completeness() == MutationOutcome.Completeness.PARTIAL)
+      text.append("\nOnly part of the engine report could be used.");
+    if (!reportedSuccess) text.append('\n').append(result.summary());
+    else if (!apply)
+      text.append("\nSee the rollback’s Results once the reviewed world read finishes.");
     appendProcessFlags(text, observation.cancellationRequested(), observation.deadlineReached());
-    if (result.reportedEvents() != null) appendReportedEvents(text, result.reportedEvents());
+    MutationEventDisplay.appendReport(text, result, review.mode());
+    if (reportedSuccess && apply) text.append("\n\n").append(result.summary());
     run.evidence().ifPresent(evidence -> appendLocalEvidence(text, evidence));
   }
 
@@ -211,19 +212,6 @@ final class RecoveryPanel extends DialogScaffold {
       StringBuilder text, boolean cancellationRequested, boolean deadlineReached) {
     if (cancellationRequested) text.append("\nCancellation was requested.");
     if (deadlineReached) text.append("\nThe local time limit was reached.");
-  }
-
-  private static void appendReportedEvents(StringBuilder text, MutationEvents.Evidence events) {
-    for (var stage : events.reportedStages().stream().limit(DISPLAY_LIMIT).toList())
-      text.append("\nReported stage ")
-          .append(stage.stage())
-          .append(": receipt ")
-          .append(stage.receiptId())
-          .append(", cells ")
-          .append(stage.cells());
-    if (events.reportedStages().size() > DISPLAY_LIMIT)
-      text.append("\nAdditional reported stages omitted.");
-    MutationEventDisplay.appendTerminal(text, events.reportedTerminal());
   }
 
   private static void appendLocalEvidence(StringBuilder text, MutationEvidence.Result evidence) {
