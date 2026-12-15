@@ -391,7 +391,10 @@ public final class DrawingPrompt extends StudioPanel {
                 : workerResult;
     if (session.footprintLevelStep()
         && (!measurementState.visible()
-            || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)) {
+            || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)
+        // A pending input is accepted separately, and a refused drawing cannot submit its level.
+        && !measurementState.typing()
+        && session.finishRefusal() == null) {
       var level = session.footprintLevelText();
       if (level != null)
         label +=

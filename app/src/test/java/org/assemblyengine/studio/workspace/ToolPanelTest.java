@@ -142,6 +142,8 @@ class ToolPanelTest {
     assertEquals(UNREACHABLE_LEVEL, measurement.invalidMessage());
 
     var finish = finishButton(prompt);
+    assertEquals("Add pad", finish.getText());
+    assertTrue(finish.getToolTipText().startsWith("Add pad (Enter)"));
     switch (command) {
       case ENTER -> press(focus, canvas, KeyEvent.VK_ENTER);
       case BUTTON -> finish.doClick(0);
@@ -191,6 +193,7 @@ class ToolPanelTest {
         coordinates.setText("-61");
         input.setText("-59");
         assertFinishRefused(ui, finish, "Press Enter to accept the typed measurement.");
+        assertEquals("Add pad", finish.getText());
         enter(input);
         assertEquals("-59", ui.panel.session().footprintLevelText());
         assertFinishRefused(ui, finish, "Submit the typed value or clear the field first.");
@@ -216,10 +219,54 @@ class ToolPanelTest {
         var prompt = openPad(ui, padDraft(level, new ArrayList<>()));
         prompt.measurementField().input().setText("-60");
         assertFinishRefused(ui, finishButton(prompt), UNREACHABLE_LEVEL);
+        assertEquals("Add pad", finishButton(prompt).getText());
       });
       ReviewScreenshotTest.shootEveryTheme(
           "drawing-pad-level-refused", ui.view, new Dimension(380, 420));
     }
+  }
+
+  @Test
+  void validUncommittedLevelDoesNotNameThePreviousDefault() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var ui = new ToolPanelHarness(recordedTools())) {
+        var written = new ArrayList<MemberValue>();
+        var prompt =
+            openPad(
+                ui,
+                padDraft(padLevel(-61, ignored -> Optional.of(new LevelRange(-61, -60))), written));
+        var finish = finishButton(prompt);
+        assertTrue(finish.getToolTipText().startsWith("Add pad at level -61 (default)"));
+        var input = prompt.measurementField().input();
+        input.setText("-60");
+        assertFinishRefused(ui, finish, "Press Enter to accept the typed measurement.");
+        assertEquals("Add pad", finish.getText());
+        finish.doClick(0);
+        assertTrue(written.isEmpty());
+        enter(input);
+        assertEquals(List.of(new MemberValue.IntegerValue(-60)), written);
+        assertNull(ui.panel.session().hostDraft());
+      }
+    });
+  }
+
+  @Test
+  void refusedAppliedDefaultIsNotNamedByTheFinishAction() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var ui = new ToolPanelHarness(recordedTools())) {
+        var written = new ArrayList<MemberValue>();
+        var prompt =
+            openPad(
+                ui,
+                padDraft(padLevel(-60, ignored -> Optional.of(new LevelRange(-61, -61))), written));
+        var finish = finishButton(prompt);
+        assertFinishRefused(ui, finish, UNREACHABLE_LEVEL);
+        assertEquals("Add pad", finish.getText());
+        assertTrue(finish.getToolTipText().startsWith("Add pad (Enter)"));
+        finish.doClick(0);
+        assertTrue(written.isEmpty());
+      }
+    });
   }
 
   @Test
