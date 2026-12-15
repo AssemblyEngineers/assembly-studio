@@ -38,6 +38,7 @@ import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.undo.UndoManager;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
@@ -57,6 +58,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CellEditorWorkspaceTest {
   private static final String CHOOSE = "studio.choose-block";
@@ -428,11 +430,7 @@ class CellEditorWorkspaceTest {
     var contents = Files.readAllBytes(registry);
     var surface = open(local, Theme.LIGHT);
     try {
-      connect(local);
-      String digest = registry.getFileName().toString().replace(".json", "");
-      ((LanguageServerSession) local.lsp())
-          .setContext(Change.KEEP, Change.select(digest))
-          .get(12, TimeUnit.SECONDS);
+      selectBlockList(local, registry);
       surface.inspect(BLOCKS, "first");
       assertEquals(registry, onEdt(surface.view()::blockListFile));
 
@@ -463,15 +461,67 @@ class CellEditorWorkspaceTest {
       });
 
       Files.write(registry, contents);
-      edt(() -> surface.choose().doClick(0));
+      edt(() -> {
+        surface.block().setText(DIRT);
+        surface.choose().doClick(0);
+      });
       await("restored list picker", () -> surface.picker().get() != null);
       edt(() -> chooseDirt(surface.picker().get()));
       await(
-          "picked block written",
+          "picked block written when it matches the draft",
           () -> surface.view().editorPanel().currentText().equals(firstBlock(DIRT)));
     } finally {
       surface.close();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
+  void choosingTheWrittenBlockReplacesOnlyTheDraftAfterVerification(
+      boolean listChanged, @TempDir Path site) throws Exception {
+    var local = localSite(site);
+    var registry = storedRegistry(site);
+    var surface = open(local, Theme.LIGHT);
+    try {
+      selectBlockList(local, registry);
+      surface.inspect(BLOCKS, "first");
+      var draftUndo = new UndoManager();
+      edt(() -> {
+        var field = surface.block();
+        field.setText(DIRT);
+        field.getDocument().addUndoableEditListener(draftUndo);
+        surface.choose().doClick(0);
+      });
+      await("block picker opened over a draft", () -> surface.picker().get() != null);
+      if (listChanged) Files.writeString(registry, "{}");
+      edt(() -> {
+        var picker = surface.picker().get();
+        picker.search().setText(STONE);
+        picker.results().setSelectedValue(STONE, true);
+        assertEquals(STONE, picker.results().getSelectedValue());
+        key(picker.search(), "ENTER");
+      });
+      if (listChanged)
+        await("changed list refused", () -> surface.notice().contains("couldn’t verify"));
+      else await("written block in the field", () -> STONE.equals(surface.block().getText()));
+      edt(() -> {
+        assertEquals(SOURCE, surface.view().editorPanel().currentText());
+        assertNotNull(surface.view().unavailableReason("edit.undo-workspace-edit"));
+        assertEquals(listChanged ? DIRT : STONE, surface.block().getText());
+        assertEquals(!listChanged, draftUndo.canUndo());
+        while (draftUndo.canUndo()) draftUndo.undo();
+        assertEquals(DIRT, surface.block().getText());
+      });
+    } finally {
+      surface.close();
+    }
+  }
+
+  private static void selectBlockList(DemoSite local, Path registry) throws Exception {
+    String digest = registry.getFileName().toString().replace(".json", "");
+    connect(local).setContext(Change.KEEP, Change.select(digest)).get(12, TimeUnit.SECONDS);
   }
 
   private static void rejectsChangedDraft(Surface surface) throws Exception {

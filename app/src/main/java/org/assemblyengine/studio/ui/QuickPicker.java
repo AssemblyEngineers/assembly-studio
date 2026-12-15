@@ -50,6 +50,16 @@ public final class QuickPicker<T> extends StudioPanel {
   /// The most rows the list shows before it scrolls.
   public static final int MAX_ROWS = 10;
 
+  /// Whether a choice dismisses the picker and where focus should return.
+  public enum Choice {
+    /// Leaves the picker open.
+    KEEP_OPEN,
+    /// Closes the picker with the same focus restoration as Escape.
+    CLOSE,
+    /// Closes the picker and gives the anchor priority when returning focus.
+    CLOSE_TO_ANCHOR
+  }
+
   /// The keys of what was chosen lately, newest first.
   public static final class Recents {
     private final int limit;
@@ -79,7 +89,7 @@ public final class QuickPicker<T> extends StudioPanel {
   private final Function<T, String> alias;
   private final Function<T, String> key;
   private final Recents recents;
-  private final Predicate<T> choose;
+  private final Function<T, Choice> choose;
   private final Function<T, ListRows.Cell> cells;
   private int displayLimit = Integer.MAX_VALUE;
   private boolean matchesCapped;
@@ -112,7 +122,7 @@ public final class QuickPicker<T> extends StudioPanel {
   private final java.util.function.Function<Boolean, String> emptyMessage;
   private Supplier<Runnable> start = () -> () -> {};
   private Runnable stop = () -> {};
-  private Window acceptedIn;
+  private Window returnToAnchorFrom;
 
   /// @param name the prefix of the names of the field (`Search`), the list (`List`) and the message
   ///   (`Message`)
@@ -137,6 +147,31 @@ public final class QuickPicker<T> extends StudioPanel {
       Recents recents,
       java.util.function.Function<Boolean, String> emptyMessage,
       Predicate<T> choose) {
+    this(
+        item -> choose.test(item) ? Choice.CLOSE : Choice.KEEP_OPEN,
+        name,
+        placeholder,
+        candidates,
+        text,
+        alias,
+        key,
+        cells,
+        recents,
+        emptyMessage);
+  }
+
+  /// Creates a picker whose choice handler can give the anchor priority when closing.
+  public QuickPicker(
+      Function<T, Choice> choose,
+      String name,
+      String placeholder,
+      Supplier<List<T>> candidates,
+      Function<T, String> text,
+      Function<T, String> alias,
+      Function<T, String> key,
+      Function<T, ListRows.Cell> cells,
+      Recents recents,
+      Function<Boolean, String> emptyMessage) {
     super(new BorderLayout(0, StudioTheme.px("space-8")));
     this.candidates = candidates;
     this.text = text;
@@ -231,7 +266,12 @@ public final class QuickPicker<T> extends StudioPanel {
     bind(search, "ENTER", "choose", this::chooseSelected);
     bind(search, "UP", "previous", () -> move(-1));
     bind(search, "DOWN", "next", () -> move(1));
-    bind(this, WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "ESCAPE", "close", this::closeWindow);
+    bind(
+        this,
+        WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,
+        "ESCAPE",
+        "close",
+        () -> closeWindow(Choice.CLOSE));
     bind(search, "PAGE_UP", "pageUp", () -> move(-MAX_ROWS));
     bind(search, "PAGE_DOWN", "pageDown", () -> move(MAX_ROWS));
     list.addMouseListener(
@@ -498,23 +538,20 @@ public final class QuickPicker<T> extends StudioPanel {
     if (selected == null) {
       return;
     }
-    if (choose.test(selected)) {
+    var choice = choose.apply(selected);
+    if (choice != Choice.KEEP_OPEN) {
       recents.touch(key.apply(selected));
-      closeWindow(true);
+      closeWindow(choice);
     } else {
       updateSelection();
       list.repaint();
     }
   }
 
-  private void closeWindow() {
-    closeWindow(false);
-  }
-
-  private void closeWindow(boolean accepted) {
+  private void closeWindow(Choice choice) {
     var window = SwingUtilities.getWindowAncestor(this);
     if (window != null) {
-      if (accepted && window.isFocused()) acceptedIn = window;
+      if (choice == Choice.CLOSE_TO_ANCHOR && window.isFocused()) returnToAnchorFrom = window;
       window.dispose();
     }
   }
@@ -522,25 +559,15 @@ public final class QuickPicker<T> extends StudioPanel {
   /// Opens the picker as an undecorated popup over the window that holds `parent`, with the focus
   /// in its field. Escape closes it.
   public JDialog show(Component parent) {
-    return show(parent, false);
-  }
-
-  /// After an accepted choice, gives the anchor priority over the owner's usual restored focus.
-  /// Closing without a choice keeps the usual focus.
-  public JDialog showReturningToAnchorOnChoice(JComponent anchor) {
-    return show(anchor, true);
-  }
-
-  private JDialog show(Component parent, boolean returnToAnchor) {
     var window =
         DialogScaffold.popup(
             parent,
             this,
             search.getAccessibleContext().getAccessibleName(),
             closed -> {
-              boolean accepted = acceptedIn == closed;
-              if (accepted) acceptedIn = null;
-              return accepted && returnToAnchor;
+              if (returnToAnchorFrom != closed) return false;
+              returnToAnchorFrom = null;
+              return true;
             });
     SwingUtilities.invokeLater(search::requestFocusInWindow);
     return window;

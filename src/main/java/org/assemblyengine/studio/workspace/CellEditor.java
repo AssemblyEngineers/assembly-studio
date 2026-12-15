@@ -43,6 +43,7 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.ui.QuickPicker.Choice;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.BlockSwatches;
 
@@ -65,7 +66,7 @@ final class CellEditor implements MemberForm.CellControls {
   private boolean disposed;
   private CatalogRead loading;
   private BackgroundRead<String> verifying;
-  private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = this::showBlockPicker;
+  private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = QuickPicker::show;
   private final Map<String, Icon> swatches = new HashMap<>();
   private Path archive;
   private BrowseRequest activeBrowse;
@@ -391,14 +392,16 @@ final class CellEditor implements MemberForm.CellControls {
     if (assets != null) loadTextures(assets, picker, target);
   }
 
-  private boolean choose(BrowseRequest target, Catalog catalog, String id) {
-    if (!checkTarget(target)) return true;
+  private Choice choose(BrowseRequest target, Catalog catalog, String id) {
+    if (!checkTarget(target)) return Choice.CLOSE;
     var field = target.field();
     if (!field.editable()) {
       showNotice(field, Notice.READY);
-      return true;
+      return Choice.CLOSE;
     }
-    if (id.equals(target.text()) || verifying != null) return true;
+    if (verifying != null) return Choice.CLOSE;
+    boolean changesWritten = !id.equals(field.written().get());
+    if (!changesWritten && id.equals(target.text())) return Choice.CLOSE;
     showNotice(field, Notice.CHECKING);
     verifying =
         new BackgroundRead<>(
@@ -412,7 +415,10 @@ final class CellEditor implements MemberForm.CellControls {
         .result()
         .whenCompleteAsync(
             (verified, error) -> applyChoice(target, verified, error), SwingUtilities::invokeLater);
-    return true;
+    // A floating pane's button does not have the workspace's design Undo context.
+    return changesWritten && owner.designUndoAt(field.browse())
+        ? Choice.CLOSE_TO_ANCHOR
+        : Choice.CLOSE;
   }
 
   private void applyChoice(BrowseRequest target, String id, Throwable error) {
@@ -425,10 +431,11 @@ final class CellEditor implements MemberForm.CellControls {
       return;
     }
     showNotice(field, Notice.READY);
-    if (field.editable()) {
-      field.input().setText(id);
-      field.input().postActionEvent();
-    }
+    if (!field.editable()) return;
+    // Replacing only the draft uses the document's text history and needs no design submission.
+    boolean changesWritten = !id.equals(field.written().get());
+    if (!id.equals(field.input().getText())) field.input().setText(id);
+    if (changesWritten) field.input().postActionEvent();
   }
 
   private boolean checkTarget(BrowseRequest target) {
@@ -494,13 +501,6 @@ final class CellEditor implements MemberForm.CellControls {
     showPicker = display;
   }
 
-  private JDialog showBlockPicker(QuickPicker<String> picker, JButton chooser) {
-    // A floating pane's button does not have the workspace's design Undo context.
-    return owner.designUndoAt(chooser)
-        ? picker.showReturningToAnchorOnChoice(chooser)
-        : picker.show(chooser);
-  }
-
   private QuickPicker<String> createPicker(Catalog catalog, BrowseRequest target) {
     boolean readOnly = !target.field().editable();
     Predicate<String> selectable =
@@ -510,7 +510,8 @@ final class CellEditor implements MemberForm.CellControls {
                     || owner.elementInspector().canChooseBlock(target.selection(), id));
     var fallback = Icons.get("block-pack");
     var picker =
-        new QuickPicker<String>(
+        new QuickPicker<>(
+            id -> selectable.test(id) ? choose(target, catalog, id) : Choice.KEEP_OPEN,
             "blocks",
             owner.demo() ? "Find a demo block by name or ID" : "Find a block by name or ID",
             catalog::blocks,
@@ -531,8 +532,7 @@ final class CellEditor implements MemberForm.CellControls {
                   name(id), id, swatches.getOrDefault(id, fallback), reason, tooltip, null);
             },
             recent,
-            empty -> "No blocks match this search.",
-            id -> selectable.test(id) && choose(target, catalog, id));
+            empty -> "No blocks match this search.");
     picker.displayLimit(120);
     picker.groupRecentMatches();
     if (readOnly) picker.results().setSelectedValue(target.text(), true);

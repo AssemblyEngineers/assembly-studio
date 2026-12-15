@@ -227,20 +227,25 @@ class CellsInspectorEditingTest {
         "Undo restored the block",
         () -> SOURCE.equals(view.editorPanel().currentText()) && currentMembers(surface));
     verifyNavigationKeepsFilterUndo(surface, window, filter, undo, changed);
+    verifyReselectKeepsFilterUndo(surface, window, filter, undo, changed);
   }
 
   private static JTextField openNativeBlockPicker(
       CellEditorWorkspaceTest.Surface surface, JFrame window) throws Exception {
     // Activating the button can leave focus on the filter until the picker takes it.
     edt(() -> surface.choose().doClick(0));
-    await("block search focus", () -> focusedBlockSearch(window) != null);
-    return onEdt(() -> focusedBlockSearch(window));
+    return awaitPickerSearch(window, "blocksSearch");
   }
 
-  private static JTextField focusedBlockSearch(JFrame window) {
+  private static JTextField awaitPickerSearch(JFrame window, String name) throws Exception {
+    await(name + " focus", () -> focusedPickerSearch(window, name) != null);
+    return onEdt(() -> focusedPickerSearch(window, name));
+  }
+
+  private static JTextField focusedPickerSearch(JFrame window, String name) {
     var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     return focused instanceof JTextField field
-            && "blocksSearch".equals(field.getName())
+            && name.equals(field.getName())
             && SwingUtilities.getWindowAncestor(field) instanceof JDialog picker
             && picker.getOwner() == window
         ? field
@@ -307,6 +312,39 @@ class CellsInspectorEditingTest {
       press(filter, undo);
       assertEquals("", filter.getText());
       assertEquals(changed, view.editorPanel().currentText());
+    });
+  }
+
+  private static void verifyReselectKeepsFilterUndo(
+      CellEditorWorkspaceTest.Surface surface,
+      JFrame window,
+      JTextField filter,
+      KeyStroke undo,
+      String changed)
+      throws Exception {
+    var view = surface.view();
+    edt(() -> {
+      assertEditableBlock(surface, LIGHT_BLUE_GLASS);
+      assertNull(view.unavailableReason("edit.undo-workspace-edit"));
+      filter.replaceSelection("platform");
+      press(filter, Actions.get("app.palette").keyStroke());
+    });
+    var palette = awaitPickerSearch(window, "commandPaletteSearch");
+    edt(() -> {
+      palette.setText("Choose block");
+      press(palette, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+    });
+    var search = awaitPickerSearch(window, "blocksSearch");
+    chooseLightBlueGlass(search);
+    await(
+        "Findings filter focus after reselecting the current block",
+        () -> !search.isShowing() && filter.isFocusOwner());
+    edt(() -> {
+      assertEquals("platform", filter.getText());
+      press(filter, undo);
+      assertEquals("", filter.getText());
+      assertEquals(changed, view.editorPanel().currentText());
+      assertNull(view.unavailableReason("edit.undo-workspace-edit"));
     });
   }
 
