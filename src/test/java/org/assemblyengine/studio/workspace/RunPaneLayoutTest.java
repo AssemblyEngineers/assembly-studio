@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
@@ -41,6 +45,7 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -117,6 +122,93 @@ class RunPaneLayoutTest {
     } finally {
       workspace.close();
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theDrawerToggleKeepsFocusAndFollowsTheAvailableHeight(Theme theme) throws Exception {
+    var review = reviewFixture();
+    var workspace = onEdt(() -> open(theme));
+    try {
+      await("loaded demo site", () -> !workspace.view().loading());
+      onEdt(() -> {
+        workspace.resize(640);
+        workspace.openReviewAndRun(review, List.of());
+        workspace.settleLayout();
+        try (var focus = new DrawerFocus()) {
+          verifyDrawerToggle(workspace, focus, "Run", theme);
+          workspace.view().run("view.findings");
+          workspace.settleLayout();
+          verifyDrawerToggle(workspace, focus, "Findings", theme);
+        }
+        return null;
+      });
+    } finally {
+      workspace.close();
+    }
+  }
+
+  private static void verifyDrawerToggle(
+      Mounted workspace, DrawerFocus focus, String title, Theme theme) throws IOException {
+    var root = workspace.root();
+    var view = workspace.view();
+    var dock = view.dockHost();
+    var pane = dock.selectedDrawerPane();
+    var work = workspace.workBounds();
+    var sizes = dock.sizes();
+    var toggle = assertControlFits(root, "studio.expand-drawer");
+    assertActionLabel(toggle, "Expand", "Expand " + title);
+    focus.grant(toggle);
+
+    pressSpace(toggle);
+    workspace.settleLayout();
+    assertSame(toggle, focus.getFocusOwner());
+    assertSame(toggle, assertControlFits(root, "studio.expand-drawer"));
+    assertActionLabel(toggle, "Restore", "Restore " + title + " to split view");
+    assertTrue(dock.bottomExpanded());
+    assertFalse(dock.isOpen("editor") || dock.isOpen("view3d"));
+
+    workspace.resize(390);
+    workspace.settleLayout();
+    assertAutoFullDrawer(workspace, pane);
+    var close = assertControlFits(root, "studio.close-drawer");
+    assertSame(close, focus.getFocusOwner());
+    workspace.screenshot(pane + "-height-limited", theme);
+
+    workspace.resize(640);
+    workspace.settleLayout();
+    assertTrue(dock.bottomExpanded());
+    assertSame(close, focus.getFocusOwner());
+    assertSame(toggle, assertControlFits(root, "studio.expand-drawer"));
+    assertActionLabel(toggle, "Restore", "Restore " + title + " to split view");
+    focus.grant(toggle);
+    pressSpace(toggle);
+    workspace.settleLayout();
+    assertSame(toggle, focus.getFocusOwner());
+    assertActionLabel(toggle, "Expand", "Expand " + title);
+    assertEquals(work, workspace.workBounds());
+
+    workspace.resize(390);
+    workspace.settleLayout();
+    assertAutoFullDrawer(workspace, pane);
+    workspace.resize(640);
+    workspace.settleLayout();
+    assertActionLabel(toggle, "Expand", "Expand " + title);
+    assertFalse(dock.bottomExpanded());
+    assertEquals(work, workspace.workBounds());
+    assertEquals(sizes, dock.sizes());
+  }
+
+  private static void assertAutoFullDrawer(Mounted workspace, String pane) {
+    var view = workspace.view();
+    var dock = view.dockHost();
+    assertNull(find(workspace.root(), JButton.class, "studio.expand-drawer"));
+    assertControlFits(workspace.root(), "studio.restore-work");
+    assertTrue(dock.bottomExpanded());
+    assertNotNull(view.unavailableReason("studio.expand-drawer"));
+    view.run("studio.expand-drawer");
+    assertEquals(pane, dock.selectedDrawerPane());
+    assertFalse(dock.closedPanes().contains(pane));
   }
 
   private static Review reviewFixture() throws IOException {
@@ -277,6 +369,18 @@ class RunPaneLayoutTest {
       assertTrue(result.isEnabled());
     }
     workspace.screenshot("run-edit-review-result", theme);
+    var resize = assertControlFits(workspace.root(), "studio.expand-drawer");
+    pressSpace(resize);
+    for (int height : List.of(580, 640)) {
+      workspace.resize(height);
+      workspace.settleLayout();
+      assertControlsFit(workspace.root());
+      assertControlFits(workspace.root(), "runLocalResultAction");
+      assertActionLabel(resize, "Restore", "Restore Run to split view");
+    }
+    workspace.screenshot("run-edit-review-result-expanded", theme);
+    pressSpace(resize);
+    workspace.settleLayout();
     pressSpace(find(workspace.root(), JButton.class, "runLocalResultAction"));
     assertEquals("findings", view.dockHost().selectedDrawerPane());
     view.run("view.runs");
@@ -308,10 +412,12 @@ class RunPaneLayoutTest {
 
   private static void verifyExpandedLayout(Mounted workspace) {
     var root = workspace.root();
+    var drawerToggle = assertControlFits(root, "studio.expand-drawer");
     var toggle = find(root, JToggleButton.class, "runCommandDetails");
     toggle.doClick(0);
-    workspace.view().run("studio.expand-drawer");
+    pressSpace(drawerToggle);
     workspace.settleLayout();
+    assertEquals("Restore", drawerToggle.getText());
     var command = find(root, JTextArea.class, "runCommand");
     assertNotNull(command);
     assertEquals(COMMAND, command.getText());
@@ -320,8 +426,9 @@ class RunPaneLayoutTest {
     assertTrue(
         events.getVisibleRect().contains(events.getCellBounds(0, events.getModel().getSize() - 1)));
 
-    workspace.view().run("studio.expand-drawer");
+    pressSpace(drawerToggle);
     workspace.settleLayout();
+    assertEquals("Expand", drawerToggle.getText());
     assertFalse(toggle.isSelected());
     assertNotNull(find(root, JList.class, "runEvents"));
     assertNull(find(root, JTextArea.class, "runCommand"));
@@ -345,6 +452,32 @@ class RunPaneLayoutTest {
       return new Mounted(root, view);
     } finally {
       WorkspaceView.hostFactory = previous;
+    }
+  }
+
+  private static final class DrawerFocus extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants, AutoCloseable {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+    private Component focused;
+
+    DrawerFocus() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    @Override
+    public Component getFocusOwner() {
+      return focused;
+    }
+
+    @Override
+    public void grant(Component target) {
+      assertTrue(target.isVisible() && target.isFocusable() && target.isEnabled());
+      focused = target;
+    }
+
+    @Override
+    public void close() {
+      setCurrentKeyboardFocusManager(previous);
     }
   }
 

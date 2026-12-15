@@ -52,6 +52,7 @@ import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.settings.StudioPreferences.SidebarLabels;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
@@ -61,6 +62,8 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.ViewMode;
 
 public final class StudioDesk extends StudioPanel implements DockHost, PaneRegistry.Listener {
+  private static final String RESIZE_DRAWER = "studio.expand-drawer";
+
   /// Select the desktop workspace before the first site is opened.
   public static void install() {
     WorkspaceView.hostFactory = StudioDesk::new;
@@ -226,14 +229,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private void configureToolActions(SiteActions actions) {
     actions.register(
         SiteAction.of(
-                "studio.expand-drawer",
-                "Expand output drawer",
+                RESIZE_DRAWER,
+                "Expand or restore drawer",
                 () -> {
                   toggleBottom();
                   arranged.run();
                 })
             .inMenu("View")
-            .availableWhen(() -> output == null ? "Open Run or Findings first." : null));
+            .availableWhen(this::drawerResizeUnavailable));
     getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(KeyStroke.getKeyStroke("ESCAPE"), "studio.restore-work");
     getActionMap()
@@ -275,6 +278,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     actions.register(
         SiteAction.of("studio.explore", "Explore tools and extensions", () -> togglePane("explore"))
             .inMenu("View"));
+  }
+
+  private String drawerResizeUnavailable() {
+    if (shown == null || shown.drawer() == null) return "Open Run or Findings first.";
+    if (maximized != null) return "Restore the maximized pane first.";
+    return shown.drawerMode() == DrawerMode.HEIGHT_LIMITED
+        ? "Make the window taller to split the drawer."
+        : null;
   }
 
   private void registerPlanActions(SiteActions actions) {
@@ -440,13 +451,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var content = pane.component();
     if (pane.id().equals("view3d")) {
       preview.add(content);
-      pages.put(pane.id(), new PanePage(preview, List.of()));
+      pages.put(pane.id(), new PanePage(preview, List.of(), null));
       sceneDeck.add(preview, pane.id());
       return;
     }
     if (content instanceof ToolWindow window) window.hideTitle();
     var page = surface(new BorderLayout(), "surface-panel");
     var dockedControls = new ArrayList<Command>();
+    DrawerControls drawerControls = null;
     if (pane.region() != PaneRegion.CENTER) {
       var title = Ui.title(Html.literal(pane.title()));
       title.setIcon(Icons.get(pane.tabIcon()));
@@ -454,23 +466,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       page.add(head, BorderLayout.NORTH);
       var actions = (JPanel) head.getComponent(0);
       switch (pane.id()) {
-        case "run", "findings" -> {
-          var other = registry.find(pane.id().equals("run") ? "findings" : "run");
-          if (other != null)
-            addDockedControl(
-                actions,
-                dockedControls,
-                command(owner, other.viewAction(), other.title(), other.icon()));
-          if (content instanceof RunPane run) {
-            var controls =
-                ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
-            if (controls != null) actions.add(controls);
-          }
-          addDockedControl(
-              actions, dockedControls, command(owner, "studio.expand-drawer", "Expand", "axes"));
-          addDockedControl(
-              actions, dockedControls, command(owner, "studio.close-drawer", "Close", "close"));
-        }
+        case "run", "findings" ->
+            drawerControls = mountDrawerControls(pane, actions, dockedControls);
         case "site" -> actions.add(link("file.new-design", "New file", "design-file"));
         case "inspector" -> addDockedControl(actions, dockedControls, inspectorPinButton(pane));
         case "annotations" ->
@@ -496,8 +493,27 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     }
     if (pane.id().equals("agent")) page.add(handoff, BorderLayout.SOUTH);
     if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
-    pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls)));
+    pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls), drawerControls));
     deck(pane).add(page, pane.id());
+  }
+
+  private DrawerControls mountDrawerControls(
+      PaneSpec pane, JPanel toolbar, List<Command> dockedControls) {
+    var other = registry.find(pane.id().equals("run") ? "findings" : "run");
+    if (other != null)
+      addDockedControl(
+          toolbar, dockedControls, command(owner, other.viewAction(), other.title(), other.icon()));
+    if (pane.component() instanceof RunPane run) {
+      var controls = ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
+      if (controls != null) toolbar.add(controls);
+    }
+    var resize = command(owner, RESIZE_DRAWER, "Expand", "axes");
+    var close = command(owner, "studio.close-drawer", "Close", "close");
+    close.getAccessibleContext().setAccessibleName("Close output drawer");
+    close.describe("Close output drawer");
+    addDockedControl(toolbar, dockedControls, resize);
+    addDockedControl(toolbar, dockedControls, close);
+    return new DrawerControls(pane.title(), resize, close);
   }
 
   private static void addDockedControl(JPanel toolbar, List<Command> docked, Command control) {
@@ -514,10 +530,12 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   /// Reparent the same page to retain its controls, listeners and selection. The drawer and
   /// Inspector placement controls only apply while the page is part of the desk.
-  private record PanePage(JComponent component, List<Command> dockedControls) {
-    void attach(JPanel deck, String id) {
+  private record PanePage(
+      JComponent component, List<Command> dockedControls, DrawerControls drawerControls) {
+    void attach(JPanel deck, String id, boolean inDrawer) {
       if (component.getParent() != deck) deck.add(component, id);
       dockedControls.forEach(control -> control.setVisible(true));
+      if (drawerControls != null && !inDrawer) drawerControls.show(DrawerMode.CLOSED);
     }
 
     void detachInto(JDialog window) {
@@ -525,6 +543,28 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       dockedControls.forEach(control -> control.setVisible(false));
       // CardLayout hides the outgoing card while removing it. The dialog has no card selector.
       component.setVisible(true);
+    }
+  }
+
+  private record DrawerControls(String title, Command resize, Command close) {
+    void show(DrawerMode mode) {
+      boolean canResize = mode == DrawerMode.SPLIT || mode == DrawerMode.EXPANDED;
+      boolean remeasure = resize.isVisible() != canResize;
+      // Keep focus in the drawer if fitting removes the focused toggle. Renaming it never
+      // requires a focus transfer because both manual commands use the same button.
+      if (!canResize && resize.isFocusOwner()) FocusReturn.request(close);
+      resize.setVisible(canResize);
+      if (canResize) {
+        boolean restoring = mode == DrawerMode.EXPANDED;
+        String label = restoring ? "Restore" : "Expand";
+        String name = restoring ? "Restore " + title + " to split view" : "Expand " + title;
+        remeasure = remeasure || !label.equals(resize.getText());
+        resize.setText(label);
+        resize.getAccessibleContext().setAccessibleName(name);
+        resize.describe(name);
+      }
+      // Fit can run during layout, before the header's BoxLayout has remeasured the button.
+      if (remeasure) resize.getParent().invalidate();
     }
   }
 
@@ -709,6 +749,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     select(left, visible.task());
     select(right, visible.pinned());
     select(drawer, visible.drawer());
+    var page = pages.get(visible.drawer());
+    if (page != null && page.drawerControls() != null)
+      page.drawerControls().show(visible.drawerMode());
     select(source, main.source() ? visible.document() : null);
     select(sceneDeck, main.preview() ? "view3d" : null);
     pair.setVisible(main.source() || main.preview());
@@ -965,7 +1008,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       }
     } else if (output != null) {
       expanded = false;
-      if (shown.fullDrawer()) hideDrawer();
+      if (shown.drawerMode() == DrawerMode.HEIGHT_LIMITED) hideDrawer();
     }
     sync();
     arranged.run();
@@ -998,7 +1041,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var id = spec.id();
     if (spec.region() == region) moved.remove(id);
     else moved.put(id, region);
-    pages.get(id).attach(home(spec), id);
+    pages.get(id).attach(home(spec), id, region == PaneRegion.BOTTOM);
   }
 
   @Override
@@ -1015,7 +1058,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var detached = floating.remove(id);
     if (detached == null) return;
     var spec = registry.find(id);
-    if (spec != null) pages.get(id).attach(home(spec), id);
+    if (spec != null) pages.get(id).attach(home(spec), id, region(spec) == PaneRegion.BOTTOM);
     detached.dispose();
   }
 
@@ -1296,7 +1339,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       showPane("run");
       if (bottomExpanded()) return true;
     }
-    if (shown.fullDrawer()) {
+    // The host can give the center its space back even when that requires closing the drawer.
+    // The registered resize action is only available where it can keep the drawer open.
+    if (shown.drawerMode() == DrawerMode.HEIGHT_LIMITED) {
       hideDrawer();
       return false;
     }
@@ -1308,7 +1353,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   @Override
   public boolean bottomExpanded() {
-    return allowed(output) && (expanded || shown != null && shown.fullDrawer());
+    return allowed(output)
+        && (expanded || shown != null && shown.drawerMode() == DrawerMode.HEIGHT_LIMITED);
   }
 
   @Override
@@ -1409,6 +1455,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   @Override
   public void doLayout() {
+    var previousDrawerMode = shown == null ? DrawerMode.CLOSED : shown.drawerMode();
     placing = true;
     try {
       // The header and splits must use the same decision about which cards fit.
@@ -1434,6 +1481,16 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     } finally {
       placing = false;
     }
+    // A resize can change command availability without a command running.
+    if (previousDrawerMode != shown.drawerMode()) arranged.run();
+  }
+
+  private enum DrawerMode {
+    CLOSED,
+    SPLIT,
+    EXPANDED,
+    HEIGHT_LIMITED,
+    MAXIMIZED
   }
 
   private record VisiblePanes(
@@ -1443,7 +1500,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       String document,
       WorkSurfaces surfaces,
       String restoreLabel,
-      boolean fullDrawer) {}
+      DrawerMode drawerMode) {}
 
   private record Columns(int rail, int body, int task, int work) {}
 
@@ -1465,8 +1522,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var columns = columns(width, railWidth(railSize, width, height - base), task, pin);
     var main = workSurfaces(columns.work(), focused);
     int header = base + (main.switcher() ? surfaces.getPreferredSize().height : 0);
-    boolean full = needsFullDrawer(openDrawer, height, header);
-    if (drawerTakesWorkArea(openDrawer, full)) {
+    var drawerMode = drawerMode(openDrawer, height, header);
+    if (drawerMode != DrawerMode.CLOSED && drawerMode != DrawerMode.SPLIT) {
       main = WorkSurfaces.NONE;
       if (restoreLabel == null) restoreLabel = "Restore work";
       header = operationHeight + restoreHeight;
@@ -1480,19 +1537,17 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         Math.min(height, header),
         bodyHeight,
         columns,
-        new VisiblePanes(task, pin, openDrawer, document, main, restoreLabel, full));
+        new VisiblePanes(task, pin, openDrawer, document, main, restoreLabel, drawerMode));
   }
 
-  private static boolean needsFullDrawer(String drawer, int height, int splitHeader) {
-    // Decide against the split layout's header. The full drawer's restore bar cannot keep it
-    // expanded after enough space returns for the split.
-    return drawer != null
-        && height > 0
-        && WorkspaceFit.drawerCap(height - splitHeader) < px("drawer-min-height");
-  }
-
-  private boolean drawerTakesWorkArea(String drawer, boolean fullDrawer) {
-    return drawer != null && (expanded || maximized != null || fullDrawer);
+  private DrawerMode drawerMode(String drawer, int height, int splitHeader) {
+    if (drawer == null) return DrawerMode.CLOSED;
+    // Fit against the split header. A forced full-height drawer must not use its own restore
+    // bar to delay the split, or overwrite the user's expansion choice while the split is absent.
+    if (height > 0 && WorkspaceFit.drawerCap(height - splitHeader) < px("drawer-min-height"))
+      return DrawerMode.HEIGHT_LIMITED;
+    if (maximized != null) return DrawerMode.MAXIMIZED;
+    return expanded ? DrawerMode.EXPANDED : DrawerMode.SPLIT;
   }
 
   private int railWidth(Dimension railSize, int width, int height) {

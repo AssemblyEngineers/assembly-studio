@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -30,6 +31,7 @@ import javax.swing.Action;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JRootPane;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -40,6 +42,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -302,6 +305,13 @@ class StudioDeskLayoutTest {
       var desk = (StudioDesk) owner.dockHost();
       owner.run("view.runs");
       resize(owner, 960, 640);
+      var resizeDrawer = drawerResizeItem();
+      assertTrue(resizeDrawer.isEnabled());
+      resizeDrawer.doClick(0);
+      assertTrue(desk.bottomExpanded());
+      assertEquals("Expand or restore drawer", resizeDrawer.getText());
+      resizeDrawer.doClick(0);
+      assertFalse(desk.bottomExpanded());
       var body = find(desk, JSplitPane.class, null);
       int minSplitHeight =
           640
@@ -314,6 +324,9 @@ class StudioDeskLayoutTest {
         assertTrue(desk.bottomExpanded());
         assertEquals("run", desk.selectedDrawerPane());
         assertFalse(desk.isOpen("editor"));
+        var unavailable = drawerResizeItem();
+        assertFalse(unavailable.isEnabled());
+        assertEquals("Make the window taller to split the drawer.", unavailable.getToolTipText());
         resize(owner, 960, minSplitHeight);
         assertFalse(desk.bottomExpanded());
         assertEquals("run", desk.selectedDrawerPane());
@@ -326,10 +339,26 @@ class StudioDeskLayoutTest {
       assertTrue(desk.isOpen("editor"));
       owner.run("view.runs");
       assertTrue(desk.bottomExpanded());
-      owner.run("studio.restore-work");
+      var escape = KeyStroke.getKeyStroke("ESCAPE");
+      var binding = desk.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(escape);
+      assertEquals("studio.restore-work", binding);
+      var restore = desk.getActionMap().get(binding);
+      assertTrue(restore.isEnabled());
+      restore.actionPerformed(new ActionEvent(desk, ActionEvent.ACTION_PERFORMED, "Escape"));
       assertFalse(desk.bottomExpanded());
+      assertNull(desk.selectedDrawerPane());
       assertTrue(desk.isOpen("editor"));
     });
+  }
+
+  private JMenuItem drawerResizeItem() {
+    String id = "studio.expand-drawer";
+    var command = owner.siteActions().find(id).orElseThrow();
+    assertEquals("Expand or restore drawer", owner.paletteActionName(command));
+    var item = CellEditorWorkspaceTest.find(MenuBars.build(owner), JMenuItem.class, id);
+    assertNotNull(item);
+    assertEquals(owner.paletteActionName(command), item.getText());
+    return item;
   }
 
   private static void assertFindingActions(Container pane) {
