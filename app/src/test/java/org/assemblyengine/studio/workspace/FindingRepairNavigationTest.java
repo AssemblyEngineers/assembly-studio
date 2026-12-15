@@ -213,7 +213,9 @@ class FindingRepairNavigationTest {
                     "range", FindingFix.range(finding),
                     "context", Map.of("diagnostics", List.of())))
             .get(15, TimeUnit.SECONDS);
-    var edit = FindingFix.offered(reply, finding, root, server.fileVersions()).orElseThrow();
+    var offer = FindingFix.read(reply, finding, root, MID);
+    var fix = assertInstanceOf(FindingFix.class, offer.fix(), offer.reason());
+    var edit = fix.workspaceEdit(server.fileVersions().get(finding.file()));
     var change = assertInstanceOf(FileEdit.class, edit.changes().getFirst());
     assertEquals(root.resolve(MID).toUri().toString(), change.uri());
     assertEquals(

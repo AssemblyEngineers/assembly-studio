@@ -891,46 +891,164 @@ final class EditorPanel extends ToolWindow {
 
   void applyFindingFix(LanguageServer.Diagnostic diagnostic) {
     var snapshot = language.begin();
+    var file = FindingFix.file(diagnostic);
     if (snapshot == null
         || !canEdit(current())
         || !lsp.diagnostics().contains(diagnostic)
-        || !diagnostic.file().equals(currentFile().toString())
+        || !Objects.equals(file, currentFile())
         || diagnostic.fixTitle().isBlank()) return;
-    var versions = Map.copyOf(lsp.fileVersions());
+    var stamp = FindingFix.Check.capture(lsp);
+    var target =
+        new FindingFixTarget(
+            file,
+            snapshot.text(),
+            null,
+            stamp.versions().get(diagnostic.file()),
+            findingFixSelection());
+    var catalog = lsp.catalog(diagnostic.code());
+    BooleanSupplier active =
+        () ->
+            snapshot.current()
+                && stamp.equals(FindingFix.Check.capture(lsp))
+                && catalog.equals(lsp.catalog(diagnostic.code()))
+                && lsp.diagnostics().contains(diagnostic);
     snapshot.request(
         "finding.fix",
         "textDocument/codeAction",
         Map.of("range", FindingFix.range(diagnostic), "context", Map.of("diagnostics", List.of())),
-        reply -> {
-          if (!versions.equals(lsp.fileVersions()) || !lsp.diagnostics().contains(diagnostic))
-            return;
-          var fix =
-              FindingFix.offered(
-                  reply, diagnostic, site.root().toAbsolutePath().normalize(), versions);
-          if (fix.isEmpty()) {
-            snapshot.editor().openFindingAt(diagnostic.line());
-            caretStatus.accept("The fix for this finding is no longer available.");
-            return;
-          }
-          applyWorkspaceEdit(
-              fix.get(),
-              outcome -> {
-                if (outcome instanceof WorkspaceEditApplier.Refused refused)
-                  showEditorProblem(
-                      this,
-                      "Apply finding fix",
-                      refused.message(),
-                      null,
-                      refused.details(),
-                      "finding.fix",
-                      snapshot.current() && lsp.diagnostics().contains(diagnostic)
-                          ? () -> {
-                            if (snapshot.current()) applyFindingFix(diagnostic);
-                          }
-                          : null);
-                else lsp.watchedFilesChanged();
-              });
+        reply -> applyInlineFindingFix(reply, diagnostic, target, snapshot, active));
+  }
+
+  private void applyInlineFindingFix(
+      Object reply,
+      LanguageServer.Diagnostic diagnostic,
+      FindingFixTarget target,
+      EditorLanguageActions.Request snapshot,
+      BooleanSupplier active) {
+    if (!active.getAsBoolean()) return;
+    var offer = FindingFix.read(reply, diagnostic, site.root(), target.file());
+    if (offer.fix() == null) {
+      snapshot.editor().openFindingAt(diagnostic.displayRange(target.text()).line());
+      caretStatus.accept(offer.reason());
+      return;
+    }
+    try {
+      offer.fix().snippets(target.text());
+    } catch (IllegalArgumentException refused) {
+      caretStatus.accept(refused.getMessage());
+      return;
+    }
+    applyWorkspaceEdit(
+        offer.fix(),
+        target,
+        active,
+        outcome -> {
+          if (outcome instanceof WorkspaceEditApplier.Refused refused && active.getAsBoolean())
+            showEditorProblem(
+                this,
+                "Apply finding fix",
+                refused.message(),
+                null,
+                refused.details(),
+                "finding.fix",
+                () -> {
+                  if (active.getAsBoolean()) applyFindingFix(diagnostic);
+                });
         });
+  }
+
+  boolean ownsFindingFixSite(LanguageServer server, Path root) {
+    return !disposed
+        && !disposeRequested
+        && !site.isDemo()
+        && lsp == server
+        && site.root().equals(root);
+  }
+
+  /// A review may open a target itself. Once it has selected the target it takes a new snapshot, so
+  /// a later caret move, tab switch or edit cannot be mistaken for the opening it requested.
+  record FindingFixSelection(
+      AeEditor editor, long navigation, long selection, long edit, long caret) {
+    boolean samePlace(FindingFixSelection other) {
+      return editor == other.editor
+          && selection == other.selection
+          && edit == other.edit
+          && caret == other.caret;
+    }
+  }
+
+  FindingFixSelection findingFixSelection() {
+    var tab = current();
+    return new FindingFixSelection(
+        tab == null ? null : tab.editor,
+        navigation.generation(),
+        navigation.selectionRevision(),
+        tab == null ? 0 : tab.buffer.editRevision(),
+        tab == null ? 0 : tab.buffer.caretRevision());
+  }
+
+  record FindingFixTarget(
+      Path file,
+      String text,
+      FindingFix.SavedText disk,
+      Integer version,
+      FindingFixSelection selection) {}
+
+  /// Only the verified tab is available to the applier during the first write. Returning a buffer
+  /// even if that tab closed makes the edit fail closed instead of falling back to the saved file.
+  void applyWorkspaceEdit(
+      FindingFix fix,
+      FindingFixTarget target,
+      BooleanSupplier active,
+      Consumer<WorkspaceEditApplier.Outcome> done) {
+    var tab = openTab(target.file());
+    if (!canEdit(tab) || target.version() == null || !active.getAsBoolean()) {
+      done.accept(
+          new WorkspaceEditApplier.Refused("The design file is no longer ready for this fix."));
+      return;
+    }
+    BooleanSupplier verified =
+        () ->
+            !disposeRequested
+                && active.getAsBoolean()
+                && target.selection().equals(findingFixSelection())
+                && tab.editor.area().getText().equals(target.text())
+                && target.version().equals(lsp.fileVersions().get(SitePath.slashed(target.file())));
+    var buffer = new FindingFixBuffer(tab, new FindingFixGuard(verified, target.disk()));
+    // A finding fix can empty an open buffer. The settings cleanup used by drawings may delete
+    // a file, so this transaction has no settings files eligible for cleanup.
+    var applier = new WorkspaceEditApplier(site.root(), buffer::find);
+    applyNamedEdit(
+        fix.workspaceEdit(target.version()),
+        fix.title(),
+        outcome -> {
+          buffer.verified = null;
+          done.accept(outcome);
+        },
+        false,
+        applier);
+  }
+
+  private record FindingFixGuard(BooleanSupplier current, FindingFix.SavedText disk) {}
+
+  private final class FindingFixBuffer {
+    private final Tab tab;
+    private TabBuffer verified;
+
+    FindingFixBuffer(Tab tab, FindingFixGuard guard) {
+      this.tab = tab;
+      verified = new TabBuffer(tab, null, guard);
+    }
+
+    Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
+      return onEventThread(() -> {
+        if (!file.equals(tab.editor.file()))
+          throw new IllegalArgumentException("A finding fix must edit its verified design file.");
+        if (verified != null) return Optional.of(verified);
+        // Undo and redo can use a new tab for this file, but also stay in the editor.
+        return openBuffer(file).or(() -> Optional.of(new TabBuffer(tab, null)));
+      });
+    }
   }
 
   AeEditor selectedEditor() {
@@ -1040,19 +1158,27 @@ final class EditorPanel extends ToolWindow {
       String title,
       Consumer<WorkspaceEditApplier.Outcome> done,
       boolean printed) {
+    applyNamedEdit(edit, title, done, printed, null);
+  }
+
+  private void applyNamedEdit(
+      WorkspaceEdit edit,
+      String title,
+      Consumer<WorkspaceEditApplier.Outcome> done,
+      boolean printed,
+      WorkspaceEditApplier applier) {
     if (designHistory.replaying()) {
       done.accept(new WorkspaceEditApplier.Refused(historyBusyReason()));
       return;
     }
-    applyWorkspaceEdit(
-        edit,
+    Consumer<WorkspaceEditApplier.Outcome> remember =
         outcome -> {
           if (outcome instanceof WorkspaceEditApplier.Applied applied && !applied.files().isEmpty())
             rememberWorkspaceEdit(title, applied);
           done.accept(outcome);
-        },
-        null,
-        printed);
+        };
+    if (applier == null) applyWorkspaceEdit(edit, remember, null, printed);
+    else applyWorkspaceEdit(edit, remember, null, printed, applier, false);
   }
 
   /// A local proposal owns its listed files only. Keep typing available while the worker writes
@@ -1372,14 +1498,24 @@ final class EditorPanel extends ToolWindow {
       Consumer<WorkspaceEditApplier.Outcome> done,
       DrawingEdit group,
       boolean printed) {
+    var applier =
+        new WorkspaceEditApplier(site.root(), file -> openBuffer(file, group), createdSettings);
+    applyWorkspaceEdit(edit, done, group, printed, applier, true);
+  }
+
+  private void applyWorkspaceEdit(
+      WorkspaceEdit edit,
+      Consumer<WorkspaceEditApplier.Outcome> done,
+      DrawingEdit group,
+      boolean printed,
+      WorkspaceEditApplier applier,
+      boolean publishDiskEffects) {
     if (disposed || isBusy() || drawingEdit != group) {
       done.accept(
           new WorkspaceEditApplier.Refused(
               "Studio couldn't apply the edit while the editor was busy."));
       return;
     }
-    var applier =
-        new WorkspaceEditApplier(site.root(), file -> openBuffer(file, group), createdSettings);
     fileQueue.submit(deliver -> {
       WorkspaceEditApplier.Outcome outcome;
       try {
@@ -1393,9 +1529,11 @@ final class EditorPanel extends ToolWindow {
       deliver.accept(
           SwingUtilities::invokeLater,
           () -> {
-            if (result instanceof WorkspaceEditApplier.Applied applied)
-              publishDiskWrites(applied.diskWrites());
-            else recheckSiteFiles();
+            if (publishDiskEffects) {
+              if (result instanceof WorkspaceEditApplier.Applied applied)
+                publishDiskWrites(applied.diskWrites());
+              else recheckSiteFiles();
+            }
             done.accept(result);
           });
     });
@@ -1674,10 +1812,16 @@ final class EditorPanel extends ToolWindow {
   private final class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
     private final Tab tab;
     private final DrawingEdit group;
+    private final FindingFixGuard fixGuard;
 
     TabBuffer(Tab tab, DrawingEdit group) {
+      this(tab, group, null);
+    }
+
+    TabBuffer(Tab tab, DrawingEdit group, FindingFixGuard fixGuard) {
       this.group = group;
       this.tab = tab;
+      this.fixGuard = fixGuard;
     }
 
     @Override
@@ -1709,6 +1853,7 @@ final class EditorPanel extends ToolWindow {
     public WorkspaceEditApplier.DiskCheck checkDisk() {
       var document = onEventThread(() -> openTabs.contains(tab) ? tab.buffer.document() : null);
       if (document == null) return WorkspaceEditApplier.DiskCheck.SAME;
+      if (fixGuard != null) return checkFindingFixDisk(document);
       StudioDocument.ReloadSnapshot disk;
       try {
         disk = document.readReload();
@@ -1717,6 +1862,22 @@ final class EditorPanel extends ToolWindow {
         return WorkspaceEditApplier.DiskCheck.SAME;
       }
       return onEventThread(() -> fileOperations.settleDisk(tab, document, disk));
+    }
+
+    private WorkspaceEditApplier.DiskCheck checkFindingFixDisk(StudioDocument document) {
+      try {
+        var disk = FindingFix.readSaved(site.root(), tab.editor.file());
+        if (fixGuard.disk() != null && !fixGuard.disk().matches(disk))
+          return WorkspaceEditApplier.DiskCheck.CHANGED;
+        var snapshot = document.writtenSnapshot(disk.text());
+        // A superseded decision cannot reload the tab or publish an external change.
+        return onEventThread(() ->
+            document.holds(snapshot) || tab.buffer.keptOver(disk.text())
+                ? WorkspaceEditApplier.DiskCheck.SAME
+                : WorkspaceEditApplier.DiskCheck.CHANGED);
+      } catch (IOException unreadable) {
+        return WorkspaceEditApplier.DiskCheck.CHANGED;
+      }
     }
 
     @Override
@@ -1728,8 +1889,10 @@ final class EditorPanel extends ToolWindow {
     public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
       return onEventThread(() -> {
         var area = tab.editor.area();
-        if (!openTabs.contains(tab) || !editable() || !area.getText().equals(expected))
-          return false;
+        if (!openTabs.contains(tab)
+            || !editable()
+            || !area.getText().equals(expected)
+            || fixGuard != null && !fixGuard.current().getAsBoolean()) return false;
         if (group == drawingEdit && group != null) group.hold(tab);
         boolean showChange = patch != null && !designHistory.replaying();
         var caret = (DefaultCaret) area.getCaret();

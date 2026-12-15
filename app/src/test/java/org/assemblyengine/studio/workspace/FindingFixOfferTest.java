@@ -1,8 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class FindingFixOfferTest {
+  private static final Path FILE = Path.of("site.ae");
   private static final Diagnostic FINDING =
       new Diagnostic(
           "site.ae",
@@ -30,44 +31,41 @@ class FindingFixOfferTest {
           "Replace block");
 
   @Test
-  void aRefusedFileRejectsTheFirstMatchingOfferInFull(@TempDir Path root) {
+  void aMultiDocumentEditIsExcludedAsAWhole(@TempDir Path root) {
     var accepted = Map.of(root.resolve("site.ae").toUri().toString(), List.of(textEdit("stone")));
     var mixed = new LinkedHashMap<>(accepted);
     mixed.put(root.resolveSibling("outside.ae").toUri().toString(), List.of(textEdit("stone")));
-    var reply = List.of(action(Map.of("changes", mixed)), action(Map.of("changes", accepted)));
+    var offer = FindingFix.read(List.of(action(Map.of("changes", mixed))), FINDING, root, FILE);
 
-    assertTrue(FindingFix.offered(reply, FINDING, root, Map.of()).isEmpty());
+    assertNull(offer.fix());
+    assertEquals("This fix does not edit just one design file. Open its source.", offer.reason());
   }
 
   @Test
-  void skipsOtherEditFormsAndKeepsFileOrderAndRequestedVersions(@TempDir Path root) {
-    var designUri = root.resolve("design.ae").toUri().toString();
-    var siteUri = root.resolve("site.ae").toUri().toString();
-    var files = new LinkedHashMap<String, List<Map<String, Object>>>();
-    files.put(designUri, List.of(textEdit("stone"), textEdit("dirt")));
-    files.put(siteUri, List.of(textEdit("sand")));
+  void aSecondOfferWithTheSameIdentityIsAmbiguous(@TempDir Path root) {
+    var siteUri = root.resolve(FILE).toUri().toString();
     var reply =
-        List.of(action(Map.of("documentChanges", List.of())), action(Map.of("changes", files)));
+        List.of(
+            action(Map.of("documentChanges", List.of())),
+            action(Map.of("changes", Map.of(siteUri, List.of(textEdit("stone"))))));
+    var offer = FindingFix.read(reply, FINDING, root, FILE);
+    assertNull(offer.fix());
+    assertEquals("The engine offered more than one matching fix.", offer.reason());
+  }
+
+  @Test
+  void aPreviewUsesTheExactTextOfTheEdit(@TempDir Path root) {
+    var changes = Map.of(root.resolve(FILE).toUri().toString(), List.of(textEdit("stone")));
+    var fix =
+        FindingFix.read(List.of(action(Map.of("changes", changes))), FINDING, root, FILE).fix();
     var range =
         new WorkspaceEdit.Range(new WorkspaceEdit.Position(0, 2), new WorkspaceEdit.Position(0, 4));
-
-    var edit = FindingFix.offered(reply, FINDING, root, Map.of("design.ae", 9)).orElseThrow();
-
-    assertEquals(
-        List.of(
-            new WorkspaceEdit.FileEdit(
-                designUri,
-                9L,
-                List.of(
-                    new WorkspaceEdit.TextEdit(range, "stone"),
-                    new WorkspaceEdit.TextEdit(range, "dirt"))),
-            new WorkspaceEdit.FileEdit(
-                siteUri, null, List.of(new WorkspaceEdit.TextEdit(range, "sand")))),
-        edit.changes());
+    assertEquals(List.of(new FindingFix.Snippet(range, "🧱", "stone")), fix.snippets("a 🧱 z\r\n"));
+    assertThrows(IllegalArgumentException.class, () -> fix.snippets("abc🧱\n"));
   }
 
   @Test
-  void anInvalidPositionInTheSelectedEditRetainsItsError(@TempDir Path root) {
+  void anInvalidPositionExcludesTheOffer(@TempDir Path root) {
     var invalidRange =
         Map.of(
             "start",
@@ -77,13 +75,10 @@ class FindingFixOfferTest {
     var edit = Map.of("range", invalidRange, "newText", "stone");
     var changes = Map.of(root.resolve("site.ae").toUri().toString(), List.of(edit));
 
-    var failure =
-        assertThrows(
-            IllegalArgumentException.class,
-            () ->
-                FindingFix.offered(
-                    List.of(action(Map.of("changes", changes))), FINDING, root, Map.of()));
-    assertEquals("Invalid edit position", failure.getMessage());
+    var offer = FindingFix.read(List.of(action(Map.of("changes", changes))), FINDING, root, FILE);
+    assertNull(offer.fix());
+    assertEquals(
+        "The engine returned unsupported text changes. Open their source.", offer.reason());
   }
 
   private static Map<String, Object> action(Map<String, ?> edit) {

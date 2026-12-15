@@ -1,7 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -32,7 +32,7 @@ class FindingFixTest {
     var range = FindingFix.range(d);
     var diagnostic = Map.of("range", range, "message", d.message(), "code", d.code());
     var change = List.of(Map.of("range", range, "newText", "stone"));
-    var versions = Map.of("site.ae", 8);
+    var file = Path.of("site.ae");
     var action =
         new HashMap<String, Object>(
             Map.of(
@@ -44,18 +44,20 @@ class FindingFixTest {
                 List.of(diagnostic),
                 "edit",
                 Map.of("changes", Map.of(root.resolve("site.ae").toUri().toString(), change))));
-    var applied = FindingFix.offered(List.of(action), d, root, versions).orElseThrow();
+    var fix = FindingFix.read(List.of(action), d, root, file).fix();
+    assertEquals("Replace block", fix.title());
+    var applied = fix.workspaceEdit(8);
     var edit = (WorkspaceEdit.FileEdit) applied.changes().getFirst();
     assertEquals(8L, edit.version());
     assertEquals("stone", edit.edits().getFirst().newText());
     action.put(
         "diagnostics",
         List.of(Map.of("range", range, "message", "Different finding", "code", d.code())));
-    assertTrue(FindingFix.offered(List.of(action), d, root, versions).isEmpty());
+    assertNull(FindingFix.read(List.of(action), d, root, file).fix());
     action.put("diagnostics", List.of(diagnostic));
     for (var other : List.of(root.resolveSibling("outside.ae"), root.resolve("settings.json"))) {
       action.put("edit", Map.of("changes", Map.of(other.toUri().toString(), change)));
-      assertTrue(FindingFix.offered(List.of(action), d, root, versions).isEmpty());
+      assertNull(FindingFix.read(List.of(action), d, root, file).fix());
     }
   }
 }

@@ -50,9 +50,8 @@ class FindingFixRequestTest {
   void staleCodeActionsNeverStartAWorkspaceEdit(StaleCause cause, @TempDir Path directory)
       throws Exception {
     var root = directory.toRealPath();
-    var other = root.resolve("other.ae");
-    Files.writeString(root.resolve("site.ae"), "block\n");
-    Files.writeString(other, "block\n");
+    var file = root.resolve("site.ae");
+    Files.writeString(file, "block\n");
     var versions = new AtomicReference<>(Map.of("site.ae", 1));
     var diagnostics = new AtomicReference<>(List.of(FINDING));
     var requested = new AtomicInteger();
@@ -102,9 +101,12 @@ class FindingFixRequestTest {
       if (cause == StaleCause.DOCUMENT_VERSION) versions.set(Map.of("site.ae", 2));
       else diagnostics.set(List.of());
 
-      response.complete(List.of(validOffer(other)));
-      SwingUtilities.invokeAndWait(() -> assertEquals(0, writes.get()));
-      assertEquals("block\n", Files.readString(other));
+      response.complete(List.of(validOffer(file)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(0, writes.get());
+        assertEquals("block\n", editor.get().selectedEditor().area().getText());
+      });
+      assertEquals("block\n", Files.readString(file));
     } finally {
       SwingUtilities.invokeAndWait(editor.get()::dispose);
     }
