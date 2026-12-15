@@ -119,12 +119,14 @@ final class RunPane extends ToolWindow {
   RunPane(RunLog log) {
     super("run", "Run", "command");
     this.log = log;
-    cancel = Buttons.quiet("Cancel run", Buttons.Height.COMPACT);
-    clear = Buttons.quiet("Clear finished", Buttons.Height.COMPACT);
+    cancel = Buttons.quiet("Stop", Buttons.Height.COMPACT);
+    clear = Buttons.quiet("Clear", Buttons.Height.COMPACT);
     cancel.setName("runCancel");
     clear.setName("runClear");
-    cancel.getAccessibleContext().setAccessibleName("Cancel the selected run");
+    cancel.getAccessibleContext().setAccessibleName("Stop selected run");
     clear.getAccessibleContext().setAccessibleName("Clear finished runs");
+    cancel.setToolTipText("Stop selected run");
+    clear.setToolTipText("Clear finished runs");
     cancel.addActionListener(e -> log.cancelSelected());
     clear.addActionListener(e -> log.clearFinished());
     recover.setName("runLocalResultAction");
@@ -138,9 +140,15 @@ final class RunPane extends ToolWindow {
       }
     });
 
-    var actions =
-        Ui.row(StudioTheme.px("space-6"), Box.createHorizontalGlue(), recover, cancel, clear);
-    body().add(PaneContent.header(actions), BorderLayout.NORTH);
+    var actions = Ui.row(StudioTheme.px("space-6"), recover, cancel, clear);
+    var header = new StudioPanel(new BorderLayout());
+    header.setOpaque(false);
+    // The desk gives this group a place beside its own controls. Inset only vertically so the
+    // actions and the drawer controls share the available width.
+    int inset = StudioTheme.px("space-8");
+    header.setBorder(Ui.pad(inset, 0, inset, 0));
+    header.add(actions, BorderLayout.EAST);
+    body().add(header, BorderLayout.NORTH);
     body().add(content, BorderLayout.CENTER);
     content.setOpaque(false);
     content.add(PaneContent.bar(buildRuns()), RUNS_CARD);

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.JRootPane;
@@ -30,6 +31,11 @@ import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -69,7 +75,6 @@ class RunPaneLayoutTest {
         verifyCommandDetails(workspace, theme, "edit-review");
         return null;
       });
-
       await(
           "saved plan catalog", () -> workspace.view().unavailableReason("go.newest-plan") == null);
       SwingUtilities.invokeAndWait(() -> workspace.view().run("go.newest-plan"));
@@ -87,10 +92,30 @@ class RunPaneLayoutTest {
         return null;
       });
     } finally {
-      SwingUtilities.invokeAndWait(workspace.view()::dispose);
-      WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites())
-          .completion()
-          .get(5, TimeUnit.SECONDS);
+      workspace.close();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theRunActionsFitAndWorkWithReviewOpen(Theme theme) throws Exception {
+    var review = reviewFixture();
+    var workspace = onEdt(() -> open(theme));
+    try {
+      await("loaded demo site", () -> !workspace.view().loading());
+      SwingUtilities.invokeAndWait(() -> {
+        workspace.resize(640);
+        workspace.openReviewAndRun(review, List.of());
+      });
+      var render = failedRender(workspace.view());
+      await("finished render report", () -> !render.running());
+      onEdt(() -> {
+        verifyResultAction(workspace, render, theme);
+        verifyRunActions(workspace);
+        return null;
+      });
+    } finally {
+      workspace.close();
     }
   }
 
@@ -136,6 +161,7 @@ class RunPaneLayoutTest {
                     + height);
         assertEquals(viewport.getViewRect(), visible);
         assertNull(find(workspace.root(), JTextArea.class, "runCommand"));
+        assertControlsFit(workspace.root());
       });
     }
   }
@@ -156,8 +182,7 @@ class RunPaneLayoutTest {
     events.ensureIndexIsVisible(3);
     var scrolled = events.getVisibleRect();
     assertTrue(scrolled.y > 0);
-    pressSpace(toggle, "pressed SPACE");
-    pressSpace(toggle, "released SPACE");
+    pressSpace(toggle);
     workspace.settleLayout();
     assertTrue(toggle.isSelected());
     assertNull(find(root, JList.class, "runEvents"));
@@ -182,19 +207,103 @@ class RunPaneLayoutTest {
     events.ensureIndexIsVisible(0);
   }
 
-  private static void pressSpace(JToggleButton toggle, String key) {
-    var binding = toggle.getInputMap().get(KeyStroke.getKeyStroke(key));
-    assertNotNull(binding);
-    toggle.getActionMap().get(binding).actionPerformed(new ActionEvent(toggle, 0, key));
+  private static void pressSpace(AbstractButton button) {
+    for (var key : List.of("pressed SPACE", "released SPACE")) {
+      var binding = button.getInputMap().get(KeyStroke.getKeyStroke(key));
+      assertNotNull(binding);
+      button.getActionMap().get(binding).actionPerformed(new ActionEvent(button, 0, key));
+    }
   }
 
   private static void assertControlsFit(JRootPane root) {
     for (var name :
         List.of("runCancel", "runClear", "studio.expand-drawer", "studio.close-drawer")) {
-      var control = find(root, JButton.class, name);
-      assertNotNull(control);
-      assertEquals(control.getPreferredSize(), control.getVisibleRect().getSize());
+      assertControlFits(root, name);
     }
+  }
+
+  private static JButton assertControlFits(JRootPane root, String name) {
+    var control = find(root, JButton.class, name);
+    assertNotNull(control, name);
+    assertEquals(control.getPreferredSize(), control.getVisibleRect().getSize(), name);
+    assertTrue(control.isFocusable(), name);
+    return control;
+  }
+
+  private static LocalCommandRuns.Entry failedRender(WorkspaceView view) {
+    var site = DEMO.resolve("sites/neotrains-east").toAbsolutePath();
+    var invocation =
+        RenderGeneration.invocation(
+            site.resolve("ae"), site, "p-6078b9ce6df0ac89", "assets.zip", "iso", "change");
+    var finding =
+        new EngineFinding(
+            "AE4005", "missing_assets", "The assets archive is missing.", null, null, null, null);
+    var exited =
+        new ProcessRunner.Lifecycle(
+            ProcessRunner.Launch.LAUNCHED,
+            ProcessRunner.DirectTermination.EXIT_OBSERVED,
+            ProcessRunner.Descendants.NONE_OBSERVED,
+            true);
+    var report =
+        new CommandReport(
+            finding.message(), "", "", exited, new CommandReport.Render(List.of(finding)));
+    return view.commandRuns()
+        .submit(
+            "renderAll",
+            invocation,
+            new LocalCommandPanel.Run() {
+              @Override
+              public CommandReport run(Invocation ignored) {
+                return report;
+              }
+
+              @Override
+              public void cancel() {}
+            },
+            5000);
+  }
+
+  private static void verifyResultAction(
+      Mounted workspace, LocalCommandRuns.Entry entry, Theme theme) throws IOException {
+    var view = workspace.view();
+    view.runLog().selectLocal(entry);
+    find(workspace.root(), RunPane.class, null).flush();
+    for (int height : List.of(640, 580)) {
+      workspace.resize(height);
+      workspace.settleLayout();
+      assertControlsFit(workspace.root());
+      var result = assertControlFits(workspace.root(), "runLocalResultAction");
+      assertEquals("Show findings", result.getText());
+      assertTrue(result.isEnabled());
+    }
+    workspace.screenshot("run-edit-review-result", theme);
+    pressSpace(find(workspace.root(), JButton.class, "runLocalResultAction"));
+    assertEquals("findings", view.dockHost().selectedDrawerPane());
+    view.run("view.runs");
+  }
+
+  private static void verifyRunActions(Mounted workspace) {
+    workspace.resize(580);
+    var root = workspace.root();
+    var log = workspace.view().runLog();
+    var running = log.start("Fetch world snapshot", COMMAND, () -> {});
+    find(root, RunPane.class, null).flush();
+    workspace.settleLayout();
+    var cancel = assertControlFits(root, "runCancel");
+    var clear = assertControlFits(root, "runClear");
+    assertActionLabel(cancel, "Stop", "Stop selected run");
+    assertActionLabel(clear, "Clear", "Clear finished runs");
+    pressSpace(cancel);
+    assertTrue(running.cancelRequested());
+    pressSpace(clear);
+    assertEquals(List.of(running), log.runs());
+  }
+
+  private static void assertActionLabel(JButton button, String text, String name) {
+    assertTrue(button.isEnabled());
+    assertEquals(text, button.getText());
+    assertEquals(name, button.getAccessibleContext().getAccessibleName());
+    assertEquals(name, button.getToolTipText());
   }
 
   private static void verifyExpandedLayout(Mounted workspace) {
@@ -293,6 +402,13 @@ class RunPaneLayoutTest {
     void settleLayout() {
       // The desk fits again on its queued resize, then Swing remeasures the wrapped event rows.
       for (int pass = 0; pass < 3; pass++) layout(root);
+    }
+
+    void close() throws Exception {
+      SwingUtilities.invokeAndWait(view::dispose);
+      WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites())
+          .completion()
+          .get(5, TimeUnit.SECONDS);
     }
   }
 
