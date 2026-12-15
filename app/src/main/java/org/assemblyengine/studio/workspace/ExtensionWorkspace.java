@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
@@ -36,9 +37,11 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.ElementSolveWorkflow.Report;
+import org.assemblyengine.studio.workspace.ElementSolveWorkflow.Target;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
-final class ExtensionWorkspace implements AutoCloseable {
+final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.Solver {
   private final ExtensionCamera camera;
   private final View3dPane view;
   private final ExtensionSession session;
@@ -59,11 +62,12 @@ final class ExtensionWorkspace implements AutoCloseable {
       LanguageServer.Element element,
       LoadedModule module,
       long connection,
+      Path selectionFile,
+      Target target,
       boolean declaredSolver) {
     boolean matches(ElementSelection selection) {
-      var file = selection.file();
       return element.name().equals(selection.current())
-          && (file == null || file.equals(Path.of(element.path())));
+          && Objects.equals(selectionFile, selection.file());
     }
   }
 
@@ -90,6 +94,8 @@ final class ExtensionWorkspace implements AutoCloseable {
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
+    // Mounting contributions can refresh the toolbar before the session publishes the module.
+    session.onAvailabilityChanged(owner::refreshExtensionAvailability);
     unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::connectionChanged));
   }
 
@@ -443,37 +449,66 @@ final class ExtensionWorkspace implements AutoCloseable {
 
   /// The idle widget reserves space while an engine restarts, even if it was replaced before the
   /// first catalog arrived. A remembered command still needs an offer from the current connection.
-  boolean solvesAnyElement() {
+  boolean showsSolveSlot() {
     var modules = session.loadedModules();
     if (modules.isEmpty()) return false;
     solvers.refresh();
+    var shown = language.shownElements();
+    var selected = selectedElement(selection.current(), shown);
+    if (selected != null && selected.kind().equals("cells")) {
+      var options = solvers.current();
+      if (options == null || !declaresSolver(options, selected)) return false;
+    }
     var known = solvers.lastKnown();
     boolean starting = language.state() == LanguageServer.State.RELOADING;
-    return language.shownElements().stream()
+    return shown.stream()
         .anyMatch(element ->
             (known == null ? starting : declaresSolver(known, element))
                 && modules.stream().anyMatch(module -> module.name().equals(element.component())));
   }
 
-  Optional<Contributions.SolveStatus> solveStatus() {
+  @Override
+  public String recallUnavailableReason(Target target) {
+    var element = target.declaration().element();
+    if (moduleFor(session.loadedModules(), element.component()) == null)
+      return "The Studio module for " + element.component() + " is unavailable.";
+    // The binding may settle after the caret leaves, when only the recalled widget needs the list.
+    solvers.refresh();
+    var options = solvers.current();
+    if (options != null && declaresSolver(options, element)) return null;
+    return missingSolveReason(
+        owner.solveEngineReady(),
+        owner.solveEngineStarting(),
+        target.name(),
+        element,
+        options,
+        false,
+        solvers.failed(),
+        true);
+  }
+
+  @Override
+  public Report selectedSolve() {
     var modules = session.loadedModules();
     if (selection.current() == null || modules.isEmpty()) {
       selectedSolveOwner = null;
       presentation.fallbackSolveState(null, null);
-      return Optional.empty();
+      return null;
     }
     var site = DesignState.site(language, false);
     var solve = updateSolveOwner(modules, site.errors() > 0);
-    if (solve != null) return solveStatus(solve, site);
+    if (solve != null) return solveReport(solve, site);
     presentation.fallbackSolveState(null, null);
-    return Optional.empty();
+    return null;
   }
 
   private SolveOwner updateSolveOwner(List<LoadedModule> modules, boolean brokenSource) {
     solvers.refresh();
-    var element = selectedElement(selection.current());
+    var name = selection.current();
+    var target = Target.find(language, name, selection.file());
+    var element = target == null ? selectedElement(name) : target.declaration().element();
     if (element != null) {
-      selectedSolveOwner = boundSolveOwner(element, modules);
+      selectedSolveOwner = boundSolveOwner(element, target, modules);
       return selectedSolveOwner;
     }
     // A check can drop the declaration before it publishes the finding that explains why. Keep
@@ -483,31 +518,38 @@ final class ExtensionWorkspace implements AutoCloseable {
         || !previous.matches(selection)
         || previous.connection() != language.connectionGeneration()
         || !modules.contains(previous.module())
+        || previous.module().context().isClosed()
         || !brokenSource && !language.checkingDesign()) selectedSolveOwner = null;
     return brokenSource ? selectedSolveOwner : null;
   }
 
-  private SolveOwner boundSolveOwner(LanguageServer.Element element, List<LoadedModule> modules) {
+  private SolveOwner boundSolveOwner(
+      LanguageServer.Element element, Target target, List<LoadedModule> modules) {
     long connection = language.connectionGeneration();
+    var module = moduleFor(modules, element.component());
+    if (module == null || target != null && target.connection() != connection) return null;
     var options = solvers.current();
     boolean declared = options != null && declaresSolver(options, element);
-    if (!declared && (options != null || !hasCurrentSolveMembers(element))) return null;
+    if (!declared && (options != null || !hasCurrentSolveMembers(target))) return null;
     if (connection != language.connectionGeneration()) return null;
-    for (var module : modules) {
-      if (module.name().equals(element.component()))
-        return new SolveOwner(element, module, connection, declared);
-    }
+    return new SolveOwner(element, module, connection, selection.file(), target, declared);
+  }
+
+  private static LoadedModule moduleFor(List<LoadedModule> modules, String component) {
+    for (var module : modules)
+      if (module.name().equals(component) && !module.context().isClosed()) return module;
     return null;
   }
 
   /// A members reply can arrive before the catalog. Its solve facts can support the module's
   /// standing for that declaration. Only the catalog establishes which commands Studio can offer.
-  private boolean hasCurrentSolveMembers(LanguageServer.Element element) {
+  private boolean hasCurrentSolveMembers(Target target) {
+    if (target == null) return false;
     var selected = owner.elementInspector().currentMembers();
     if (selected == null || selected.members().solved().isEmpty()) return false;
-    var declaration = RetainedDeclaration.find(language, element.name(), Path.of(element.path()));
-    if (declaration == null) return false;
+    var declaration = target.declaration();
     var key = declaration.key();
+    var element = declaration.element();
     var reply = selected.members();
     return key.snapshot().equals(reply.retained().snapshot())
         && selected
@@ -518,38 +560,78 @@ final class ExtensionWorkspace implements AutoCloseable {
             .equals(new ElementRef(element.name(), element.kind(), element.component()));
   }
 
-  private Optional<Contributions.SolveStatus> solveStatus(
-      SolveOwner solve, DesignState.Facts site) {
+  private Report solveReport(SolveOwner solve, DesignState.Facts site) {
     var element = solve.element();
     var job = jobs.get(solve.module().name());
     if (job != null && job.presentationFailed()) {
       var state = elementState(element, job, site);
       var standing = state == null ? Contributions.SolveStanding.UNAVAILABLE : state.runStanding();
       presentation.fallbackSolveState(solve.module().name(), standing);
-      return Optional.of(hostSolveStatus(element.name(), standing));
+      return new Report(hostSolveStatus(element.name(), standing));
     }
     presentation.fallbackSolveState(null, null);
     // Site errors can block an owned solve. They cannot establish ownership.
     if (site.errors() > 0)
-      return Optional.of(hostSolveStatus(element.name(), Contributions.SolveStanding.UNAVAILABLE));
+      return new Report(hostSolveStatus(element.name(), Contributions.SolveStanding.UNAVAILABLE));
     return solve
         .module()
         .context()
         .solveStatus()
         .filter(report -> element.name().equals(report.element()))
-        .map(report -> {
-          var state = elementState(element, job, site);
-          return solve.declaredSolver()
-              ? withHostActions(solve.module().name(), report, state)
-              : hostSolveStatus(element.name(), standing(report, state));
-        });
+        .map(report -> bindReport(solve, report, elementState(element, job, site)))
+        .orElse(null);
+  }
+
+  private Report bindReport(SolveOwner solve, Contributions.SolveStatus report, DesignState state) {
+    var module = solve.module();
+    var local = report.solveAction().orElse(null);
+    var action =
+        local != null
+                && module.context().actions().stream()
+                    .anyMatch(registered -> local.equals(registered.id()))
+            ? ModuleContext.actionId(module.name(), local)
+            : null;
+    var target = solve.target();
+    var published = publishedTarget(module.context(), target, local);
+    // An in-flight check still supports the selected action's own admission workflow. Only a
+    // retained declaration can establish a target that outlives the selection.
+    var standing =
+        solve.declaredSolver()
+            ? withHostActions(
+                module.name(),
+                report,
+                state,
+                target != null || language.checkingDesign() ? action : null)
+            : hostSolveStatus(report.element(), standing(report, state));
+    var blocked =
+        !solve.declaredSolver() && action != null && target != null
+            ? recallUnavailableReason(target)
+            : null;
+    return new Report(standing, published, action, blocked);
+  }
+
+  private static Target publishedTarget(ModuleContext context, Target target, String action) {
+    if (target == null) return null;
+    var binding = context.solveBinding().orElse(null);
+    return binding != null
+            && binding.action().equals(action)
+            && binding.connection() == target.connection()
+            && binding.sourceRevision() == target.sourceRevision()
+            && binding.declaration().equals(target.declaration().key())
+        ? target
+        : null;
   }
 
   private LanguageServer.Element selectedElement(String name) {
+    return selectedElement(name, language.elements());
+  }
+
+  private LanguageServer.Element selectedElement(
+      String name, List<LanguageServer.Element> elements) {
     if (name == null) return null;
     Path file = selection.file();
     LanguageServer.Element selected = null;
-    for (var element : language.elements()) {
+    for (var element : elements) {
       if (!name.equals(element.name()) || file != null && !file.equals(Path.of(element.path())))
         continue;
       if (selected != null) return null;
@@ -565,7 +647,7 @@ final class ExtensionWorkspace implements AutoCloseable {
   }
 
   private Contributions.SolveStatus withHostActions(
-      String component, Contributions.SolveStatus status, DesignState state) {
+      String component, Contributions.SolveStatus status, DesignState state, String action) {
     var detail = status.detailAction().map(id -> ModuleContext.actionId(component, id));
     if (detail.isEmpty()
         && status.state() == Contributions.SolveStanding.STOPPED
@@ -575,11 +657,7 @@ final class ExtensionWorkspace implements AutoCloseable {
     if (undo.isEmpty() && owner.unavailableReason(ProposalController.UNDO_ACCEPT) == null)
       undo = Optional.of(ProposalController.UNDO_ACCEPT);
     return new Contributions.SolveStatus(
-        status.element(),
-        standing(status, state),
-        status.solveAction().map(id -> ModuleContext.actionId(component, id)),
-        detail,
-        undo);
+        status.element(), standing(status, state), Optional.ofNullable(action), detail, undo);
   }
 
   /// The standing the host works out from the engine's findings and the members' solve states. A

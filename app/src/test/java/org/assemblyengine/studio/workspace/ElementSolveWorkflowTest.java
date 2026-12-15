@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,10 +17,12 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
+import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ElementSolveWorkflowTest {
   private static final String ELEMENT = "grade";
@@ -27,19 +30,17 @@ class ElementSolveWorkflowTest {
   private static final String OTHER_SOLVER = "extension.example.action.other-solve";
   private static final Path DESIGN = Path.of("grade.ae");
   private static final Path OTHER = Path.of("other.ae");
-  private static final ElementSolveWorkflow.Target TARGET =
-      new ElementSolveWorkflow.Target(ELEMENT, DESIGN, "example", "earthwork", 1);
 
   @Test
   void recallsTheSelectionAndWaitsForItsCheckAndSolver() throws Exception {
     var site = new Site();
     SwingUtilities.invokeAndWait(() -> {
-      assertNull(site.solves.rememberedTarget());
+      assertNull(site.solves.rememberedSolve());
       site.rememberSelection();
       site.revision++;
       site.checking = true;
       site.available = false;
-      assertEquals(TARGET, site.solves.rememberedTarget());
+      assertEquals(site.initialTarget, site.recall().intent().target());
       site.requestRemembered();
       assertEquals(ELEMENT, site.selection.current());
       assertEquals(DESIGN, site.selection.file());
@@ -57,9 +58,42 @@ class ElementSolveWorkflowTest {
       site.solves.refresh();
       site.solves.refresh();
     });
-    assertEquals(List.of(TARGET), edt(site::invoked));
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
     SwingUtilities.invokeAndWait(site.solves::refresh);
-    assertEquals(List.of(TARGET), edt(site::invoked));
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
+  }
+
+  @Test
+  void aCatalogThatArrivesAfterTheCaretLeavesCanAuthorizeTheRecordedAction() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.catalogReady = false;
+      site.rememberSelection();
+      var recall = site.recall();
+      assertEquals(site.initialTarget, recall.intent().target());
+      assertEquals("Loading solve options for grade.", recall.unavailableReason());
+      site.solves.selectForSolve(recall.intent());
+      assertNull(site.selection.current());
+      site.catalogReady = true;
+      site.solves.refresh();
+      assertNull(site.recall().unavailableReason());
+      site.requestRemembered();
+    });
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
+  }
+
+  @Test
+  void aDifferentSelectionWithoutAnOfferCannotDisplaceTheLastAction() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      site.selection.select("berm", DESIGN);
+      site.solves.refresh();
+      assertNull(site.solves.rememberedSolve());
+      site.selection.select(null);
+      site.requestRemembered();
+    });
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
   }
 
   @Test
@@ -68,10 +102,26 @@ class ElementSolveWorkflowTest {
     SwingUtilities.invokeAndWait(() -> {
       site.reportedAction = null;
       site.selection.select(ELEMENT, DESIGN);
-      assertEquals(SolveStanding.UNAVAILABLE, site.solves.refresh().state());
+      assertEquals(SolveStanding.UNAVAILABLE, site.solves.refresh().standing().state());
       site.selection.select(null);
       site.solves.refresh();
-      assertNull(site.solves.rememberedTarget());
+      assertNull(site.solves.rememberedSolve());
+    });
+  }
+
+  @Test
+  void aRegistrationPublishedAfterTheCaretLeavesCannotAuthorizeAnUnregisteredOffer()
+      throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.catalogReady = false;
+      site.selection.select(ELEMENT, DESIGN);
+      site.solves.refresh();
+      site.selection.select(null);
+      site.actions.register(site.solveAction(SOLVE));
+      site.catalogReady = true;
+      site.solves.refresh();
+      assertNull(site.solves.rememberedSolve());
     });
   }
 
@@ -92,7 +142,7 @@ class ElementSolveWorkflowTest {
       site.checking = false;
       site.solves.refresh();
     });
-    assertEquals(List.of(TARGET), edt(site::invoked));
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
   }
 
   private enum SupersedingChange {
@@ -129,7 +179,11 @@ class ElementSolveWorkflowTest {
   private enum ChangedOwner {
     CONNECTION,
     COMPONENT,
-    KIND
+    KIND,
+    FILE,
+    POSITION,
+    SOURCE,
+    REGISTRATION
   }
 
   @ParameterizedTest
@@ -138,14 +192,19 @@ class ElementSolveWorkflowTest {
     var site = new Site();
     SwingUtilities.invokeAndWait(() -> {
       site.rememberSelection();
-      var remembered = site.solves.rememberedTarget();
-      assertEquals(TARGET, remembered);
+      var remembered = site.recall().intent();
+      assertEquals(site.initialTarget, remembered.target());
       switch (change) {
         case CONNECTION -> site.connection++;
         case COMPONENT -> site.component = "other";
         case KIND -> site.kind = "cells";
+        case FILE -> site.boundFile = OTHER;
+        case POSITION -> site.line++;
+        case SOURCE -> site.sourceRevision++;
+        case REGISTRATION -> site.replaceSolve();
       }
-      assertNull(site.solves.rememberedTarget());
+      var recall = site.solves.rememberedSolve();
+      assertTrue(recall == null || recall.unavailableReason() != null);
       site.solves.selectForSolve(remembered);
       assertNull(site.selection.current());
     });
@@ -158,7 +217,7 @@ class ElementSolveWorkflowTest {
     SwingUtilities.invokeAndWait(() -> {
       site.rememberSelection();
       site.onElements = () -> site.onCheckRevision = () -> site.connection++;
-      site.solves.selectForSolve(TARGET);
+      site.solves.selectForSolve(site.recall().intent());
       assertNull(site.selection.current());
       site.onElements = () -> {};
       site.onCheckRevision = () -> {};
@@ -205,7 +264,42 @@ class ElementSolveWorkflowTest {
       site.offered = true;
       site.solves.refresh();
     });
-    assertEquals(List.of(TARGET), edt(site::invoked));
+    assertEquals(List.of(site.initialTarget), edt(site::invoked));
+  }
+
+  @Test
+  void aDifferentActionCannotReplaceOneWaitingForItsCheck() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      site.checking = true;
+      site.requestRemembered();
+      site.actions.register(site.solveAction(OTHER_SOLVER));
+      site.reportedAction = OTHER_SOLVER;
+      site.checking = false;
+      site.solves.refresh();
+      site.reportedAction = SOLVE;
+      site.solves.refresh();
+    });
+    assertEquals(List.of(), edt(site::invoked));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aPlanFindingCanSelectDuringACheckButCannotMoveItsSolve(boolean moved) throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.actions.register(site.solveAction(SOLVE));
+      site.checking = true;
+      var intent = site.solves.planTarget(List.of(ELEMENT));
+      assertNotNull(intent);
+      site.solves.selectForSolve(intent);
+      assertTrue(site.solves.waitingForCheck());
+      if (moved) site.boundFile = OTHER;
+      site.checking = false;
+      site.solves.refresh();
+    });
+    assertEquals(moved ? List.of() : List.of(site.initialTarget), edt(site::invoked));
   }
 
   private enum ActionChange {
@@ -221,6 +315,7 @@ class ElementSolveWorkflowTest {
     SwingUtilities.invokeAndWait(() -> {
       site.rememberSelection();
       site.actions.register(site.solveAction(OTHER_SOLVER));
+      site.selection.select(ELEMENT, DESIGN);
       site.actions.remove(SOLVE);
       site.actions.register(
           site.solveAction(SOLVE)
@@ -232,6 +327,8 @@ class ElementSolveWorkflowTest {
                 }
                 return null;
               }));
+      site.solves.refresh();
+      site.selection.select(null);
       site.requestRemembered();
     });
     assertEquals(List.of(), edt(site::invoked));
@@ -264,7 +361,7 @@ class ElementSolveWorkflowTest {
     assertEquals(List.of(), edt(site::invoked));
   }
 
-  private static final class Site {
+  private static final class Site implements ElementSolveWorkflow.Solver {
     private final ElementSelection selection = new ElementSelection();
     private final SiteActions actions = new SiteActions();
     private final List<ElementSolveWorkflow.Target> invoked = new ArrayList<>();
@@ -274,7 +371,10 @@ class ElementSolveWorkflowTest {
     private long sourceRevision = 1;
     private String component = "example";
     private String kind = "earthwork";
+    private Path boundFile = DESIGN;
+    private int line;
     private boolean checking;
+    private boolean catalogReady = true;
     private boolean available = true;
     private boolean offered = true;
     private boolean agentWriting;
@@ -282,9 +382,11 @@ class ElementSolveWorkflowTest {
     private Runnable onReport = () -> {};
     private Runnable onElements = () -> {};
     private Runnable onCheckRevision = () -> {};
+    private final LanguageServer language = language();
+    private final ElementSolveWorkflow.Target initialTarget =
+        ElementSolveWorkflow.Target.find(language, ELEMENT, DESIGN);
     private final ElementSolveWorkflow solves =
-        new ElementSolveWorkflow(
-            language(), selection, actions, this::standing, () -> agentWriting);
+        new ElementSolveWorkflow(language, selection, actions, () -> this, () -> agentWriting);
 
     private void rememberSelection() {
       actions.register(solveAction(SOLVE));
@@ -304,8 +406,14 @@ class ElementSolveWorkflowTest {
       actions.register(solveAction(SOLVE));
     }
 
+    private ElementSolveWorkflow.Recall recall() {
+      var recall = solves.rememberedSolve();
+      assertNotNull(recall);
+      return recall;
+    }
+
     private void requestRemembered() {
-      solves.selectForSolve(solves.rememberedTarget());
+      solves.selectForSolve(recall().intent());
       solves.refresh();
     }
 
@@ -314,20 +422,26 @@ class ElementSolveWorkflowTest {
     }
 
     private ElementSolveWorkflow.Target target() {
-      return new ElementSolveWorkflow.Target(
-          selection.current(), selection.file(), component, kind, connection);
+      return ElementSolveWorkflow.Target.find(language, selection.current(), selection.file());
     }
 
-    private SolveStatus standing() {
+    @Override
+    public ElementSolveWorkflow.Report selectedSolve() {
       onReport.run();
-      return offered && ELEMENT.equals(selection.current())
-          ? new SolveStatus(
+      if (!offered || !ELEMENT.equals(selection.current())) return null;
+      var standing =
+          new SolveStatus(
               ELEMENT,
               reportedAction == null ? SolveStanding.UNAVAILABLE : SolveStanding.NEEDS_SOLVE,
-              Optional.ofNullable(reportedAction),
+              Optional.ofNullable(catalogReady ? reportedAction : null),
               Optional.empty(),
-              Optional.empty())
-          : null;
+              Optional.empty());
+      return new ElementSolveWorkflow.Report(standing, target(), reportedAction, null);
+    }
+
+    @Override
+    public String recallUnavailableReason(ElementSolveWorkflow.Target target) {
+      return catalogReady ? null : "Loading solve options for grade.";
     }
 
     private LanguageServer language() {
@@ -348,16 +462,44 @@ class ElementSolveWorkflowTest {
                     case "checkingDesign" -> checking;
                     case "designCurrent" -> !checking;
                     case "checkedWithChosenInputs" -> true;
+                    case "diagnostics" ->
+                        List.of(
+                            new LanguageServer.Diagnostic(
+                                DESIGN.toString(),
+                                0,
+                                0,
+                                1,
+                                1,
+                                "AE3005",
+                                "Needs solve",
+                                "absent",
+                                "Needs solve",
+                                FindingCells.none(),
+                                "",
+                                "",
+                                ELEMENT,
+                                true));
+                    case "elementsSnapshot" -> Optional.of("binding");
+                    case "retainedTarget" ->
+                        checking || !ELEMENT.equals(args[0])
+                            ? Optional.empty()
+                            : Optional.of(
+                                new LanguageServer.ElementKey(
+                                    boundFile.toString(), line, 0, "binding"));
                     case "elements" -> {
                       onElements.run();
-                      yield List.of(element(DESIGN), element(OTHER));
+                      yield List.of(
+                          new LanguageServer.Element(
+                              ELEMENT,
+                              kind,
+                              component,
+                              boundFile.toString(),
+                              line,
+                              line + 4,
+                              null));
                     }
                     default -> throw new AssertionError(method);
                   });
-    }
-
-    private LanguageServer.Element element(Path file) {
-      return new LanguageServer.Element(ELEMENT, kind, component, file.toString(), 0, 4, null);
     }
   }
 }

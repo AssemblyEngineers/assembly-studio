@@ -77,6 +77,7 @@ public final class ModuleContext implements StudioContext {
   private final List<Runnable> availabilityListeners = new ArrayList<>();
   private final List<Runnable> profileRequests = new ArrayList<>();
   private Optional<Contributions.SolveStatus> solveStatus = Optional.empty();
+  private SolveBinding solveBinding;
   private volatile boolean closed;
 
   private final Workspace.Selection selection =
@@ -643,12 +644,39 @@ public final class ModuleContext implements StudioContext {
   @Override
   public void publishSolveStatus(Optional<Contributions.SolveStatus> status) {
     requireActiveEdt();
-    solveStatus = Objects.requireNonNull(status);
+    var binding = Objects.requireNonNull(status).map(this::bindSolve).orElse(null);
+    solveStatus = status;
+    solveBinding = binding;
   }
 
   public Optional<Contributions.SolveStatus> solveStatus() {
     requireEdt();
     return solveStatus;
+  }
+
+  /// Records which declaration a name-only report could authorize when it was published.
+  public record SolveBinding(
+      LanguageServer.ElementKey declaration, long connection, long sourceRevision, String action) {}
+
+  public Optional<SolveBinding> solveBinding() {
+    requireEdt();
+    return Optional.ofNullable(solveBinding);
+  }
+
+  private SolveBinding bindSolve(Contributions.SolveStatus report) {
+    var action = report.solveAction().filter(actions::containsKey).orElse(null);
+    if (action == null) return null;
+    var selected = selectionSource.current().elements();
+    if (selected.size() != 1 || !selected.getFirst().id().equals(report.element())) return null;
+    var language = services.language();
+    long connection = language.connectionGeneration();
+    long source = language.designSourceRevision();
+    var key = language.retainedTarget(report.element()).orElse(null);
+    if (key == null
+        || selected.getFirst().file().filter(file -> !file.equals(key.path())).isPresent()
+        || source != language.designSourceRevision()
+        || connection != language.connectionGeneration()) return null;
+    return new SolveBinding(key, connection, source, action);
   }
 
   private final ProviderSlot<Contributions.LevelRanges> levelRanges = new ProviderSlot<>(() -> {});
@@ -967,6 +995,7 @@ public final class ModuleContext implements StudioContext {
     } finally {
       panes.clear();
       actions.clear();
+      solveBinding = null;
       inspectorSections.clear();
       toolbarGroups.clear();
       overlays.clear();
@@ -994,6 +1023,10 @@ public final class ModuleContext implements StudioContext {
     collection.put(id, value);
     var registration =
         new CleanupRegistration(() -> {
+          // An id can be registered again without a new Solve publication.
+          if (value instanceof Contributions.Action
+              && solveBinding != null
+              && id.equals(solveBinding.action())) solveBinding = null;
           collection.remove(id);
           ids.remove(id);
           contributionsChanged();

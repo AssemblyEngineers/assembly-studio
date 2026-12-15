@@ -2207,52 +2207,48 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void syncNeedsSolve() {
     syncDesignState();
     if (toolbar == null) return;
-    var solve = solves.refresh();
-    var target = solve == null ? idleSolveTarget() : null;
-    String blocked;
-    if (target != null) blocked = null;
-    else if (solve == null) blocked = idleSolveReason();
-    else
-      blocked =
-          solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()
-              ? new DesignState(DesignState.site(lsp, false)).runReason().orElse(null)
-              : null;
+    var report = solves.refresh();
+    var solve = report == null ? null : report.standing();
+    var recall = solve == null ? solves.rememberedSolve() : null;
+    String blocked = solveBlockedReason(report, recall);
     toolbar.solveStatus(
-        solve, blocked, solveWaitsForCheck(), target == null ? null : target.name());
+        solve, blocked, solveWaitsForCheck(), recall == null ? null : recall.name());
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(
         extensions == null ? Map.of() : extensions.cellRoleNames(selectedComponent()));
   }
 
-  private ElementSolveWorkflow createElementSolves() {
-    return new ElementSolveWorkflow(
-        lsp,
-        selection,
-        siteActions,
-        () -> extensions == null ? null : extensions.solveStatus().orElse(null),
-        this::agentWriting);
+  private String solveBlockedReason(
+      ElementSolveWorkflow.Report report, ElementSolveWorkflow.Recall recall) {
+    if (recall != null) return recall.unavailableReason();
+    if (report == null) return idleSolveReason();
+    if (report.unavailableReason() != null) return report.unavailableReason();
+    var solve = report.standing();
+    return solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()
+        ? new DesignState(DesignState.site(lsp, false)).runReason().orElse(null)
+        : null;
   }
 
-  private ElementSolveWorkflow.Target idleSolveTarget() {
-    if (extensions == null || !extensions.solvesAnyElement()) return null;
-    return solves.rememberedTarget();
+  private ElementSolveWorkflow createElementSolves() {
+    return new ElementSolveWorkflow(
+        lsp, selection, siteActions, () -> extensions, this::agentWriting);
   }
 
   /// Solve with nothing selected selects its target, which shows it in the Inspector and the
   /// preview and leaves the caret where it is, then solves it once its module has read it.
   private void solveLastTarget() {
-    var target = idleSolveTarget();
-    if (target != null) startSolveTarget(target);
+    var recall = solves.rememberedSolve();
+    if (recall != null && recall.unavailableReason() == null) startSolveTarget(recall.intent());
   }
 
-  private void startSolveTarget(ElementSolveWorkflow.Target target) {
+  private void startSolveTarget(ElementSolveWorkflow.Intent intent) {
     if (agentWriting()) {
       status.message("Wait for the agent turn to finish.");
       return;
     }
     rememberedSelection.supersede();
     if (preview.isPlanShowing()) clearInspectedPlan();
-    solves.selectForSolve(target);
+    solves.selectForSolve(intent);
     inspector.showElementTab();
     syncNeedsSolve();
   }
@@ -2326,8 +2322,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String lastSolveUnavailable() {
-    if (idleSolveTarget() != null)
-      return agentWriting() ? "Wait for the agent turn to finish." : null;
+    var recall = solves.rememberedSolve();
+    if (recall != null && recall.unavailableReason() != null) return recall.unavailableReason();
+    if (recall != null) return agentWriting() ? "Wait for the agent turn to finish." : null;
     var selected = selection.current();
     if (selected != null)
       return !solves.hasStanding()
@@ -2351,11 +2348,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return state == ServerStatus.State.STARTING || state == ServerStatus.State.SLOW_START;
   }
 
-  /// Why the run widget has nothing to run when no solve standing is shown, which keeps it in its
-  /// place, disabled, for every selection and while the engine starts; null hides it, for a site no
-  /// loaded module solves.
+  /// Keeps the disabled run widget in place while a site with solves waits for its selection or
+  /// engine. A null reason leaves it hidden when the current selection has no solve controls.
   private String idleSolveReason() {
-    if (extensions == null || !extensions.solvesAnyElement()) return null;
+    if (extensions == null || !extensions.showsSolveSlot()) return null;
     if (solveEngineStarting()) return "The engine is starting.";
     var name = selection.current();
     if (name == null) return ElementSelection.SELECT_TO_SOLVE;

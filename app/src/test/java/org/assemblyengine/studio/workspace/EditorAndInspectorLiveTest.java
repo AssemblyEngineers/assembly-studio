@@ -213,8 +213,8 @@ class EditorAndInspectorLiveTest {
       var source = edt(() -> view.editorPanel().selectedEditor().area());
       var solve = (JButton) edt(() -> named(view, "workspaceSolve"));
       awaitPublished(
-          () -> solve.isVisible() && solve.getText().equals("Solve grade"),
-          solve::getText,
+          () -> solve.getParent().isVisible() && solve.getText().equals("Solve grade"),
+          () -> solve.getText() + " / " + solve.getToolTipText(),
           "Solve grade to appear");
       // Replant has no site value, so its Remove explains the effect of clearing the override.
       SwingUtilities.invokeAndWait(() -> {
@@ -252,24 +252,24 @@ class EditorAndInspectorLiveTest {
                   && text(view.elementInspector()).contains("No element selected"),
           () -> text(view.elementInspector()),
           "the Inspector to empty");
+      awaitRememberedSolve(view, solve, placed, previewMinimum);
       SwingUtilities.invokeAndWait(() -> {
-        for (int pass = 0; pass < 4; pass++) layout(view);
         // Solve keeps targeting grade, the element last selected, as a run configuration does.
         assertTrue(solve.isVisible() && solve.getParent().isVisible());
         assertEquals("Solve grade", solve.getText());
         assertTrue(solve.isEnabled());
         assertEquals("Selects grade and solves it.", solve.getToolTipText());
-        assertEquals(placed[0].getLocation(), bounds(solve, view).getLocation());
-        assertEquals(placed[1], bounds(view.editorPanel(), view), "the editor stays put");
-        assertEquals(placed[2], bounds(view.view3dPane(), view), "the preview stays put");
-        assertEquals(previewMinimum, previewSlot(view).getMinimumSize().width);
+        assertSolveLayout(view, solve, placed, previewMinimum);
       });
       ReviewScreenshotTest.shoot("caret-outside-elements", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> source.setCaretPosition(8));
       awaitPublished(
-          () -> "Solve grade".equals(solve.getText()),
-          solve::getText,
-          "Solve grade after the caret returns");
+          () ->
+              solve.isEnabled()
+                  && "extension.earthworks.action.solve"
+                      .equals(solve.getClientProperty("studio.actionId")),
+          () -> solve.getText() + " / " + solve.getToolTipText(),
+          "the selected Solve grade action after the caret returns");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertEquals(placed[1], bounds(view.editorPanel(), view));
@@ -277,6 +277,35 @@ class EditorAndInspectorLiveTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void awaitRememberedSolve(
+      WorkspaceView view, JButton solve, Rectangle[] placed, int previewMinimum) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(view.selectedElementForTest());
+      assertTrue(solve.isVisible() && solve.getParent().isVisible());
+      assertEquals("Solve grade", solve.getText());
+      if (!solve.isEnabled()) {
+        assertEquals("Loading solve options for grade.", solve.getToolTipText());
+        assertNull(solve.getClientProperty("studio.actionId"));
+      }
+      assertSolveLayout(view, solve, placed, previewMinimum);
+    });
+    awaitPublished(
+        () ->
+            solve.isEnabled()
+                && "solve.last-element".equals(solve.getClientProperty("studio.actionId")),
+        () -> solve.getText() + " / " + solve.getToolTipText(),
+        "the remembered Solve grade action");
+  }
+
+  private static void assertSolveLayout(
+      WorkspaceView view, JButton solve, Rectangle[] placed, int previewMinimum) {
+    for (int pass = 0; pass < 4; pass++) layout(view);
+    assertEquals(placed[0].getLocation(), bounds(solve, view).getLocation());
+    assertEquals(placed[1], bounds(view.editorPanel(), view), "the editor stays put");
+    assertEquals(placed[2], bounds(view.view3dPane(), view), "the preview stays put");
+    assertEquals(previewMinimum, previewSlot(view).getMinimumSize().width);
   }
 
   @ParameterizedTest

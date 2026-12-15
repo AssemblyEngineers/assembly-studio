@@ -1,23 +1,118 @@
 package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 
-/// Owns the run widget's element targets on the event thread. The remembered target can be reused
-/// across checks. A pending request belongs to one selection and one check, until the extension
-/// action takes over. Leaving the selection or replacing the check retires that request.
+/// Owns the run widget's targets on the event thread. A module can report a candidate before the
+/// engine catalog confirms it. Leaving the selection keeps that evidence, while requesting a solve
+/// binds it to one check and one action registration until the extension takes over.
 final class ElementSolveWorkflow implements AutoCloseable {
-  record Target(String name, Path file, String component, String kind, long connection) {
-    boolean matches(String selected, Path source) {
-      return name.equals(selected) && file.equals(source);
+  interface Solver {
+    Report selectedSolve();
+
+    String recallUnavailableReason(Target target);
+  }
+
+  /// A candidate can accompany a disabled standing while the catalog is still loading.
+  record Report(
+      SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
+    Report(SolveStatus standing) {
+      this(standing, null, null, null);
+    }
+  }
+
+  record Target(RetainedDeclaration declaration, long connection, long sourceRevision) {
+    static Target find(LanguageServer language, String name, Path file) {
+      long connection = language.connectionGeneration();
+      long source = language.designSourceRevision();
+      var declaration = RetainedDeclaration.find(language, name, file);
+      if (declaration == null) return null;
+      var target = new Target(declaration, connection, source);
+      return target.sameSource(language) ? target : null;
+    }
+
+    static Target fromPlanFinding(LanguageServer language, String name) {
+      // Plan recovery can point to an element in a check still in flight. The last published
+      // declaration locates the selection, but dispatch still requires a matching retained binding.
+      var check = Check.capture(language);
+      var snapshot = language.elementsSnapshot().orElse(null);
+      if (snapshot == null) return null;
+      var declarations =
+          language.elements().stream()
+              .filter(element -> name.equals(element.name()))
+              .limit(2)
+              .toList();
+      if (declarations.size() != 1) return null;
+      var element = declarations.getFirst();
+      var key =
+          new LanguageServer.ElementKey(
+              element.path(), element.first(), element.firstCharacter(), snapshot);
+      var target =
+          new Target(
+              new RetainedDeclaration(element, key), check.connection(), check.sourceRevision());
+      return language.elementsSnapshot().filter(snapshot::equals).isPresent()
+              && check.current(language)
+          ? target
+          : null;
+    }
+
+    String name() {
+      return declaration.element().name();
+    }
+
+    Path file() {
+      return declaration.file();
+    }
+
+    boolean sameDeclaration(Target other) {
+      return other != null
+          && connection == other.connection
+          && sourceRevision == other.sourceRevision
+          && declaration.sameDeclarationSpan(other.declaration);
+    }
+
+    boolean sameSource(LanguageServer language) {
+      return sourceRevision == language.designSourceRevision()
+          && connection == language.connectionGeneration();
+    }
+
+    boolean matches(ElementSelection selection) {
+      var selectedFile = selection.file();
+      return name().equals(selection.current())
+          && (selectedFile == null || file().equals(selectedFile));
+    }
+
+    boolean stillRetained(LanguageServer language) {
+      return language.retainedTarget(name()).filter(declaration.key()::equals).isPresent()
+          && sameSource(language);
+    }
+
+    boolean retainedDuringCheck(LanguageServer language) {
+      // A check of the same source may temporarily withhold its binding. It can still accept a
+      // request to wait, provided the retained snapshot is the one that located this declaration.
+      return language.checkingDesign()
+          && language.elementsSnapshot().filter(declaration.key().snapshot()::equals).isPresent()
+          && sameSource(language);
+    }
+  }
+
+  /// Plan recovery chooses a declaration first. A recall also has an exact action registration.
+  record Intent(Target target, StudioAction registration) {}
+
+  record Recall(Intent intent, String unavailableReason) {
+    String name() {
+      return intent.target().name();
     }
   }
 
@@ -35,52 +130,88 @@ final class ElementSolveWorkflow implements AutoCloseable {
     }
   }
 
-  private record Request(Target target, Check check) {}
+  private static final class Request {
+    private final Target target;
+    private final Check check;
+    private StudioAction registration;
+
+    Request(Intent intent, Check check) {
+      this.target = intent.target();
+      this.registration = intent.registration();
+      this.check = check;
+    }
+  }
 
   private final LanguageServer language;
   private final ElementSelection selection;
   private final SiteActions actions;
-  private final Supplier<SolveStatus> solver;
+  private final Supplier<? extends Solver> solver;
   private final BooleanSupplier agentWriting;
+  private final Map<String, StudioAction> registrations = new HashMap<>();
   private final Runnable stopSelection;
-  private Target remembered;
+  private final Runnable stopActions;
+  private Intent remembered;
   private SolveStatus standing;
   private Request pending;
   private Request queued;
+  private long selectionRevision;
   private boolean closed;
 
   ElementSolveWorkflow(
       LanguageServer language,
       ElementSelection selection,
       SiteActions actions,
-      Supplier<SolveStatus> solver,
+      Supplier<? extends Solver> solver,
       BooleanSupplier agentWriting) {
     this.language = language;
     this.selection = selection;
     this.actions = actions;
     this.solver = solver;
     this.agentWriting = agentWriting;
-    stopSelection = selection.onChange(unused -> retireStaleRequest());
+    stopSelection =
+        selection.onChange(unused -> {
+          selectionRevision++;
+          retireStaleRequest();
+        });
+    stopActions =
+        actions.subscribe(
+            new SiteActions.Listener() {
+              @Override
+              public void added(StudioAction action) {
+                // Each publication supplies a fresh object, even when the id is reused.
+                registrations.put(action.id(), action);
+              }
+
+              @Override
+              public void removed(StudioAction action) {
+                registrations.remove(action.id());
+              }
+            });
   }
 
-  SolveStatus refresh() {
+  Report refresh() {
     if (closed) return null;
-    long connection = language.connectionGeneration();
-    standing = reportedStanding();
-    // A host fallback can explain why Solve is disabled without offering a command to recall.
-    if (action(standing) != null) {
-      var target = declaration(standing.element(), selection.file(), connection);
-      if (target != null) remembered = target;
-    }
-    if (connection != language.connectionGeneration()) standing = null;
+    var report = selectedReport();
+    standing = report == null ? null : report.standing();
+    var offer = registeredOffer(report);
+    if (offer != null) remembered = offer;
     retireStaleRequest();
     var request = pending;
-    if (request != null && queued != request && action(standing) != null && checked(request)) {
+    if (request != null && offer != null && offer.registration().id().equals(action(standing)))
+      queue(request, offer);
+    return report;
+  }
+
+  private void queue(Request request, Intent offer) {
+    if (!request.target.sameDeclaration(offer.target())) return;
+    if (request.registration == null) request.registration = offer.registration();
+    if (request.registration != offer.registration()) {
+      cancelPending();
+    } else if (queued != request && checked(request)) {
       queued = request;
       // Let the selection's other listeners finish before invoking the extension action.
       SwingUtilities.invokeLater(() -> dispatch(request));
     }
-    return standing;
   }
 
   String selectedAction() {
@@ -91,16 +222,27 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return standing != null;
   }
 
-  Target rememberedTarget() {
-    var state = language.state();
-    if (selection.current() != null
-        || remembered == null
-        || state != LanguageServer.State.READY && state != LanguageServer.State.PAUSED) return null;
-    // A slot can stay visible across reconnects. A recalled command needs the same declaration
-    // and an offer from the current connection.
-    return remembered.equals(currentTarget(remembered.name(), remembered.file()))
-        ? remembered
-        : null;
+  Recall rememberedSolve() {
+    if (closed || selection.current() != null || remembered == null) return null;
+    var intent = remembered;
+    var target = intent.target();
+    var bound = Target.find(language, target.name(), null);
+    if (!registered(intent.registration())
+        || !target.sameSource(language)
+        || bound != null && !target.sameDeclaration(bound)) {
+      remembered = null;
+      return null;
+    }
+    var module = solver.get();
+    if (module == null) return null;
+    var reason = module.recallUnavailableReason(target);
+    if (reason == null && bound == null && !target.retainedDuringCheck(language)) {
+      reason =
+          language.checkingDesign()
+              ? "Wait for the design check to finish."
+              : "Select " + target.name() + " to solve it.";
+    }
+    return new Recall(intent, reason);
   }
 
   List<String> elementsBlockingPlan() {
@@ -112,24 +254,30 @@ final class ElementSolveWorkflow implements AutoCloseable {
         .toList();
   }
 
-  Target planTarget(List<String> names) {
+  Intent planTarget(List<String> names) {
     var needed = elementsBlockingPlan();
     for (var name : names) {
       if (!needed.contains(name)) continue;
-      var target = currentTarget(name, null);
-      if (target != null) return target;
+      var target = Target.fromPlanFinding(language, name);
+      if (target != null && locatable(target)) return new Intent(target, null);
     }
     return null;
   }
 
-  void selectForSolve(Target target) {
-    if (closed || agentWriting.getAsBoolean()) return;
+  void selectForSolve(Intent intent) {
+    retireStaleRequest();
+    if (closed || pending != null || agentWriting.getAsBoolean() || !canSelect(intent)) return;
     var check = Check.capture(language);
-    if (target.connection() != check.connection()
-        || !target.equals(declaration(target.name(), target.file(), check.connection()))
-        || !check.current(language)) return;
-    pending = new Request(target, check);
+    var target = intent.target();
+    if (!locatable(target) || !check.current(language)) return;
+    pending = new Request(intent, check);
     selection.select(target.name(), target.file());
+  }
+
+  private boolean canSelect(Intent intent) {
+    if (intent.registration() == null) return true;
+    var recall = rememberedSolve();
+    return recall != null && recall.intent() == intent && recall.unavailableReason() == null;
   }
 
   boolean waitingForCheck() {
@@ -145,65 +293,91 @@ final class ElementSolveWorkflow implements AutoCloseable {
 
   private void dispatch(Request request) {
     if (queued == request) queued = null;
-    if (pending != request) return;
-    retireStaleRequest();
-    if (pending != request || !checked(request)) return;
-    var id = action(reportedStanding());
-    if (id == null) return;
-    var invocation = actions.availableInvocation(id);
-    if (invocation.isEmpty()) return;
-    // Checking availability can change the solver's report before the action runs.
-    if (!id.equals(action(reportedStanding()))
-        || pending != request
-        || !checked(request)
-        || !current(request)) return;
+    if (!admitted(request)) return;
+    var invocation = actions.availableInvocation(request.registration.id());
+    if (invocation.isEmpty() || !admitted(request)) return;
     cancelPending();
     invocation.orElseThrow().run();
   }
 
-  private SolveStatus reportedStanding() {
-    var reported = solver.get();
-    return reported != null && reported.element().equals(selection.current()) ? reported : null;
+  private boolean admitted(Request request) {
+    retireStaleRequest();
+    if (pending != request || !checked(request)) return false;
+    var report = selectedReport();
+    var offer = registeredOffer(report);
+    if (offer == null || !request.target.sameDeclaration(offer.target())) return false;
+    if (request.registration != offer.registration()) {
+      cancelPending();
+      return false;
+    }
+    // Reading the report or availability can publish a replacement before the action runs.
+    return request.registration.id().equals(action(report.standing()))
+        && pending == request
+        && checked(request)
+        && current(request);
+  }
+
+  private Report selectedReport() {
+    var module = solver.get();
+    var name = selection.current();
+    if (module == null) return null;
+    long selected = selectionRevision;
+    long connection = language.connectionGeneration();
+    var report = module.selectedSolve();
+    return report != null
+            && name != null
+            && name.equals(report.standing().element())
+            && selected == selectionRevision
+            && connection == language.connectionGeneration()
+        ? report
+        : null;
+  }
+
+  private Intent registeredOffer(Report report) {
+    if (report == null || report.target() == null || !report.target().matches(selection))
+      return null;
+    var target = report.target();
+    if (!target.stillRetained(language)) return null;
+    var registration = registrations.get(report.candidateAction());
+    return registration == null ? null : new Intent(target, registration);
   }
 
   private static String action(SolveStatus standing) {
     return standing == null ? null : standing.solveAction().orElse(null);
   }
 
+  private boolean registered(StudioAction registration) {
+    return registrations.get(registration.id()) == registration;
+  }
+
   private void retireStaleRequest() {
-    if (pending != null && !current(pending)) cancelPending();
+    var request = pending;
+    if (request == null) return;
+    if (!current(request) || language.designCurrent() && !sameBoundDeclaration(request.target))
+      cancelPending();
   }
 
   private boolean current(Request request) {
     return !closed
         && !agentWriting.getAsBoolean()
-        && request.target().matches(selection.current(), selection.file())
-        && request.check().current(language);
+        && request.target.name().equals(selection.current())
+        && request.target.file().equals(selection.file())
+        && (request.registration == null || registered(request.registration))
+        && request.check.current(language);
+  }
+
+  private boolean locatable(Target target) {
+    return sameBoundDeclaration(target) || target.retainedDuringCheck(language);
   }
 
   private boolean checked(Request request) {
-    var target = request.target();
     return language.designCurrent()
         && language.checkedWithChosenInputs()
-        && target.equals(declaration(target.name(), target.file(), target.connection()));
+        && sameBoundDeclaration(request.target);
   }
 
-  private Target currentTarget(String name, Path file) {
-    long connection = language.connectionGeneration();
-    var target = declaration(name, file, connection);
-    return connection == language.connectionGeneration() ? target : null;
-  }
-
-  private Target declaration(String name, Path file, long connection) {
-    Target target = null;
-    for (var element : language.elements()) {
-      if (!name.equals(element.name())) continue;
-      var source = Path.of(element.path());
-      if (file != null && !file.equals(source)) continue;
-      if (target != null) return null;
-      target = new Target(name, source, element.component(), element.kind(), connection);
-    }
-    return target;
+  private boolean sameBoundDeclaration(Target target) {
+    return target.sameDeclaration(Target.find(language, target.name(), target.file()));
   }
 
   @Override
@@ -211,6 +385,9 @@ final class ElementSolveWorkflow implements AutoCloseable {
     closed = true;
     cancelPending();
     standing = null;
+    remembered = null;
     stopSelection.run();
+    stopActions.run();
+    registrations.clear();
   }
 }

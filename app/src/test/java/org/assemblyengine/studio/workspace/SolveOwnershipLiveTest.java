@@ -101,6 +101,66 @@ class SolveOwnershipLiveTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void selectingCellsInAnEarthworksSiteHidesTheLastSolve(Theme theme) throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var marker = Path.of("marker.ae");
+    Files.writeString(
+        fixture.site().resolve(marker),
+        """
+        cells marker {
+          box = { min = [1, -60, 1] max = [1, -60, 1] }
+          block = "minecraft:stone"
+        }
+        """);
+    var model = DemoSite.openLocal(fixture.site());
+    var engine = (LanguageServerSession) model.lsp();
+    var view = fixture.open(theme, model);
+    try {
+      fixture.selectStoredInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      SwingUtilities.invokeAndWait(() -> assertSolvePublicationRetiresWithItsAction(view));
+      openElement(view, engine, marker, "marker");
+      assertNoSolve(view);
+      SwingUtilities.invokeAndWait(() -> {
+        var earthworks = context(view, "earthworks");
+        earthworks.publishSolveStatus(Optional.of(report("grade", "solve")));
+        assertTrue(earthworks.solveBinding().isEmpty());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertSolvePublicationRetiresWithItsAction(WorkspaceView view) {
+    var earthworks = context(view, "earthworks");
+    var grade = earthworks.solveStatus();
+    var action =
+        new Contributions.Action(
+            "temporary-solve",
+            "Solve grade",
+            "Solve grade",
+            Optional.empty(),
+            Optional.empty(),
+            Optional::empty,
+            () -> {});
+    var registration = earthworks.action(action);
+    earthworks.publishSolveStatus(Optional.of(report("grade", action.id())));
+    var binding = earthworks.solveBinding().orElseThrow();
+    assertEquals(EarthworksWorkspaceFixture.DESIGN.toString(), binding.declaration().path());
+    registration.close();
+    var replacement = earthworks.action(action);
+    try {
+      assertTrue(earthworks.solveBinding().isEmpty());
+    } finally {
+      replacement.close();
+      earthworks.publishSolveStatus(grade);
+      earthworks.refreshActionAvailability();
+    }
+  }
+
   @Test
   void anEarthworkKeepsItsRepairReasonAndTheLandformKeepsItsSolveOwner() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);

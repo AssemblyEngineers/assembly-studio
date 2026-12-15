@@ -480,7 +480,10 @@ final class WorkspaceToolbar extends StudioPanel {
 
   private void refreshSolve() {
     var current = solveStatus;
-    if (current == null && solveBlocked == null && !solveWaiting && solveTarget == null) return;
+    if (!runWidget.isVisible()) {
+      presentSolve(null, false, null, "Solve");
+      return;
+    }
     String label = solveLabel(current);
     resizeSolveButton(label);
     solveStanding.repaint();
@@ -519,9 +522,9 @@ final class WorkspaceToolbar extends StudioPanel {
 
   private void refreshUnselectedSolve(String label) {
     if (solveTarget != null) {
-      String reason = context.unavailableReason(LAST_SOLVE);
+      String reason = solveBlocked != null ? solveBlocked : context.unavailableReason(LAST_SOLVE);
       String hint = reason != null ? reason : "Selects " + solveTarget + " and solves it.";
-      presentSolve(LAST_SOLVE, reason == null, hint, label + ". " + hint);
+      presentSolve(reason == null ? LAST_SOLVE : null, reason == null, hint, label + ". " + hint);
       solveMenu.setToolTipText(context.unavailableReason("solve.options"));
     } else {
       presentSolve(null, false, solveBlocked, label + ". " + solveBlocked);
