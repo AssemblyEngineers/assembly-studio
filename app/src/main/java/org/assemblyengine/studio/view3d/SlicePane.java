@@ -864,6 +864,7 @@ final class SlicePane extends StudioPanel {
       planLayers.merge(cell.y(), bit, (a, b) -> a | b);
       planSections.merge(cell.z(), bit, (a, b) -> a | b);
     }
+    // The view publishes its cut synchronously, so recovery must already use the incoming cells.
     view.setPlanCells(cells);
     outlinesBox.setEnabled(false);
     outlinesBox.setToolTipText("Outlines are available when viewing the design.");

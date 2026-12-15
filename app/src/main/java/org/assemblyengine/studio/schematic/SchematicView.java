@@ -429,6 +429,7 @@ public final class SchematicView extends JComponent {
 
   public void setSite(
       List<Element> siteElements, Map<String, List<Run>> siteCells, Overlaps.Result result) {
+    restoreDesignFrame();
     planMarks = null;
     selectedPlanCell = null;
     planHit = null;
@@ -469,6 +470,7 @@ public final class SchematicView extends JComponent {
 
   public void setSlice(
       Box extent, Map<String, List<Run>> sliceCells, Box outlines, boolean keepFrame) {
+    restoreDesignFrame();
     planMarks = null;
     selectedPlanCell = null;
     planHit = null;
@@ -495,13 +497,16 @@ public final class SchematicView extends JComponent {
     repaint();
   }
 
-  /** Shows the selected plan's cells without inventing language-service elements or overlaps. */
+  /// Shows a saved plan's cells. Top and Side keep their world-space reference when a revision
+  /// overlaps the plan being inspected. The working design has its own cuts and frames.
   public void setPlanCells(List<PlanCells.Cell> planCells) {
-    if (planMarks == null) {
+    Viewport.Extent previousRange = null;
+    if (cutBeforePlan == null) {
       framesByMode.put(mode(), viewport.frame());
       cutBeforePlan = new DesignCut(layerY(), sectionZ());
+    } else if (!planMarks.isEmpty()) {
+      previousRange = viewport.range();
     }
-    planFramesByMode.clear();
     siteLoaded = false;
     elements.clear();
     cells.clear();
@@ -509,6 +514,7 @@ public final class SchematicView extends JComponent {
     outlineInSlice = null;
     var marks = new ArrayList<Mark>();
     var runs = new ArrayList<Run>();
+    var bounds = new SliceBounds();
     for (var cell : planCells) {
       var role =
           switch (cell.kind()) {
@@ -519,6 +525,7 @@ public final class SchematicView extends JComponent {
           };
       String block = cell.to() == null ? null : cell.to().block();
       var run = new Run(cell.y(), cell.z(), cell.x(), 1, role.label(), block);
+      bounds.include(run);
       String owner = cell.owner() == null ? "" : cell.owner().element();
       marks.add(new Mark(owner, role, run, cell));
       runs.add(run);
@@ -530,45 +537,74 @@ public final class SchematicView extends JComponent {
     selectedPlanCell = null;
     planHit = null;
     hover = null;
-    if (planCells.isEmpty()) {
+    navigatePlan(previousRange, bounds.extent());
+    fireView();
+    repaint();
+  }
+
+  private void navigatePlan(Viewport.Extent previousRange, Viewport.Extent range) {
+    if (range == null) {
+      planFramesByMode.clear();
       viewport.setExtent(Viewport.Extent.around(List.of()));
       viewport.setLayerY(0);
       viewport.setSectionZ(0);
     } else {
-      long minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
-      long minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
-      long minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
-      for (var cell : planCells) {
-        minX = Math.min(minX, cell.x());
-        maxX = Math.max(maxX, cell.x());
-        minY = Math.min(minY, cell.y());
-        maxY = Math.max(maxY, cell.y());
-        minZ = Math.min(minZ, cell.z());
-        maxZ = Math.max(maxZ, cell.z());
+      if (previousRange != null && overlaps(previousRange, range)) {
+        planFramesByMode.put(mode(), viewport.frame());
+        viewport.setLayerY(retainPlanCut(Mode.PLAN, layerY(), range.firstY(), range.lastY()));
+        viewport.setSectionZ(
+            retainPlanCut(Mode.ELEVATION, sectionZ(), range.firstZ(), range.lastZ()));
+      } else {
+        planFramesByMode.clear();
+        viewport.setLayerY(defaultPlanCut(Mode.PLAN, range.firstY(), range.lastY()));
+        viewport.setSectionZ(defaultPlanCut(Mode.ELEVATION, range.firstZ(), range.lastZ()));
       }
-      viewport.setExtent(
-          new Viewport.Extent(
-              minX - Viewport.MARGIN,
-              maxX + Viewport.MARGIN,
-              minY - Viewport.MARGIN,
-              maxY + Viewport.MARGIN,
-              minZ - Viewport.MARGIN,
-              maxZ + Viewport.MARGIN));
-      int middleY = (int) (minY + (maxY - minY) / 2);
-      int middleZ = (int) (minZ + (maxZ - minZ) / 2);
-      int planMiddleY = planCells.getFirst().y();
-      int planMiddleZ = planCells.getFirst().z();
-      for (var cell : planCells) {
-        planMiddleY = nearer(planMiddleY, cell.y(), middleY);
-        planMiddleZ = nearer(planMiddleZ, cell.z(), middleZ);
-      }
-      viewport.setLayerY(planMiddleY);
-      viewport.setSectionZ(planMiddleZ);
+      // The sliders belong to the incoming plan even when the drawing keeps the old frame.
+      viewport.setExtent(range);
     }
-    fitSliceBounds();
-    viewport.fit();
-    fireView();
-    repaint();
+    var kept = planFramesByMode.get(mode());
+    if (kept == null) {
+      framePlanSlice();
+      viewport.fit();
+    } else viewport.restore(kept);
+  }
+
+  private int retainPlanCut(Mode plane, int previous, int low, int high) {
+    // An empty interior cut can show that cells were removed. Only a cut outside the new range
+    // moves, to the nearest boundary, which always has cells.
+    int at = Math.clamp(previous, low, high);
+    var frame = planFramesByMode.get(plane);
+    if (frame != null && (at != previous || sliceMovedOutside(frame, plane, at)))
+      planFramesByMode.remove(plane);
+    return at;
+  }
+
+  private boolean sliceMovedOutside(Viewport.Frame frame, Mode plane, int at) {
+    var slice = planSliceExtent(plane, at);
+    return slice != null && !overlaps(frame.extent(), slice);
+  }
+
+  private static boolean overlaps(Viewport.Extent a, Viewport.Extent b) {
+    return overlaps(a.minX(), a.maxX(), b.minX(), b.maxX())
+        && overlaps(a.minY(), a.maxY(), b.minY(), b.maxY())
+        && overlaps(a.minZ(), a.maxZ(), b.minZ(), b.maxZ());
+  }
+
+  private static boolean overlaps(long aMin, long aMax, long bMin, long bMax) {
+    // Drawing margins alone cannot establish a shared world-space reference.
+    int margin = Viewport.MARGIN;
+    return aMin + margin <= bMax - margin && bMin + margin <= aMax - margin;
+  }
+
+  private int defaultPlanCut(Mode plane, int low, int high) {
+    int middle = (int) (low + ((long) high - low) / 2);
+    int closest = coordinate(plane, planMarks.getFirst().run());
+    for (var mark : planMarks) closest = nearer(closest, coordinate(plane, mark.run()), middle);
+    return closest;
+  }
+
+  private static int coordinate(Mode plane, Run run) {
+    return plane == Mode.PLAN ? run.y() : run.z();
   }
 
   private static int nearer(int first, int second, int middle) {
@@ -587,16 +623,19 @@ public final class SchematicView extends JComponent {
     planFramesByMode.clear();
   }
 
-  // The whole design still sets the sliders. Only the drawing fits this plane's occupied cells.
-  private void fitSliceBounds() {
+  // The whole plan sets the sliders. Only the drawing fits this plane's occupied cells.
+  private void framePlanSlice() {
+    int at = mode() == Mode.PLAN ? layerY() : sectionZ();
+    viewport.frameSlice(planSliceExtent(mode(), at));
+  }
+
+  private Viewport.Extent planSliceExtent(Mode plane, int at) {
     var bounds = new SliceBounds();
-    bounds.include(outlineInSlice);
-    for (var runs : cells.values())
-      for (var run : runs) {
-        if (viewport.inSlice(run)) bounds.include(run);
-      }
-    for (var mark : conflicts) if (viewport.inSlice(mark.run())) bounds.include(mark.run());
-    viewport.frameSlice(bounds.extent());
+    for (var mark : planMarks) {
+      var run = mark.run();
+      if (coordinate(plane, run) == at) bounds.include(run);
+    }
+    return bounds.extent();
   }
 
   private static final class SliceBounds {
@@ -862,7 +901,7 @@ public final class SchematicView extends JComponent {
     // A plan slice can be far from the previous one. Fit the new cut and keep that frame on return.
     planFramesByMode.remove(plane);
     if (mode() == plane) {
-      fitSliceBounds();
+      framePlanSlice();
       viewport.fit();
     }
   }
@@ -903,7 +942,7 @@ public final class SchematicView extends JComponent {
 
   /// Back to the whole site in view.
   public void fit() {
-    if (planMarks != null) fitSliceBounds();
+    if (planMarks != null) framePlanSlice();
     resetFrame();
   }
 

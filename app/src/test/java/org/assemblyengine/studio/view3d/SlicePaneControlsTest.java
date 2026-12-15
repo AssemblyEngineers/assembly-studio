@@ -24,6 +24,7 @@ import javax.swing.JSlider;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
@@ -176,6 +177,48 @@ class SlicePaneControlsTest {
         pane.close();
       }
     });
+  }
+
+  @Test
+  void planRecoveryUsesTheRevisionsCellsAtTheCoordinateLimit() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        int end = Integer.MAX_VALUE;
+        var start = writeAtSection(end - 4);
+        var removed = writeAtSection(end - 1);
+        var last = writeAtSection(end);
+        pane.enter(Mode.ELEVATION);
+        pane.showPlan(List.of(start, removed, last));
+        var row = (SliceCutBar) pane.getComponent(0);
+        var slider = (JSlider) row.getComponent(1);
+        slider.setValue(removed.z());
+
+        pane.showPlan(List.of(start, last));
+        assertEquals(removed.z(), slider.getValue());
+        assertEquals(start.z(), slider.getMinimum());
+        assertEquals(end, slider.getMaximum());
+        assertTrue(pane.view().visible().isEmpty());
+        var jump = button(pane, "Jump to Z " + end);
+        assertNotNull(jump);
+        jump.doClick(0);
+        assertEquals(end, slider.getValue());
+        assertEquals(last, pane.view().visible().getFirst().planCell());
+
+        pane.showPlan(List.of());
+        assertEquals(0, slider.getValue());
+        assertFalse(pane.hasNearestChangedLayer());
+        assertTrue(pane.view().visible().isEmpty());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static PlanCells.Cell writeAtSection(int z) {
+    return new PlanCells.Cell(
+        0, 0, z, PlanCells.Kind.WRITE, null, List.of(), List.of(), null, null);
   }
 
   @Test

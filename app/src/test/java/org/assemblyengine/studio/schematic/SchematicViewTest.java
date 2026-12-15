@@ -31,6 +31,7 @@ import org.assemblyengine.studio.artifacts.PlanCells.Owner;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.schematic.SchematicView.WorldPatch;
 import org.assemblyengine.studio.serve.Point;
@@ -39,6 +40,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SchematicViewTest {
   @Test
@@ -91,39 +93,12 @@ class SchematicViewTest {
   void plannedMarksKeepTheirContractIdentityAndDoNotNavigate() {
     var view = new SchematicView();
     var owner = new Owner("floor", "core:base");
-    var write =
-        new Cell(
-            Integer.MAX_VALUE,
-            5,
-            Integer.MIN_VALUE,
-            Kind.WRITE,
-            owner,
-            List.of("other"),
-            List.of(),
-            null,
-            null);
+    int x = Integer.MAX_VALUE, z = Integer.MIN_VALUE;
+    var write = new Cell(x, 5, z, Kind.WRITE, owner, List.of("other"), List.of(), null, null);
     var conflict =
         new Cell(
-            Integer.MAX_VALUE - 1,
-            5,
-            Integer.MIN_VALUE,
-            Kind.CONFLICT,
-            null,
-            List.of(),
-            List.of("floor", "other"),
-            null,
-            null);
-    var clear =
-        new Cell(
-            Integer.MAX_VALUE - 2,
-            5,
-            Integer.MIN_VALUE,
-            Kind.CLEAR,
-            null,
-            List.of(),
-            List.of(),
-            null,
-            null);
+            x - 1, 5, z, Kind.CONFLICT, null, List.of(), List.of("floor", "other"), null, null);
+    var clear = new Cell(x - 2, 5, z, Kind.CLEAR, null, List.of(), List.of(), null, null);
     var selected = new ArrayList<String>();
     view.onSelect(selected::add);
     view.setPlanCells(List.of(write, clear, conflict));
@@ -162,6 +137,146 @@ class SchematicViewTest {
     view.setPlanCells(List.of());
     assertTrue(view.visible().isEmpty());
     assertNull(view.selected());
+  }
+
+  @Test
+  void aComparablePlanKeepsAnEmptyCutUntilTheNewRangeExcludesIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = planView(writeCell(0, 0, 0), writeCell(0, 2, 2), writeCell(0, 4, 4));
+      view.setLayerY(2);
+      view.zoomIn();
+      view.panBy(12, 9);
+      var previous = view.shapePixel(0, 2, 2);
+
+      view.setPlanCells(List.of(writeCell(0, 0, 0), writeCell(0, 4, 4)));
+      assertEquals(2, view.layerY());
+      assertTrue(view.visible().isEmpty());
+      assertTrue(view.zoom() > 1);
+      assertArrayEquals(previous, view.shapePixel(0, 2, 2), 0.01);
+
+      view.setPlanCells(List.of(writeCell(0, 3, 3), writeCell(0, 4, 4)));
+      assertEquals(3, view.layerY());
+      assertEquals(1, view.zoom());
+      assertFitted(view, writeCell(0, 3, 3));
+    });
+  }
+
+  @Test
+  void anOverlappingPlanFitsACutWhoseCellsMovedAwayFromItsFrame() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = planView(writeCell(0, 0, 0), writeCell(1000, 4, 0));
+      view.zoomIn();
+      view.panBy(12, 9);
+      var moved = writeCell(1000, 0, 0);
+      view.setPlanCells(List.of(moved, writeCell(0, 4, 0)));
+
+      assertEquals(0, view.layerY());
+      assertEquals(1, view.zoom());
+      assertFitted(view, moved);
+    });
+  }
+
+  @Test
+  void unrelatedPlansFitBothViewsEvenWhenTheirDrawingMarginsOverlap() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = planView(writeCell(0, 1, 1), writeCell(0, 5, 5));
+      view.setLayerY(5);
+      view.zoomIn();
+      view.setMode(Mode.ELEVATION);
+      view.setSectionZ(5);
+      view.panBy(40, 10);
+
+      var adjacent = writeCell(1, 1, 1);
+      view.setPlanCells(List.of(adjacent, writeCell(1, 5, 5)));
+
+      assertEquals(Mode.ELEVATION, view.mode());
+      assertEquals(1, view.sectionZ());
+      assertFitted(view, adjacent);
+      view.setMode(Mode.PLAN);
+      assertEquals(1, view.layerY());
+      assertEquals(1, view.zoom());
+      assertFitted(view, adjacent);
+    });
+  }
+
+  @Test
+  void anEmptyPlanRetiresBothFrames() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var first = writeCell(2, 3, 10);
+      var last = writeCell(2, 7, 14);
+      var view = planView(first, last);
+      view.setLayerY(last.y());
+      view.zoomIn();
+      view.setMode(Mode.ELEVATION);
+      view.setSectionZ(last.z());
+      view.panBy(40, 10);
+
+      view.setPlanCells(List.of());
+      assertEquals(0, view.layerY());
+      assertEquals(0, view.sectionZ());
+      assertEquals(1, view.zoom());
+      assertTrue(view.visible().isEmpty());
+
+      view.setPlanCells(List.of(first, last));
+      assertEquals(first.z(), view.sectionZ());
+      assertFitted(view, first);
+      view.setMode(Mode.PLAN);
+      assertEquals(first.y(), view.layerY());
+      assertEquals(1, view.zoom());
+      assertFitted(view, first);
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {Integer.MIN_VALUE, Integer.MAX_VALUE})
+  void aRevisionRetainsACutAtEitherCoordinateLimit(int limit) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      int inward = limit == Integer.MIN_VALUE ? 1 : -1;
+      var anchor = writeCell(limit, limit, limit);
+      var view = planView(anchor, writeCell(limit, limit + 2 * inward, limit + 2 * inward));
+      view.setLayerY(limit);
+      view.setSectionZ(limit);
+      view.zoomIn();
+      var top = view.shapePixel(limit, limit, limit);
+      view.setMode(Mode.ELEVATION);
+      view.panBy(12, -9);
+      var side = view.shapePixel(limit, limit, limit);
+
+      view.setPlanCells(List.of(anchor, writeCell(limit, limit + inward, limit + inward)));
+
+      int adjacent = limit + inward;
+      int[] range = {Math.min(limit, adjacent), Math.max(limit, adjacent)};
+      assertArrayEquals(range, view.yRange());
+      assertArrayEquals(range, view.zRange());
+      assertEquals(limit, view.layerY());
+      assertEquals(limit, view.sectionZ());
+      assertArrayEquals(side, view.shapePixel(limit, limit, limit), 0.01);
+      assertTrue(press(view, inward == 1 ? KeyEvent.VK_PAGE_UP : KeyEvent.VK_PAGE_DOWN));
+      assertEquals(limit, view.sectionZ());
+      view.setMode(Mode.PLAN);
+      assertArrayEquals(top, view.shapePixel(limit, limit, limit), 0.01);
+      assertTrue(press(view, inward == 1 ? KeyEvent.VK_PAGE_DOWN : KeyEvent.VK_PAGE_UP));
+      assertEquals(limit, view.layerY());
+    });
+  }
+
+  private static Cell writeCell(int x, int y, int z) {
+    return new Cell(x, y, z, Kind.WRITE, null, List.of(), List.of(), null, null);
+  }
+
+  private static SchematicView planView(Cell... cells) {
+    var view = new SchematicView();
+    view.setSize(320, 220);
+    view.setPlanCells(List.of(cells));
+    return view;
+  }
+
+  private static void assertFitted(SchematicView view, Cell cell) {
+    int centerX = (Viewport.LABEL_WIDTH + view.getWidth()) / 2;
+    int centerY = (Viewport.LABEL_HEIGHT + view.getHeight()) / 2;
+    var center = view.markAt(centerX, centerY);
+    assertNotNull(center);
+    assertEquals(cell, center.planCell());
   }
 
   @Test
