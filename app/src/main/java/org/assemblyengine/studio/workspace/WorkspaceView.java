@@ -1864,7 +1864,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public String solveUnavailableReason() {
-      var reason = idleSolveReason();
+      var reason = solveBlockedReason(solves.currentReport(), null);
       return reason == null ? ElementSelection.SELECT_TO_SOLVE : reason;
     }
 
@@ -2230,11 +2230,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       ElementSolveWorkflow.Report report, ElementSolveWorkflow.Recall recall) {
     if (recall != null) return recall.unavailableReason();
     if (report == null) return idleSolveReason();
-    if (report.unavailableReason() != null) return report.unavailableReason();
     var solve = report.standing();
-    return solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()
-        ? new DesignState(DesignState.site(lsp, false)).runReason().orElse(null)
-        : null;
+    if (solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()) {
+      var repair = new DesignState(DesignState.site(lsp, false)).runReason();
+      if (repair.isPresent()) return repair.orElseThrow();
+    }
+    return report.unavailableReason();
   }
 
   private ElementSolveWorkflow createElementSolves() {
@@ -2334,10 +2335,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (recall != null && recall.unavailableReason() != null) return recall.unavailableReason();
     if (recall != null) return agentWriting() ? "Wait for the agent turn to finish." : null;
     var selected = selection.current();
-    if (selected != null)
-      return !solves.hasStanding()
-          ? extensions == null ? "The engine is not ready." : extensions.missingSolveReason(true)
-          : "Solve runs for the selected element, " + selected + ".";
+    if (selected != null) {
+      var report = solves.currentReport();
+      if (report == null)
+        return extensions == null
+            ? "The engine is not ready."
+            : extensions.missingSolveReason(true);
+      var reason = solveBlockedReason(report, null);
+      return reason == null ? "Solve runs for the selected element, " + selected + "." : reason;
+    }
     var reason = idleSolveReason();
     return reason != null ? reason : "No loaded extension solves this site.";
   }
@@ -4202,8 +4208,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String solveOptionsReason() {
     if (toolbar == null) return "This workspace is still opening.";
-    if (toolbar.hasSolveOptions()) return null;
-    return extensions == null ? "The engine is not ready." : extensions.missingSolveReason(false);
+    var report = solves.currentReport();
+    if (report != null && report.hasSolveOptions()) return null;
+    return extensions == null
+        ? "The engine is not ready."
+        : extensions.missingSolveReason(false, report != null);
   }
 
   private void bindFiles(EditorCommands text) {

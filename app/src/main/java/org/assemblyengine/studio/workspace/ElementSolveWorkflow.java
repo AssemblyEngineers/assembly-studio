@@ -24,11 +24,18 @@ final class ElementSolveWorkflow implements AutoCloseable {
     String recallUnavailableReason(Target target);
   }
 
-  /// A candidate can accompany a disabled standing while the catalog is still loading.
+  /// The standing describes the design. A reason explains unavailable controls, and a candidate can
+  /// retain an exact registration while the catalog is still loading.
   record Report(
       SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
     Report(SolveStatus standing) {
       this(standing, null, null, null);
+    }
+
+    boolean hasSolveOptions() {
+      return unavailableReason == null
+          || standing.detailAction().isPresent()
+          || standing.undoAction().isPresent();
     }
   }
 
@@ -151,7 +158,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   private final Runnable stopSelection;
   private final Runnable stopActions;
   private Intent remembered;
-  private SolveStatus standing;
+  private Report currentReport;
   private Request pending;
   private Request queued;
   private long selectionRevision;
@@ -192,12 +199,12 @@ final class ElementSolveWorkflow implements AutoCloseable {
   Report refresh() {
     if (closed) return null;
     var report = selectedReport();
-    standing = report == null ? null : report.standing();
+    currentReport = report;
     var offer = registeredOffer(report);
     if (offer != null) remembered = offer;
     retireStaleRequest();
     var request = pending;
-    if (request != null && offer != null && offer.registration().id().equals(action(standing)))
+    if (request != null && offer != null && offer.registration().id().equals(selectedAction()))
       queue(request, offer);
     return report;
   }
@@ -215,11 +222,11 @@ final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   String selectedAction() {
-    return action(standing);
+    return currentReport == null ? null : action(currentReport.standing());
   }
 
-  boolean hasStanding() {
-    return standing != null;
+  Report currentReport() {
+    return currentReport;
   }
 
   Recall rememberedSolve() {
@@ -384,7 +391,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   public void close() {
     closed = true;
     cancelPending();
-    standing = null;
+    currentReport = null;
     remembered = null;
     stopSelection.run();
     stopActions.run();

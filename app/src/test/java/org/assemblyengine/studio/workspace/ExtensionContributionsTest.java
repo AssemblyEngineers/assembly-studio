@@ -98,6 +98,7 @@ class ExtensionContributionsTest {
               view, ENGINE_WAIT, () -> !ExtensionUiFixture.edt(view::solveElementLoading)),
           () -> "Sample members did not load: " + language.diagnostics());
       var solvers = new JobClient(ServeChannel.over(language)).list().get(10, TimeUnit.SECONDS);
+      assertSampleSolverOwnership(view, solvers);
       assertTrue(
           WorkspaceStateTestSupport.await(
               view,
@@ -124,13 +125,39 @@ class ExtensionContributionsTest {
               JButton.class,
               ExtensionUiFixture.edt(() -> ExtensionUiFixture.named(view, "workspaceSolve")));
       assertFalse(ExtensionUiFixture.edt(solveButton::isEnabled));
-      assertEquals(NO_STUDIO_SOLVE, ExtensionUiFixture.edt(solveButton::getToolTipText));
+      assertNull(ExtensionUiFixture.edt(() -> solveButton.getClientProperty("studio.actionId")));
+      assertEquals(
+          "Needs solve. " + NO_STUDIO_SOLVE, ExtensionUiFixture.edt(solveButton::getToolTipText));
     } finally {
       ExtensionUiFixture.edt(() -> {
         view.dispose();
         return null;
       });
     }
+  }
+
+  private static void assertSampleSolverOwnership(
+      WorkspaceView view, List<JobClient.Solver> solvers) throws Exception {
+    assertTrue(
+        solvers.contains(new JobClient.Solver("fixture.test", "trace", List.of("test_piece"))));
+    assertTrue(
+        solvers.contains(new JobClient.Solver("fixture.test", "link", List.of("test_link"))));
+    ExtensionUiFixture.edt(() -> {
+      var selected = view.elementInspector().currentMembers();
+      assertEquals(PIECE.toString(), selected.target().path());
+      var element = selected.members().element();
+      assertEquals(SAMPLE.name(), element.name());
+      assertEquals(SAMPLE.kind(), element.kind());
+      assertEquals(SAMPLE.component(), element.component());
+      var module =
+          view.extensionSession().loadedModules().stream()
+              .filter(item -> item.name().equals(element.component()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(view.siteActions().has(ModuleContext.actionId(element.component(), "greet")));
+      assertTrue(module.context().solveStatus().isEmpty());
+      return null;
+    });
   }
 
   @Test

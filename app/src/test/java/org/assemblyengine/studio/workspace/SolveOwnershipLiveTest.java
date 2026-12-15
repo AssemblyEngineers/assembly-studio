@@ -234,7 +234,11 @@ class SolveOwnershipLiveTest {
       other.publishSolveStatus(Optional.of(report("grade", "greet")));
       other.refreshActionAvailability();
       assertEquals("grade", view.elementInspector().shownElement());
-      assertEquals("Solve", solve(view).getText());
+      assertEquals("Solve grade", solve(view).getText());
+      assertEquals(
+          "Needs solve. The extension doesn't offer Solve in Studio for grade.",
+          solve(view).getToolTipText());
+      assertFalse(solve(view).isEnabled());
       assertNull(solve(view).getClientProperty("studio.actionId"));
       earthworks.publishSolveStatus(grade);
       earthworks.refreshActionAvailability();

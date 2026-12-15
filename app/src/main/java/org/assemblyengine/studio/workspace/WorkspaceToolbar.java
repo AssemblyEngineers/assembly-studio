@@ -29,6 +29,7 @@ import javax.swing.SwingConstants;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -487,7 +488,7 @@ final class WorkspaceToolbar extends StudioPanel {
     String label = solveLabel(current);
     resizeSolveButton(label);
     solveStanding.repaint();
-    solveMenu.setEnabled(current != null);
+    refreshSolveMenu(current);
     if (solveWaiting) {
       String reason = context.unavailableReason(CANCEL_SOLVE);
       String hint = EditorPanel.SOLVE_ADMISSION_WAIT;
@@ -497,6 +498,16 @@ final class WorkspaceToolbar extends StudioPanel {
     } else {
       refreshUnselectedSolve(label);
     }
+  }
+
+  private void refreshSolveMenu(SolveStatus current) {
+    if (current == null) {
+      solveMenu.setEnabled(false);
+      return;
+    }
+    String reason = context.unavailableReason("solve.options");
+    solveMenu.setEnabled(reason == null);
+    solveMenu.setToolTipText(reason == null ? "Solve options for " + current.element() : reason);
   }
 
   private String solveLabel(SolveStatus current) {
@@ -534,15 +545,12 @@ final class WorkspaceToolbar extends StudioPanel {
 
   private void refreshSelectedSolve(SolveStatus current, String label) {
     var id = current.solveAction().orElse(null);
-    String reason = id == null ? null : context.unavailableReason(id);
-    if (id == null && solveBlocked != null) {
-      presentSolve(null, false, solveBlocked, solveBlocked);
-    } else {
-      var standing = current.state().label();
-      var hint = reason == null ? standing : standing + ". " + reason;
-      presentSolve(id, id != null && reason == null, hint, label + ". " + standing);
-    }
-    solveMenu.setToolTipText("Solve options for " + current.element());
+    String reason = id == null ? solveBlocked : context.unavailableReason(id);
+    var standing = current.state().label();
+    var hint = reason == null ? standing : standing + ". " + reason;
+    if (id == null && reason != null && current.state() == SolveStanding.UNAVAILABLE)
+      presentSolve(null, false, reason, reason);
+    else presentSolve(id, id != null && reason == null, hint, label + ". " + hint);
   }
 
   private void presentSolve(String id, boolean enabled, String hint, String accessibleName) {
@@ -554,7 +562,7 @@ final class WorkspaceToolbar extends StudioPanel {
 
   void showSolveMenu() {
     var current = solveStatus;
-    if (current == null || !solveMenu.isShowing()) return;
+    if (current == null || !solveMenu.isEnabled() || !solveMenu.isShowing()) return;
     var menu = new JPopupMenu();
     solveMenuItem(
         menu, current.detailAction().orElse(null), "Solve details", "No solve details yet.");
@@ -571,10 +579,6 @@ final class WorkspaceToolbar extends StudioPanel {
     item.setToolTipText(reason);
     item.addActionListener(event -> MenuBars.dispatch(context, id));
     menu.add(item);
-  }
-
-  boolean hasSolveOptions() {
-    return solveStatus != null;
   }
 
   void refreshAvailability() {

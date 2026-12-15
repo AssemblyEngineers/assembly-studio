@@ -75,10 +75,6 @@ final class ElementSelection {
     for (var listener : solvedListeners) listener.run();
   }
 
-  Map<String, SolveState> solveStates() {
-    return solved;
-  }
-
   Workspace.Selection forExtension(LanguageServer lsp) {
     return new Workspace.Selection() {
       @Override
