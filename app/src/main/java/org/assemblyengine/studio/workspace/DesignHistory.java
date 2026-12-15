@@ -213,10 +213,7 @@ final class DesignHistory {
 
   ParkedDraftSnapshot parkedDraftsForClose() {
     return new ParkedDraftSnapshot(
-        parkedDrafts.entrySet().stream()
-            .filter(entry -> entry.getValue().step().bundledTyping.containsKey(entry.getKey()))
-            .map(Map.Entry::getValue)
-            .toList());
+        parkedDrafts.values().stream().filter(ParkedDraft::hasDraft).toList());
   }
 
   /// Receives the exact text a replay wrote, or null for a deletion, before it reports success.
@@ -246,6 +243,11 @@ final class DesignHistory {
   /// On successful deletion, the original editor is needed for bundled text or native Redo.
   boolean shouldPark(AeEditor editor) {
     return hasReplayDraft(editor.file()) || editor.hasTypingRedoAfterHistoryStep(activeReplay.step);
+  }
+
+  boolean isParked(AeEditor editor) {
+    var parked = parkedDrafts.get(editor.file());
+    return parked != null && parked.editor() == editor;
   }
 
   void parkDeletedDraft(AeEditor editor, Runnable reopen) {

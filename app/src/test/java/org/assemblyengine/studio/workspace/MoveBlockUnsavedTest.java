@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -21,8 +24,11 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
+import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -324,6 +330,127 @@ class MoveBlockUnsavedTest {
       assertTrue(panel.currentDirty());
       assertTrue(editor.area().isEditable());
     });
+  }
+
+  @Test
+  void redoOfMoveToNewFileRestoresSourceRedoAndTheSaveGuard() throws Exception {
+    var editor = undoMoveWithSourceRedo();
+    assertEquals(ORIGINAL, openText(SOURCE));
+
+    assertEquals(Optional.empty(), onEdt(() -> panel.replayDesign(true)).get(5, TimeUnit.SECONDS));
+    DesignEditUndoTest.awaitIdle(operations);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.selectPath(DESTINATION));
+      assertSame(editor, panel.selectedEditor());
+      assertTrue(editor.area().isEditable());
+      assertFalse(panel.currentDirty());
+      assertEquals("Redo Typing", panel.historyName(true, false));
+      assertEquals("No design edit to redo.", panel.designHistoryReason(true));
+      editor.area().redoLastAction();
+      assertTrue(panel.currentDirty());
+    });
+    assertEquals(SITE, openText(SOURCE));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+    assertEquals(BLOCK, Files.readString(root.resolve(DESTINATION)));
+
+    Files.writeString(root.resolve(DESTINATION), OUTSIDE);
+    var refused = saveCurrent();
+    assertEquals(SaveResult.CONFLICT, refused.result());
+    assertNotNull(refused.conflict());
+    assertEquals(OUTSIDE, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+
+    Files.writeString(root.resolve(DESTINATION), BLOCK);
+    assertEquals(SaveResult.SAVED, saveCurrent().result());
+    assertEquals(BLOCK + NEWER, Files.readString(root.resolve(DESTINATION)));
+    assertFalse(onEdt(panel::currentDirty));
+  }
+
+  @Test
+  void closeSkipsRedoOnlyTabAndStillOffersToSaveUnsavedFiles() throws Exception {
+    var notes = Path.of("notes.ae");
+    var notesFile = Files.writeString(root.resolve(notes), TARGET);
+    var site =
+        DemoSiteFixture.localWithFakeLanguage(root.toRealPath(), lsp, List.of(SOURCE, notes));
+    var view =
+        onEdt(() -> {
+          panel.dispose();
+          var runs = new MutationRuns();
+          var workspace =
+              new WorkspaceView(
+                  site,
+                  ignored -> {},
+                  ignored -> {},
+                  null,
+                  null,
+                  runs,
+                  new LocalCommandRuns(runs.ownership()),
+                  operations);
+          workspace.stopWatchingSiteForTest();
+          panel = workspace.editorPanel();
+          return workspace;
+        });
+    try {
+      awaitState(() -> SOURCE.equals(panel.currentFile()), "the workspace's source tab");
+      // With no open source tab, Undo restores the source directly on disk.
+      assertTrue(onEdt(panel::closeCurrent));
+      var parked = undoMoveWithSourceRedo();
+      assertEquals(ORIGINAL, Files.readString(root.resolve(SOURCE)));
+      SwingUtilities.invokeAndWait(() ->
+          view.fileDialogDisplayForTest((title, _) -> fail("Unexpected close prompt: " + title)));
+      assertTrue(requestClose(view));
+
+      open(notes);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.selectedEditor().area().append(NEWER);
+        view.fileDialogDisplayForTest((title, dialog) -> {
+          assertEquals("Close site", title);
+          assertEquals("Save all", dialog.primaryButton().getText());
+          dialog.primaryButton().doClick(0);
+        });
+      });
+      assertTrue(requestClose(view));
+      assertEquals(TARGET + NEWER, Files.readString(notesFile));
+      assertFalse(Files.exists(root.resolve(DESTINATION)));
+
+      Files.writeString(root.resolve(DESTINATION), OUTSIDE);
+      open(DESTINATION);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotSame(parked, panel.selectedEditor());
+        assertEquals(OUTSIDE, panel.currentText());
+        assertFalse(panel.currentDirty());
+        assertNull(panel.selectedEditor().historyName(true));
+        assertEquals("No design edit to redo.", panel.designHistoryReason(true));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private AeEditor undoMoveWithSourceRedo() throws Exception {
+    moveToNewFile();
+    open(DESTINATION);
+    var editor = onEdt(panel::selectedEditor);
+    SwingUtilities.invokeAndWait(() -> {
+      editor.area().append(NEWER);
+      editor.area().undoLastAction();
+      assertEquals(BLOCK, panel.currentText());
+      assertFalse(panel.currentDirty());
+      assertEquals("Redo Typing", panel.historyName(true, false));
+    });
+    assertEquals(Optional.empty(), onEdt(() -> panel.replayDesign(false)).get(5, TimeUnit.SECONDS));
+    DesignEditUndoTest.awaitIdle(operations);
+    assertFalse(Files.exists(root.resolve(DESTINATION)));
+    assertEquals(Optional.empty(), onEdt(() -> panel.openDesignText(DESTINATION)));
+    assertNull(onEdt(() -> panel.designHistoryReason(true)));
+    return editor;
+  }
+
+  private static boolean requestClose(WorkspaceView view) throws Exception {
+    var closed = new CompletableFuture<Boolean>();
+    SwingUtilities.invokeAndWait(
+        () -> view.requestClose(() -> closed.complete(true), () -> closed.complete(false)));
+    return closed.get(5, TimeUnit.SECONDS);
   }
 
   private void moveToNewFile() throws Exception {

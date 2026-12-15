@@ -1219,12 +1219,10 @@ final class EditorPanel extends ToolWindow {
   private void replayWorkspaceEdit(
       String title, WorkspaceEditApplier.Applied edit, boolean redo, Consumer<String> done) {
     boolean textOnly = edit.textOnly();
-    var drafts =
+    var tabsToPark =
         textOnly
             ? List.<Tab>of()
-            : openTabs.stream()
-                .filter(tab -> designHistory.hasReplayDraft(tab.editor.file()))
-                .toList();
+            : openTabs.stream().filter(tab -> designHistory.shouldPark(tab.editor)).toList();
     formatEditing(false);
     fileQueue.submit(deliver -> {
       var result = edit.replay(redo, title);
@@ -1239,7 +1237,7 @@ final class EditorPanel extends ToolWindow {
           SwingUtilities::invokeLater,
           () -> {
             if (result.refusal().isEmpty()) {
-              if (!textOnly) filesReplayed(edit.files(), gone, drafts, result.diskWrites());
+              if (!textOnly) filesReplayed(edit.files(), gone, tabsToPark, result.diskWrites());
               lsp.watchedFilesChanged();
               publishDiskWrites(result.diskWrites());
             } else recheckSiteFiles();
@@ -1251,16 +1249,16 @@ final class EditorPanel extends ToolWindow {
 
   /// Publishes file creation and deletion before shared history moves the editor cursors.
   private void filesReplayed(
-      List<Path> files, List<Path> gone, List<Tab> drafts, List<Path> writes) {
+      List<Path> files, List<Path> gone, List<Tab> tabsToPark, List<Path> writes) {
     var deleted = new HashSet<>(gone);
     var reopened = designHistory.reopenReplayDrafts(Set.copyOf(writes));
     for (var editor : reopened) deleted.remove(editor.file());
     // The transaction detaches a tab for rollback before it removes the file. Only a committed
-    // deletion transfers ownership of the tab and its bundled typing to shared history.
-    for (var tab : drafts) {
+    // deletion transfers ownership of the tab and its source history to shared history.
+    for (var tab : tabsToPark) {
       if (!removedTabs.contains(tab)) continue;
       deleted.add(tab.editor.file());
-      parkDetachedWorkspaceDraft(tab);
+      parkDetachedWorkspaceTab(tab);
     }
     for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
     boolean listed = false;
@@ -1277,14 +1275,12 @@ final class EditorPanel extends ToolWindow {
     if (listed) siteFilesChanged.run();
   }
 
-  private void parkDetachedWorkspaceDraft(Tab tab) {
+  private void parkDetachedWorkspaceTab(Tab tab) {
     removedTabs.remove(tab);
-    tab.parkedWorkspaceDraft = true;
     var deletedText = tab.buffer.liveText();
     designHistory.parkDeletedDraft(
         tab.editor,
         () -> {
-          tab.parkedWorkspaceDraft = false;
           if (designHistory.replaying()) {
             // The workspace edit recreated the exact text checked at detachment. A disk read
             // could adopt an outside replacement as the next save's baseline.
@@ -2102,8 +2098,8 @@ final class EditorPanel extends ToolWindow {
     public boolean restore() {
       return onEventThread(() -> {
         if (disposed || indexOf(tab.editor.file()) >= 0) return false;
-        // Shared history will reopen a parked draft after the whole replay succeeds.
-        if (tab.parkedWorkspaceDraft) return true;
+        // Shared history will reopen this editor after the whole replay succeeds.
+        if (designHistory.isParked(tab.editor)) return true;
         if (!removedTabs.remove(tab)) return false;
         appendTab(tab);
         lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
@@ -2117,7 +2113,7 @@ final class EditorPanel extends ToolWindow {
     public boolean detached() {
       return onEventThread(() ->
           !disposed
-              && (tab.parkedWorkspaceDraft || removedTabs.contains(tab))
+              && (designHistory.isParked(tab.editor) || removedTabs.contains(tab))
               && indexOf(tab.editor.file()) < 0);
     }
   }
@@ -4021,7 +4017,6 @@ final class EditorPanel extends ToolWindow {
     final TabBanners bannerSlot = new TabBanners();
     private final TabTitle title;
     private final ElementSourceView elementView;
-    private boolean parkedWorkspaceDraft;
 
     void saving(boolean saving) {
       title.saving(saving);
