@@ -170,6 +170,7 @@ class RunPaneLayoutTest {
 
     workspace.resize(390);
     workspace.settleLayout();
+    view.run("studio.expand-drawer");
     assertAutoFullDrawer(workspace, pane);
     var close = assertControlFits(root, "studio.close-drawer");
     assertSame(close, focus.getFocusOwner());
@@ -190,6 +191,7 @@ class RunPaneLayoutTest {
 
     workspace.resize(390);
     workspace.settleLayout();
+    view.run("studio.expand-drawer");
     assertAutoFullDrawer(workspace, pane);
     workspace.resize(640);
     workspace.settleLayout();
@@ -205,10 +207,70 @@ class RunPaneLayoutTest {
     assertNull(find(workspace.root(), JButton.class, "studio.expand-drawer"));
     assertControlFits(workspace.root(), "studio.restore-work");
     assertTrue(dock.bottomExpanded());
-    assertNotNull(view.unavailableReason("studio.expand-drawer"));
-    view.run("studio.expand-drawer");
+    assertEquals(
+        "Make the window taller to split the drawer.",
+        view.unavailableReason("studio.expand-drawer"));
     assertEquals(pane, dock.selectedDrawerPane());
     assertFalse(dock.closedPanes().contains(pane));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void movingRunKeepsTheResizeControlInSyncWithDrawerFit(Theme theme) throws Exception {
+    var workspace = onEdt(() -> open(theme));
+    try {
+      await("loaded demo site", () -> !workspace.view().loading());
+      onEdt(() -> {
+        verifyRunPlacement(workspace, theme);
+        return null;
+      });
+    } finally {
+      workspace.close();
+    }
+  }
+
+  private static void verifyRunPlacement(Mounted workspace, Theme theme) throws IOException {
+    var view = workspace.view();
+    var root = workspace.root();
+    workspace.resize(640);
+    view.run("view.runs");
+    workspace.settleLayout();
+    var toggle = assertControlFits(root, "studio.expand-drawer");
+    var close = assertControlFits(root, "studio.close-drawer");
+    assertActionLabel(toggle, "Expand", "Expand Run");
+
+    try (var focus = new DrawerFocus()) {
+      focus.grant(close);
+      workspace.resize(390);
+      assertAutoFullDrawer(workspace, "run");
+      moveFocusedRun(view, PaneRegion.BOTTOM);
+      assertAutoFullDrawer(workspace, "run");
+      workspace.settleLayout();
+      workspace.screenshot("run-moved-bottom-height-limited", theme);
+
+      workspace.resize(640);
+      assertSame(toggle, assertControlFits(root, "studio.expand-drawer"));
+      moveFocusedRun(view, PaneRegion.LEFT);
+      assertEquals("run", view.dockHost().selectedTaskPane());
+      assertNull(view.dockHost().selectedDrawerPane());
+      assertFalse(toggle.isVisible());
+
+      workspace.resize(390);
+      moveFocusedRun(view, PaneRegion.BOTTOM);
+      assertAutoFullDrawer(workspace, "run");
+      workspace.resize(640);
+      assertNull(view.unavailableReason("studio.expand-drawer"));
+      assertSame(toggle, assertControlFits(root, "studio.expand-drawer"));
+      assertActionLabel(toggle, "Expand", "Expand Run");
+      workspace.screenshot("run-moved-bottom-split", theme);
+    }
+  }
+
+  private static void moveFocusedRun(WorkspaceView view, PaneRegion region) {
+    String action = DockActions.moveId(region);
+    assertEquals("run", view.dockHost().focusedPane());
+    assertNull(view.unavailableReason(action));
+    view.run(action);
   }
 
   private static Review reviewFixture() throws IOException {
@@ -466,6 +528,11 @@ class RunPaneLayoutTest {
 
     @Override
     public Component getFocusOwner() {
+      return focused;
+    }
+
+    @Override
+    public Component getPermanentFocusOwner() {
       return focused;
     }
 

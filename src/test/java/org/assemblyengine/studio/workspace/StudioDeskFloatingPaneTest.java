@@ -144,15 +144,23 @@ class StudioDeskFloatingPaneTest {
 
       var runWindow = floatPane("run");
       assertPaneShownIn(run, runWindow);
+      assertNull(StudioDeskTest.find(runWindow, AbstractButton.class, "studio.expand-drawer"));
       assertNull(StudioDeskTest.find(runWindow, AbstractButton.class, "studio.close-drawer"));
       assertPaneShownIn(button(runWindow, "runClear"), runWindow);
       assertNull(desk.selectedDrawerPane());
+      frame.setSize(960, 390);
       dockFindings.doClick(0);
       frame.validate();
       assertFalse(findingsWindow.isDisplayable());
       assertPaneShownIn(findings, frame);
       assertEquals("findings", desk.selectedDrawerPane());
+      assertTrue(desk.bottomExpanded());
+      assertNull(StudioDeskTest.find(frame, AbstractButton.class, "studio.expand-drawer"));
       assertPaneShownIn(run, runWindow);
+
+      frame.setSize(960, 640);
+      frame.validate();
+      assertFalse(desk.bottomExpanded());
       assertPaneShownIn(button(frame, "studio.expand-drawer"), frame);
 
       var nextFindingsWindow = floatPane("findings");
