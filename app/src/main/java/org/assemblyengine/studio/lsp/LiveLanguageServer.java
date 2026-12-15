@@ -20,7 +20,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +50,8 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
+import org.assemblyengine.studio.lsp.DocumentLifecycle.Publication;
 
 /// A bounded, asynchronous stdio connection to an explicitly selected AE command.
 ///
@@ -199,49 +200,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private final CopyOnWriteArrayList<Runnable> sourceListeners = new CopyOnWriteArrayList<>();
   private final AtomicLong designSourceRevision = new AtomicLong();
   private final AtomicLong ids = new AtomicLong();
-  private final Map<Path, Doc> docs = new LinkedHashMap<>();
+  private final DocumentLifecycle documents = new DocumentLifecycle();
   private final SavedDocumentWrites written;
-  private final Map<String, List<Diagnostic>> findings = new LinkedHashMap<>();
-  // The open document each file's findings were made from, where the engine said which version.
-  private final Map<String, FindingsSource> findingsSources = new HashMap<>();
-
-  private record FindingsSource(Path file, Doc doc) {}
-
-  // The files whose findings an earlier process published and this one has yet to say anything of.
-  // A process sends an empty list only for a file it published itself, so a file the
-  // earlier process found an error in and this one finds clean is never mentioned again: kept, an
-  // error typed over before a restart stayed held back and Create plan waited for good.
-  private final Set<String> inherited = new HashSet<>();
-
-  // The last text of each design file closed, until the engine publishes the file's findings from
-  // after the close. Its check of that text may still come back once the file is closed, and is
-  // then its last word on the file until a check finds something: dropped, an error
-  // typed over before the close stayed held back and Create plan waited for good.
-  private final Map<Path, Doc> closing = new HashMap<>();
-
-  // The recent edits of each open design file, oldest first, so a finding is held back only where
-  // the builder typed, not across the text between two edits.
-  private final Map<Path, java.util.ArrayDeque<Edit>> edits = new HashMap<>();
-  private static final int KEPT_EDITS = 512;
-
-  /// One change of a document, from version `from` to `to`: the text from `start` to `end` of the
-  /// older text was replaced by `length` characters.
-  record Edit(int from, int to, int start, int end, int length) {
-    static Edit between(int from, String before, int to, String after) {
-      int shorter = Math.min(before.length(), after.length());
-      int prefix = 0;
-      while (prefix < shorter && before.charAt(prefix) == after.charAt(prefix)) prefix++;
-      int suffix = 0;
-      while (suffix < shorter - prefix
-          && before.charAt(before.length() - 1 - suffix)
-              == after.charAt(after.length() - 1 - suffix)) suffix++;
-      return new Edit(from, to, prefix, before.length() - suffix, after.length() - suffix - prefix);
-    }
-  }
-
-  private record DiagnosticLists(List<Diagnostic> findings, List<Diagnostic> outcomes) {}
-
-  private volatile DiagnosticLists diagnostics = new DiagnosticLists(List.of(), List.of());
   private final List<String> errors = new ArrayList<>();
   private volatile Process process;
   private volatile SiteWatcher watcher;
@@ -292,7 +252,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final Map<String, ObjLongConsumer<Map<String, Object>>> notifications =
       Map.of(
           "textDocument/publishDiagnostics", this::diagnosticsMessage,
-          "ae/resync", (params, epoch) -> resync(params),
+          "ae/resync", (params, epoch) -> resync(epoch),
           "ae/status", this::statusMessage,
           "ae/compile/stopped", this::compileStopped,
           "ae/worker/stopped", this::workerStopped,
@@ -333,8 +293,6 @@ public final class LiveLanguageServer implements LanguageServer {
   private final AtomicLong settledRefresh = new AtomicLong();
   private volatile boolean initialized;
   private volatile boolean closed;
-
-  private record Doc(String text, int version) {}
 
   /// Starts the given command in the site directory without blocking the caller.
   public LiveLanguageServer(List<String> argv, Path cwd) {
@@ -580,7 +538,7 @@ public final class LiveLanguageServer implements LanguageServer {
     var next = new Transport(++generation);
     transport = next;
     var earlier = enter(next);
-    inherited.addAll(findings.keySet());
+    documents.inheritFindings();
     elementView = elementView.asStale();
     cachedCells.clear();
     inputs.reconnecting();
@@ -928,7 +886,7 @@ public final class LiveLanguageServer implements LanguageServer {
         notifyMessage("initialized", Map.of());
         initialized = true;
         restoreInputs();
-        docs.forEach((file, doc) -> sendOpen(file, doc));
+        documents.openBuffers().forEach(this::sendOpen);
         state = State.READY;
       }
       StudioDiagnostics.record("engine ready generation=" + target.epoch + " pid=" + p.pid());
@@ -1103,15 +1061,12 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private void resync(Map<String, Object> ignored) {
+  private void resync(long epoch) {
     synchronized (this) {
-      docs.replaceAll((path, doc) -> {
-        var next = new Doc(doc.text(), Math.addExact(doc.version(), 1));
-        sendChange(path, next);
-        return next;
-      });
+      if (!currentConnection(epoch)) return;
+      documents.resync().forEach(this::sendChange);
     }
-    refreshForDesignCheck();
+    refreshElements(epoch, true);
   }
 
   /// A compile published, so a stop it reported is over and the status says what it found.
@@ -1146,9 +1101,9 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!currentConnection(epoch)) return false;
     status = report;
     compileNotice = null;
-    if (!inherited.isEmpty()
+    if (documents.hasInheritedFindings()
         && inputs.accountsForSavedInputs(report.context())
-        && statusCoversOpenText(params.get("versions"))) discardInheritedFindings();
+        && statusCoversOpenText(params.get("versions"))) documents.retireInheritedFindings();
     return true;
   }
 
@@ -1160,22 +1115,6 @@ public final class LiveLanguageServer implements LanguageServer {
         versions.put(String.valueOf(entry.getKey()), n.intValue());
       else return false;
     return versions.equals(fileVersions());
-  }
-
-  /// Status follows the compile's diagnostics. Once it covers the current text and inputs, any file
-  /// the new process has yet to publish, including a closed file, came back clean.
-  private void discardInheritedFindings() {
-    for (var path : inherited) {
-      findings.remove(path);
-      findingsSources.remove(path);
-    }
-    for (var closed : List.copyOf(closing.keySet()))
-      if (inherited.contains(SitePath.slashed(closed))) {
-        closing.remove(closed);
-        edits.remove(closed);
-      }
-    inherited.clear();
-    publishFindings();
   }
 
   @Override
@@ -1290,67 +1229,45 @@ public final class LiveLanguageServer implements LanguageServer {
     if (publish) changed();
   }
 
-  private record DiagnosticPublication(Path file, Object version, Doc source, Doc compiled) {
-    String path() {
-      return SitePath.slashed(file);
-    }
-
-    boolean matchesCompiledVersion() {
-      return compiled != null
-          && version instanceof Number number
-          && number.intValue() == compiled.version();
-    }
-  }
-
   private void diagnosticsMessage(Map<String, Object> params, long epoch) {
     var target = transport;
     try {
       var document = URI.create((String) params.get("uri"));
       var file = path(Path.of(document).toAbsolutePath());
       var raw = params.get("diagnostics");
-      var publication = diagnosticPublication(file, params.get("version"), raw, epoch);
+      var reportedVersion = params.get("version");
+      Integer version = null;
+      if (reportedVersion != null) {
+        if (!(reportedVersion instanceof Long number)
+            || number < Integer.MIN_VALUE
+            || number > Integer.MAX_VALUE) return;
+        version = number.intValue();
+      }
+      boolean empty = raw instanceof List<?> values && values.isEmpty();
+      var publication = diagnosticPublication(file, version, empty, epoch);
       if (publication == null) return;
       var entries = arr(raw);
       var repairText =
           entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
-      var path = publication.path();
+      var path = SitePath.slashed(file);
       var list = new ArrayList<Diagnostic>();
       for (Object item : entries)
-        list.add(parseDiagnostic(path, publication.source(), document, repairText, obj(item)));
-      if (!publishDiagnostics(target, epoch, publication, list)) return;
+        list.add(parseDiagnostic(path, publication.open(), document, repairText, obj(item)));
+      if (!publishDiagnostics(epoch, publication, list)) return;
       changed();
       refreshElements(epoch, false);
     } catch (RuntimeException malformed) {
-      fail("Invalid diagnostic: " + malformed.getMessage());
+      if (target.epoch == epoch) fail(target, "Invalid diagnostic: " + malformed.getMessage());
     }
   }
 
-  private synchronized DiagnosticPublication diagnosticPublication(
-      Path file, Object version, Object diagnostics, long epoch) {
-    if (epoch != generation) return null;
-    var source = docs.get(file);
-    // A versioned publication can still describe the last text of a file just closed.
-    var compiled = source != null || version == null ? source : closing.get(file);
-    var publication = new DiagnosticPublication(file, version, source, compiled);
-    if (acceptsDiagnosticVersion(publication, diagnostics)) return publication;
-    // Even a dropped list means this process now owes an empty list when the file comes clean.
-    // Its first status cannot use silence to clear the earlier process's findings for this file.
-    inherited.remove(publication.path());
-    return null;
+  private synchronized Publication diagnosticPublication(
+      Path file, Integer version, boolean empty, long epoch) {
+    return currentConnection(epoch) ? documents.beginPublication(file, version, empty) : null;
   }
 
-  private static boolean acceptsDiagnosticVersion(
-      DiagnosticPublication publication, Object diagnostics) {
-    var compiled = publication.compiled();
-    var version = publication.version();
-    if (compiled == null) return version == null;
-    if (!(version instanceof Number number) || number.intValue() > compiled.version()) return false;
-    // A late empty list still clears the previous findings. The engine only sends that list once.
-    return number.intValue() == compiled.version() || arr(diagnostics).isEmpty();
-  }
-
-  private String repairText(DiagnosticPublication publication) {
-    if (publication.source() != null) return editorRepairText(publication.source().text());
+  private String repairText(Publication publication) {
+    if (publication.open() != null) return editorRepairText(publication.open().text());
     // A late publication of a closed overlay does not say what is in the saved file.
     return publication.version() == null ? readRepairText(site, publication.file()) : null;
   }
@@ -1377,7 +1294,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private static Diagnostic parseDiagnostic(
-      String path, Doc source, URI document, String repairText, Map<String, Object> d) {
+      String path, Buffer source, URI document, String repairText, Map<String, Object> d) {
     var primary = primaryDiagnosticRange(d.get("range"));
     var data = d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
     int severity = integer(d.get("severity"));
@@ -1425,7 +1342,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private static Diagnostic.ChoiceSource diagnosticChoiceSource(
-      Doc source, Map<String, Object> data, Diagnostic.SourceRange range) {
+      Buffer source, Map<String, Object> data, Diagnostic.SourceRange range) {
     if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
     var text = source.text();
     int from = Diagnostic.sourceOffset(text, range.line(), range.start(), range.end());
@@ -1436,29 +1353,8 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private synchronized boolean publishDiagnostics(
-      Transport target, long epoch, DiagnosticPublication publication, List<Diagnostic> list) {
-    var file = publication.file();
-    var source = publication.source();
-    var version = publication.version();
-    var compiled = publication.compiled();
-    // Parsing runs outside this lock. A document opened, edited or closed meanwhile can make
-    // these positions invalid even when the engine generation still matches.
-    if (target != transport
-        || epoch != generation
-        || target.terminal
-        || docs.get(file) != source
-        || source == null && version != null && closing.get(file) != compiled) return false;
-    var path = publication.path();
-    findings.put(path, List.copyOf(list));
-    inherited.remove(path);
-    boolean current = publication.matchesCompiledVersion();
-    if (current) findingsSources.put(path, new FindingsSource(file, compiled));
-    else findingsSources.remove(path);
-    // A closed file now has findings for either its last open text or its saved text.
-    if (source == null && (current || version == null) && closing.remove(file) != null)
-      edits.remove(file);
-    publishFindings();
-    return true;
+      long epoch, Publication publication, List<Diagnostic> list) {
+    return currentConnection(epoch) && documents.finishPublication(publication, list);
   }
 
   private static String fixTitle(Object values) {
@@ -1702,149 +1598,30 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public synchronized void openDocument(Path file, String text) {
     Path p = path(file);
-    if (docs.containsKey(p)) throw new IllegalStateException("Already open");
-    // Versions start again at 1, so a late check of the closed text would pass for this one's.
-    closing.remove(p);
-    edits.remove(p);
-    var d = new Doc(text, 1);
-    docs.put(p, d);
+    var before = documents.findingView();
+    var opened = documents.open(p, text);
     markStale();
-    if (initialized) sendOpen(p, d);
+    if (initialized) sendOpen(p, opened);
     refreshForDesignCheck();
+    if (documents.findingView() != before) changed();
   }
 
   @Override
   public synchronized void changeDocument(Path file, String text) {
     Path p = path(file);
-    var old = Objects.requireNonNull(docs.get(p), "Document not open");
+    var before = documents.findingView();
+    var old = documents.buffer(p);
+    var replacement = documents.change(p, text);
     if (!old.text().equals(text)) designSourceRevision.incrementAndGet();
-    // The version is counted here for every change, though a burst sends only the newest, so a
-    // version the process sees only ever goes up, including across a restart.
-    var d = new Doc(text, Math.addExact(old.version(), 1));
-    var history = edits.computeIfAbsent(p, ignored -> new java.util.ArrayDeque<>());
-    history.addLast(Edit.between(old.version(), old.text(), d.version(), text));
-    while (history.size() > KEPT_EDITS) history.removeFirst();
-    docs.put(p, d);
     markStale();
-    if (initialized) sendChange(p, d);
-    var before = diagnostics;
-    publishFindings();
+    if (initialized) sendChange(p, replacement);
     refreshForDesignCheck();
-    if (diagnostics != before) changed();
+    if (documents.findingView() != before) changed();
   }
-
-  /// Until the next compile, keep findings outside edited text and hold back those whose source
-  /// text was overwritten. A fresh publication determines which findings still apply.
-  private void publishFindings() {
-    var current = new ArrayList<Diagnostic>();
-    var outcomes = new ArrayList<Diagnostic>();
-    boolean heldBack = false;
-    for (var entry : findings.entrySet()) {
-      var made = findingsSources.get(entry.getKey());
-      var now = made == null ? null : docs.getOrDefault(made.file(), closing.get(made.file()));
-      boolean edited = now != null && now.version() != made.doc().version();
-      var touched =
-          edited ? touched(edits.get(made.file()), made.doc().version(), now.version()) : null;
-      for (var finding : entry.getValue()) {
-        if (finding.outcome()) outcomes.add(finding);
-        else if (!edited) current.add(finding);
-        else if (touched != null
-            ? !typedOver(finding, made.doc().text(), touched)
-            : !typedOver(finding, made.doc().text(), now.text())) current.add(finding);
-        else heldBack |= finding.error();
-      }
-    }
-    var next = new DiagnosticLists(List.copyOf(current), List.copyOf(outcomes));
-    if (!next.equals(diagnostics)) diagnostics = next;
-    heldBackErrors = heldBack;
-  }
-
-  // Whether the last findings published left out an error whose place was typed over.
-  private volatile boolean heldBackErrors;
 
   @Override
   public boolean holdingBackErrors() {
-    return heldBackErrors;
-  }
-
-  /// Maps each edit to its own range in the original text. Unchanged text between edits stays
-  /// outside those ranges. Returns null if the retained edits cannot connect the two versions.
-  static List<int[]> touched(java.util.Collection<Edit> history, int from, int to) {
-    if (history == null) return null;
-    // The parts of the current text still as they were in `before`: start in the current text,
-    // start in `before`, and length.
-    var kept = new ArrayList<int[]>();
-    var places = new ArrayList<int[]>();
-    int version = from;
-    boolean started = false;
-    for (var edit : history) {
-      if (edit.to() <= from) continue;
-      if (edit.from() != version) return null;
-      if (!started) {
-        // The text of version `from` is whole until the first edit after it.
-        kept.add(new int[] {0, 0, Integer.MAX_VALUE / 2});
-        started = true;
-      }
-      int a = toBefore(kept, edit.start()), b = toBefore(kept, edit.end());
-      places.add(new int[] {Math.min(a, b), Math.max(a, b)});
-      int shift = edit.length() - (edit.end() - edit.start());
-      var next = new ArrayList<int[]>();
-      for (var part : kept) {
-        int start = part[0], end = part[0] + part[2];
-        if (start < edit.start()) {
-          int length = Math.min(end, edit.start()) - start;
-          if (length > 0) next.add(new int[] {start, part[1], length});
-        }
-        if (end > edit.end()) {
-          int cut = Math.max(start, edit.end());
-          next.add(new int[] {cut + shift, part[1] + (cut - start), end - cut});
-        }
-      }
-      kept = next;
-      version = edit.to();
-      if (version == to) return places;
-    }
-    return version == to ? places : null;
-  }
-
-  /// Where a place of the current text was in the older text: itself where it is kept, or the start
-  /// of the next part kept after text that was typed since.
-  private static int toBefore(List<int[]> kept, int place) {
-    for (var part : kept) {
-      if (place >= part[0] && place <= part[0] + part[2]) return part[1] + (place - part[0]);
-      if (part[0] > place) return part[1];
-    }
-    return kept.isEmpty() ? 0 : kept.getLast()[1] + kept.getLast()[2];
-  }
-
-  /// Whether the text a finding marks in `before`, or the place right beside it, is one `touched`
-  /// names as changed.
-  static boolean typedOver(Diagnostic finding, String before, List<int[]> touched) {
-    if (!finding.positioned()) return false;
-    int from = Diagnostic.sourceOffset(before, finding.line(), finding.start(), finding.end());
-    if (from < 0) return false;
-    int to = from + finding.end() - finding.start();
-    for (var place : touched) if (from <= place[1] && to >= place[0]) return true;
-    return false;
-  }
-
-  /// Whether the text a finding marks in `before`, or the place right beside it, changed on the way
-  /// to `after`. A finding whose place is no longer in `before` is kept: nothing says it is gone.
-  static boolean typedOver(Diagnostic finding, String before, String after) {
-    if (!finding.positioned()) return false;
-    int from = Diagnostic.sourceOffset(before, finding.line(), finding.start(), finding.end());
-    if (from < 0) return false;
-    int to = from + finding.end() - finding.start();
-    int shorter = Math.min(before.length(), after.length());
-    int prefix = 0;
-    while (prefix < shorter && before.charAt(prefix) == after.charAt(prefix)) prefix++;
-    int suffix = 0;
-    while (suffix < shorter - prefix
-        && before.charAt(before.length() - 1 - suffix) == after.charAt(after.length() - 1 - suffix))
-      suffix++;
-    // The part of `before` the edits replaced, which is empty where text was only inserted.
-    int changedFrom = prefix, changedTo = before.length() - suffix;
-    return from <= changedTo && to >= changedFrom;
+    return documents.findingView().holdingBackErrors();
   }
 
   @Override
@@ -1871,9 +1648,9 @@ public final class LiveLanguageServer implements LanguageServer {
     var file = Path.of(URI.create((String) change.get("uri")));
     String name = file.getFileName().toString();
     if (!name.endsWith(".ae")) return name.equals("ae.lock") || name.endsWith(".jar");
-    Doc open;
+    Buffer open;
     synchronized (this) {
-      open = docs.get(site.relativize(file));
+      open = documents.buffer(site.relativize(file));
     }
     // Studio saving an already checked open buffer is not a second source edit.
     if (open == null
@@ -1915,7 +1692,7 @@ public final class LiveLanguageServer implements LanguageServer {
   public synchronized void publishDocumentSave(Path file, String text) {
     Path p = path(file);
     markStale();
-    if (initialized && docs.containsKey(p))
+    if (initialized && documents.buffer(p) != null)
       queueDocument(
           p,
           false,
@@ -1935,29 +1712,20 @@ public final class LiveLanguageServer implements LanguageServer {
   public synchronized void closeDocument(Path file) {
     Path p = path(file);
     markStale();
-    var last = docs.remove(p);
-    if (last != null) {
-      // Its edits stay with its last text, so a finding typed over stays held back, not shown as
-      // current, until the engine says what it makes of the file. A file with no findings of an
-      // open version has none to hold.
-      if (findingsSources.containsKey(SitePath.slashed(p))) closing.put(p, last);
-      else edits.remove(p);
-      if (initialized)
-        queueDocument(
-            p,
-            false,
-            () ->
-                encode(
-                    notification(
-                        "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p))))));
-    }
-    var before = diagnostics;
-    publishFindings();
+    var before = documents.findingView();
+    if (documents.close(p) && initialized)
+      queueDocument(
+          p,
+          false,
+          () ->
+              encode(
+                  notification(
+                      "textDocument/didClose", Map.of("textDocument", Map.of("uri", uri(p))))));
     refreshForDesignCheck();
-    if (diagnostics != before) changed();
+    if (documents.findingView() != before) changed();
   }
 
-  private void sendOpen(Path p, Doc d) {
+  private void sendOpen(Path p, Buffer d) {
     queueDocument(
         p,
         false,
@@ -1982,7 +1750,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// Queues a full-text change that replaces the unsent one for the same document, if that is the
   /// last message queued for it.
-  private void sendChange(Path p, Doc d) {
+  private void sendChange(Path p, Buffer d) {
     queueDocument(
         p,
         true,
@@ -2391,12 +2159,12 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public List<Diagnostic> diagnostics() {
-    return diagnostics.findings();
+    return documents.findingView().findings();
   }
 
   @Override
   public List<Diagnostic> outcomes() {
-    return diagnostics.outcomes();
+    return documents.findingView().outcomes();
   }
 
   @Override
@@ -2411,7 +2179,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public synchronized Optional<String> buffer(Path p) {
-    var d = docs.get(path(p));
+    var d = documents.buffer(path(p));
     return d == null ? Optional.empty() : Optional.of(d.text());
   }
 
@@ -2491,9 +2259,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public synchronized Map<String, Integer> fileVersions() {
-    var m = new LinkedHashMap<String, Integer>();
-    docs.forEach((p, d) -> m.put(SitePath.slashed(p), d.version()));
-    return Map.copyOf(m);
+    return documents.versions();
   }
 
   @Override

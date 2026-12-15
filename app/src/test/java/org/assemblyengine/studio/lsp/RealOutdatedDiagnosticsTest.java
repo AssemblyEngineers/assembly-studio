@@ -110,6 +110,13 @@ class RealOutdatedDiagnosticsTest {
       awaitStatus(server, saved);
 
       assertEquals(List.of(), server.diagnostics(), "the saved file is valid");
+
+      int savedVersion = server.fileVersions().get(FILE.toString());
+      server.closeDocument(FILE);
+      var reopened = output.passed(statusOf(savedVersion + 1));
+      server.openDocument(FILE, text);
+      awaitStatus(server, reopened);
+      assertEquals(List.of(), server.diagnostics(), "the engine checked the reopened file");
     }
   }
 

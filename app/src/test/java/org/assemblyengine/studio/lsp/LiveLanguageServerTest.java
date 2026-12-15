@@ -701,6 +701,7 @@ class LiveLanguageServerTest {
       Path file = Path.of("test.ae");
       Path other = Path.of("other.ae");
       server.openDocument(file, "a");
+      int firstOpen = server.fileVersions().get("test.ae");
       server.openDocument(other, "b");
       server.changeDocument(file, "ab");
       server.changeDocument(file, "abc");
@@ -722,6 +723,31 @@ class LiveLanguageServerTest {
       publish(server, otherUri, otherVersion, List.of("marker"));
       await(() -> messages(server, "other.ae").equals(List.of("marker")));
       assertEquals(List.of(), messages(server, "test.ae"));
+
+      publish(server, uri, current, List.of("unclosed"));
+      long connection = server.connectionGeneration();
+      String corrected = "corrected";
+      server.changeDocument(file, corrected);
+      Files.writeString(dir.resolve(file), corrected);
+      server.saveDocument(file, corrected);
+      server.closeDocument(file);
+      server.openDocument(file, corrected);
+
+      publish(server, uri, firstOpen, List.of("stale from first open"));
+      assertEquals(connection, server.connectionGeneration());
+      assertEquals(List.of(), messages(server, "test.ae"));
+      assertEquals(List.of("marker"), messages(server, "other.ae"));
+
+      // A clearing list that was sent before reopening can still retire the held finding.
+      assertTrue(server.holdingBackErrors());
+      publish(server, uri, current, List.of());
+      assertFalse(server.holdingBackErrors());
+
+      int reopened = server.fileVersions().get("test.ae");
+      assertTrue(reopened > current);
+      publish(server, uri, reopened, List.of("current"));
+      publish(server, uri, firstOpen, List.of());
+      assertEquals(List.of("current"), messages(server, "test.ae"));
     }
   }
 
@@ -1216,19 +1242,34 @@ class LiveLanguageServerTest {
   }
 
   @Test
+  void parsingAClosedFilesFindingsCannotOutlastAReopenAndClose() {
+    var documents = new DocumentLifecycle();
+    var file = Path.of("platform.ae");
+    documents.open(file, "first overlay");
+    documents.close(file);
+    var publication = documents.beginPublication(file, null, true);
+    assertNotNull(publication);
+    documents.open(file, "second overlay");
+    documents.close(file);
+
+    assertFalse(documents.finishPublication(publication, List.of()));
+  }
+
+  @Test
   void theTextTouchedIsEachEditsAndNotWhatLiesBetween() {
     var history =
         List.of(
-            LiveLanguageServer.Edit.between(1, "abcdefghij", 2, "aXcdefghij"),
-            LiveLanguageServer.Edit.between(2, "aXcdefghij", 3, "aXcdefgYij"),
-            LiveLanguageServer.Edit.between(3, "aXcdefgYij", 4, "12aXcdefgYij"));
-    var touched = LiveLanguageServer.touched(history, 1, 4);
-    assertEquals(3, touched.size());
-    assertEquals(List.of(1, 2), List.of(touched.get(0)[0], touched.get(0)[1]));
-    assertEquals(List.of(7, 8), List.of(touched.get(1)[0], touched.get(1)[1]));
-    assertEquals(List.of(0, 0), List.of(touched.get(2)[0], touched.get(2)[1]));
+            DocumentLifecycle.Edit.between(1, "abcdefghij", 2, "aXcdefghij"),
+            DocumentLifecycle.Edit.between(2, "aXcdefghij", 3, "aXcdefgYij"),
+            DocumentLifecycle.Edit.between(3, "aXcdefgYij", 4, "12aXcdefgYij"));
+    assertEquals(
+        List.of(
+            new DocumentLifecycle.TextSpan(1, 2),
+            new DocumentLifecycle.TextSpan(7, 8),
+            new DocumentLifecycle.TextSpan(0, 0)),
+        DocumentLifecycle.touched(history, 1, 4, 10));
     // Edits that do not lead from the checked version to the current one say nothing.
-    assertNull(LiveLanguageServer.touched(history.subList(1, 3), 1, 4));
+    assertNull(DocumentLifecycle.touched(history.subList(1, 3), 1, 4, 10));
   }
 
   private static void publish(
