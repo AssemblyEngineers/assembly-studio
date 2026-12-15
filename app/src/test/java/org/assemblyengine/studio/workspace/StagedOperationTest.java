@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -28,8 +29,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.JButton;
@@ -525,6 +529,8 @@ class StagedOperationTest {
         {"event":"finished","rolls_back":"r-000000000003","cells":27}
         """);
     var panel = rollbackPanel(THIRD, runs, true, new SiteState.Region(DIMENSION, 0, 0, 1, 1));
+    var settled = new CompletableFuture<MutationRuns.Run>();
+    var unsubscribe = runs.onCompletion(fixture.site, settled::complete);
     try {
       SwingUtilities.invokeAndWait(() -> panel.onCompleted(view::operationCompleted));
       review(panel);
@@ -541,12 +547,37 @@ class StagedOperationTest {
                 named(panel, JCheckBox.class, it -> "mutationFollowUp".equals(it.getName()))
                     .isSelected());
             panel.button("mutationSubmit").doClick(0);
+            assertCloseWaitsForVerifiedRollback(view, runs, settled);
           },
           "the default rollback completion guidance");
       assertRecorded(runs, List.of(FOURTH, FIFTH, REVERSAL), List.of(FIRST, SECOND, THIRD));
     } finally {
+      unsubscribe.run();
       SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  private void assertCloseWaitsForVerifiedRollback(
+      WorkspaceView view, MutationRuns runs, CompletableFuture<MutationRuns.Run> settled) {
+    MutationRuns.Run run;
+    try {
+      // Keep this event turn open so the synthetic command can settle but the handoff cannot run.
+      run = settled.get(5, TimeUnit.SECONDS);
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(failure);
+    } catch (ExecutionException | TimeoutException failure) {
+      throw new AssertionError("The synthetic rollback did not settle", failure);
+    }
+    assertEquals(MutationEvidence.Status.CONSISTENT, run.evidence().orElseThrow().status());
+    assertFalse(runs.active(fixture.site));
+    assertTrue(runs.awaitingHandoff(fixture.site));
+    var blocked = new CompletableFuture<Boolean>();
+    view.requestClose(
+        () -> fail("Closed before the verified rollback arrived"), () -> blocked.complete(true));
+    assertEquals(Boolean.TRUE, blocked.getNow(null));
+    assertTrue(
+        view.statusBar().message().contains("Wait for Studio to record the world command result."));
   }
 
   private StagedOperationFixture.Refresh retryRefresh(WorkspaceView view) throws Exception {

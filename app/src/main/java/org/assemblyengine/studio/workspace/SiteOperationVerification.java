@@ -23,6 +23,7 @@ final class SiteOperationVerification {
   private final Consumer<State> changed;
   private final Consumer<State> saveFailed;
   private boolean closed;
+  private long latestSettlement;
 
   SiteOperationVerification(
       Path site,
@@ -49,8 +50,12 @@ final class SiteOperationVerification {
     return !closed && state() == expected;
   }
 
-  void completed(Operation operation, boolean refresh) {
-    if (site.equals(operation.site())) followThrough.completed(operation, refresh);
+  /// Only verified completions advance the order. A later refusal leaves the last completed
+  /// operation available to check even if its notification has not arrived yet.
+  void completed(Operation operation, boolean refresh, long settlement) {
+    if (closed || settlement <= latestSettlement || !site.equals(operation.site())) return;
+    latestSettlement = settlement;
+    followThrough.completed(operation, refresh);
   }
 
   /// Confirmation can run a nested event loop. It grants permission only for the state shown.

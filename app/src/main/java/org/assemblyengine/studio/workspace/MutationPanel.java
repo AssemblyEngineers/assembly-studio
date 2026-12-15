@@ -164,8 +164,7 @@ final class MutationPanel extends DialogScaffold {
   private final JCheckBox followUp =
       new JCheckBox("Read the world again and check the result when it finishes", true);
   private final Prose followNote = Prose.small("", "text-secondary");
-  private java.util.function.BiConsumer<OperationFollowThrough.Operation, Boolean> completed =
-      (operation, refresh) -> {};
+  private Completed completed = (operation, refresh, settlement) -> {};
   private final Prose buttonReason = Prose.small("", "text-secondary");
   private final Prose artifactHint;
   private final Prose selectedPlanNotice = Prose.small("", "warning-text");
@@ -1474,26 +1473,31 @@ final class MutationPanel extends DialogScaffold {
     return false;
   }
 
+  @FunctionalInterface
+  interface Completed {
+    void accept(OperationFollowThrough.Operation operation, boolean refresh, long settlement);
+  }
+
   /// Takes a finished command the engine reported as done to whoever carries it through.
-  void onCompleted(
-      java.util.function.BiConsumer<OperationFollowThrough.Operation, Boolean> completed) {
+  void onCompleted(Completed completed) {
     this.completed = java.util.Objects.requireNonNull(completed);
   }
 
   /// The follow-through of a finished run, or null when the engine did not report it done or Studio
   /// lost track of it: then what changed is for recovery, not for a check.
   private static OperationFollowThrough.Operation followThrough(
-      MutationReview review,
-      MutationRuns.Run run,
-      MutationRuns.Observation observation,
-      List<Invocation> reads) {
+      MutationRuns.Run run, List<Invocation> reads) {
     var evidence = run.evidence().orElse(null);
     if (run.ownershipUnresolved()
         || evidence == null
         || evidence.status() != MutationEvidence.Status.CONSISTENT) return null;
+    var review = run.review();
     var result =
         MutationOutcome.interpret(
-            observation, review.mode(), review.artifact(), review.server().name());
+            run.observation().orElseThrow(),
+            review.mode(),
+            review.artifact(),
+            review.server().name());
     if (result.status() != MutationOutcome.Status.REPORTED_SUCCESS) return null;
     var receipts = new java.util.LinkedHashSet<String>();
     var events = result.reportedEvents();
@@ -1754,17 +1758,16 @@ final class MutationPanel extends DialogScaffold {
       var rememberServer =
           serverInputs.reserveChoice(
               reviewed.config(), reviewed.server().name(), facts(reviewed), false);
-      var run = runs.submit(reviewed);
+      var recipient = completed;
+      var run =
+          runs.submit(
+              reviewed,
+              SwingUtilities::invokeLater,
+              settled -> publishCompleted(settled, reads, refresh, recipient));
       if (!reads.isEmpty()) {
         if (refresh) followed.add(run);
         else deferred.add(run);
       }
-      run.completion()
-          .thenAccept(observation ->
-              SwingUtilities.invokeLater(() -> {
-                var operation = followThrough(reviewed, run, observation, reads);
-                if (operation != null) completed.accept(operation, refresh);
-              }));
       run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
       shown = run;
       followingRun = true;
@@ -1777,6 +1780,12 @@ final class MutationPanel extends DialogScaffold {
           "An Apply or Roll back command is already running for this site. Wait for it to finish.");
     }
     updateButtons();
+  }
+
+  private static void publishCompleted(
+      MutationRuns.Run run, List<Invocation> reads, boolean refresh, Completed recipient) {
+    var operation = followThrough(run, reads);
+    if (operation != null) recipient.accept(operation, refresh, run.settlementOrder());
   }
 
   private void refreshHistory(MutationRuns.Run preferred) {

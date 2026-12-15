@@ -1045,7 +1045,7 @@ class MutationPanelTest {
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
                   MutationReview::capture);
-      p.onCompleted((operation, now) -> {
+      p.onCompleted((operation, now, settlement) -> {
         handed.add(operation);
         refresh.add(now);
       });

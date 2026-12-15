@@ -3127,8 +3127,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Carries an Apply or Roll back the engine reported finished through to its check, or keeps it
   /// pending when the builder chose to read the world later.
-  void operationCompleted(OperationFollowThrough.Operation operation, Boolean refresh) {
-    operationVerification.completed(operation, refresh);
+  void operationCompleted(
+      OperationFollowThrough.Operation operation, boolean refresh, long settlement) {
+    operationVerification.completed(operation, refresh, settlement);
   }
 
   private void operationChanged(OperationFollowThrough.State state) {
@@ -5210,6 +5211,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new ClosePolicy(
         operations.formatLocked(),
         mutationRuns.active(site.root()),
+        mutationRuns.awaitingHandoff(site.root()),
         proposals.solveAcceptanceDeferred(),
         editor.isBusy() || editor.writes().pending() || proposals.changingFiles(),
         kitPanes != null && kitPanes.saving());

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -19,8 +21,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.LocalCommandTestBridge;
+import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -284,12 +292,16 @@ class MutationRunsTest {
               inspected.set(true);
               return MutationEvidence.unavailable();
             });
-    var run = runs.submit(review);
+    var handoff = new LinkedBlockingQueue<Runnable>();
+    var run = runs.submit(review, handoff::add, ignored -> {});
     var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(takeDelivery(handoff));
     assertFalse(inspected.get());
     assertFalse(run.running());
     assertTrue(run.ownershipUnresolved());
+    assertFalse(runs.awaitingHandoff(review.site()));
     assertTrue(runs.active(review.site()));
+    assertTrue(runs.ownership().blocked(review.site()));
     assertThrows(IllegalStateException.class, () -> runs.submit(review));
     assertEquals(
         MutationOutcome.Status.TERMINATION_UNCONFIRMED,
@@ -519,6 +531,108 @@ class MutationRunsTest {
     run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
     assertFalse(runs.active());
     assertEquals(1, runs.history(review.site()).size());
+  }
+
+  @Test
+  void closeAndQuitWaitAfterLeaseReleaseUntilTheResultReachesTheWorkspace() throws Exception {
+    var review = review();
+    var runs = completedCommands();
+    var view = openWorkspace(review.site(), runs);
+    var foreign = Files.createDirectory(temp.resolve("other"));
+    Files.writeString(foreign.resolve("site.ae"), "site = {}\n");
+    var other = openWorkspace(foreign, runs);
+    try {
+      var prepared = prepareQuit(view);
+      assertNotNull(prepared);
+      var eventThread = new LinkedBlockingQueue<Runnable>();
+      var delivered = new AtomicBoolean();
+      runs.submit(review, eventThread::add, run -> delivered.set(true));
+      var delivery = takeDelivery(eventThread);
+      assertFalse(runs.active(review.site()));
+      assertFalse(runs.ownership().blocked(review.site()));
+      assertFalse(delivered.get());
+
+      SwingUtilities.invokeAndWait(() -> {
+        view.requestClose(() -> fail("Close accepted before delivery"), () -> {});
+        assertFalse(prepared.valid().getAsBoolean());
+        var quitAnswer = new CompletableFuture<QuitCoordinator.PreparedClose>();
+        view.prepareQuit(quitAnswer::complete, () -> fail("Quit accepted before delivery"));
+        assertTrue(quitAnswer.isDone());
+        assertNull(quitAnswer.join());
+        other.requestClose(other::dispose, () -> fail("Unrelated close was vetoed"));
+        assertEquals("This site is closed.", other.unavailableReason("operation.verify"));
+        delivery.run();
+        assertTrue(delivered.get());
+        assertTrue(prepared.valid().getAsBoolean());
+        view.requestClose(view::dispose, () -> fail("Close stayed blocked after delivery"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+      SwingUtilities.invokeAndWait(other::dispose);
+    }
+  }
+
+  @Test
+  void laterRunCanSettleAndDeliverBeforeAnOlderHandoff() throws Exception {
+    var review = review();
+    var runs = completedCommands();
+    var eventThread = new LinkedBlockingQueue<Runnable>();
+    var received = new LinkedBlockingQueue<MutationRuns.Run>();
+    var older = runs.submit(review, eventThread::add, received::add);
+    var delayed = takeDelivery(eventThread);
+    var newer = runs.submit(review, eventThread::add, received::add);
+    var ahead = takeDelivery(eventThread);
+
+    assertTrue(older.settlementOrder() < newer.settlementOrder());
+    SwingUtilities.invokeAndWait(ahead);
+    assertSame(newer, received.remove());
+    assertTrue(runs.awaitingHandoff(review.site()));
+    SwingUtilities.invokeAndWait(delayed);
+    assertSame(older, received.remove());
+    assertFalse(runs.awaitingHandoff(review.site()));
+  }
+
+  private static Runnable takeDelivery(LinkedBlockingQueue<Runnable> eventThread)
+      throws InterruptedException {
+    var delivery = eventThread.poll(5, TimeUnit.SECONDS);
+    assertNotNull(delivery);
+    return delivery;
+  }
+
+  private static MutationRuns completedCommands() {
+    return new MutationRuns(
+        () ->
+            new MutationRuns.Command() {
+              @Override
+              public ProcessRunner.Result run(Invocation invocation) {
+                return new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+              }
+
+              @Override
+              public void cancel() {
+                fail("Closing should never stop a world command.");
+              }
+            },
+        Duration.ofSeconds(5),
+        (review, outcome) -> MutationEvidence.unavailable());
+  }
+
+  private static WorkspaceView openWorkspace(Path path, MutationRuns runs) throws Exception {
+    var site = DemoSite.openLocal(path);
+    var opened = new CompletableFuture<WorkspaceView>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      opened.complete(new WorkspaceView(site, ignored -> {}, ignored -> {}, null, null, runs));
+    });
+    var view = opened.join();
+    WorkspaceTestSupport.awaitLoaded(view);
+    return view;
+  }
+
+  private static QuitCoordinator.PreparedClose prepareQuit(WorkspaceView view) throws Exception {
+    var prepared = new CompletableFuture<QuitCoordinator.PreparedClose>();
+    SwingUtilities.invokeAndWait(() -> view.prepareQuit(prepared::complete, view::dispose));
+    return prepared.get(5, TimeUnit.SECONDS);
   }
 
   @Test

@@ -5,12 +5,14 @@ package org.assemblyengine.studio.workspace;
 record ClosePolicy(
     boolean formatting,
     boolean worldOperation,
+    boolean receivingWorldResult,
     boolean acceptingSolve,
     boolean editingFiles,
     boolean savingKit) {
   enum Block {
     FORMAT,
     WORLD,
+    WORLD_RESULT,
     SOLVE,
     DOCUMENT,
     KIT,
@@ -20,6 +22,7 @@ record ClosePolicy(
   Block closeBlock() {
     if (formatting) return Block.FORMAT;
     if (worldOperation) return Block.WORLD;
+    if (receivingWorldResult) return Block.WORLD_RESULT;
     if (acceptingSolve) return Block.SOLVE;
     if (editingFiles) return Block.DOCUMENT;
     if (savingKit) return Block.KIT;

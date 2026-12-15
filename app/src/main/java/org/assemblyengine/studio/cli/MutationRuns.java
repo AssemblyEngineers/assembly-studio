@@ -4,24 +4,30 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Retains bounded local process observations independently of any workspace view. */
 public final class MutationRuns {
+  private static final System.Logger LOG = System.getLogger(MutationRuns.class.getName());
+
   public interface Command {
     ProcessRunner.Result run(Invocation invocation);
 
@@ -58,6 +64,7 @@ public final class MutationRuns {
     private volatile Command command;
     private final AtomicBoolean cancellationDelivered = new AtomicBoolean();
     private volatile Observation finalObservation;
+    private long settlementOrder;
     private volatile MutationEvidence.Result evidence;
     private volatile boolean collectingEvidence;
     private SiteCommandOwnership.Lease lease;
@@ -109,6 +116,13 @@ public final class MutationRuns {
 
     public Optional<Observation> observation() {
       return Optional.ofNullable(finalObservation);
+    }
+
+    /// Ordered before the lease is released. The recipient can use this after completion even when
+    /// dispatch delivers results in a different order.
+    public long settlementOrder() {
+      if (finalObservation == null) throw new IllegalStateException("The run has not settled.");
+      return settlementOrder;
     }
 
     /// A launched command can leave pending or partial receipts even when its outcome is unknown.
@@ -260,6 +274,7 @@ public final class MutationRuns {
       synchronized (this) {
         collectingEvidence = false;
         observation = observe(execution);
+        settlementOrder = settlements.incrementAndGet();
         finalObservation = observation;
       }
       if (lease != null && !ownershipUnresolved()) lease.release();
@@ -275,6 +290,8 @@ public final class MutationRuns {
 
   private static final int HISTORY_LIMIT = 100;
   private final Map<Path, Run> active = new ConcurrentHashMap<>();
+  private final Set<Run> awaitingHandoff = new HashSet<>();
+  private final AtomicLong settlements = new AtomicLong();
   private final List<Run> history = new ArrayList<>();
   private final CopyOnWriteArrayList<Runnable> completionListeners = new CopyOnWriteArrayList<>();
   private final SiteListeners<Consumer<Run>> siteListeners = new SiteListeners<>();
@@ -336,7 +353,23 @@ public final class MutationRuns {
   }
 
   /** Called only after deliberate final confirmation; validation and launch run off the EDT. */
-  public synchronized Run submit(MutationReview review) {
+  public Run submit(MutationReview review) {
+    return submit(review, false);
+  }
+
+  /// Keeps close admission blocked until the recipient has handled the result. Process ownership
+  /// still ends at settlement. Scheduling and delivery happen outside the owner's lock.
+  public Run submit(MutationReview review, Executor dispatch, Consumer<Run> receive) {
+    Objects.requireNonNull(dispatch);
+    Objects.requireNonNull(receive);
+    var run = submit(review, true);
+    run.completion
+        .thenRunAsync(() -> receive.accept(run), dispatch)
+        .whenComplete((ignored, failure) -> finishHandoff(run, failure));
+    return run;
+  }
+
+  private synchronized Run submit(MutationReview review, boolean handoff) {
     Objects.requireNonNull(review);
     if (active.containsKey(review.site()))
       throw new IllegalStateException(
@@ -344,17 +377,33 @@ public final class MutationRuns {
     ownership.begin();
     var run = new Run(review);
     active.put(review.site(), run);
+    if (handoff) awaitingHandoff.add(run);
     history.add(run);
     trimHistory();
     try {
       Thread.ofVirtual().name("studio-mutation").start(run::execute);
     } catch (RuntimeException | Error e) {
       active.remove(review.site(), run);
+      awaitingHandoff.remove(run);
       history.remove(run);
       ownership.end();
       throw e;
     }
     return run;
+  }
+
+  /// The workspace may close once all results promised to this site have been received.
+  public synchronized boolean awaitingHandoff(Path site) {
+    return awaitingHandoff.stream()
+        .anyMatch(run -> site.equals(run.review.site()) || site.equals(run.canonicalSite));
+  }
+
+  private void finishHandoff(Run run, Throwable failure) {
+    synchronized (this) {
+      awaitingHandoff.remove(run);
+    }
+    if (failure != null)
+      LOG.log(System.Logger.Level.ERROR, "Could not deliver world command result", failure);
   }
 
   public synchronized List<Run> history(Path site) {

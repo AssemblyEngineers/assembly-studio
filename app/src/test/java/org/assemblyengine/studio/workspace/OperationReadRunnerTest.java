@@ -93,7 +93,7 @@ final class OperationReadRunnerTest {
     var operation = fixture.operation();
     var first = openWorkspace(fixture, preferences, clock);
     try {
-      SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true));
+      SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
       expectRetry(first, "comparison Studio couldn’t validate");
     } finally {
       closeWorkspace(first);
@@ -161,7 +161,7 @@ final class OperationReadRunnerTest {
             earlier.target());
     var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
     try {
-      SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false));
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false, 1));
       awaitState(
           () -> view.statusBar().message().contains("could not save verification progress"),
           "the pending save failure");
@@ -174,7 +174,7 @@ final class OperationReadRunnerTest {
           assertTrue(text.contains("Roll back"));
           assertTrue(text.contains("fetch snapshot"));
           assertTrue(text.contains("fetch registry"));
-          view.operationCompleted(latest, false);
+          view.operationCompleted(latest, false, 2);
           return true;
         });
         view.statusBar().runAction(VERIFY);

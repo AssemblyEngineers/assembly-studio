@@ -107,6 +107,7 @@ final class WorkspaceClosing implements AutoCloseable {
       case FORMAT ->
           status.message("Wait for formatting and reloading design files before closing.");
       case WORLD -> worldBlocked.run();
+      case WORLD_RESULT -> status.message("Wait for Studio to record the world command result.");
       case SOLVE ->
           status.message("Finish accepting the solve before closing, or cancel in Review.");
       case DOCUMENT, KIT -> status.message("Wait for the current file operation before closing.");
@@ -179,6 +180,8 @@ final class WorkspaceClosing implements AutoCloseable {
     String reason =
         switch (block) {
           case WORLD -> "Studio can’t quit until it can confirm the world command has stopped.";
+          case WORLD_RESULT ->
+              "Wait for Studio to record the world command result before quitting.";
           case FORMAT, SOLVE, DOCUMENT ->
               "Studio couldn’t quit because a design file operation is in progress.";
           case KIT -> "Studio couldn’t quit because a kit is still saving.";

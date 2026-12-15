@@ -91,6 +91,30 @@ class SiteOperationVerificationTest {
   }
 
   @Test
+  void aLateNotificationCannotReplaceAResultThatSettledAfterIt() throws Exception {
+    var storage = storage(site);
+    var open = new OpenSite(site, storage);
+    var first = operation(site, FIRST_PLAN, FIRST_RECEIPT);
+    var second = operation(site, SECOND_PLAN, SECOND_RECEIPT);
+
+    var latest =
+        onEdt(() -> {
+          open.verification.completed(second, false, 2);
+          return open.verification.state();
+        });
+    SwingUtilities.invokeAndWait(() -> open.verification.completed(first, true, 1));
+    assertSame(latest, onEdt(open.verification::state));
+    assertNothingRan(open);
+    assertSaved(storage, second, Phase.DEFERRED, null);
+
+    open.close();
+    SwingUtilities.invokeAndWait(() -> open.verification.completed(first, true, 3));
+    assertSame(latest, onEdt(open.verification::state));
+    assertNothingRan(open);
+    assertSaved(storage, second, Phase.DEFERRED, null);
+  }
+
+  @Test
   void failedReadKeepsItsSnapshotUntilAnotherPlanReplacesIt() throws Exception {
     var storage = storage(site);
     var open = new OpenSite(site, storage);
@@ -340,6 +364,7 @@ class SiteOperationVerificationTest {
     private final BlockingQueue<State> changes = new LinkedBlockingQueue<>();
     private final List<State> saveFailures = new ArrayList<>();
     private final SiteOperationVerification verification;
+    private long nextSettlement;
 
     OpenSite(Path root, SiteOperationVerification.Progress storage) {
       verification =
@@ -348,7 +373,7 @@ class SiteOperationVerificationTest {
 
     State complete(Operation operation, boolean refresh) throws Exception {
       return onEdt(() -> {
-        verification.completed(operation, refresh);
+        verification.completed(operation, refresh, ++nextSettlement);
         return verification.state();
       });
     }
