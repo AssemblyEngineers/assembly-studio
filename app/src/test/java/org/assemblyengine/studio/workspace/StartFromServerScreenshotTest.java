@@ -117,6 +117,12 @@ class StartFromServerScreenshotTest {
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
     Thread.sleep(300);
     shoot("6-fetch-done", theme, h.wizard);
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe = (engine, site, query) -> StarterExampleTest.flatGround(query, 63));
+    h.click("startAddExample");
+    h.await("the example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    shoot("6-fetch-example", theme, h.wizard);
+    h.close();
   }
 
   @ParameterizedTest

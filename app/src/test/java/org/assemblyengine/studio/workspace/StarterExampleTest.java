@@ -1,52 +1,190 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Answer;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Block;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Column;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Hit;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Status;
 import org.assemblyengine.studio.settings.SiteState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class StarterExampleTest {
+  private static final String OVERWORLD = "minecraft:overworld";
   @TempDir Path site;
 
   @Test
-  void oneChunkAtTheOriginContainsTheWholeExample() throws Exception {
-    var region = new SiteState.Region("minecraft:overworld", 0, 0, 1, 1);
-    StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
-    assertTrue(Files.readString(site.resolve("plots/post.ae")).contains("[13, 70, 13]"));
-    assertTrue(Files.readString(site.resolve("plots/east.ae")).contains("[15, 88, 15]"));
+  void theProbeCoversThePostAndEveryRoofCellWithinOneChunk() throws Exception {
+    var query = query(atOrigin(-64, 384));
+    assertEquals("sha256:" + "a".repeat(64), query.snapshot());
+    assertEquals("sha256:" + "b".repeat(64), query.registry());
+    assertEquals(List.of("minecraft:stone", "minecraft:glass"), query.blockIds());
+    assertEquals(
+        List.of(
+            new Column(13, 13, -64, 87),
+            new Column(13, 13, 88, 88),
+            new Column(13, 14, 88, 88),
+            new Column(13, 15, 88, 88),
+            new Column(14, 13, 88, 88),
+            new Column(14, 14, 88, 88),
+            new Column(14, 15, 88, 88),
+            new Column(15, 13, 88, 88),
+            new Column(15, 14, 88, 88),
+            new Column(15, 15, 88, 88)),
+        query.columns());
+  }
+
+  @Test
+  void deepDimensionsKeepTheProbeWithin512Cells() throws Exception {
+    var fit = atOrigin(-1_000, 2_000);
+    assertEquals(new Column(13, 13, -424, 87), query(fit).columns().getFirst());
+    assertThrows(IOException.class, () -> fit.query(null, "b".repeat(64)));
   }
 
   @Test
   void negativeChunksContainTheExampleAndExistingFilesArePreserved() throws Exception {
-    var region = new SiteState.Region("minecraft:overworld", -1, -1, 1, 1);
+    var region = new SiteState.Region(OVERWORLD, -1, -1, 1, 1);
     var dimension = new ServerInfo.Dimension(region.dimension(), -64, 384);
-    var example = StarterExample.create(site, region, dimension);
+    var fit = StarterFit.in(region, dimension);
+    var example = fit.fit(flatGround(query(fit), 69));
+    example.write(site);
     var opened = example.firstView(SiteState.empty());
     assertEquals(-1.5, opened.view().camera().x());
     assertEquals(-1.5, opened.view().camera().z());
-    assertEquals(opened, new StarterExample(13, 13).firstView(opened));
+    assertEquals(opened, new StarterExample(13, 13, 64).firstView(opened));
     var post = site.resolve("plots/post.ae");
-    var before = Files.readString(post);
-    assertTrue(before.contains("[-3, 70, -3]"));
-    assertTrue(Files.readString(site.resolve("plots/east.ae")).contains("[-1, 88, -1]"));
-    assertThrows(IOException.class, () -> StarterExample.create(site, region, dimension));
-    assertEquals(before, Files.readString(post));
+    var canopy = site.resolve("plots/east.ae");
+    assertTrue(Files.readString(post).contains("[-3, 70, -3]"));
+    assertTrue(Files.readString(canopy).contains("[-1, 88, -1]"));
+    Files.delete(post);
+    Files.writeString(canopy, "# builder's file\n");
+    assertThrows(IOException.class, () -> example.write(site));
+    assertEquals("# builder's file\n", Files.readString(canopy));
+    assertTrue(Files.notExists(post));
   }
 
   @Test
   void aDimensionWithoutEnoughHeightCannotCreateTheExample() throws Exception {
-    var region = new SiteState.Region("minecraft:overworld", 0, 0, 1, 1);
-    var dimension = new ServerInfo.Dimension(region.dimension(), 0, 80);
-    assertNotNull(StarterExample.problem(region, dimension));
-    assertThrows(IOException.class, () -> StarterExample.create(site, region, dimension));
-    assertTrue(Files.notExists(site.resolve("plots")));
+    assertThrows(IOException.class, () -> atOrigin(0, 80));
+    assertThrows(IOException.class, () -> atOrigin(87, 384));
+  }
+
+  @Test
+  void aSupportedOneBlockPostStillFitsBelowTheRoof() throws Exception {
+    var fit = atOrigin(85, 4);
+    var query = query(fit);
+    assertFalse(fit.hasRoomAtFixedHeight());
+    assertEquals(87, fit.fit(flatGround(query, 86)).postMinY());
+    assertThrows(IOException.class, () -> fit.fit(flatGround(query, 87)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Status.class,
+      names = {"CLEAR", "BLOCKED", "UNKNOWN"})
+  void aPostWithoutConfirmedSupportIsRefused(Status status) throws Exception {
+    var fit = atOrigin(-64, 384);
+    var ground = flatGround(query(fit), 63);
+    var hit =
+        status == Status.BLOCKED
+            ? Optional.of(new Hit(70, "minecraft:water"))
+            : Optional.<Hit>empty();
+    var failure =
+        assertThrows(IOException.class, () -> fit.fit(replacingColumn(ground, 0, status, hit)));
+    assertTrue(failure.getMessage().contains("post"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Status.class,
+      names = {"STURDY", "BLOCKED", "UNKNOWN"})
+  void theEntireCanopyNeedsKnownAir(Status status) throws Exception {
+    var fit = atOrigin(-64, 384);
+    var ground = flatGround(query(fit), 63);
+    var hit =
+        status == Status.UNKNOWN
+            ? Optional.<Hit>empty()
+            : Optional.of(new Hit(88, "minecraft:oak_log"));
+    var failure =
+        assertThrows(IOException.class, () -> fit.fit(replacingColumn(ground, 9, status, hit)));
+    assertTrue(failure.getMessage().contains("canopy"));
+  }
+
+  @Test
+  void aDifferentDimensionOrMissingMaterialIsRefused() throws Exception {
+    var fit = atOrigin(-64, 384);
+    var ground = flatGround(query(fit), 63);
+    assertThrows(
+        IOException.class,
+        () ->
+            fit.fit(
+                new Result(
+                    ground.snapshot(),
+                    ground.registry(),
+                    "minecraft:the_nether",
+                    ground.columns(),
+                    ground.blocks())));
+    assertThrows(
+        IOException.class,
+        () ->
+            fit.fit(
+                new Result(
+                    ground.snapshot(),
+                    ground.registry(),
+                    ground.dimension(),
+                    ground.columns(),
+                    List.of(
+                        new Block("minecraft:stone", true), new Block("minecraft:glass", false)))));
+  }
+
+  private static StarterFit atOrigin(int minY, int height) throws IOException {
+    return StarterFit.in(
+        new SiteState.Region(OVERWORLD, 0, 0, 1, 1),
+        new ServerInfo.Dimension(OVERWORLD, minY, height));
+  }
+
+  private static Query query(StarterFit fit) throws IOException {
+    return fit.query("a".repeat(64), "b".repeat(64));
+  }
+
+  static Result flatGround(Query query, long y) {
+    var columns =
+        query.columns().stream()
+            .map(column ->
+                column.maxY() == 87
+                    ? new Answer(
+                        column, Status.STURDY, Optional.of(new Hit(y, "minecraft:grass_block")))
+                    : new Answer(column, Status.CLEAR, Optional.empty()))
+            .toList();
+    return new Result(
+        query.snapshot(),
+        query.registry(),
+        OVERWORLD,
+        columns,
+        query.blockIds().stream().map(id -> new Block(id, true)).toList());
+  }
+
+  private static Result replacingColumn(
+      Result ground, int index, Status status, Optional<Hit> hit) {
+    var columns = new ArrayList<>(ground.columns());
+    columns.set(index, new Answer(columns.get(index).column(), status, hit));
+    return new Result(
+        ground.snapshot(), ground.registry(), ground.dimension(), columns, ground.blocks());
   }
 }

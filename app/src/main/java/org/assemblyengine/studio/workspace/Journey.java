@@ -2,9 +2,12 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -23,6 +26,8 @@ import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.FilePickers;
@@ -116,6 +121,7 @@ final class Journey {
 
   ServerInfo.Info info;
   ServerInfo.Dimension dimension;
+  StarterProbe starterProbe = StarterProbe.local();
 
   SiteMemory memory;
   SiteState.Region region;
@@ -127,6 +133,7 @@ final class Journey {
   String registry;
 
   private volatile boolean closed;
+  private volatile Thread starterReader;
   private Command<?> command;
 
   Journey(
@@ -161,6 +168,8 @@ final class Journey {
   void close() {
     if (closed) return;
     closed = true;
+    var reader = starterReader;
+    if (reader != null) reader.interrupt();
     log.dispose();
     if (memory != null) {
       memory.close();
@@ -194,6 +203,18 @@ final class Journey {
     });
   }
 
+  /// Close sees the registered reader, or the reader sees that close already withdrew it. Clear the
+  /// reader before the caller checks whether it can proceed with file writes.
+  Result readStarter(StarterProbe probe, Engine engine, Path site, Query query) throws IOException {
+    starterReader = Thread.currentThread();
+    try {
+      if (closed) throw new InterruptedIOException("The wizard closed.");
+      return probe.read(engine, site, query);
+    } finally {
+      starterReader = null;
+    }
+  }
+
   /// The stores the fetch writes into the site's `.ae` folder. Anything else there, such as the
   /// components an `ae.lock` names, was not put there by this wizard.
   private static final Set<String> FETCH_STORES =
@@ -210,14 +231,10 @@ final class Journey {
   /// as an `ae.lock`, a `.ae/components` folder or a changed `site.ae`, leaves the site to be asked
   /// about when it opens.
   boolean trustMadeSite() {
-    if (!siteCreated || !siteFolderMade || siteIdentity == null || siteText == null) return false;
     try {
-      if (!siteIdentity.equals(SiteFile.FolderIdentity.of(siteFolder))) return false;
-      // The real path, as the workspace window looks trust up by it.
-      var real = siteIdentity.real();
-      if (!Files.getOwner(real, LinkOption.NOFOLLOW_LINKS).getName().equals(currentUser.get())
-          || !safelyHeld(real, currentUser.get())) return false;
-      if (!hasOnlyWizardFiles(real)) return false;
+      var site = madeSite();
+      if (site == null || !site.unchanged()) return false;
+      var real = site.real();
       preferences
           .setSiteTrustObserved(real, true)
           .exceptionally(failure -> {
@@ -227,15 +244,48 @@ final class Journey {
             return null;
           });
       return true;
-    } catch (IOException | RuntimeException unreadable) {
+    } catch (RuntimeException unreadable) {
       return false;
     }
   }
 
-  private boolean hasOnlyWizardFiles(Path real) throws IOException {
+  /// Captures what the wizard made so a worker can recheck it without reading mutable step state.
+  MadeSite madeSite() {
+    if (!siteCreated || !siteFolderMade || siteIdentity == null || siteText == null) return null;
+    return new MadeSite(siteFolder, siteIdentity, siteText, currentUser.get());
+  }
+
+  record MadeSite(Path folder, SiteFile.FolderIdentity identity, String text, String user) {
+    Path real() {
+      return identity.real();
+    }
+
+    boolean unchanged() {
+      return unchanged(false);
+    }
+
+    /// Only use after a strictly checked site has hosted the read-only serve session.
+    boolean unchangedAfterProbe() {
+      return unchanged(true);
+    }
+
+    private boolean unchanged(boolean afterProbe) {
+      try {
+        return identity.equals(SiteFile.FolderIdentity.of(folder))
+            && Files.getOwner(real(), LinkOption.NOFOLLOW_LINKS).getName().equals(user)
+            && safelyHeld(real(), user)
+            && hasOnlyWizardFiles(real(), text, user, afterProbe);
+      } catch (IOException | RuntimeException unreadable) {
+        return false;
+      }
+    }
+  }
+
+  private static boolean hasOnlyWizardFiles(Path real, String text, String user, boolean afterProbe)
+      throws IOException {
     var file = real.resolve(SiteFile.NAME);
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-        || !Files.readString(file).equals(siteText)) return false;
+        || !Files.readString(file).equals(text)) return false;
     var stores = real.resolve(".ae");
     try (var entries = Files.list(real)) {
       if (!entries.allMatch(
@@ -246,10 +296,51 @@ final class Journey {
     }
     if (!Files.exists(stores, LinkOption.NOFOLLOW_LINKS)) return true;
     try (var entries = Files.list(stores)) {
-      return entries.allMatch(entry ->
-          FETCH_STORES.contains(entry.getFileName().toString())
-              && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS));
+      var paths = entries.iterator();
+      while (paths.hasNext()) {
+        var entry = paths.next();
+        var name = entry.getFileName().toString();
+        if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (FETCH_STORES.contains(name)) continue;
+        if (!afterProbe || !name.equals("jobs") || !hasOnlyProbeLedger(entry, user)) return false;
+      }
+      return true;
     }
+  }
+
+  /// The probe starts no jobs. Its serve session can leave the jobs folder and one empty ownership
+  /// ledger while shutting down. Never treat that folder as part of the fetch.
+  private static boolean hasOnlyProbeLedger(Path jobs, String user) throws IOException {
+    if (!ownedAndHeld(jobs, user)) return false;
+    try (var files = Files.list(jobs)) {
+      var entries = files.limit(2).toList();
+      if (entries.isEmpty()) return true;
+      return entries.size() == 1 && isEmptyServeLedger(entries.getFirst(), user);
+    } catch (NoSuchFileException retired) {
+      // The ledger can disappear while the serve process exits. Check what remains.
+      try (var files = Files.list(jobs)) {
+        return files.findAny().isEmpty();
+      }
+    }
+  }
+
+  private static boolean isEmptyServeLedger(Path file, String user) throws IOException {
+    var name = file.getFileName().toString();
+    if (!name.startsWith("serve-")) return false;
+    try {
+      long number = Long.parseLong(name.substring("serve-".length()));
+      if (number < 1 || !name.equals("serve-" + number)) return false;
+    } catch (NumberFormatException invalid) {
+      return false;
+    }
+    var attributes =
+        Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    return attributes.isRegularFile() && attributes.size() == 0 && ownedAndHeld(file, user);
+  }
+
+  private static boolean ownedAndHeld(Path path, String user) throws IOException {
+    return Files.getOwner(path, LinkOption.NOFOLLOW_LINKS).getName().equals(user)
+        && (mode(path) & OTHERS_WRITE) == 0;
   }
 
   /// Whether only `user` or root can replace the folder at `real`, as OpenSSH's StrictModes asks of

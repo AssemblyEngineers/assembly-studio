@@ -11,10 +11,17 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
 
-/// A small local design for a newly fetched region. It makes no claim about the ground there.
-record StarterExample(long x, long z) {
+/// The geometry and first view of the two design files the wizard can add.
+record StarterExample(long x, long z, long postMinY) {
+  static final int ROOF_Y = 88;
+  static final int POST_TOP_Y = ROOF_Y - 1;
+  static final int ROOF_SIZE = 3;
+  static final String STONE = "minecraft:stone";
+  static final String GLASS = "minecraft:glass";
+
   private static final String POST = "plots/post.ae";
   private static final String CANOPY = "plots/east.ae";
+  static final String FILES = POST + " and " + CANOPY;
 
   /// Use the regular workspace restore path so a slow design check cannot move the camera after the
   /// builder has already started looking around.
@@ -23,8 +30,8 @@ record StarterExample(long x, long z) {
     var direction = Camera.initial();
     var eye =
         Camera.framing(
-            new double[] {x, 70, z},
-            new double[] {x + 2, 88, z + 2},
+            new double[] {x, postMinY, z},
+            new double[] {x + ROOF_SIZE - 1, ROOF_Y, z + ROOF_SIZE - 1},
             direction.yaw(),
             direction.pitch());
     var camera =
@@ -44,47 +51,48 @@ record StarterExample(long x, long z) {
     return state.withView(view).withTabs(new SiteState.Tabs(tabs, POST));
   }
 
-  static String problem(SiteState.Region region, ServerInfo.Dimension dimension) {
-    if (region == null || dimension == null) return "Choose a region first.";
-    long maxY = (long) dimension.minY() + dimension.height() - 1;
-    if (dimension.minY() > 70 || maxY < 88)
-      return "The example needs room from Y 70 through Y 88. Open a blank site instead.";
-    if (region.countX() < 1 || region.countZ() < 1)
-      return "The example needs a region at least one chunk wide.";
-    return null;
+  String description() {
+    long height = POST_TOP_Y - postMinY + 1;
+    var post =
+        "The stone post at X %d, Z %d is %d %s tall, from Y %d through Y %d."
+            .formatted(x, z, height, height == 1 ? "block" : "blocks", postMinY, POST_TOP_Y);
+    var roof =
+        "The %d by %d glass canopy is at Y %d, from X %d to %d and Z %d to %d."
+            .formatted(ROOF_SIZE, ROOF_SIZE, ROOF_Y, x, x + ROOF_SIZE - 1, z, z + ROOF_SIZE - 1);
+    return "Added " + FILES + ". " + post + " " + roof;
   }
 
+  /// Writes the original geometry for preview fixtures that supply a known placement.
   static StarterExample create(Path site, SiteState.Region region, ServerInfo.Dimension dimension)
       throws IOException {
-    var problem = problem(region, dimension);
-    if (problem != null) throw new IOException(problem);
-    long minX = (long) region.chunkX() * 16;
-    long minZ = (long) region.chunkZ() * 16;
-    long maxX = minX + (long) region.countX() * 16 - 1;
-    long maxZ = minZ + (long) region.countZ() * 16 - 1;
-    long x = Math.max(minX, Math.min(14, maxX - 2));
-    long z = Math.max(minZ, Math.min(99, maxZ - 2));
-    var root = site.toRealPath();
-    var plots = root.resolve("plots");
+    var example = StarterFit.in(region, dimension).fixedHeight();
+    example.write(site.toRealPath());
+    return example;
+  }
+
+  /// Writes under the real site folder the wizard just checked. CREATE_NEW protects both names if
+  /// another writer arrives after the check.
+  void write(Path site) throws IOException {
+    var plots = site.resolve("plots");
     if (Files.exists(plots, LinkOption.NOFOLLOW_LINKS)) {
       if (!Files.isDirectory(plots, LinkOption.NOFOLLOW_LINKS))
         throw new IOException("plots is not a site folder.");
     } else Files.createDirectory(plots);
-    var post = root.resolve(POST);
-    var east = root.resolve(CANOPY);
+    var post = site.resolve(POST);
+    var east = site.resolve(CANOPY);
     if (Files.exists(post, LinkOption.NOFOLLOW_LINKS)
         || Files.exists(east, LinkOption.NOFOLLOW_LINKS))
       throw new IOException(
           "plots/post.ae or plots/east.ae already exists. Open the site to use your files.");
     Files.writeString(
         post,
-        box("post", x, 70, z, x, 87, z, "minecraft:stone"),
+        box("post", x, postMinY, z, x, POST_TOP_Y, z, STONE),
         StandardOpenOption.CREATE_NEW,
         StandardOpenOption.WRITE);
     try {
       Files.writeString(
           east,
-          box("canopy", x, 88, z, x + 2, 88, z + 2, "minecraft:glass"),
+          box("canopy", x, ROOF_Y, z, x + ROOF_SIZE - 1, ROOF_Y, z + ROOF_SIZE - 1, GLASS),
           StandardOpenOption.CREATE_NEW,
           StandardOpenOption.WRITE);
     } catch (IOException failure) {
@@ -93,7 +101,6 @@ record StarterExample(long x, long z) {
               + "Open the site to review the file.",
           failure);
     }
-    return new StarterExample(x, z);
   }
 
   private static String box(

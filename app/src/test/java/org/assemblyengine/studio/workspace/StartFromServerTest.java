@@ -6,15 +6,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.KeyEvent;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.text.NumberFormat;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.accessibility.AccessibleRole;
@@ -26,6 +32,9 @@ import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
+import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -1054,22 +1063,43 @@ class StartFromServerTest {
     assertEquals("", h.text("startRegionBounds"));
   }
 
-  @Test
-  void aFetchedSiteCanAddTheNamedExampleWithoutAnotherEngineCommand() throws Exception {
+  @ParameterizedTest
+  @ValueSource(longs = {63, 69})
+  void aFetchedSiteFitsTheNamedExampleToGroundWithoutAnyNewServerCalls(long groundY)
+      throws Exception {
     var h = start();
-    h.goTo(3);
-    h.set("startRegionCountX", "1");
-    h.set("startRegionCountZ", "1");
-    h.click("startNext");
-    h.click("startNext");
-    h.click("startNext");
-    h.await("fetch completion", () -> h.journey.registry != null && !h.journey.running());
+    var queried = new AtomicReference<Query>();
+    var probedSite = new AtomicReference<Path>();
+    var readOnEdt = new AtomicBoolean();
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe =
+            (engine, site, query) -> {
+              queried.set(query);
+              probedSite.set(site);
+              readOnEdt.set(SwingUtilities.isEventDispatchThread());
+              var jobs = Files.createDirectories(site.resolve(".ae/jobs"));
+              Files.createFile(jobs.resolve("serve-1"));
+              return StarterExampleTest.flatGround(query, groundY);
+            });
+    fetchForExample(h);
     var calls = h.calls().size();
+    assertNull(queried.get());
+    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(h.text("startExampleNote").contains("plots/post.ae and plots/east.ae"));
     h.click("startAddExample");
     h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
     assertEquals(calls, h.calls().size());
-    assertTrue(Files.readString(h.site().resolve("plots/post.ae")).contains("[13, 70, 13]"));
-    assertTrue(Files.readString(h.site().resolve("plots/east.ae")).contains("[15, 88, 15]"));
+    assertFalse(readOnEdt.get());
+    assertEquals(h.site(), probedSite.get());
+    assertEquals("sha256:" + FakeAe.MANIFEST, queried.get().snapshot());
+    assertEquals("sha256:" + FakeAe.REGISTRY, queried.get().registry());
+    assertTrue(Files.isRegularFile(h.site().resolve(".ae/jobs/serve-1")));
+    long base = groundY + 1;
+    var post = Files.readString(h.site().resolve("plots/post.ae"));
+    var canopy = Files.readString(h.site().resolve("plots/east.ae"));
+    assertTrue(post.contains("min = [13, %d, 13] max = [13, 87, 13]".formatted(base)));
+    assertTrue(canopy.contains("min = [13, 88, 13] max = [15, 88, 15]"));
+    assertTrue(h.text("startExampleNote").contains("from Y %d through Y 87".formatted(base)));
     h.click("startNext");
     assertEquals(List.of(h.site()), h.opened);
     var opened = state(h);
@@ -1080,22 +1110,161 @@ class StartFromServerTest {
     assertEquals("post", opened.view().selection().element());
     assertEquals("SCENE", opened.view().mode());
     assertEquals(14.5, opened.view().camera().x());
-    assertEquals(79.5, opened.view().camera().y());
+    assertEquals((base + 89) / 2.0, opened.view().camera().y());
     assertEquals(14.5, opened.view().camera().z());
     assertEquals("main", opened.server());
   }
 
   @Test
   void changedSiteSettingsStopExampleCreation() throws Exception {
-    var h = start();
-    h.goTo(4);
-    h.click("startNext");
-    h.click("startNext");
-    h.await("fetch completion", () -> h.journey.registry != null && !h.journey.running());
+    var h = fetchForExample();
+    var probeCalled = new AtomicBoolean();
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe =
+            (engine, site, query) -> {
+              probeCalled.set(true);
+              return StarterExampleTest.flatGround(query, 63);
+            });
     Files.writeString(h.site().resolve("site.ae"), "# changed elsewhere\n");
     h.click("startAddExample");
     h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
+    assertFalse(probeCalled.get());
     assertTrue(Files.notExists(h.site().resolve("plots")));
+  }
+
+  @Test
+  void anOlderEngineOffersTheOriginalHeightAsASeparateChoice() throws Exception {
+    var h = fetchForExample();
+    offerExampleWithOlderEngine(h);
+    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertEquals("Open the site", h.wizardNextLabel());
+    assertEquals(
+        "Add example at Y 70",
+        StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").getText()));
+    h.click("startAddExample");
+    h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    assertTrue(Files.readString(h.site().resolve("plots/post.ae")).contains("[13, 70, 13]"));
+  }
+
+  @Test
+  void theFixedHeightChoiceRechecksFilesAfterTheOffer() throws Exception {
+    var h = fetchForExample();
+    offerExampleWithOlderEngine(h);
+    Files.createFile(h.site().resolve(".ae/jobs/other"));
+    h.click("startAddExample");
+    h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
+    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(h.enabled("startNext"));
+  }
+
+  private static void offerExampleWithOlderEngine(StartHarness h) throws Exception {
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe =
+            (engine, site, query) -> {
+              Files.createDirectories(site.resolve(".ae/jobs"));
+              throw ServeError.of(-32601, "Method not found", Map.of());
+            });
+    h.click("startAddExample");
+    h.await(
+        "support limitation", () -> h.shown("startExampleNote").contains("cannot check support"));
+  }
+
+  @Test
+  void aFailedReadLeavesOnlyTheOptionToOpenTheSite() throws Exception {
+    var h = fetchForExample();
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe =
+            (engine, site, query) -> {
+              throw new IOException("Missing snapshot");
+            });
+    h.click("startAddExample");
+    h.await(
+        "read failure", () -> h.shown("startExampleNote").contains("could not check the fetched"));
+    assertFalse(StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").isVisible()));
+    assertTrue(Files.notExists(h.site().resolve("plots")));
+    h.click("startNext");
+    assertEquals(List.of(h.site()), h.opened);
+    assertTrue(state(h).tabs().open().isEmpty());
+  }
+
+  @Test
+  void aReplacedSiteCannotReceiveTheExampleFromAnEarlierRead() throws Exception {
+    var h = fetchForExample();
+    var probe = new HeldExampleProbe();
+    StartHarness.onEdt(() -> h.journey.starterProbe = probe);
+    var original = h.sites.resolve("harbor-original");
+    var site = h.site();
+    try {
+      h.click("startAddExample");
+      probe.worker.get(10, TimeUnit.SECONDS);
+      Files.move(site, original);
+      Files.createDirectory(site);
+      Files.copy(original.resolve(SiteFile.NAME), site.resolve(SiteFile.NAME));
+    } finally {
+      probe.release.complete(null);
+    }
+    h.await("site changed", () -> h.shown("startExampleNote").contains("site changed"));
+    assertTrue(Files.notExists(site.resolve("plots")));
+    assertTrue(Files.notExists(original.resolve("plots")));
+  }
+
+  @Test
+  void dismissalInterruptsTheReadAndDiscardsEvenALateAnswer() throws Exception {
+    var h = fetchForExample();
+    var probe = new HeldExampleProbe();
+    StartHarness.onEdt(() -> h.journey.starterProbe = probe);
+    Thread worker;
+    try {
+      h.click("startAddExample");
+      worker = probe.worker.get(10, TimeUnit.SECONDS);
+      assertFalse(h.enabled("startNext"));
+      h.click("startCancel");
+      probe.interrupted.get(5, TimeUnit.SECONDS);
+    } finally {
+      probe.release.complete(null);
+    }
+    assertTrue(worker.join(Duration.ofSeconds(10)));
+    assertTrue(h.closed);
+    assertTrue(Files.notExists(h.site().resolve("plots")));
+    assertTrue(state(h).tabs().open().isEmpty());
+  }
+
+  private StartHarness fetchForExample() throws Exception {
+    var h = start();
+    fetchForExample(h);
+    return h;
+  }
+
+  private static void fetchForExample(StartHarness h) throws Exception {
+    h.goTo(3);
+    h.set("startRegionCountX", "1");
+    h.set("startRegionCountZ", "1");
+    h.click("startNext");
+    h.click("startNext");
+    h.click("startNext");
+    h.await("fetch completion", () -> h.journey.registry != null && !h.journey.running());
+  }
+
+  private static final class HeldExampleProbe implements StarterProbe {
+    private final CompletableFuture<Thread> worker = new CompletableFuture<>();
+    private final CompletableFuture<Void> release = new CompletableFuture<>();
+    private final CompletableFuture<Void> interrupted = new CompletableFuture<>();
+
+    @Override
+    public Result read(Engine engine, Path site, Query query) throws IOException {
+      worker.complete(Thread.currentThread());
+      try {
+        release.get();
+      } catch (InterruptedException cancellation) {
+        interrupted.complete(null);
+        // Simulate an answer that was already on its way when the wizard cancelled the read.
+        release.join();
+        Thread.currentThread().interrupt();
+      } catch (ExecutionException failure) {
+        throw new IOException(failure);
+      }
+      return StarterExampleTest.flatGround(query, 63);
+    }
   }
 
   @Test
