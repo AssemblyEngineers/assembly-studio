@@ -73,7 +73,11 @@ class PlanFreshnessWorkspaceTest {
       assertNotNull(form, "the first Create plan form");
       try {
         startForm(form, "planGenerationRun");
-        completed(view, fixture.site(), "planGeneration");
+        var initial = completed(view, fixture.site(), "planGeneration").planConfirmation();
+        assertNotNull(initial, "the initial plan confirmation");
+        // History can finish before the form hands off its result and the Plan pane shows a match.
+        awaitState(form::dismissed, "Create plan to hand off its result");
+        awaitCurrent(view, initial.planId());
       } finally {
         SwingUtilities.invokeAndWait(form::close);
       }
@@ -82,14 +86,15 @@ class PlanFreshnessWorkspaceTest {
         saveWiderGrade(view, engine);
         runWhenAvailable(view, "plan.repeat");
       } else {
-        SwingUtilities.invokeAndWait(() -> {
+        onEdt(() -> {
+          assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.repeat"));
           widenGrade(view);
+          assertTrue(view.editorPanel().hasUnsavedDesignFiles());
           view.run("plan.repeat");
+          return null;
         });
       }
-      awaitState(
-          () -> SOLVE_STEP.equals(view.statusBar().message()) || !forms.isEmpty(),
-          "Repeat to offer the solve or open a planning form");
+      awaitRepeatOutcome(view, forms);
       assertEquals(
           1,
           onEdt(() -> view.commandRuns().history(fixture.site(), "planGeneration").size()),
@@ -106,6 +111,25 @@ class PlanFreshnessWorkspaceTest {
         forms.forEach(PlanGenerationPanel::close);
         view.dispose();
       });
+    }
+  }
+
+  private static void awaitRepeatOutcome(
+      WorkspaceView view, LinkedBlockingQueue<PlanGenerationPanel> forms) throws Exception {
+    try {
+      awaitState(
+          () -> SOLVE_STEP.equals(view.statusBar().message()) || !forms.isEmpty(),
+          "Repeat to offer the solve or open a planning form");
+    } catch (AssertionError failure) {
+      throw new AssertionError(
+          onEdt(() ->
+              "Repeat status: "
+                  + view.statusBar().message()
+                  + "\nCurrent design: "
+                  + view.currentDesignPlan().text()
+                  + "\nUnsaved design files: "
+                  + view.editorPanel().hasUnsavedDesignFiles()),
+          failure);
     }
   }
 
