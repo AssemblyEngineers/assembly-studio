@@ -251,8 +251,13 @@ class CellEditorWorkspaceTest {
       edt(() -> assertRecovery(surface));
       Files.write(registry, contents);
 
-      edt(() -> surface.choose().doClick(0));
+      edt(() -> {
+        var browse = surface.choose().getAccessibleContext().getAccessibleAction();
+        assertTrue(browse.doAccessibleAction(0));
+        assertEquals("Reading the block list…", surface.notice());
+      });
       await("local block picker", () -> surface.picker().get() != null);
+      edt(() -> checkWritableBlockNames(surface.picker().get()));
       Files.writeString(registry, "{}");
       edt(() -> chooseDirt(surface.picker().get()));
       await("changed list refused", () -> surface.notice().contains("couldn’t verify"));
@@ -318,12 +323,41 @@ class CellEditorWorkspaceTest {
     edt(() -> {
       assertTrue(surface.notice().contains("read-only"));
       assertEquals("Browse blocks…", surface.choose().getText());
+      var results = surface.picker().get().results();
+      var selection = results.getAccessibleContext().getAccessibleSelection();
+      var selected = selection.getAccessibleSelection(0).getAccessibleContext();
+      assertEquals(
+          "Stone, " + STONE + ", This block setting is read-only.", selected.getAccessibleName());
+      assertEquals(
+          STONE + ". This block setting is read-only.", selected.getAccessibleDescription());
       chooseDirt(surface.picker().get());
       assertEquals(STONE, surface.block().getText());
       assertEquals(SOURCE, surface.view().editorPanel().currentText());
       surface.block().setEditable(true);
       surface.picker().set(null);
     });
+  }
+
+  private static void checkWritableBlockNames(QuickPicker<String> picker) {
+    var results = picker.results();
+    results.setSelectedValue(STONE, true);
+    assertEquals(STONE, results.getSelectedValue());
+    var list = results.getAccessibleContext();
+    var dirt = list.getAccessibleChild(picker.rows().indexOf(DIRT)).getAccessibleContext();
+    assertEquals("Dirt, " + DIRT, dirt.getAccessibleName());
+    assertEquals(DIRT, dirt.getAccessibleDescription());
+    var selection = list.getAccessibleSelection();
+    var stone = selection.getAccessibleSelection(0).getAccessibleContext();
+    assertEquals("Stone, " + STONE, stone.getAccessibleName());
+    assertEquals(STONE, stone.getAccessibleDescription());
+
+    picker.search().setText("no-matching-block");
+    assertEquals(0, list.getAccessibleChildrenCount());
+    assertEquals(0, selection.getAccessibleSelectionCount());
+    assertTrue(picker.message().getParent().isVisible());
+    assertEquals(
+        "No blocks match this search.",
+        picker.message().getAccessibleContext().getAccessibleName());
   }
 
   private static void assertRecovery(Surface surface) {

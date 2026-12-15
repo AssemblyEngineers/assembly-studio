@@ -160,11 +160,17 @@ class QuickPickerTest {
       assertEquals(0, picker.results().getSelectedIndex());
       picker.search().setText("undo");
       assertEquals(List.of("edit.undo"), picker.rows().stream().map(Item::id).toList());
+      var list = picker.results().getAccessibleContext();
+      var row = list.getAccessibleChild(0).getAccessibleContext();
+      assertEquals("Undo, No edit is available to undo.", row.getAccessibleName());
+      assertEquals("No edit is available to undo.", row.getAccessibleDescription());
       picker.chooseSelected();
       assertEquals(List.of("edit.undo"), chosen);
       assertEquals(
           0, picker.results().getSelectedIndex(), "the picker stays open for a refused row");
       picker.search().setText("save");
+      assertEquals(
+          "Save, ⌘S", list.getAccessibleChild(0).getAccessibleContext().getAccessibleName());
       picker.chooseSelected();
       assertEquals(List.of("edit.undo", "file.save"), chosen);
       picker.search().setText("nothing like it");

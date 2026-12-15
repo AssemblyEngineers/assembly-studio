@@ -336,14 +336,21 @@ public final class CommandPaletteTest {
               .getAccessibleChild(list.getSelectedIndex())
               .getAccessibleContext();
       assertEquals(reason.getText(), accessibleRow.getAccessibleDescription());
-      assertTrue(accessibleRow.getAccessibleName().contains("Choose a server first."));
+      assertEquals(reason.getText(), ((JComponent) row).getToolTipText());
+      assertEquals("Apply plan…, Choose a server first.", accessibleRow.getAccessibleName());
     });
     SwingUtilities.invokeAndWait(() -> invoke(search, "choose"));
     assertTrue(context.ran.isEmpty());
     assertEquals("Choose a server first.", context.status);
 
     context.unavailable.remove("server.apply");
-    SwingUtilities.invokeAndWait(() -> invoke(search, "choose"));
+    SwingUtilities.invokeAndWait(() -> {
+      var selection = list.getAccessibleContext().getAccessibleSelection();
+      var row = selection.getAccessibleSelection(0).getAccessibleContext();
+      assertEquals("Apply plan…", row.getAccessibleName());
+      assertEquals("Server", row.getAccessibleDescription());
+      invoke(search, "choose");
+    });
     assertEquals(java.util.List.of("server.apply"), context.ran);
   }
 

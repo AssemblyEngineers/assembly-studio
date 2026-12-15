@@ -491,7 +491,9 @@ class PackagedExampleTest {
             require(
                 button.getText().equals("Browse blocks…"), "The demo offers a read-only browser");
             var popup = SampleBlockBrowse.observe(workspace);
-            button.doClick(0);
+            require(
+                button.getAccessibleContext().getAccessibleAction().doAccessibleAction(0),
+                "The demo browser opens through its accessible action");
             return popup;
           });
       await(() ->
@@ -534,27 +536,39 @@ class PackagedExampleTest {
       require(
           RIDGE_BLOCK.equals(picker.results().getSelectedValue()),
           "The ridge block is selected first");
+      checkPrismarineNames(picker);
       picker.search().setText("minecraft:dark_prismarine");
       require(picker.rows().equals(List.of("minecraft:dark_prismarine")), "Filter by block ID");
       picker.search().setText("polished granite");
-      var granite = "minecraft:polished_granite";
-      require(picker.rows().equals(List.of(granite)), "Filter by display name");
-      var results = picker.results();
-      var row =
-          results.getCellRenderer().getListCellRendererComponent(results, granite, 0, true, false);
-      var description = row.getAccessibleContext();
       require(
-          description.getAccessibleName().startsWith("Polished granite, " + granite),
-          "Each match names the material and gives its ID");
-      require(
-          description.getAccessibleDescription().contains("read-only"),
-          "The match explains that browsing cannot edit the block");
+          picker.rows().equals(List.of("minecraft:polished_granite")), "Filter by display name");
       var search = picker.search();
       var enter = search.getInputMap().get(KeyStroke.getKeyStroke("ENTER"));
       search
           .getActionMap()
           .get(enter)
           .actionPerformed(new ActionEvent(search, ActionEvent.ACTION_PERFORMED, "choose"));
+    }
+
+    private static void checkPrismarineNames(QuickPicker<String> picker) {
+      var darkPrismarine = "minecraft:dark_prismarine";
+      var refusal = "This demo block setting is read-only.";
+      picker.search().setText("prisma");
+      require(picker.rows().equals(List.of(RIDGE_BLOCK, darkPrismarine)), "Search for prismarine");
+      var list = picker.results().getAccessibleContext();
+      var selection = list.getAccessibleSelection();
+      var selected = selection.getAccessibleSelection(0).getAccessibleContext();
+      require(
+          ("Prismarine bricks, " + RIDGE_BLOCK + ", " + refusal)
+              .equals(selected.getAccessibleName()),
+          "Selected row was named " + selected.getAccessibleName());
+      var other = list.getAccessibleChild(1).getAccessibleContext();
+      require(
+          ("Dark prismarine, " + darkPrismarine + ", " + refusal).equals(other.getAccessibleName()),
+          "Other row was named " + other.getAccessibleName());
+      require(
+          (darkPrismarine + ". " + refusal).equals(other.getAccessibleDescription()),
+          "The description keeps the ID and the read-only explanation");
     }
 
     private static void checkReopenedExample(

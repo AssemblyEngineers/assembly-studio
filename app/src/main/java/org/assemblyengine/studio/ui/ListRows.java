@@ -26,14 +26,19 @@ import org.assemblyengine.studio.theme.StudioTheme;
 public final class ListRows {
   private ListRows() {}
 
-  /// What a row shows.
+  /// What a row shows and announces. The accessible name starts with the primary and trailing text.
   ///
   /// @param text the primary text
   /// @param detail secondary text, right aligned, or null
   /// @param icon an icon before the text, or null
   /// @param dimmed whether the row cannot be used at the moment
-  /// @param tooltip full text for the tooltip, or null
-  /// @param secondLine supporting text below the primary label, or null
+  /// @param tooltip full text for the tooltip, or null to use the primary and trailing text
+  /// @param secondLine supporting text below the primary label, or null. The accessible description
+  ///   uses this line when present and otherwise uses the tooltip.
+  /// @param monoDetail whether the trailing text uses the code font
+  /// @param wordTruncateTitle whether the primary text truncates at a word boundary
+  /// @param unavailableReason the reason to add to a dimmed row's name, or null. Give only the
+  ///   reason here, since the primary and trailing text are already in the name.
   public record Cell(
       String text,
       String detail,
@@ -42,7 +47,20 @@ public final class ListRows {
       String tooltip,
       String secondLine,
       boolean monoDetail,
-      boolean wordTruncateTitle) {
+      boolean wordTruncateTitle,
+      String unavailableReason) {
+    public Cell(
+        String text,
+        String detail,
+        Icon icon,
+        boolean dimmed,
+        String tooltip,
+        String secondLine,
+        boolean monoDetail,
+        boolean wordTruncateTitle) {
+      this(text, detail, icon, dimmed, tooltip, secondLine, monoDetail, wordTruncateTitle, null);
+    }
+
     public Cell(
         String text,
         String detail,
@@ -61,6 +79,26 @@ public final class ListRows {
     public Cell(
         String text, String detail, Icon icon, boolean dimmed, String tooltip, String secondLine) {
       this(text, detail, icon, dimmed, tooltip, secondLine, false, false);
+    }
+
+    /// Dims the row when there is a reason it cannot be used.
+    public Cell(
+        String text,
+        String detail,
+        Icon icon,
+        String unavailableReason,
+        String tooltip,
+        String secondLine) {
+      this(
+          text,
+          detail,
+          icon,
+          unavailableReason != null,
+          tooltip,
+          secondLine,
+          false,
+          false,
+          unavailableReason);
     }
 
     public Cell(String text, String detail) {
@@ -153,19 +191,23 @@ public final class ListRows {
       secondary.setForeground(
           StudioTheme.color(isSelected && cell.dimmed() ? "text-primary" : "text-secondary"));
       secondary.setVisible(cell.secondLine() != null);
-      var full = cell.detail() == null ? cell.text() : cell.text() + ", " + cell.detail();
-      setToolTipText(Html.literal(cell.tooltip() == null ? full : cell.tooltip()));
-      var description = cell.secondLine() == null ? cell.tooltip() : cell.secondLine();
-      // macOS may speak only a list row's name, even when it has a description.
-      getAccessibleContext()
-          .setAccessibleName(
-              cell.dimmed() && description != null ? full + ", " + description : full);
-      getAccessibleContext().setAccessibleDescription(description);
+      describeRow(cell);
       // One renderer paints every row, and a list validates it only when it was invalidated: lay
       // the row out now, so a short detail on the row before cannot cut the next row's.
       setBounds(0, 0, Math.max(list.getWidth(), 1), rowHeight());
       doLayout();
       return this;
+    }
+
+    private void describeRow(Cell cell) {
+      var label = detail.isVisible() ? cell.text() + ", " + cell.detail() : cell.text();
+      setToolTipText(Html.literal(cell.tooltip() == null ? label : cell.tooltip()));
+      var accessible = getAccessibleContext();
+      var reason = cell.dimmed() ? cell.unavailableReason() : null;
+      // macOS may speak only a list row's name, even when it has a description.
+      accessible.setAccessibleName(reason == null ? label : label + ", " + reason);
+      accessible.setAccessibleDescription(
+          cell.secondLine() == null ? cell.tooltip() : cell.secondLine());
     }
 
     /// Reserve the trailing detail width before the primary text uses the rest.

@@ -509,12 +509,17 @@ final class CellEditor implements MemberForm.CellControls {
             id -> id,
             id -> id,
             id -> {
-              boolean allowed = selectable.test(id);
-              var description = id;
-              if (readOnly) description += ". " + readOnlyMessage(target.field());
-              else if (!allowed) description = "No recorded change for this block.";
+              String reason = null;
+              var tooltip = id;
+              if (readOnly) {
+                reason = readOnlyMessage(target.field());
+                tooltip = id + ". " + reason;
+              } else if (!selectable.test(id)) {
+                reason = "No recorded change for this block.";
+                tooltip = reason;
+              }
               return new ListRows.Cell(
-                  name(id), id, swatches.getOrDefault(id, fallback), !allowed, description);
+                  name(id), id, swatches.getOrDefault(id, fallback), reason, tooltip, null);
             },
             recent,
             empty -> "No blocks match this search.",

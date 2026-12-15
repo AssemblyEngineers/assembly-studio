@@ -176,12 +176,7 @@ public final class CommandPalette {
     String supporting =
         path == null ? explanation : explanation == null ? path : path + " · " + explanation;
     return new ListRows.Cell(
-        actionTitle(context, action, origin),
-        shortcut,
-        null,
-        reason != null,
-        supporting,
-        supporting);
+        actionTitle(context, action, origin), shortcut, null, reason, supporting, supporting);
   }
 
   private static String unavailableReason(ActionContext context, String id, Component origin) {
