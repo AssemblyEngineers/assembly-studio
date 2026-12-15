@@ -3,12 +3,10 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.StartProblems.SITE_FOLDER_CHANGED;
 
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -16,26 +14,19 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JTextArea;
-import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.FetchRegistry;
 import org.assemblyengine.studio.cli.FetchTiles;
-import org.assemblyengine.studio.cli.Invocation;
-import org.assemblyengine.studio.cli.ServerInfo.Dimension;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.SiteFile;
-import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
 import org.assemblyengine.studio.contracts.TileGrid;
-import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
-import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
-import org.assemblyengine.studio.serve.ServeError;
-import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.Journey.FetchReview;
 import org.assemblyengine.studio.workspace.Journey.FetchedSnapshot;
 import org.assemblyengine.studio.workspace.Journey.ServerRead;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection;
@@ -79,10 +70,6 @@ final class FetchStep implements WizardStep {
   private final JButton example = Buttons.secondary("Add example design");
   private final JTextArea exampleNote = WizardStep.text("startExampleNote", "text-secondary");
   private boolean done;
-  private boolean makingExample;
-  private StarterFit starterFit;
-  private Query starterQuery;
-  private boolean fixedHeightOffered;
 
   FetchStep(Journey journey) {
     this.journey = journey;
@@ -95,6 +82,7 @@ final class FetchStep implements WizardStep {
     example.setName("startAddExample");
     example.putClientProperty("studio.actionId", "file.add-example-design");
     example.setVisible(false);
+    example.setEnabled(false);
     example.addActionListener(e -> addExample());
     panel =
         WizardStep.page(
@@ -126,26 +114,6 @@ final class FetchStep implements WizardStep {
   @Override
   public boolean showsRuns() {
     return true;
-  }
-
-  /// Both commands inherit the destination that provided the dimensions. A saved snapshot can skip
-  /// the first command only if it belongs to that same read.
-  private record FetchReview(
-      FolderIdentity folder,
-      SiteState.Region region,
-      Dimension dimension,
-      ServerRead snapshot,
-      ServerRead registry,
-      FetchedSnapshot reusable) {
-    List<Invocation> commands() {
-      return reusable == null
-          ? List.of(snapshot.invocation(), registry.invocation())
-          : List.of(registry.invocation());
-    }
-
-    boolean sameFolder() {
-      return folder != null && folder.matches(snapshot.invocation().directory());
-    }
   }
 
   private FetchReview shown;
@@ -199,7 +167,7 @@ final class FetchStep implements WizardStep {
 
   @Override
   public boolean ready() {
-    return !journey.running() && !makingExample && (shown != null || journey.destination == null);
+    return !journey.running() && (shown != null || journey.destination == null);
   }
 
   @Override
@@ -221,6 +189,8 @@ final class FetchStep implements WizardStep {
     var reviewed = shown;
     if (!checkFolder(reviewed)) return;
     journey.confirmServer(reviewed.registry(), () -> proceed(reviewed), this::serverChanged);
+    var attempt = journey.example();
+    if (attempt != null) example.setEnabled(attempt.canStart());
   }
 
   private void proceed(FetchReview reviewed) {
@@ -337,13 +307,7 @@ final class FetchStep implements WizardStep {
   private void serverChanged(Inspection.Problem reason) {
     done = false;
     result.setText("");
-    example.setVisible(false);
-    example.setEnabled(true);
-    example.setText("Add example design");
-    exampleNote.setText("");
-    starterFit = null;
-    starterQuery = null;
-    fixedHeightOffered = false;
+    showExample();
     tooOld.setText("");
     stopped(
         new EngineOutcome.NotRun<>(reason.message()),
@@ -353,8 +317,8 @@ final class FetchStep implements WizardStep {
   private boolean checkFolder(FetchReview reviewed) {
     if (reviewed.sameFolder()) return true;
     result.setText("");
-    example.setVisible(false);
-    exampleNote.setText("");
+    journey.clearExample();
+    showExample();
     stopped(new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED), "");
     return false;
   }
@@ -381,10 +345,10 @@ final class FetchStep implements WizardStep {
     if (!checkFolder(reviewed)) return false;
     rememberRegion(site, reviewed);
     rememberArchive(site, report);
-    boolean trusted = siteFinished && journey.trustMadeSite();
+    boolean passedStrictTrustCheck = siteFinished && journey.trustMadeSite();
     if (!checkFolder(reviewed)) return false;
-    showSetupResult(site, trusted, report);
-    offerExample(trusted, reviewed, snapshot, registry);
+    showSetupResult(site, journey.preferences.siteTrust(reviewed.folder().real()), report);
+    offerExample(siteFinished, reviewed, snapshot, registry, passedStrictTrustCheck);
     return true;
   }
 
@@ -454,12 +418,12 @@ final class FetchStep implements WizardStep {
     }
   }
 
-  private void showSetupResult(Path site, boolean trusted, SetupReport report) {
+  private void showSetupResult(Path site, SiteTrust trust, SetupReport report) {
     var summary =
         "Fetched the region into "
             + site
             + ". Open the site to see it in the 3D view."
-            + (trusted ? "" : " Studio asks whether to run the engine first.");
+            + (trust == SiteTrust.UNASKED ? " Studio asks whether to run the engine first." : "");
     result.setText(
         summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));
     problem.setText(report.failureSummary());
@@ -467,20 +431,16 @@ final class FetchStep implements WizardStep {
   }
 
   private void offerExample(
-      boolean trusted, FetchReview reviewed, String snapshot, String registry) {
-    if (!trusted) {
-      exampleNote.setText("Open the site and check its settings before adding a design.");
-      return;
-    }
+      boolean siteFinished,
+      FetchReview reviewed,
+      String snapshot,
+      String registry,
+      boolean passedStrictTrustCheck) {
     try {
-      var fit = StarterFit.in(reviewed.region(), reviewed.dimension());
-      starterQuery = fit.query(snapshot, registry);
-      starterFit = fit;
-      exampleNote.setText(
-          "Fit a stone post and glass canopy to the fetched terrain in "
-              + StarterExample.FILES
-              + ". Or open the site without a design.");
-      example.setVisible(true);
+      if (siteFinished
+          && journey.prepareExample(reviewed, snapshot, registry, passedStrictTrustCheck))
+        showExample();
+      else exampleNote.setText("Open the site and check its settings before adding a design.");
     } catch (IOException unavailable) {
       exampleNote.setText(unavailable.getMessage() + " Open the site to start without an example.");
     }
@@ -506,131 +466,21 @@ final class FetchStep implements WizardStep {
   }
 
   private void addExample() {
-    if (journey.closed() || !done || makingExample || starterFit == null || !example.isVisible())
-      return;
-    var fit = starterFit;
-    var query = fixedHeightOffered ? null : starterQuery;
-    var site = journey.madeSite();
-    var engine = journey.engine;
-    var probe = journey.starterProbe;
-    makingExample = true;
-    example.setEnabled(false);
-    exampleNote.setText(
-        query == null ? "Adding the example design…" : "Checking the fetched terrain…");
-    journey.changed.run();
-    journey.work(
-        "studio-create-starter-example", () -> makeExample(fit, query, site, engine, probe));
-  }
-
-  private void makeExample(
-      StarterFit fit, Query query, Journey.MadeSite site, Engine engine, StarterProbe probe) {
-    try {
-      // A fixed-height choice can only follow an earlier probe.
-      if (!canContinueExample(site, query == null)) return;
-      var starter =
-          query == null
-              ? Optional.of(fit.fixedHeight())
-              : journey.readStarter(
-                  probe, engine, site.real(), reader -> readExample(fit, query, site, reader));
-      // The site may have changed or the wizard may have closed while the Engine was reading.
-      if (query != null && !canContinueExample(site, true)) return;
-      if (starter.isEmpty()) {
-        journey.postIfOpen(() -> offerFixedHeight(fit));
-      } else {
-        var design = starter.orElseThrow();
-        design.write(site.real());
-        journey.postIfOpen(() -> exampleAdded(design, query != null));
-      }
-    } catch (IOException | RuntimeException failure) {
-      var message = failure instanceof IOException ? failure.getMessage() : null;
-      var note =
-          message == null || message.isBlank()
-              ? "Studio could not add the example. Open the site to continue."
-              : message;
-      journey.postIfOpen(() -> finishExample(note, false));
+    var attempt = journey.example();
+    if (attempt != null) {
+      attempt.start(() -> {
+        showExample();
+        journey.changed.run();
+      });
     }
   }
 
-  /// The closing check admits the next operation only while the wizard still owns it. The
-  /// filesystem checks run off the event thread and may take time on their own.
-  private boolean canContinueExample(Journey.MadeSite site, boolean afterProbe) throws IOException {
-    if (journey.closed()) return false;
-    if (site == null
-        || !(afterProbe ? site.unchangedAfterProbe() : site.unchanged())
-        || journey.preferences.siteTrust(site.real()) != SiteTrust.TRUSTED)
-      throw new IOException(
-          "The site changed or is no longer trusted. Open it and review its files before adding a design.");
-    return !journey.closed();
-  }
-
-  /// An empty result means this Engine explicitly reported that the check is unavailable.
-  private Optional<StarterExample> readExample(
-      StarterFit fit, Query query, Journey.MadeSite site, StarterProbe.Reader reader)
-      throws IOException {
-    Result answer;
-    try {
-      answer = reader.read(query);
-    } catch (IOException failure) {
-      if (failure instanceof ServeError refusal && refusal.code() == -32601)
-        return Optional.empty();
-      throw unreadableGround(failure);
-    }
-    return Optional.of(
-        fit.fit(
-            query,
-            answer,
-            retry -> {
-              if (!canContinueExample(site, true))
-                throw new InterruptedIOException("The wizard closed.");
-              try {
-                return reader.read(retry);
-              } catch (IOException failure) {
-                throw unreadableGround(failure);
-              }
-            }));
-  }
-
-  private static IOException unreadableGround(IOException failure) {
-    return new IOException(
-        "Studio could not check the fetched world snapshot and block list."
-            + " Open the site to check the fetch before adding a design.",
-        failure);
-  }
-
-  private void offerFixedHeight(StarterFit fit) {
-    var limitation = "This engine cannot check support for the post or space for the canopy.";
-    if (fit.hasRoomAtFixedHeight()) {
-      finishExample(
-          limitation
-              + " Add the example in "
-              + StarterExample.FILES
-              + " with the post starting at Y 70, or open the site without a design."
-              + " Check the findings before creating a plan.",
-          true);
-    } else {
-      finishExample(
-          limitation
-              + " The dimension has no room for a post at Y 70 and a canopy at Y 88."
-              + " Open the site to start without a design.",
-          false);
-    }
-  }
-
-  private void exampleAdded(StarterExample design, boolean checked) {
-    if (journey.memory != null) journey.memory.update(design::firstView);
-    var note = design.description();
-    if (!checked) note += " The engine could not check the ground or clearance.";
-    finishExample(note + " Open the site and check the findings before creating a plan.", false);
-  }
-
-  private void finishExample(String note, boolean offerFixed) {
-    makingExample = false;
-    fixedHeightOffered = offerFixed;
-    if (offerFixed) example.setText("Add example at Y 70");
-    example.setVisible(offerFixed);
-    example.setEnabled(offerFixed);
-    exampleNote.setText(note);
-    journey.changed.run();
+  private void showExample() {
+    var attempt = journey.example();
+    example.setText(attempt == null ? "Add example design" : attempt.label());
+    example.setVisible(attempt != null && attempt.offered());
+    example.setEnabled(attempt != null && attempt.canStart());
+    exampleNote.setText(attempt == null ? "" : attempt.note());
   }
 
   @Override

@@ -2,13 +2,13 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -28,8 +28,10 @@ import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection.Problem;
 
@@ -136,12 +138,33 @@ final class Journey {
   /// A stored manifest can satisfy a retry only for the command and destination that produced it.
   record FetchedSnapshot(ServerRead read, String digest) {}
 
+  /// Both commands inherit the destination that provided the dimensions. A saved snapshot can skip
+  /// the first command only if it belongs to that same read.
+  record FetchReview(
+      FolderIdentity folder,
+      SiteState.Region region,
+      ServerInfo.Dimension dimension,
+      ServerRead snapshot,
+      ServerRead registry,
+      FetchedSnapshot reusable) {
+    List<Invocation> commands() {
+      return reusable == null
+          ? List.of(snapshot.invocation(), registry.invocation())
+          : List.of(registry.invocation());
+    }
+
+    boolean sameFolder() {
+      return folder != null && folder.matches(snapshot.invocation().directory());
+    }
+  }
+
   FetchedSnapshot fetchedSnapshot;
   String registry;
   Supplier<FetchTiles> tileFetch = FetchTiles::new;
 
   private volatile boolean closed;
-  private volatile Thread starterReader;
+  private ExampleAttempt example;
+  private FolderIdentity probedFolder;
   private Command<?> command;
   private boolean checkingServer;
 
@@ -181,6 +204,7 @@ final class Journey {
     destination = null;
     fetchedSnapshot = null;
     registry = null;
+    clearExample();
   }
 
   boolean closed() {
@@ -202,8 +226,7 @@ final class Journey {
   private void finishClosing() {
     closed = true;
     checkingServer = false;
-    var reader = starterReader;
-    if (reader != null) reader.interrupt();
+    clearExample();
     if (command != null) command.cancel();
     log.dispose();
     if (memory != null) {
@@ -278,18 +301,31 @@ final class Journey {
         });
   }
 
-  /// Keep the worker registered across both batches so closing can interrupt the whole attempt.
-  /// Close sees the registered worker, or the worker sees that close already withdrew permission.
-  /// The session ends before the caller checks whether it can proceed with file writes.
-  <T> T readStarter(StarterProbe probe, Engine engine, Path site, StarterProbe.SessionWork<T> work)
+  ExampleAttempt example() {
+    return example;
+  }
+
+  boolean prepareExample(
+      FetchReview review, String snapshot, String registry, boolean passedStrictTrustCheck)
       throws IOException {
-    starterReader = Thread.currentThread();
-    try {
-      if (closed) throw new InterruptedIOException("The wizard closed.");
-      return probe.withSession(engine, site, work);
-    } finally {
-      starterReader = null;
-    }
+    var site = madeSite();
+    if (site == null || !site.identity().equals(review.folder())) return false;
+    if (preferences.siteTrust(site.real()) != SiteTrust.TRUSTED) return false;
+    boolean afterProbe = site.identity().equals(probedFolder);
+    // A strict pass already checked the files. Probe evidence only relaxes this eligibility check,
+    // and only for the folder that hosted it.
+    if (!passedStrictTrustCheck && !(afterProbe && site.unchangedAfterProbe())) return false;
+    example = new ExampleAttempt(this, review, site, snapshot, registry, afterProbe);
+    return true;
+  }
+
+  /// Invalidating a fetch retires its example. Keep only the evidence that can explain a probe's
+  /// ledger on a later fetch of this same folder.
+  void clearExample() {
+    if (example == null) return;
+    example.cancel();
+    if (example.admittedProbe()) probedFolder = example.folder();
+    example = null;
   }
 
   /// The stores the fetch writes into the site's `.ae` folder. Anything else there, such as the
@@ -332,7 +368,7 @@ final class Journey {
     return new MadeSite(siteFolder, siteIdentity, siteText, currentUser.get());
   }
 
-  record MadeSite(Path folder, SiteFile.FolderIdentity identity, String text, String user) {
+  record MadeSite(Path folder, FolderIdentity identity, String text, String user) {
     Path real() {
       return identity.real();
     }
@@ -344,6 +380,11 @@ final class Journey {
     /// Only use after a strictly checked site has hosted the read-only serve session.
     boolean unchangedAfterProbe() {
       return unchanged(true);
+    }
+
+    boolean trustedForExample(StudioPreferences preferences, boolean afterProbe) {
+      return (afterProbe ? unchangedAfterProbe() : unchanged())
+          && preferences.siteTrust(real()) == SiteTrust.TRUSTED;
     }
 
     private boolean unchanged(boolean afterProbe) {
@@ -448,9 +489,9 @@ final class Journey {
 
   // ---- running commands ----
 
-  /// Whether navigation is held by a server check or a command, including an unconfirmed exit.
+  /// Whether navigation is held by a server check, an example, or a command with no settled result.
   boolean running() {
-    return command != null || checkingServer;
+    return command != null || checkingServer || (example != null && example.running());
   }
 
   /// Cancels the current operation through delivery of its result. The process can already have

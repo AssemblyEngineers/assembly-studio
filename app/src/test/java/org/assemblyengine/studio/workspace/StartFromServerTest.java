@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,11 +40,13 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// The guided way from a server to a site, end to end against a stand-in `ae`.
@@ -808,10 +812,15 @@ class StartFromServerTest {
   }
 
   private static void pressSpace(JButton button) {
+    assertTrue(sendSpace(button));
+  }
+
+  private static boolean sendSpace(JButton button) {
     var press = new KeyEvent(button, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_SPACE, ' ');
     var release = new KeyEvent(button, KeyEvent.KEY_RELEASED, 0, 0, KeyEvent.VK_SPACE, ' ');
-    assertTrue(SwingUtilities.processKeyBindings(press));
-    assertTrue(SwingUtilities.processKeyBindings(release));
+    boolean pressed = SwingUtilities.processKeyBindings(press);
+    boolean released = SwingUtilities.processKeyBindings(release);
+    return pressed && released;
   }
 
   private static void assertFetchReview(StartHarness h) throws Exception {
@@ -1111,6 +1120,122 @@ class StartFromServerTest {
     h.click("startAddExample");
     h.await("example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
     assertTrue(Files.readString(h.site().resolve("plots/post.ae")).contains("[13, 70, 13]"));
+  }
+
+  @Test
+  void anOpenCheckRejectsExampleActivationAndLeavesServerReviewAvailable() throws Exception {
+    var h = fetchForExample();
+    var probe = new HeldExampleProbe();
+    StartHarness.onEdt(() -> h.journey.starterProbe = probe);
+    changeServerPort(h);
+
+    boolean enabledDuringOpen;
+    boolean reviewReady;
+    Thread admitted = null;
+    try {
+      enabledDuringOpen =
+          StartHarness.onEdt(() -> {
+            var example = h.find(JButton.class, "startAddExample");
+            pressSpace(h.wizard.primaryButton());
+            // The server check cannot deliver its result until this turn on the EDT returns.
+            assertTrue(h.journey.checkingServer());
+            boolean enabled = example.isEnabled();
+            sendSpace(example);
+            deliverExampleClick(example);
+            return enabled;
+          });
+      h.await("the rejected Open check", () -> !h.journey.checkingServer());
+      assertEquals("Review server again", h.wizardNextLabel());
+      reviewReady = h.enabled("startNext");
+      StartHarness.onEdt(() -> deliverExampleClick(h.find(JButton.class, "startAddExample")));
+      if (!reviewReady) admitted = probe.worker.get(10, TimeUnit.SECONDS);
+    } finally {
+      probe.release.complete(null);
+    }
+    if (admitted != null) assertTrue(admitted.join(Duration.ofSeconds(10)));
+    assertAll(
+        () -> assertFalse(enabledDuringOpen, "Add example is disabled during Open"),
+        () -> assertTrue(reviewReady, "server review is available while the probe is held"),
+        () -> assertFalse(probe.worker.isDone(), "neither activation starts a probe"),
+        () ->
+            assertTrue(Files.notExists(h.site().resolve("plots")), "no design files were written"));
+    assertTrue(h.opened.isEmpty());
+    h.click("startNext");
+    assertEquals(2, h.step());
+  }
+
+  private static void deliverExampleClick(JButton button) {
+    // A delayed action can reach the listener even after the button becomes disabled or hidden.
+    var click = new ActionEvent(button, ActionEvent.ACTION_PERFORMED, button.getActionCommand());
+    for (var listener : button.getActionListeners()) listener.actionPerformed(click);
+  }
+
+  private enum ProbeHistory {
+    UNRELATED_JOBS,
+    WIZARD_PROBE,
+    WIZARD_PROBE_WITH_TRUST_CLEARED
+  }
+
+  @ParameterizedTest
+  @EnumSource(ProbeHistory.class)
+  void refetchUsesStoredTrustAndOnlyAcceptsJobsAfterItsOwnProbe(ProbeHistory history)
+      throws Exception {
+    var h = fetchForExample();
+    var site = h.site();
+    if (history == ProbeHistory.UNRELATED_JOBS) Files.createDirectories(site.resolve(".ae/jobs"));
+    else offerExampleWithOlderEngine(h);
+    assertTrue(Files.isDirectory(site.resolve(".ae/jobs")));
+    assertTrue(Files.notExists(site.resolve("plots")));
+    var trust = SiteTrust.TRUSTED;
+    if (history == ProbeHistory.WIZARD_PROBE_WITH_TRUST_CLEARED) {
+      h.preferences.forgetSiteTrust(site);
+      trust = SiteTrust.UNASKED;
+    }
+
+    changeServerPort(h);
+    h.click("startNext");
+    assertEquals("Review server again", h.wizardNextLabel());
+    h.click("startNext");
+    h.click("startRunInfo");
+    h.goTo(5);
+    var newManifest = "e".repeat(64);
+    h.ae.snapshot(1, newManifest);
+    h.click("startNext");
+    h.await("the new fetch", () -> h.journey.registry != null && !h.journey.running());
+
+    assertEquals(trust, h.preferences.siteTrust(site));
+    boolean asks = trust == SiteTrust.UNASKED;
+    boolean offersExample = history == ProbeHistory.WIZARD_PROBE;
+    assertAll(
+        () ->
+            assertEquals(
+                asks, h.text("startFetchResult").contains("asks whether to run the engine")),
+        () ->
+            assertEquals(
+                offersExample,
+                StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").isVisible())));
+    if (offersExample) checkExampleUsesNewSnapshot(h, newManifest);
+    else assertTrue(Files.notExists(site.resolve("plots")));
+  }
+
+  private static void checkExampleUsesNewSnapshot(StartHarness h, String manifest)
+      throws Exception {
+    var queried = new AtomicReference<Query>();
+    StartHarness.onEdt(() ->
+        h.journey.starterProbe =
+            (engine, site, query) -> {
+              queried.set(query);
+              return StarterExampleTest.flatGround(query, 63);
+            });
+    h.click("startAddExample");
+    h.await(
+        "the fitted example", () -> h.shown("startExampleNote").contains("Added plots/post.ae"));
+    assertEquals("sha256:" + manifest, queried.get().snapshot());
+    assertTrue(Files.isRegularFile(h.site().resolve("plots/east.ae")));
+  }
+
+  private static void changeServerPort(StartHarness h) throws IOException {
+    Files.writeString(h.servers, Files.readString(h.servers).replace("25575", "25576"));
   }
 
   @Test
