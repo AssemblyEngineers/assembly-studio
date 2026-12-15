@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.button;
+import static org.assemblyengine.studio.workspace.StagedReviewControls.text;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -40,6 +43,7 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview.ReadTarget;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
@@ -49,6 +53,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -415,6 +420,7 @@ final class OperationReadRunnerTest {
         () -> reopened.statusBar().message().contains("Snapshot refresh is pending."),
         "restored retry");
     assertContext(server, snapshotBeforeRetry, PRIOR_REGISTRY);
+    assertSnapshotShown(reopened, snapshotBeforeRetry);
     assertEquals(List.of(original), readCalls(contextLog));
     assertEquals(List.of("snapshot", "registry"), Files.readAllLines(calls));
     assertFalse(Files.exists(site.resolve("comparison-calls")));
@@ -434,6 +440,222 @@ final class OperationReadRunnerTest {
         List.of(operation.reads().getLast().withReadTarget(operation.target())),
         reopened.commandRuns().history(site, "fetchRegistry").getFirst().invocations);
     assertEquals(List.of(expectedQuery()), comparisonCalls(site));
+  }
+
+  @Test
+  void aReopenedApplyShowsTheRefreshAndRetriesOnlyTheMissingCheckAfterAFetch(@TempDir Path folder)
+      throws Exception {
+    var fixture = new StagedOperationFixture(folder);
+    fixture.comparisonReply(Map.of());
+    var baseline = fixture.saveOriginalSnapshot().digest();
+    var refresh = fixture.allowRefreshAfterApply().manifestDigest();
+    var preferences = trustedPreferences(folder, fixture.site);
+    preferences.setServerSelection(fixture.config, StagedOperationFixture.SERVER);
+    var engine = fixture.engines.current().orElseThrow();
+    var clock = new ManualEngineTimer();
+    var operation = completedStagedApply(fixture, engine, baseline);
+    var checkpoint = checkpointFile(preferences, fixture.site);
+    var first =
+        openWorkspace(DemoSite.openLocal(fixture.site, clock.timers()), engine, preferences);
+    try {
+      assertSnapshotShown(first, baseline);
+      finishCheck(fixture, StagedOperationFixture.FIRST, refresh);
+      var receipt = StagedOperationFixture.SECOND;
+      // A Check can start and still leave no verdict before the site closes.
+      Files.writeString(fixture.root.resolve(receipt + ".check"), checkStarted(receipt, refresh));
+      SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, true, 1));
+      awaitState(
+          () -> first.statusBar().message().contains("1 of 2 receipts were not checked"),
+          "one missing Check result");
+      assertSnapshotShown(first, refresh);
+      assertMissingReceipt(checkpoint, operation, refresh);
+      var report = first.commandRuns().history(fixture.site, "checkEvidence").getLast().report();
+      var observation = assertInstanceOf(CommandReport.Check.class, report.observation());
+      assertEquals(
+          new CheckEvents.Invalid("expected start and terminal event"), observation.result());
+      assertTrue(
+          attemptClose(first, ClosePath.SITE_REPLACEMENT, state -> fail("Verification was saved."))
+              .get(5, TimeUnit.SECONDS),
+          "The site should close with the Check pending");
+    } finally {
+      closeWorkspace(first);
+    }
+
+    var calls = fixture.arguments();
+    var restoredPreferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
+    var reopened =
+        openWorkspace(
+            DemoSite.openLocal(fixture.site, clock.timers()), engine, restoredPreferences);
+    try {
+      awaitState(
+          () -> reopened.statusBar().message().contains("Verification is pending."),
+          "restored Apply verification");
+      assertSnapshotShown(reopened, refresh);
+      assertEquals(calls, fixture.arguments(), "Reopening should leave the Check pending");
+
+      var later = fixture.allowRefresh().manifestDigest();
+      fetchFromWorkspace(reopened, fixture, restoredPreferences);
+      assertSnapshotShown(reopened, later);
+      // A manual fetch changes the displayed world while the checkpoint keeps the reviewed
+      // evidence.
+      assertMissingReceipt(checkpoint, operation, refresh);
+      retryMissingReceipt(reopened, fixture, refresh, calls);
+      assertSnapshotShown(reopened, later);
+      assertNull(readCheckpoint(checkpoint, fixture.site));
+    } finally {
+      closeWorkspace(reopened);
+    }
+  }
+
+  private static Operation completedStagedApply(
+      StagedOperationFixture fixture, Engine engine, String baseline) throws Exception {
+    return new Operation(
+        true,
+        StagedOperationFixture.SERVER,
+        FetchWorld.invocations(
+            engine,
+            fixture.site,
+            fixture.config,
+            StagedOperationFixture.SERVER,
+            DIMENSION,
+            "0,0,1,1"),
+        List.of(StagedOperationFixture.FIRST, StagedOperationFixture.SECOND),
+        engine.executable(),
+        fixture.site,
+        PLAN,
+        baseline,
+        new ReadTarget(digest(engine.executable()), digest(fixture.config)));
+  }
+
+  private static String checkStarted(String receipt, String snapshot) {
+    return """
+    {"event":"started","command":"check","receipt_id":"%s","snapshot":"%s"}
+    """
+        .formatted(receipt, snapshot);
+  }
+
+  private static void finishCheck(StagedOperationFixture fixture, String receipt, String snapshot)
+      throws IOException {
+    Files.writeString(
+        fixture.root.resolve(receipt + ".check"),
+        checkStarted(receipt, snapshot)
+            + """
+            {"event":"finished","receipt_id":"%s","plan_id":"%s","verdict":"landed","not_checked":[]}
+            """
+                .formatted(receipt, PLAN));
+  }
+
+  private static void assertMissingReceipt(Path file, Operation operation, String refresh)
+      throws Exception {
+    var saved = readCheckpoint(file, operation.site());
+    assertNotNull(saved);
+    assertEquals(Phase.CHECK_FAILED, saved.phase());
+    assertEquals(operation, saved.operation(), "The original review and baseline must survive");
+    assertEquals(refresh, saved.snapshot(), "The Check uses the operation's own refresh");
+    assertEquals(List.of(StagedOperationFixture.SECOND), saved.unchecked());
+  }
+
+  private static void fetchFromWorkspace(
+      WorkspaceView view, StagedOperationFixture fixture, StudioPreferences preferences)
+      throws Exception {
+    var defaults = new CompletableFuture<CommandDefaults>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.siteMemory()
+          .update(state -> state.withRegion(new SiteState.Region(DIMENSION, 0, 0, 1, 1)));
+      view.configureLocalCommand((form, choices) -> {
+        assertEquals(CommandForm.FETCH, form);
+        defaults.complete(choices);
+      });
+      view.run("server.fetch-world");
+    });
+    var choices = defaults.get(5, TimeUnit.SECONDS);
+    var panel =
+        onEdt(() -> {
+          var fetch =
+              new FetchWorldPanel(
+                  fixture.site, preferences, () -> {}, OperationReadRunnerTest::batch);
+          fetch.remember(view.siteMemory());
+          LocalCommandPanel.withOwner(fetch, view.commandRuns());
+          LocalCommandPanel.withEngine(fetch, view.engines());
+          return LocalCommandPanel.withDefaults(fetch, choices);
+        });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertFetchPreview(fixture, panel, "snapshot", "fetchWorldPreview");
+        assertFetchPreview(fixture, panel, "registry", "fetchWorldCommand2Preview");
+        var fetch = button(panel, "fetchWorldRun");
+        assertTrue(fetch.isEnabled(), fetch.getToolTipText());
+        fetch.doClick(0);
+      });
+      awaitState(
+          () ->
+              view.commandRuns().manualFetchesForCanonical(fixture.site).stream()
+                  .anyMatch(LocalCommandRuns.Entry::succeeded),
+          "the confirmed Fetch world command");
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static LocalCommandRuns.BatchRun batch(List<Invocation> commands) {
+    var fetch = new FetchWorld(commands);
+    return new LocalCommandRuns.BatchRun() {
+      @Override
+      public List<Invocation> invocations() {
+        return commands;
+      }
+
+      @Override
+      public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+        return fetch.run(progress::fetchProgress);
+      }
+
+      @Override
+      public void cancel() {
+        fetch.cancel();
+      }
+    };
+  }
+
+  private static void assertFetchPreview(
+      StagedOperationFixture fixture, FetchWorldPanel panel, String kind, String name) {
+    assertEquals(
+        CommandConfirmation.commands(List.of(fixture.invocation(fixture.fetchArguments(kind)))),
+        text(panel, name).getText());
+  }
+
+  private static void retryMissingReceipt(
+      WorkspaceView view, StagedOperationFixture fixture, String refresh, List<String> calls)
+      throws Exception {
+    var receipt = StagedOperationFixture.SECOND;
+    finishCheck(fixture, receipt, refresh);
+    SwingUtilities.invokeAndWait(() -> {
+      view.confirmFollowReadsForTest(prompt -> fail("A local Check should need no server read."));
+      assertEquals("Check completed operation", view.statusBar().actionLabel(VERIFY));
+      view.statusBar().runAction(VERIFY);
+    });
+    awaitState(
+        () -> view.statusBar().message().contains("All 2 receipts match"),
+        "the outstanding receipt checked");
+    var expected = new ArrayList<>(calls);
+    expected.addAll(fixture.fetchArguments("snapshot"));
+    expected.addAll(fixture.fetchArguments("registry"));
+    expected.addAll(List.of("--json", "check", receipt, "--snapshot", refresh));
+    assertEquals(expected, fixture.arguments());
+  }
+
+  private static void assertSnapshotShown(WorkspaceView view, String snapshot) throws Exception {
+    var chip = onEdt(() -> button(view.workspaceToolbar(), "workspaceSnapshot"));
+    awaitState(
+        () ->
+            chip.isVisible()
+                && (snapshot == null
+                    ? "No world snapshot selected ▾".equals(chip.getText())
+                    : chip.getText().startsWith("World snapshot · file modified ")
+                        && chip.getToolTipText().endsWith(" · " + snapshot)),
+        snapshot == null
+            ? "the toolbar to show no selected world snapshot"
+            : "toolbar snapshot " + snapshot);
   }
 
   private static void assertContext(LanguageServer server, String snapshot, String registry)
