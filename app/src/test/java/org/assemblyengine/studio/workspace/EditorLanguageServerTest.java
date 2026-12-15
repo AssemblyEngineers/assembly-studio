@@ -76,6 +76,41 @@ class EditorLanguageServerTest {
   }
 
   @Test
+  void savePublishesWithoutReclaimingAnExternalWrite() throws Exception {
+    var root = temporary.toRealPath();
+    var target = Files.writeString(root.resolve(SITE), ORIGINAL);
+    var edit = "# Studio save\n";
+    var snapshot = ORIGINAL + edit;
+    var server = new ManualLanguageReplies(SaveDispatch.PUBLICATION_ONLY);
+    var editor =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), server.service());
+    try {
+      var save = stageSiteSave(editor.panel(), editor.source(), edit);
+      try {
+        assertTrue(
+            SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
+            "the worker registers the write before publication");
+        Files.writeString(target, "# Independent edit\n");
+        assertFalse(
+            SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
+            "the watcher retires the save record when it sees the independent edit");
+        assertTrue(onEdt(server.saves::isEmpty), "the save notification is still pending");
+      } finally {
+        save.publish();
+      }
+      assertEquals(
+          List.of(new DocumentSave(SITE, snapshot)), onEdt(() -> List.copyOf(server.saves)));
+
+      Files.writeString(target, snapshot);
+      assertFalse(
+          SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
+          "restoring the saved bytes is an outside write even after Studio publishes its save");
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
   void explicitNavigationSupersedesADefinitionEvenWhenTheCaretStaysInPlace() throws Exception {
     var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
     Files.writeString(root.resolve(SITE), ORIGINAL);
@@ -233,6 +268,27 @@ class EditorLanguageServerTest {
 
       public void status(String text) {}
     };
+  }
+
+  private static StagedSave stageSiteSave(EditorPanel panel, RSyntaxTextArea source, String edit)
+      throws Exception {
+    var delivery = new CompletableFuture<Runnable>();
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.selectPath(SITE));
+      panel.saveDeliveryForTest(delivery::complete);
+      source.append(edit);
+      panel.saveCurrent(saved::complete);
+    });
+    return new StagedSave(delivery.get(5, TimeUnit.SECONDS), saved);
+  }
+
+  private record StagedSave(Runnable delivery, CompletableFuture<EditorPanel.SaveOutcome> saved) {
+    void publish() throws Exception {
+      SwingUtilities.invokeAndWait(delivery);
+      var outcome = saved.get(5, TimeUnit.SECONDS);
+      assertEquals(SaveResult.SAVED, outcome.result(), outcome.toString());
+    }
   }
 
   private record LanguageScenario(
@@ -431,15 +487,7 @@ class EditorLanguageServerTest {
       var laterEdit = "# Later edit\n";
       var snapshot = TYPED + edit;
       var newerText = snapshot + laterEdit;
-      var delivery = new CompletableFuture<Runnable>();
-      var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(panel.selectPath(SITE));
-        panel.saveDeliveryForTest(delivery::complete);
-        source.append(edit);
-        panel.saveCurrent(saved::complete);
-      });
-      var publish = delivery.get(5, TimeUnit.SECONDS);
+      var save = stageSiteSave(panel, source, edit);
       try {
         assertTrue(
             SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
@@ -450,10 +498,8 @@ class EditorLanguageServerTest {
           assertTrue(panel.selectPath(otherTab));
         });
       } finally {
-        SwingUtilities.invokeAndWait(publish);
+        save.publish();
       }
-      var outcome = saved.get(5, TimeUnit.SECONDS);
-      assertEquals(SaveResult.SAVED, outcome.result(), outcome.toString());
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             List.of(new DocumentSave(SITE, snapshot)),
@@ -509,6 +555,11 @@ class EditorLanguageServerTest {
 
   private record DocumentSave(Path file, String text) {}
 
+  private enum SaveDispatch {
+    INTERFACE_DEFAULT,
+    PUBLICATION_ONLY
+  }
+
   /// Records the editor's traffic on the EDT so replies can be delivered in a deliberate order.
   private static final class ManualLanguageReplies {
     private record DocumentEvent(String method, Path file, String text) {}
@@ -520,8 +571,17 @@ class EditorLanguageServerTest {
     private final SavedDocumentWrites writes = SiteWatchTestSupport.trackSavedWrites();
     private final ArrayDeque<Request> pending = new ArrayDeque<>();
     private final Map<String, Integer> versions = new HashMap<>();
+    private final SaveDispatch saveDispatch;
     private Consumer<Path> opened = file -> {};
     private long generation;
+
+    ManualLanguageReplies() {
+      this(SaveDispatch.INTERFACE_DEFAULT);
+    }
+
+    ManualLanguageReplies(SaveDispatch saveDispatch) {
+      this.saveDispatch = saveDispatch;
+    }
 
     LanguageServer service() {
       var fallback = new UnavailableLanguageServer();
@@ -539,7 +599,15 @@ class EditorLanguageServerTest {
                       trackVersion(method.getName(), file);
                       yield null;
                     }
+                    case "publishDocumentSave" -> {
+                      if (saveDispatch == SaveDispatch.INTERFACE_DEFAULT)
+                        yield InvocationHandler.invokeDefault(proxy, method, args);
+                      saves.add(new DocumentSave((Path) args[0], (String) args[1]));
+                      yield null;
+                    }
                     case "saveDocument" -> {
+                      if (saveDispatch == SaveDispatch.PUBLICATION_ONLY)
+                        throw new AssertionError("saveDocument registers another disk write");
                       saves.add(new DocumentSave((Path) args[0], (String) args[1]));
                       yield null;
                     }
