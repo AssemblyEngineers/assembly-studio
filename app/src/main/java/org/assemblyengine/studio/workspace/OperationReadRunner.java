@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CheckEvidence;
@@ -39,14 +40,24 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
   private final LocalCommandRuns localCommandRuns;
   private final BiConsumer<String, String> publishPair;
   private final LanguageServer server;
+  private final Supplier<? extends LocalCommandPanel.Run> receiptChecks;
 
   OperationReadRunner(
       LocalCommandRuns localCommandRuns,
       BiConsumer<String, String> publishPair,
       LanguageServer server) {
+    this(localCommandRuns, publishPair, server, OperationReadRunner::receiptCheck);
+  }
+
+  OperationReadRunner(
+      LocalCommandRuns localCommandRuns,
+      BiConsumer<String, String> publishPair,
+      LanguageServer server,
+      Supplier<? extends LocalCommandPanel.Run> receiptChecks) {
     this.localCommandRuns = localCommandRuns;
     this.publishPair = publishPair;
     this.server = server;
+    this.receiptChecks = receiptChecks;
   }
 
   @Override
@@ -196,25 +207,16 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
 
   @Override
   public void check(Invocation check, Consumer<CheckEvents.Result> done) {
-    var evidence = new CheckEvidence();
     LocalCommandRuns.Entry entry;
     try {
+      // The queue checks identity under the site lease, before it creates the process adapter.
       entry =
-          localCommandRuns.submit(
+          localCommandRuns.submitChecked(
               "checkEvidence",
               check,
-              new CheckEvidencePanel.Run() {
-                @Override
-                public CommandReport run(Invocation invocation) {
-                  return evidence.run(invocation);
-                }
-
-                @Override
-                public void cancel() {
-                  evidence.cancel();
-                }
-              },
-              CHECK_TIMEOUT_MS);
+              receiptChecks,
+              CHECK_TIMEOUT_MS,
+              () -> receiptCheckRefusal(check));
     } catch (RuntimeException refused) {
       done.accept(null);
       return;
@@ -227,6 +229,32 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
                         && entry.report().observation() instanceof CommandReport.Check c
                     ? c.result()
                     : null));
+  }
+
+  private static String receiptCheckRefusal(Invocation check) {
+    var target = check.readTarget();
+    if (target == null) return null;
+    return switch (target.validateExecutable(check.executable())) {
+      case MATCH -> null;
+      case CHANGED -> "The reviewed engine has changed. Restore it before retrying.";
+      case UNAVAILABLE -> "Studio couldn’t access the reviewed engine. Restore access and retry.";
+      case INVALID -> "Studio couldn’t verify the reviewed engine.";
+    };
+  }
+
+  private static LocalCommandPanel.Run receiptCheck() {
+    var evidence = new CheckEvidence();
+    return new LocalCommandPanel.Run() {
+      @Override
+      public CommandReport run(Invocation invocation) {
+        return evidence.run(invocation);
+      }
+
+      @Override
+      public void cancel() {
+        evidence.cancel();
+      }
+    };
   }
 
   private static String storedDigest(CommandReport report, boolean registry) {

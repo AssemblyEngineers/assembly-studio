@@ -226,8 +226,8 @@ public final class MutationReview {
     return engine == null ? invocation : invocation.with(engine);
   }
 
-  /// Verifies the Engine and server configuration before a follow-up read, off the event thread.
-  /// The completed write is expected to have changed the site's receipts and ownership index.
+  /// Binds follow-up reads to the reviewed Engine and server configuration. A receipt check against
+  /// saved evidence uses only the Engine fingerprint.
   public record ReadTarget(String executableDigest, String configurationDigest) {
     public enum Validation {
       MATCH,
@@ -257,7 +257,7 @@ public final class MutationReview {
         checkAncestors(configuration);
         if (!Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(executable))
           return Validation.UNAVAILABLE;
-        return executableDigest.equals(HexFormat.of().formatHex(engineFingerprint(executable)))
+        return matchesExecutableDigest(executable)
                 && configurationDigest.equals(digest(configuration, MAX_CONFIG))
             ? Validation.MATCH
             : Validation.CHANGED;
@@ -268,6 +268,27 @@ public final class MutationReview {
       } catch (IOException | SecurityException unavailable) {
         return Validation.UNAVAILABLE;
       }
+    }
+
+    /// Verifies the reviewed Engine off the event thread without reading the server configuration.
+    /// Only MATCH permits a check of saved evidence.
+    public Validation validateExecutable(Path executable) {
+      requireBackground();
+      try {
+        checkAncestors(executable);
+        if (!Files.isExecutable(executable)) return Validation.UNAVAILABLE;
+        return matchesExecutableDigest(executable) ? Validation.MATCH : Validation.CHANGED;
+      } catch (ReviewException refused) {
+        return refused.reason() == Failure.UNAVAILABLE
+            ? Validation.UNAVAILABLE
+            : Validation.INVALID;
+      } catch (IOException | SecurityException unavailable) {
+        return Validation.UNAVAILABLE;
+      }
+    }
+
+    private boolean matchesExecutableDigest(Path executable) throws IOException, ReviewException {
+      return executableDigest.equals(HexFormat.of().formatHex(engineFingerprint(executable)));
     }
 
     private static String digest(Path path, int limit) throws IOException, ReviewException {

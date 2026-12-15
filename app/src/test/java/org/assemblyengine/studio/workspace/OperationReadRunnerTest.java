@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -29,11 +30,15 @@ import java.util.function.Function;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ManualEngineTimer;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview.ReadTarget;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -90,6 +95,123 @@ final class OperationReadRunnerTest {
     assertEquals(List.of(List.of(SNAPSHOT, REGISTRY)), published);
     assertEquals(
         List.of("snapshot", "registry", "registry"), Files.readAllLines(site.resolve("calls")));
+  }
+
+  @Test
+  void reopenedApplyChecksSavedEvidenceOnlyWithTheReviewedEngine(@TempDir Path folder)
+      throws Exception {
+    var fixture = install(folder);
+    var site = fixture.site();
+    Files.createFile(site.resolve("ready"));
+    var operation = fixture.apply();
+    var executable = operation.executable();
+    String reviewedEngine = Files.readString(executable);
+    var file = PendingOperationStore.file(folder.resolve("prefs"), site, "site");
+    var storage = new PendingOperationStore(file, site);
+    var launches = new AtomicInteger();
+    var ownership = new SiteCommandOwnership();
+    var commands = new LocalCommandRuns(ownership);
+    var runner = applyRunner(commands, operation, launches);
+
+    var first = applyVerification(site, storage, runner);
+    SwingUtilities.invokeAndWait(() -> first.completed(operation, true, 1));
+    awaitState(() -> first.state().phase() == Phase.CHECK_FAILED, "initial check failure");
+    assertPendingApply(file, operation);
+    assertEquals(1, launches.get());
+    assertEquals(
+        operation.target(),
+        commands.history(site, "checkEvidence").getFirst().invocation.readTarget());
+    SwingUtilities.invokeAndWait(first::close);
+
+    Files.writeString(executable, "#!/bin/sh\n# Replacement engine\n");
+    Files.writeString(fixture.config(), "{ }");
+    var reopened = applyVerification(site, storage, runner);
+    SwingUtilities.invokeAndWait(reopened::restorePending);
+    awaitState(() -> reopened.state() != null, "restored Apply checkpoint");
+    assertEquals(1, launches.get(), "Opening a site must not retry a check");
+    retryApplyCheck(reopened);
+    assertEquals(Phase.CHECK_FAILED, onEdt(reopened::state).phase());
+    assertEquals(1, launches.get(), "The replacement engine must not be launched");
+    assertPendingApply(file, operation);
+    assertCheckRefused(commands, site, "reviewed engine has changed");
+
+    Files.writeString(executable, reviewedEngine);
+    assertEquals(1, launches.get(), "Restoring the engine must not retry a check");
+    var unavailable = executable.resolveSibling("ae-unavailable");
+    var stopHidingEngine =
+        ownership.onChange(
+            site,
+            () -> {
+              if (ownership.blocked(site))
+                assertDoesNotThrow(() -> Files.move(executable, unavailable));
+            });
+    try {
+      retryApplyCheck(reopened);
+      assertEquals(1, launches.get(), "Engine access must be verified under the site lease");
+      assertPendingApply(file, operation);
+      assertCheckRefused(commands, site, "couldn’t access the reviewed engine");
+    } finally {
+      stopHidingEngine.run();
+    }
+
+    Files.move(unavailable, executable);
+    retryApplyCheck(reopened);
+    assertEquals(Phase.MATCH, onEdt(reopened::state).phase());
+    assertEquals(2, launches.get());
+    assertEquals(List.of("snapshot", "registry"), Files.readAllLines(site.resolve("calls")));
+    assertNull(readCheckpoint(file, site));
+    SwingUtilities.invokeAndWait(reopened::close);
+  }
+
+  private static void assertCheckRefused(LocalCommandRuns commands, Path site, String reason) {
+    var report = commands.history(site, "checkEvidence").getLast().report();
+    assertEquals(ProcessRunner.Launch.NOT_LAUNCHED, report.lifecycle().launch());
+    assertTrue(report.summary().contains(reason), report.summary());
+  }
+
+  private static OperationReadRunner applyRunner(
+      LocalCommandRuns commands, Operation operation, AtomicInteger launches) {
+    return new OperationReadRunner(
+        commands,
+        (snapshot, registry) -> {},
+        new UnavailableLanguageServer(),
+        () ->
+            new LocalCommandPanel.Run() {
+              @Override
+              public CommandReport run(Invocation invocation) {
+                if (launches.incrementAndGet() == 1)
+                  return new CommandReport("Check did not finish.", "", "");
+                return new CommandReport(
+                    "Receipt matches snapshot.",
+                    "",
+                    "",
+                    ProcessRunner.Lifecycle.notLaunched(),
+                    new CommandReport.Check(new CheckEvents.Landed(operation.plan(), null, null)));
+              }
+
+              @Override
+              public void cancel() {}
+            });
+  }
+
+  private static SiteOperationVerification applyVerification(
+      Path site, PendingOperationStore storage, OperationReadRunner runner) {
+    return new SiteOperationVerification(
+        site, runner, storage, state -> {}, ignored -> {}, () -> {});
+  }
+
+  private static void retryApplyCheck(SiteOperationVerification verification) throws Exception {
+    SwingUtilities.invokeAndWait(() -> verification.resume(verification.state()));
+    awaitState(() -> verification.state().phase() != Phase.VERIFYING, "receipt check settled");
+  }
+
+  private static void assertPendingApply(Path file, Operation operation) throws Exception {
+    var saved = readCheckpoint(file, operation.site());
+    assertNotNull(saved);
+    assertEquals(operation, saved.operation());
+    assertEquals(Phase.CHECK_FAILED, saved.phase());
+    assertEquals(SNAPSHOT, saved.snapshot());
+    assertEquals(operation.receipts(), saved.unchecked());
   }
 
   @Test

@@ -8,8 +8,7 @@ import java.util.Objects;
 ///
 /// @param engine the engine the executable belongs to, whose clean environment the process gets, or
 ///   null to run with Studio's own environment
-/// @param readTarget the engine and server configuration to recheck before a reviewed fetch, or
-///   null
+/// @param readTarget the review to recheck before a fetch or local follow-up check, or null
 public record Invocation(
     Path executable,
     Path directory,
