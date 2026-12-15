@@ -2,7 +2,6 @@ package org.assemblyengine.studio.demo;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -10,8 +9,6 @@ import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
-import org.assemblyengine.studio.serve.DesignCellsFile.Role;
-import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
@@ -29,11 +26,7 @@ public final class RecordedSite {
   public record SceneFrame(Camera camera, Extent extent, int topLayer) {}
 
   private record Sample(
-      EditorStart editor,
-      SceneFrame frame,
-      RecordedServe serve,
-      List<TilesRequest> tiles,
-      List<Run> placedCells) {}
+      EditorStart editor, SceneFrame frame, RecordedServe serve, List<TilesRequest> tiles) {}
 
   private final Path root;
   private final Sample sample;
@@ -63,41 +56,11 @@ public final class RecordedSite {
             .orElseThrow(() -> new IOException("The example has no recorded cell bounds."));
     var serve = new RecordedServe(DemoScene.recordings(root));
     var requests = serve.sceneRequests();
-    if (requests.isEmpty()) throw new IOException("The example has no recorded scene tiles.");
+    if (requests.stream().noneMatch(request -> request.layers().contains(SceneTile.Layer.DESIGN)))
+      throw new IOException("The example has no recorded design tiles.");
     var start = new EditorStart(design, first.first() + 1, first.firstCharacter() + 1);
     int top = first.box() == null ? bounds.minY() : first.box().minY();
-    var placedCells =
-        requests.stream().anyMatch(request -> request.layers().contains(SceneTile.Layer.DESIGN))
-            ? List.<Run>of()
-            : placedCells(lsp, elements);
-    return new RecordedSite(
-        root, new Sample(start, frame(bounds, top), serve, requests, placedCells));
-  }
-
-  private static List<Run> placedCells(LanguageServer language, List<Element> elements)
-      throws IOException {
-    var placed = new ArrayList<Run>();
-    for (var element : elements) {
-      var cells =
-          language
-              .elementCells(element.name())
-              .orElseThrow(() -> new IOException("Missing recorded cells for " + element.name()));
-      for (var run : cells.runs()) {
-        if ("write".equals(run.role()))
-          placed.add(
-              new Run(
-                  run.x(),
-                  run.y(),
-                  run.z(),
-                  run.length(),
-                  Role.WRITE,
-                  List.of(element.name()),
-                  run.block(),
-                  false,
-                  false));
-      }
-    }
-    return List.copyOf(placed);
+    return new RecordedSite(root, new Sample(start, frame(bounds, top), serve, requests));
   }
 
   private static Box union(Box a, Box b) {
@@ -168,10 +131,6 @@ public final class RecordedSite {
     return diagnostic()
         ? DemoScene.open(channel)
         : new RecordedScene(
-            new SceneClient(channel),
-            channel.siteRoot(),
-            sample.tiles(),
-            Optional.empty(),
-            sample.placedCells());
+            new SceneClient(channel), channel.siteRoot(), sample.tiles(), Optional.empty());
   }
 }

@@ -23,7 +23,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
-import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
@@ -36,11 +35,10 @@ import org.assemblyengine.studio.serve.SceneTile;
 /// are loaded once, in the background, and the listeners hear when they are in.
 ///
 /// The asset archive is optional. When the archive at hand is the one the tiles were built with,
-/// which its SHA-256 says, the quads are textured. Otherwise every texture is one flat gray, so the
-/// terrain shows its shape and light instead of the fallback color a missing texture gets. The
-/// archive is the game's own artwork, so the demo does not carry it.
+/// which its SHA-256 says, its textures are available. Without that archive, textured quads use
+/// flat gray and untextured quads keep their recorded tints. The demo carries no game artwork.
 public final class RecordedScene implements SceneSource, AutoCloseable {
-  // A stone gray, the commonest block of the recorded terrain, for the flat atlas.
+  // A stone gray for the diagnostic demo's atlas when the original textures are unavailable.
   private static final int FLAT_GRAY = 0xA8A8A8;
 
   private static final String SHA_256 = "sha256:";
@@ -75,24 +73,12 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   /// @param archive the asset archive at hand, if there is one
   public RecordedScene(
       SceneClient client, Path site, List<TilesRequest> requests, Optional<Path> archive) {
-    this(client, site, requests, archive, List.of());
-  }
-
-  /// Uses the recorded placed cells as a solid, untextured design when the replay supplies world
-  /// tiles alone. The cut views still get their terrain only from those world tiles.
-  public RecordedScene(
-      SceneClient client,
-      Path site,
-      List<TilesRequest> requests,
-      Optional<Path> archive,
-      List<Run> placedCells) {
     var requested = List.copyOf(requests);
-    var cells = List.copyOf(placedCells);
     loader =
         new FutureTask<>(
             () -> {
               try {
-                var result = load(client, site, requested, archive, cells);
+                var result = load(client, site, requested, archive);
                 if (settled.compareAndSet(false, true)) {
                   synchronized (this) {
                     if (!closed) content = result;
@@ -156,11 +142,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
   }
 
   private Loaded load(
-      SceneClient client,
-      Path site,
-      List<TilesRequest> requests,
-      Optional<Path> archive,
-      List<Run> placedCells)
+      SceneClient client, Path site, List<TilesRequest> requests, Optional<Path> archive)
       throws IOException, InterruptedException {
     var world = new ArrayList<TileMesh>();
     var design = new ArrayList<TileMesh>();
@@ -169,6 +151,9 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
     for (var request : requests) {
       if (closed) throw new InterruptedException("The recorded scene was closed");
       var reply = join(client.tiles(request));
+      if (request.layers().contains(SceneTile.Layer.DESIGN)
+          && reply.tiles().stream().noneMatch(ref -> ref.layer() == SceneTile.Layer.DESIGN))
+        throw new IOException("The recorded reply is missing its design tile.");
       if (builder == null) {
         String name = reply.assets().orElse(AtlasBuilder.NO_ARCHIVE);
         hasTextures =
@@ -204,8 +189,6 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
         layer.add(MeshBuilder.build(ref.key(), tile, builder).mesh());
       }
     }
-    if (design.isEmpty() && !placedCells.isEmpty())
-      design.addAll(HighlightMesh.buildSolid("recorded-design", placedCells, FLAT_GRAY));
     return new Loaded(builder, List.copyOf(world), List.copyOf(design), hasTextures);
   }
 
@@ -244,7 +227,7 @@ public final class RecordedScene implements SceneSource, AutoCloseable {
     return loaded;
   }
 
-  /// Whether the quads have their textures, as against the flat gray.
+  /// Whether the recorded asset archive is available.
   public boolean textured() {
     return content.textured();
   }

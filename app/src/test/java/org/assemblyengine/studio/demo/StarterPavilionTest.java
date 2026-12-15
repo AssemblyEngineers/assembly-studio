@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.serve.JobClient;
@@ -22,7 +23,8 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
-import org.assemblyengine.studio.view3d.RecordedScene;
+import org.assemblyengine.studio.view3d.TileMesh;
+import org.assemblyengine.studio.view3d.VertexLayout;
 import org.junit.jupiter.api.Test;
 
 class StarterPavilionTest {
@@ -42,7 +44,7 @@ class StarterPavilionTest {
 
   @Test
   void thePavilionOpensWithGroundUnderItsDesignAndMatchingInspectorMembers() throws Exception {
-    var site = DemoSite.open(STARTER.resolve("sites/pavilion"));
+    var site = DemoSite.openSample(STARTER.resolve("sites/pavilion"), DESIGN);
     var language = site.lsp();
     assertEquals(List.of(Path.of("site.ae"), DESIGN), site.designFiles());
     assertTrue(language.diagnostics().isEmpty());
@@ -66,27 +68,121 @@ class StarterPavilionTest {
     }
     assertEquals(448, design.size());
 
-    var scene = new SceneClient(serve);
-    var tiles = scene.tiles(WORLD).get(5, TimeUnit.SECONDS).tiles();
-    assertEquals(1, tiles.size());
-    var ref = tiles.getFirst();
-    var tile = SceneTile.read(serve.siteRoot(), ref.path());
-    assertEquals(SceneTile.Layer.WORLD, tile.layer());
-    assertEquals(0, tile.tx());
-    assertEquals(0, tile.tz());
-    assertEquals(ref.quads(), tile.quads().count());
-    assertEquals(814, tile.quads().count());
-    assertTrue(tile.assets().isEmpty());
+    var world = new SceneClient(serve).tiles(WORLD).get(5, TimeUnit.SECONDS);
+    var tile = onlyTile(serve, world, SceneTile.Layer.WORLD, 814);
     var ground = levelGround(tile.quads());
     for (var cell : design) {
       if (cell.y() == 0) assertTrue(ground.contains(cell), "Missing support at " + cell);
     }
-    try (var recorded =
-        new RecordedScene(scene, serve.siteRoot(), List.of(WORLD), Optional.empty())) {
+  }
+
+  @Test
+  void theRetainedDesignTileDrawsOpaqueMaterialsWithDirectionalLight() throws Exception {
+    var site = DemoSite.openSample(STARTER.resolve("sites/pavilion"), DESIGN);
+    var recording = site.recording().orElseThrow();
+    var serve = recording.serve();
+    assertEquals(2, serve.sceneRequests().size());
+    assertEquals(WORLD, serve.sceneRequests().getFirst());
+    var request = serve.sceneRequests().getLast();
+    assertEquals(List.of(SceneTile.Layer.DESIGN), request.layers());
+    var elements = Json.object(Json.read(STARTER.resolve("lsp/pavilion/elements.json")));
+    assertEquals(elements.get("snapshot"), request.compile().orElseThrow());
+    var reply = new SceneClient(serve).tiles(request).get(5, TimeUnit.SECONDS);
+    assertEquals(request.compile(), reply.compile());
+    assertEquals(site.lsp().elementVersions(), reply.versions());
+    assertFalse(reply.stale());
+    var tile = onlyTile(serve, reply, SceneTile.Layer.DESIGN, 674);
+    checkDesignMaterials(tile.quads());
+
+    try (var recorded = recording.openScene()) {
       recorded.loaded().get(5, TimeUnit.SECONDS);
       assertEquals(1, recorded.meshes().size());
+      assertEquals(814, recorded.meshes().getFirst().quadCount());
+      assertEquals(1, recorded.designMeshes().size());
       assertFalse(recorded.textured());
+      var mesh = recorded.designMeshes().getFirst();
+      assertEquals(reply.tiles().getFirst().key(), mesh.key());
+      assertEquals(tile.quads().count(), mesh.quadCount());
+      assertEquals(0, mesh.translucentQuads());
+      assertShade(mesh, faceAt(tile.quads(), new Point(7, 10, 7), 1), 255);
+      assertShade(mesh, faceAt(tile.quads(), new Point(7, 9, 7), 2), 204);
+      assertShade(mesh, faceAt(tile.quads(), new Point(5, 9, 7), 0), 153);
+      assertShade(mesh, faceAt(tile.quads(), new Point(2, 6, 3), 1), 128);
     }
+  }
+
+  private static SceneTile onlyTile(
+      RecordedServe serve, SceneClient.Tiles reply, SceneTile.Layer layer, int count)
+      throws Exception {
+    assertTrue(reply.assets().isEmpty());
+    assertEquals(1, reply.tiles().size());
+    var ref = reply.tiles().getFirst();
+    var tile = SceneTile.read(serve.siteRoot(), ref.path());
+    assertEquals(layer, ref.layer());
+    assertEquals(layer, tile.layer());
+    assertEquals(0, tile.tx());
+    assertEquals(0, tile.tz());
+    assertEquals(ref.quads(), tile.quads().count());
+    assertEquals(count, tile.quads().count());
+    assertTrue(tile.assets().isEmpty());
+    return tile;
+  }
+
+  private static void checkDesignMaterials(SceneTile.Quads quads) {
+    var tints = new HashSet<Integer>();
+    for (int q = 0; q < quads.count(); q++) {
+      assertEquals(0, quads.translucent(q));
+      assertEquals(0, quads.mark(q));
+      assertEquals(1, quads.shade(q));
+      assertEquals(-1, quads.texture(q));
+      assertTrue(quads.tint(q) >= 0 && quads.tint(q) != 0xFF00FF);
+      tints.add(quads.tint(q));
+    }
+    var stone = tintAt(quads, new Point(6, 1, 13), 1);
+    var sandstone = tintAt(quads, new Point(6, 2, 12), 1);
+    var granite = tintAt(quads, new Point(5, 2, 11), 1);
+    var oak = tintAt(quads, new Point(4, 3, 11), 2);
+    var darkPrismarine = tintAt(quads, new Point(7, 9, 5), 1);
+    var prismarine = tintAt(quads, new Point(7, 10, 7), 1);
+    assertEquals(tints, Set.of(stone, sandstone, granite, oak, darkPrismarine, prismarine));
+    assertEquals(granite, tintAt(quads, new Point(10, 2, 11), 1));
+    assertEquals(sandstone, tintAt(quads, new Point(7, 2, 11), 1));
+    assertEquals(oak, tintAt(quads, new Point(5, 3, 10), 0));
+    assertEquals(prismarine, tintAt(quads, new Point(7, 9, 7), 2));
+    assertEquals(darkPrismarine, tintAt(quads, new Point(2, 6, 3), 1));
+  }
+
+  private static int tintAt(SceneTile.Quads quads, Point corner, int axis) {
+    return quads.tint(faceAt(quads, corner, axis));
+  }
+
+  /// Opposite corners bound a unit face. The perpendicular axis stays fixed across them.
+  private static int faceAt(SceneTile.Quads quads, Point corner, int axis) {
+    long[] min = {corner.x(), corner.y(), corner.z()};
+    int match = -1;
+    for (int q = 0; q < quads.count(); q++) {
+      if (!matches(quads, q, min, axis)) continue;
+      assertEquals(-1, match, "Duplicate face at " + corner);
+      match = q;
+    }
+    assertTrue(match >= 0, "Missing face at " + corner);
+    return match;
+  }
+
+  private static boolean matches(SceneTile.Quads quads, int q, long[] min, int axis) {
+    for (int coordinate = 0; coordinate < 3; coordinate++) {
+      int a = quads.vertex(q, coordinate);
+      int b = quads.vertex(q, 10 + coordinate);
+      if (Math.min(a, b) != UNITS_PER_CELL * min[coordinate]
+          || Math.abs(a - b) != (coordinate == axis ? 0 : UNITS_PER_CELL)) return false;
+    }
+    return true;
+  }
+
+  private static void assertShade(TileMesh mesh, int quad, int shade) {
+    int flags =
+        mesh.vertices().getShort(quad * VertexLayout.BYTES_PER_QUAD + VertexLayout.OFFSET_FLAGS);
+    assertEquals(shade, VertexLayout.shade(flags));
   }
 
   private static String checkInspector(

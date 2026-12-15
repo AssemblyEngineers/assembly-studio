@@ -23,6 +23,7 @@ starter/lsp/pavilion/states/ready.json
 starter/serve/discovery.jsonl
 starter/serve/inspector.jsonl
 starter/serve/scene.jsonl
+starter/serve/scene/.ae/scene/tiles/6f108f0ca59b6575703c5ed19b15f1ea12cb5d39775b9c36f5ccb8ad5cdb4075.json
 starter/serve/scene/.ae/scene/tiles/bd3e99f1b26aaef132ebdb17aa628f471bde67707b0c3d1b36ca53ca3a49206d.json
 starter/sites/pavilion/pavilion.ae
 starter/sites/pavilion/site.ae

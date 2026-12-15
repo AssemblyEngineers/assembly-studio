@@ -337,6 +337,7 @@ class PackagedExampleTest {
                           component -> "inspectorElementName".equals(component.getName()));
               return name != null && "ridge".equals(name.getText());
             }));
+        SamplePreviewCapture.pickInlayInSide(workspace, view);
         closeWorkspace(workspace);
         return source + edit;
       } finally {

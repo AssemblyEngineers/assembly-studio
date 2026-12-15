@@ -1,6 +1,7 @@
 """Verify or regenerate the pavilion recordings with an already installed Engine."""
 
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 from itertools import groupby
 import json
@@ -19,6 +20,22 @@ DESIGNS = ("pavilion.ae", "site.ae")
 MIN_Y, HEIGHT, SIDE = -4, 32, 16
 TIMEOUT = 20
 SOURCE = "Pinned Engine, synthetic pavilion site"
+DESIGN_TINTS = {
+    "minecraft:polished_andesite": 0x999C9D,
+    "minecraft:smooth_sandstone": 0xDBC79C,
+    "minecraft:polished_granite": 0xAB725B,
+    "minecraft:dark_oak_planks": 0x614933,
+    "minecraft:dark_prismarine": 0x395A57,
+    "minecraft:prismarine_bricks": 0x608B7B,
+}
+
+
+@dataclass
+class DesignCapture:
+    compile: str
+    versions: dict[str, int]
+    blocks: dict[tuple[int, int, int], str]
+    element_count: int
 
 
 def json_bytes(value):
@@ -170,38 +187,113 @@ def catalog(engine, site):
     return {"findings": findings}
 
 
-def meadow_tint(vertices, unit):
-    corners = [vertices[index:index + 3] for index in range(0, 20, 5)]
-    axis = next(i for i in range(3) if all(p[i] == corners[0][i] for p in corners))
+def cube_face(vertices, unit):
+    raw = [vertices[i:i + 3] for i in range(0, 20, 5)]
+    if any(value % unit for corner in raw for value in corner):
+        raise ValueError(f"Expected a cell-aligned quad: {raw}")
+    corners = [tuple(value // unit for value in corner) for corner in raw]
+    bounds = list(zip(*corners))
+    cell = [min(values) for values in bounds]
+    size = [max(values) - low for values, low in zip(bounds, cell)]
+    if sorted(size) != [0, 1, 1] or len(set(corners)) != 4:
+        raise ValueError(f"Expected a unit cube face: {corners}")
+    axis = size.index(0)
     a, b = (axis + 1) % 3, (axis + 2) % 3
     p, q, r = corners[:3]
-    outward = (q[a] - p[a]) * (r[b] - p[b]) - (q[b] - p[b]) * (r[a] - p[a])
-    # Engine wound the quad outwards. Step just inside the solid cell to find its material.
-    cell = [sum(p[i] for p in corners) // (4 * unit) for i in range(3)]
-    if outward > 0:
+    normal = (q[a] - p[a]) * (r[b] - p[b]) - (q[b] - p[b]) * (r[a] - p[a])
+    # Winding gives the outward normal. On a positive face, the owning cell is one lower.
+    if normal > 0:
         cell[axis] -= 1
+    return tuple(cell), axis, normal
+
+
+def meadow_tint(face):
+    cell, axis, normal = face
     block = terrain(*cell)
-    if block == "grass_block" and axis == 1 and outward > 0:
+    if block == "grass_block" and axis == 1 and normal > 0:
         return 0x829E62 if cell[1] == 0 else 0x719450
     return {"grass_block": 0x788456, "dirt": 0x927659, "stone": 0x72746C}[block]
 
 
-def world_recording(serve, site, snapshot):
-    params = {"assets": None, "compile": None, "detail": 0, "layers": ["world"],
-              "region": {"min": [0, 0, 0], "max": [SIDE - 1, 0, SIDE - 1]},
-              "registry": None, "snapshot": snapshot[:12]}
-    exchange = serve.exchange("ae/scene/tiles", params)
-    ref, = exchange["result"]["tiles"]
-    path = ref["path"]
-    tile = json.loads((site / path).read_bytes())
+def design_tints(faces, blocks):
+    # Every outward face between a design cell and an empty design cell must occur exactly once.
+    remaining = set()
+    for cell in blocks:
+        for axis in range(3):
+            for normal in (-1, 1):
+                adjacent = list(cell)
+                adjacent[axis] += normal
+                if tuple(adjacent) not in blocks:
+                    remaining.add((cell, axis, normal))
+    tints = []
+    for face in faces:
+        if face not in remaining:
+            raise ValueError(f"Unexpected or duplicate design face: {face}")
+        remaining.remove(face)
+        tints.append(DESIGN_TINTS[blocks[face[0]]])
+    if remaining:
+        raise ValueError(f"Missing {len(remaining)} exposed design faces")
+    return tints
+
+
+def capture_tile(site, ref, layer):
+    tile = json.loads((site / ref["path"]).read_bytes())
     quads = tile["quads"]
-    if tile["textures"] or any(quads["translucent"]) or set(quads["tints"]) != {0xFF00FF}:
-        raise ValueError("Expected the Engine's opaque, untextured fallback cubes")
-    # The asset-free Engine uses magenta. Only RGB tints change in the published tile.
-    quads["tints"] = [meadow_tint(quads["vertices"][i:i + 20], tile["unit"])
-                      for i in range(0, len(quads["vertices"]), 20)]
-    return {"serve/scene.jsonl": json_bytes(exchange) + b"\n",
-            f"serve/scene/{path}": json_bytes(tile) + b"\n"}, ref["quads"]
+    if (tile["layer"] != layer or ref["layer"] != layer
+            or (tile["tx"], tile["tz"], tile["detail"]) != (0, 0, 0)):
+        raise ValueError(f"Expected one {layer} tile at the origin")
+    if (tile["assets"] is not None or tile["textures"]
+            or set(quads["textures"]) != {-1} or set(quads["translucent"]) != {0}
+            or set(quads["shades"]) != {1} or set(quads["tints"]) != {0xFF00FF}):
+        raise ValueError(f"Expected opaque, shaded {layer} fallback cubes without textures")
+    if layer == "design" and (tile["unknown"] or set(quads["marks"]) != {1}):
+        raise ValueError("Expected the pavilion design to contain only written cells")
+    vertices = quads["vertices"]
+    if len(vertices) != 20 * ref["quads"] or tile["count"] != ref["quads"]:
+        raise ValueError(f"Mismatched quad count for the {layer} tile")
+    faces = [cube_face(vertices[i:i + 20], tile["unit"]) for i in range(0, len(vertices), 20)]
+    return tile, faces
+
+
+def scene_recordings(serve, site, snapshot, design):
+    out = {}
+    exchanges = []
+    counts = {}
+    for layer, compile_token, top in (("world", None, 0),
+                                      ("design", design.compile, max(y for _, y, _ in design.blocks))):
+        params = {"assets": None, "compile": compile_token, "detail": 0, "layers": [layer],
+                  "region": {"min": [0, 0, 0], "max": [SIDE - 1, top, SIDE - 1]},
+                  "registry": None, "snapshot": snapshot[:12]}
+        exchange = serve.exchange("ae/scene/tiles", params)
+        result = exchange["result"]
+        versions = design.versions if layer == "design" else {}
+        if result["stale"] or result["compile"] != compile_token or result["versions"] != versions:
+            raise ValueError(f"Mismatched compile for the {layer} tile")
+        ref, = result["tiles"]
+        tile, faces = capture_tile(site, ref, layer)
+        if layer == "design":
+            tile["quads"]["tints"] = design_tints(faces, design.blocks)
+            # The live write mark mixes in a review color. The sample shows the finished material.
+            tile["quads"]["marks"] = [0] * len(faces)
+        else:
+            tile["quads"]["tints"] = [meadow_tint(face) for face in faces]
+        out[f"serve/scene/{ref['path']}"] = json_bytes(tile) + b"\n"
+        exchanges.append(exchange)
+        counts[layer] = ref["quads"]
+    out["serve/scene.jsonl"] = b"".join(json_bytes(line) + b"\n" for line in exchanges)
+    return out, counts
+
+
+def add_blocks(blocks, cells):
+    for run in cells["runs"]:
+        block = run["block"]
+        if run["role"] != "write" or run["length"] <= 0 or block not in DESIGN_TINTS:
+            raise ValueError(f"Expected a run of a pavilion material: {run}")
+        for x in range(run["x"], run["x"] + run["length"]):
+            point = (x, run["y"], run["z"])
+            if point in blocks:
+                raise ValueError(f"Overlapping pavilion cells at {point}")
+            blocks[point] = block
 
 
 def editor_recordings(serve, site, plan):
@@ -222,6 +314,7 @@ def editor_recordings(serve, site, plan):
 
     lsp = {"elements.json": elements}
     inspector = []
+    design = DesignCapture(elements["snapshot"], versions, {}, len(elements["elements"]))
     for element in elements["elements"]:
         target = {"path": element["path"], "start": element["range"]["start"]}
         exchange = serve.exchange("ae/workspace/members", target)
@@ -231,6 +324,7 @@ def editor_recordings(serve, site, plan):
         for reply in (exchange["result"], cells):
             if reply["stale"] or reply["snapshot"] != elements["snapshot"] or reply["versions"] != versions:
                 raise ValueError(f"Mismatched element snapshot for {element['name']}")
+        add_blocks(design.blocks, cells)
 
     status = next(f["params"] for f in reversed(serve.notices) if f["method"] == "ae/status"
                   and f["params"]["versions"] == versions)
@@ -249,7 +343,7 @@ def editor_recordings(serve, site, plan):
     lsp["registry.json"] = language_registry(inspector[0]["result"])
     out = {f"lsp/pavilion/{path}": json_bytes(value) + b"\n" for path, value in lsp.items()}
     out["serve/inspector.jsonl"] = b"".join(json_bytes(line) + b"\n" for line in inspector)
-    return out, len(inspector), status["checks"]
+    return out, design, status["checks"]
 
 
 def record(engine, site):
@@ -270,8 +364,8 @@ def record(engine, site):
                           stdout=subprocess.PIPE) as child:
         serve = Serve(child)
         try:
-            out, elements, checks = editor_recordings(serve, site, plan)
-            scene, quads = world_recording(serve, site, snapshot)
+            out, design, checks = editor_recordings(serve, site, plan)
+            scene, quads = scene_recordings(serve, site, snapshot, design)
             out.update(scene)
             out["serve/discovery.jsonl"] = b"".join(
                 json_bytes(serve.exchange(method)) + b"\n" for method in ("ae/tool/list", "ae/job/list"))
@@ -288,8 +382,8 @@ def record(engine, site):
     print("ae serve", *context)
     print("  Passed " + ", ".join(check["name"] for check in checks) + " with zero findings")
     print("ae --json plan", *context)
-    print(f"  {plan['plan_id']}: {elements} elements, {changes} changed cells, zero findings")
-    print(f"ae/scene/tiles: one tile, {quads} world quads")
+    print(f"  {plan['plan_id']}: {design.element_count} elements, {changes} changed cells, zero findings")
+    print(f"ae/scene/tiles: {quads['world']} world quads, {quads['design']} design quads")
     return out
 
 

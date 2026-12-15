@@ -2,14 +2,21 @@ package org.assemblyengine.studio.view3d;
 
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.beans.PropertyChangeListener;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
 import org.assemblyengine.studio.workspace.WorkspaceView;
@@ -71,6 +78,33 @@ public final class SamplePreviewCapture {
             }),
         "the recorded terrain in Top");
     write(directory.resolve(file + "-top.png"), onEdt(() -> paint(workspace)));
+    writeSide(workspace, view, directory.resolve(file + "-side.png"));
+  }
+
+  private static void writeSide(WorkspaceView workspace, View3dPane view, Path file)
+      throws Exception {
+    var projected = new CompletableFuture<Void>();
+    var slice = view.sliceView();
+    PropertyChangeListener listener =
+        event -> {
+          if (slice.mode() == SchematicView.Mode.ELEVATION
+              && event.getNewValue() instanceof List<?> patches
+              && !patches.isEmpty()) projected.complete(null);
+        };
+    onEdt(() -> {
+      slice.addPropertyChangeListener("worldPatches", listener);
+      return null;
+    });
+    try {
+      onEdt(() -> side(workspace, view));
+      projected.get(10, TimeUnit.SECONDS);
+      write(file, onEdt(() -> paint(workspace)));
+    } finally {
+      onEdt(() -> {
+        slice.removePropertyChangeListener("worldPatches", listener);
+        return null;
+      });
+    }
   }
 
   private static void awaitFrame(View3dPane view) throws Exception {
@@ -84,7 +118,7 @@ public final class SamplePreviewCapture {
     if (!view.awaitRest(5000)) throw new AssertionError("The sample render did not settle");
   }
 
-  /// Picks the finished roof in the actual viewport. Its top face is at Y 10.
+  /// Checks the pointer readout and picks the finished roof at the same screen position.
   public static void pickRoof(WorkspaceView workspace, View3dPane view) throws Exception {
     onEdt(() -> {
       workspace.run("scene.mode-3d");
@@ -95,9 +129,53 @@ public final class SamplePreviewCapture {
       double depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
       double px = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;
       double py = (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / depth;
-      view.click((int) ((1 + px) * width / 2), (int) ((1 - py) * height / 2));
+      int screenX = (int) ((1 + px) * width / 2), screenY = (int) ((1 - py) * height / 2);
+      view.dispatchEvent(
+          new MouseEvent(
+              view, MouseEvent.MOUSE_MOVED, 0, 0, screenX, screenY, 0, false, MouseEvent.NOBUTTON));
+      view.restPointerForTest();
+      var point = view.pointedCell().orElseThrow();
+      if (point.y() != 9 || !view.readoutText().contains("Design cell of ridge"))
+        throw new AssertionError("The roof pointer reached " + point + ": " + view.readoutText());
+      view.click(screenX, screenY);
       return null;
     });
+  }
+
+  /// The cross-section picks the authored inlay from the element cells.
+  public static void pickInlayInSide(WorkspaceView workspace, View3dPane view) throws Exception {
+    onEdt(() -> {
+      var slice = side(workspace, view);
+      var cell = new Point(10, 1, 8);
+      var screen = slice.placementPixel(cell.x(), cell.y(), cell.z());
+      int x = (int) screen[0], y = (int) screen[1];
+      slice.dispatchEvent(
+          new MouseEvent(
+              slice,
+              MouseEvent.MOUSE_PRESSED,
+              0,
+              InputEvent.BUTTON1_DOWN_MASK,
+              x,
+              y,
+              1,
+              false,
+              MouseEvent.BUTTON1));
+      slice.dispatchEvent(
+          new MouseEvent(
+              slice, MouseEvent.MOUSE_RELEASED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+      if (!"east_inlay".equals(slice.selected()))
+        throw new AssertionError("Side selected " + slice.selected());
+      return null;
+    });
+  }
+
+  private static SchematicView side(WorkspaceView workspace, View3dPane view) {
+    var slice = view.sliceView();
+    slice.setSectionZ(8);
+    workspace.run("scene.mode-elevation");
+    layout(workspace);
+    slice.fit();
+    return slice;
   }
 
   private static void await(Callable<Boolean> done, String description) throws Exception {
