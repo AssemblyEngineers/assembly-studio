@@ -1,0 +1,56 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.List;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.settings.SiteState;
+
+/// The active observation of one site. A newly completed run or a deliberate stage choice can
+/// change the active plan. Replaying the run history after reopening a site cannot undo a choice.
+final class PlanConfirmations {
+  private SiteState.Planned active;
+  private long lastRun;
+
+  PlanConfirmations(SiteState.Planned saved) {
+    active = saved;
+  }
+
+  SiteState.Planned active() {
+    return active;
+  }
+
+  void finished(long run, SiteState.Planned observed) {
+    if (run <= lastRun || observed == null) return;
+    lastRun = run;
+    if (active == null
+        || observed.createdAt() >= active.latestConfirmationAt()
+            && !active.alreadyObserved(observed)) active = observed.retaining(active);
+  }
+
+  boolean choose(SiteState.Planned choice) {
+    if (active == null || !active.alreadyObserved(choice)) return false;
+    if (!active.planId().equals(choice.planId())) active = choice.retaining(active);
+    return true;
+  }
+
+  /// A legacy run with exact input evidence can learn the stage from the same manifest. A modern
+  /// run with an unverified stage already failed to establish that evidence.
+  void learnOrigin(SiteState.Planned exact, PlanInspection.Result inspected) {
+    if (exact == null
+        || !exact.equals(active)
+        || exact.stageChoice() != null
+        || !exact.hasExactInputs()
+        || inspected.manifest() == null
+        || !exact.planId().equals(inspected.manifest().planId())
+        || !exact.manifestFingerprint().equals(inspected.version())) return;
+    active = exact.withStage(inspectedStage(inspected.manifest()), List.of());
+  }
+
+  static SiteState.StageChoice inspectedStage(PlanInspection.Manifest manifest) {
+    return new SiteState.StageChoice(
+        manifest.staging().map(PlanInspection.Staging::maxCells).orElse(0));
+  }
+
+  static String stageArgument(int limit) {
+    return limit == 0 ? "" : Integer.toString(limit);
+  }
+}

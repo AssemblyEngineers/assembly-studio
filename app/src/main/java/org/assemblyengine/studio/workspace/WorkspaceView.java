@@ -248,13 +248,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private CommandFlow.Facts commandFacts = CommandFlow.Facts.EMPTY;
   private boolean siteFilesLoaded;
   private boolean inspectingPlan;
-  private SiteState.Planned confirmedPlan;
+  private final PlanConfirmations confirmations;
   private SiteServerChoice serverChoice;
   // The window's bounds and the screens, read when the site's state is saved; null until the
   // window has been placed, so a window that never opened saves no place for its site.
   private Supplier<Rectangle> windowBounds;
   private Supplier<List<WindowPlacement.Screen>> screens;
-  private long lastPlanConfirmationEntry;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> followedFetches = new HashSet<>();
   private SiteArtifacts.Snapshot siteArtifacts = new SiteArtifacts.Snapshot(List.of(), List.of());
@@ -485,6 +484,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tasks = createTasksPopover();
     status.setEngine(serverStatus.control());
     memory = openSiteMemory(siteMemory);
+    confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
     initializeRememberedChoices();
     restorable = restorableTabs(siteMemory);
     this.engines = resolveWorkspaceEngine(engines);
@@ -624,7 +624,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void initializeRememberedChoices() {
-    confirmedPlan = memory == null ? null : memory.saved().planned();
     serverChoice =
         new SiteServerChoice(
             memory,
@@ -2637,7 +2636,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   PlanFreshness planFreshness() {
-    return new PlanFreshness(commandFacts, siteArtifacts, confirmedPlan, usedInputs());
+    return new PlanFreshness(commandFacts, siteArtifacts, confirmations.active(), usedInputs());
   }
 
   private PlanOutOfDate planOutOfDate(String id) {
@@ -2851,17 +2850,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void rememberFinishedPlans() {
-    for (var entry : localCommandRuns.history(site.root(), "planGeneration")) {
-      if (entry.id <= lastPlanConfirmationEntry || entry.running()) continue;
-      var planned = entry.planConfirmation();
-      if (planned != null) {
-        lastPlanConfirmationEntry = entry.id;
-        if (confirmedPlan == null || planned.createdAt() >= confirmedPlan.createdAt()) {
-          confirmedPlan = planned;
-          if (memory != null) memory.update(state -> state.withPlanned(planned));
-        }
-      }
-    }
+    for (var entry : localCommandRuns.history(site.root(), "planGeneration"))
+      if (!entry.running()) confirmations.finished(entry.id, entry.planConfirmation());
+    savePlanConfirmation();
+  }
+
+  private void savePlanConfirmation() {
+    var active = confirmations.active();
+    if (memory != null && !Objects.equals(active, memory.state().planned()))
+      memory.update(state -> state.withPlanned(active));
   }
 
   /// Runs on the EDT after the site's files changed on disk or a command finished. Open tabs follow
@@ -2918,7 +2915,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     if (extensions != null && lsp instanceof LanguageServerSession session) session.designChanged();
     artifactReads.refresh(
-        confirmedPlan,
+        confirmations.active(),
         memory == null ? SiteState.empty() : memory.state(),
         usedInputs().snapshot(),
         files.discovery(),
@@ -2973,7 +2970,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       ((LanguageConnectionPanel) languageDialog.getContentPane()).refreshStored();
     planPane.refreshRenders();
     view3d.renders().refresh();
-    var newest = siteArtifacts.plans().isEmpty() ? null : siteArtifacts.plans().getFirst().id();
+    var newest = defaultSavedPlan();
     // A plan read while it was being written reads as not valid. Its files have
     // changed since, so until it is read whole it is read again, and a read under way
     // may be of the files as they were.
@@ -2984,6 +2981,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         && !inspectingPlan) showDefaultPlan(newest);
     refreshCommandAvailability();
     commandForms.refresh();
+  }
+
+  private String defaultSavedPlan() {
+    var confirmed = confirmations.active();
+    if (confirmed != null && !confirmed.alternatives().isEmpty()) {
+      var active = planFreshness().currentPlan(editor.hasUnsavedDesignFiles());
+      if (confirmed.planId().equals(active)) return active;
+    }
+    return siteArtifacts.plans().isEmpty() ? null : siteArtifacts.plans().getFirst().id();
   }
 
   private boolean displayedPlanReplaced() {
@@ -4922,14 +4928,33 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  void openMatchingPlan(SiteArtifactReads.PlanDisplay display) {
+  void openMatchingPlan(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay display) {
     if (disposed) return;
+    var previous = confirmations.active();
+    if (!confirmations.choose(confirmation)) return;
     var id = display.plan().manifest().planId();
+    if (previous != confirmations.active()) {
+      var saved = planFreshness().plan(id);
+      savePlanConfirmation();
+      commandFacts =
+          commandFacts.preferring(
+              saved, CommandFlowFacts.lastMadeFrom(saved, confirmations.active()));
+      // A catalog already reading the previous active choice must not replace this decision.
+      if (artifactReads.scanning()) refreshArtifacts();
+    }
     artifactReads.clearDetails();
     selectedReceiptId = null;
     if (planPane.isReceiptShowing()) planPane.clearPlan();
     showPlanDisplay(id, true, display, null);
     planResult(id, "Opened the saved plan with these inputs.");
+  }
+
+  void observeStageOrigin(CommandForm.Selection selection) {
+    var freshness = planFreshness();
+    var target = selection.target();
+    if (!target.id().equals(freshness.stagingPlan())) return;
+    confirmations.learnOrigin(freshness.exactConfirmation(target), selection.plan());
+    savePlanConfirmation();
   }
 
   /// Keeps a result that names `plan` in the status bar until the builder dismisses it, another

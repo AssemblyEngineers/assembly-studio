@@ -94,6 +94,60 @@ class SiteStateStoreTest {
   }
 
   @Test
+  void eachStageChoiceRoundTripsWithItsOwnTimeAndManifest() throws Exception {
+    var store = SiteStateStore.open(root(), site("one"));
+    var first = staged(0, "a", "b", "c");
+    var recent = staged(5, "a", "b", "c").retaining(first);
+    store.save(SiteState.empty().withPlanned(recent));
+    var restored = store.load().planned();
+    assertEquals(recent, restored);
+    assertEquals(first, restored.confirmationOf(restored.alternatives().getFirst()));
+
+    var text = Files.readString(store.file());
+    Files.writeString(store.file(), text.replace(first.manifestFingerprint(), "unknown"));
+    assertEquals(staged(5, "a", "b", "c"), store.load().planned());
+  }
+
+  @Test
+  void unavailableStageEvidenceDoesNotLoadAsALegacyConfirmation() throws Exception {
+    var store = SiteStateStore.open(root(), site("one"));
+    var unknown = staged(5, "a", "b", "c").withStage(SiteState.StageChoice.UNKNOWN, List.of());
+    store.save(SiteState.empty().withPlanned(unknown));
+    assertEquals(unknown, store.load().planned());
+  }
+
+  @Test
+  void stageChoicesAreBoundedAndOnlyFollowTheSameExactInputs() {
+    var current = staged(0, "a", "b", "c");
+    int count = SiteState.Planned.MAX_ALTERNATIVES + 2;
+    for (int limit = 1; limit <= count; limit++)
+      current = staged(limit, "a", "b", "c").retaining(current);
+    assertEquals(SiteState.Planned.MAX_ALTERNATIVES, current.alternatives().size());
+    assertEquals(count - 1, current.alternatives().getFirst().stageLimit());
+    assertEquals(2, current.alternatives().getLast().stageLimit());
+
+    var older = current.confirmationOf(current.alternatives().getLast()).retaining(current);
+    assertEquals(current.createdAt(), older.latestConfirmationAt());
+    assertTrue(older.alreadyObserved(staged(count, "a", "b", "c")));
+    assertTrue(staged(5, "d", "b", "c").retaining(current).alternatives().isEmpty());
+    assertTrue(staged(5, "a", "d", "c").retaining(current).alternatives().isEmpty());
+    assertTrue(staged(5, "a", "b", "d").retaining(current).alternatives().isEmpty());
+  }
+
+  private static SiteState.Planned staged(
+      int limit, String design, String snapshot, String registry) {
+    String id = "p-%016x".formatted(limit);
+    return new SiteState.Planned(
+            id,
+            design.repeat(64),
+            limit + 1L,
+            snapshot.repeat(64),
+            registry.repeat(64),
+            "sha256:" + "%064x".formatted(limit))
+        .withStage(new SiteState.StageChoice(limit), List.of());
+  }
+
+  @Test
   void onlyTheNewestDatesAreKept() {
     var many = new java.util.HashMap<String, SiteState.Dated>();
     for (int i = 0; i < SiteState.MAX_DATES + 10; i++)

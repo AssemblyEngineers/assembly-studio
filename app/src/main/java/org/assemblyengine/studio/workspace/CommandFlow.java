@@ -82,6 +82,10 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
       return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.of());
     }
 
+    Facts preferring(SiteArtifacts.Plan plan, Inputs madeFrom) {
+      return new Facts(snapshots, registry, plan.id(), plan.applied(), madeFrom, designs);
+    }
+
     Facts checkingDesign(Set<String> affected) {
       if (affected.stream().allMatch(id -> design(id) == PlanDesignMatch.CHECKING)) return this;
       var pending = new HashMap<>(designs);

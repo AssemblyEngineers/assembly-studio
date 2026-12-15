@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.settings;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +27,7 @@ import java.util.Map;
 /// @param view the 3D view's camera and display options, or null when it was never saved
 /// @param layers which layers of the 3D view are shown
 /// @param tabs the open editor tabs
-/// @param planned the last plan observed after Create plan, with saved input identity when known
+/// @param planned the active plan confirmation and its exact alternatives for the same inputs
 /// @param window where the site's window was, or null when it was never saved
 /// @param dates when Studio confirmed a plan or first saw a receipt, by the plan or receipt id. The
 ///   run history those come from lasts only while Studio runs, and a file's own time moves when the
@@ -165,24 +168,56 @@ public record SiteState(
   ///   older preferences that recorded only a hash of the design files
   /// @param designFingerprint the saved inputs confirmed by that run, or null if Studio could
   ///   identify the returned manifest but could not confirm the run's inputs
+  /// @param stageChoice the stage evidence from this run, or null for older preferences
+  /// @param alternatives stage choices with the same design and world inputs, newest confirmations
+  ///   first. Each key identifies the manifest observed for its own run.
   public record Planned(
       String planId,
       String designFingerprint,
       long createdAt,
       String snapshot,
       String registry,
-      String manifestFingerprint) {
+      String manifestFingerprint,
+      StageChoice stageChoice,
+      List<StageVariant> alternatives) {
+    public static final int MAX_ALTERNATIVES = 8;
+
     public Planned {
-      if (planId == null
-          || !planId.matches("p-[0-9a-f]{16}")
-          || (designFingerprint == null
-              ? manifestFingerprint == null
-              : !designFingerprint.matches("[0-9a-f]{64}"))
+      if (!validId(planId)
           || createdAt < 0
-          || snapshot != null && !snapshot.matches("[0-9a-f]{64}")
-          || registry != null && !registry.matches("[0-9a-f]{64}")
-          || manifestFingerprint != null && !manifestFingerprint.matches("sha256:[0-9a-f]{64}"))
+          || !optionalDigest(designFingerprint)
+          || !optionalDigest(snapshot)
+          || !optionalDigest(registry)
+          || (manifestFingerprint == null
+              ? designFingerprint == null
+              : !validManifest(manifestFingerprint)))
         throw new IllegalArgumentException("Invalid plan confirmation");
+      var limit = stageChoice == null ? null : stageChoice.limit();
+      if (limit != null
+          && (designFingerprint == null
+              || snapshot == null
+              || registry == null
+              || manifestFingerprint == null))
+        throw new IllegalArgumentException("A stage choice needs an exact plan confirmation");
+      alternatives = limit == null ? List.of() : bounded(planId, limit, alternatives);
+    }
+
+    public Planned(
+        String planId,
+        String designFingerprint,
+        long createdAt,
+        String snapshot,
+        String registry,
+        String manifestFingerprint) {
+      this(
+          planId,
+          designFingerprint,
+          createdAt,
+          snapshot,
+          registry,
+          manifestFingerprint,
+          null,
+          List.of());
     }
 
     public Planned(
@@ -193,6 +228,132 @@ public record SiteState(
     public Planned(String planId, String designFingerprint, long createdAt) {
       this(planId, designFingerprint, createdAt, null, null);
     }
+
+    public Integer stageLimit() {
+      return stageChoice == null ? null : stageChoice.limit();
+    }
+
+    public boolean hasExactInputs() {
+      return designFingerprint != null
+          && snapshot != null
+          && registry != null
+          && manifestFingerprint != null;
+    }
+
+    public Planned withStage(StageChoice choice, List<StageVariant> saved) {
+      return new Planned(
+          planId,
+          designFingerprint,
+          createdAt,
+          snapshot,
+          registry,
+          manifestFingerprint,
+          choice,
+          saved);
+    }
+
+    /// A change of inputs starts a new set. Selecting an earlier choice keeps each observation's
+    /// original time, including for the previously active choice.
+    public Planned retaining(Planned previous) {
+      if (!sharesStageInputs(previous)) return this;
+      var recent = new ArrayList<StageVariant>();
+      recent.add(previous.stageKey());
+      recent.addAll(previous.alternatives);
+      recent.sort(Comparator.comparingLong(StageVariant::createdAt).reversed());
+      return withStage(stageChoice, recent);
+    }
+
+    /// An earlier confirmation can become active without replaying completed runs on reopen.
+    public long latestConfirmationAt() {
+      return alternatives.stream().mapToLong(StageVariant::createdAt).reduce(createdAt, Math::max);
+    }
+
+    public boolean alreadyObserved(Planned run) {
+      if (!sharesStageInputs(run)) return equals(run);
+      var key = run.stageKey();
+      return key.equals(stageKey()) || alternatives.contains(key);
+    }
+
+    public Planned confirmationOf(StageVariant variant) {
+      if (!alternatives.contains(variant))
+        throw new IllegalArgumentException("Unknown stage choice");
+      return new Planned(
+          variant.planId(),
+          designFingerprint,
+          variant.createdAt(),
+          snapshot,
+          registry,
+          variant.manifestFingerprint(),
+          new StageChoice(variant.stageLimit()),
+          List.of());
+    }
+
+    private boolean sharesStageInputs(Planned other) {
+      return stageLimit() != null
+          && other != null
+          && other.stageLimit() != null
+          && designFingerprint.equals(other.designFingerprint)
+          && snapshot.equals(other.snapshot)
+          && registry.equals(other.registry);
+    }
+
+    private StageVariant stageKey() {
+      return new StageVariant(planId, manifestFingerprint, createdAt, stageChoice.limit());
+    }
+
+    private static List<StageVariant> bounded(
+        String active, int limit, List<StageVariant> alternatives) {
+      var ids = new HashSet<>(List.of(active));
+      var limits = new HashSet<>(List.of(limit));
+      var kept = new ArrayList<StageVariant>();
+      for (var variant : alternatives) {
+        if (kept.size() == MAX_ALTERNATIVES) break;
+        if (ids.contains(variant.planId()) || limits.contains(variant.stageLimit())) continue;
+        ids.add(variant.planId());
+        limits.add(variant.stageLimit());
+        kept.add(variant);
+      }
+      return List.copyOf(kept);
+    }
+  }
+
+  /// Zero records a plan made as a single stage. An unverified choice is distinct from a legacy
+  /// confirmation that predates stage evidence.
+  public record StageChoice(Integer limit) {
+    public static final StageChoice UNKNOWN = new StageChoice(null);
+
+    public StageChoice {
+      if (limit != null && !validStageLimit(limit))
+        throw new IllegalArgumentException("Invalid stage limit");
+    }
+  }
+
+  /// A key for another confirmed generation under the enclosing plan's exact input identity.
+  public record StageVariant(
+      String planId, String manifestFingerprint, long createdAt, int stageLimit) {
+    public StageVariant {
+      if (!validId(planId)
+          || !validManifest(manifestFingerprint)
+          || createdAt < 0
+          || !validStageLimit(stageLimit))
+        throw new IllegalArgumentException("Invalid stage choice");
+    }
+  }
+
+  private static boolean validId(String planId) {
+    return planId != null && planId.matches("p-[0-9a-f]{16}");
+  }
+
+  private static boolean validManifest(String fingerprint) {
+    return fingerprint != null && fingerprint.matches("sha256:[0-9a-f]{64}");
+  }
+
+  private static boolean optionalDigest(String digest) {
+    return digest == null || digest.matches("[0-9a-f]{64}");
+  }
+
+  private static boolean validStageLimit(int limit) {
+    return limit >= 0 && limit <= 2_000_000;
   }
 
   /// A box of chunks in one dimension, as `ae fetch` takes it.

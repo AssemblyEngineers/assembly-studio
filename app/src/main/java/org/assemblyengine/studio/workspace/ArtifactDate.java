@@ -77,8 +77,11 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
             id,
             new ArtifactDate(Instant.ofEpochMilli(date.at()), date.source().label, date.inPlace()));
     });
-    if (saved != null && holdsForPlan(saved, plans))
-      dates.merge(saved.planId(), plan(saved.planId(), null, saved), ArtifactDate::later);
+    if (saved != null) {
+      recordConfirmation(dates, saved, plans);
+      for (var variant : saved.alternatives())
+        recordConfirmation(dates, saved.confirmationOf(variant), plans);
+    }
     for (var entry : local.history(site, "planGeneration")) {
       var plan = entry.planConfirmation();
       if (plan != null && holdsForPlan(plan, plans)) {
@@ -104,6 +107,14 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
     return Map.copyOf(dates);
   }
 
+  private static void recordConfirmation(
+      Map<String, ArtifactDate> dates,
+      SiteState.Planned saved,
+      Map<String, SiteArtifacts.Plan> plans) {
+    if (holdsForPlan(saved, plans))
+      dates.merge(saved.planId(), plan(saved.planId(), null, saved), ArtifactDate::later);
+  }
+
   private static boolean holdsForPlan(
       SiteState.Planned observed, Map<String, SiteArtifacts.Plan> plans) {
     if (plans == null) return true;
@@ -116,8 +127,13 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
       SiteState.Planned saved,
       Map<String, SiteArtifacts.Plan> plans) {
     if (plans == null) return true;
-    if (saved != null && saved.planId().equals(id) && date.at() == saved.createdAt())
-      return holdsForPlan(saved, plans);
+    if (saved != null) {
+      if (saved.planId().equals(id) && date.at() == saved.createdAt())
+        return holdsForPlan(saved, plans);
+      for (var variant : saved.alternatives())
+        if (variant.planId().equals(id) && variant.createdAt() == date.at())
+          return holdsForPlan(saved.confirmationOf(variant), plans);
+    }
     var plan = plans.get(id);
     return plan == null || plan.modified().toEpochMilli() <= date.at();
   }

@@ -30,12 +30,15 @@ record PlanDesignMatches(SiteArtifacts.Plan preferred, Map<String, PlanDesignMat
             .filter(plan -> saved != null && saved.planId().equals(plan.id()))
             .findFirst()
             .orElse(null);
-    var confirmation = confirmed == null ? null : disk.confirmed(confirmed, saved);
+    var confirmation = disk.confirmed(confirmed, CommandFlowFacts.confirmation(confirmed, saved));
     var preferred = confirmation != null && confirmation.confirmed() ? confirmed : plans.getFirst();
     var matches = new HashMap<String, PlanDesignMatch>();
     for (var plan : plans) {
-      if (plan == confirmed && confirmation != null) matches.put(plan.id(), confirmation);
-      else matches.put(plan.id(), disk.compare(plan, preferred, confirmation));
+      var match =
+          plan == confirmed
+              ? confirmation
+              : disk.confirmed(plan, CommandFlowFacts.confirmation(plan, saved));
+      matches.put(plan.id(), match == null ? disk.compare(plan, preferred, confirmation) : match);
     }
     return new PlanDesignMatches(preferred, Map.copyOf(matches));
   }
@@ -45,6 +48,9 @@ record PlanDesignMatches(SiteArtifacts.Plan preferred, Map<String, PlanDesignMat
     private final List<Path> designs;
     private final Optional<Instant> sourceTime;
     private final Map<String, Optional<Instant>> dataTimes = new HashMap<>();
+    // Every exact confirmation in this read shares one design fingerprint. Identical dependency
+    // lists need one comparison, even when their manifests describe different stages.
+    private final Map<List<String>, PlanDesignMatch> exact = new HashMap<>();
 
     Comparison(Path site, List<Path> designs) {
       this.site = site;
@@ -60,15 +66,28 @@ record PlanDesignMatches(SiteArtifacts.Plan preferred, Map<String, PlanDesignMat
       }
     }
 
-    /// Null means a different generation, so only that newer manifest's evidence applies.
+    /// The caller has already matched the generation before giving its confirmation to this read.
     PlanDesignMatch confirmed(SiteArtifacts.Plan plan, SiteState.Planned saved) {
-      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
-      if (CommandFlowFacts.confirmation(plan, saved) == null) return null;
+      if (saved == null) return null;
       var fingerprint = saved.designFingerprint();
       if (fingerprint == null) return PlanDesignMatch.UNCONFIRMED;
+      if (plan.designInputs() == null) return PlanDesignMatch.UNKNOWN;
+      if (saved.manifestFingerprint() != null)
+        return exact.computeIfAbsent(
+            plan.designInputs().dataFiles(),
+            ignored -> matchBytes(plan.designInputs(), fingerprint));
       try {
-        if (saved.manifestFingerprint() == null) return legacy(plan, saved);
-        return matchesBytes(site, designs, plan.designInputs(), fingerprint)
+        return legacy(plan, saved);
+      } catch (NoSuchFileException deleted) {
+        return PlanDesignMatch.CHANGED;
+      } catch (IOException | SecurityException unreadable) {
+        return PlanDesignMatch.UNREADABLE;
+      }
+    }
+
+    private PlanDesignMatch matchBytes(PlanDesignInputs manifest, String fingerprint) {
+      try {
+        return matchesBytes(site, designs, manifest, fingerprint)
             ? PlanDesignMatch.CONFIRMED
             : PlanDesignMatch.CHANGED;
       } catch (NoSuchFileException deleted) {

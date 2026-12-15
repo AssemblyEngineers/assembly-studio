@@ -83,15 +83,12 @@ record PlanFreshness(
   }
 
   SiteState.Planned exactConfirmation(CommandTarget target) {
-    if (facts.design(target.id()) != PlanDesignMatch.CONFIRMED || confirmed == null) return null;
-    var inputs = new CommandFlow.Inputs(confirmed.snapshot(), confirmed.registry());
-    return inputs.complete()
-            && inputs.equals(used)
-            && target.id().equals(confirmed.planId())
-            && target.version() != null
-            && target.version().equals(confirmed.manifestFingerprint())
-        ? confirmed
-        : null;
+    if (facts.design(target.id()) != PlanDesignMatch.CONFIRMED || !used.complete()) return null;
+    var saved = CommandFlowFacts.confirmation(plan(target.id()), confirmed);
+    if (saved == null
+        || target.version() == null
+        || !target.version().equals(saved.manifestFingerprint())) return null;
+    return used.equals(new CommandFlow.Inputs(saved.snapshot(), saved.registry())) ? saved : null;
   }
 
   /// The current design can have a pending step while a saved plan is still open for review.

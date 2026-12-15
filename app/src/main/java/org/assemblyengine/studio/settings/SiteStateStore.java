@@ -243,16 +243,50 @@ public final class SiteStateStore {
             && !(map.get("manifestFingerprint") instanceof String))
         || !(map.get("createdAt") instanceof Long time)) return null;
     try {
-      return new SiteState.Planned(
-          id,
-          (String) map.get("designFingerprint"),
-          time,
-          map.get("snapshot") instanceof String snapshot ? snapshot : null,
-          map.get("registry") instanceof String registry ? registry : null,
-          (String) map.get("manifestFingerprint"));
+      var confirmation =
+          new SiteState.Planned(
+              id,
+              (String) map.get("designFingerprint"),
+              time,
+              map.get("snapshot") instanceof String snapshot ? snapshot : null,
+              map.get("registry") instanceof String registry ? registry : null,
+              (String) map.get("manifestFingerprint"));
+      return plannedStages(confirmation, map);
     } catch (IllegalArgumentException invalid) {
       return null;
     }
+  }
+
+  private static SiteState.Planned plannedStages(SiteState.Planned confirmation, Map<?, ?> fields) {
+    if (!fields.containsKey("stageLimit")) return confirmation;
+    try {
+      if (fields.get("stageLimit") instanceof Long limit)
+        return confirmation.withStage(
+            new SiteState.StageChoice(Math.toIntExact(limit)),
+            stageVariants(fields.get("alternatives")));
+    } catch (ArithmeticException | IllegalArgumentException invalid) {
+      // An invalid choice cannot turn into stage evidence after another read of the plan.
+    }
+    return confirmation.withStage(SiteState.StageChoice.UNKNOWN, List.of());
+  }
+
+  private static List<SiteState.StageVariant> stageVariants(Object value) {
+    if (!(value instanceof List<?> entries)) return List.of();
+    var variants = new ArrayList<SiteState.StageVariant>();
+    for (var entry :
+        entries.subList(0, Math.min(entries.size(), SiteState.Planned.MAX_ALTERNATIVES))) {
+      if (!(entry instanceof Map<?, ?> fields)
+          || !(fields.get("planId") instanceof String id)
+          || !(fields.get("manifestFingerprint") instanceof String version)
+          || !(fields.get("createdAt") instanceof Long createdAt)
+          || !(fields.get("stageLimit") instanceof Long limit)) continue;
+      try {
+        variants.add(new SiteState.StageVariant(id, version, createdAt, Math.toIntExact(limit)));
+      } catch (ArithmeticException | IllegalArgumentException invalid) {
+        // Other choices still have their own evidence.
+      }
+    }
+    return List.copyOf(variants);
   }
 
   /// Only an absolute path is kept: a relative one would mean a different file in each folder
@@ -542,21 +576,7 @@ public final class SiteStateStore {
     top.putAll(viewFields(state, true));
     top.put("tabs", tabFields(state.tabs()));
     if (state.planned() != null) top.put("planned", plannedFields(state.planned()));
-    if (!state.dates().isEmpty()) {
-      var dates = new LinkedHashMap<String, Object>();
-      state
-          .dates()
-          .forEach((id, date) -> {
-            var saved = new LinkedHashMap<String, Object>();
-            saved.put("at", date.at());
-            saved.put(
-                "source", date.source() == SiteState.DateSource.CONFIRMED ? "confirmed" : "seen");
-            if (!date.receipt().isEmpty()) saved.put("receipt", date.receipt());
-            if (date.inPlace()) saved.put("inPlace", true);
-            dates.put(id, saved);
-          });
-      top.put("dates", dates);
-    }
+    if (!state.dates().isEmpty()) top.put("dates", dateFields(state.dates()));
     if (state.window() != null) {
       var window = bounds(state.window().bounds());
       window.put("screen", bounds(state.window().screen()));
@@ -565,6 +585,19 @@ public final class SiteStateStore {
     var out = new StringBuilder();
     write(out, top, 0);
     return out.append('\n').toString();
+  }
+
+  private static Map<String, Object> dateFields(Map<String, SiteState.Dated> dates) {
+    var fields = new LinkedHashMap<String, Object>();
+    dates.forEach((id, date) -> {
+      var saved = new LinkedHashMap<String, Object>();
+      saved.put("at", date.at());
+      saved.put("source", date.source() == SiteState.DateSource.CONFIRMED ? "confirmed" : "seen");
+      if (!date.receipt().isEmpty()) saved.put("receipt", date.receipt());
+      if (date.inPlace()) saved.put("inPlace", true);
+      fields.put(id, saved);
+    });
+    return fields;
   }
 
   private static Map<String, Object> plannedFields(SiteState.Planned planned) {
@@ -577,6 +610,23 @@ public final class SiteStateStore {
     if (planned.registry() != null) saved.put("registry", planned.registry());
     if (planned.manifestFingerprint() != null)
       saved.put("manifestFingerprint", planned.manifestFingerprint());
+    if (planned.stageChoice() != null)
+      saved.put(
+          "stageLimit",
+          planned.stageLimit() == null ? "unknown" : planned.stageLimit().longValue());
+    if (!planned.alternatives().isEmpty())
+      saved.put(
+          "alternatives",
+          planned.alternatives().stream().map(SiteStateStore::stageFields).toList());
+    return saved;
+  }
+
+  private static Map<String, Object> stageFields(SiteState.StageVariant choice) {
+    var saved = new LinkedHashMap<String, Object>();
+    saved.put("planId", choice.planId());
+    saved.put("manifestFingerprint", choice.manifestFingerprint());
+    saved.put("createdAt", choice.createdAt());
+    saved.put("stageLimit", (long) choice.stageLimit());
     return saved;
   }
 

@@ -167,7 +167,11 @@ final class CommandForms implements AutoCloseable {
     LocalCommandPanel.withOwner(panel, workspace.commandRuns());
     LocalCommandPanel.withEngine(panel, workspace.engines());
     if (options != null)
-      panel.changeStaging(options, () -> stagingRefusal(options), workspace::openMatchingPlan);
+      panel.changeStaging(
+          options,
+          settings -> options.match(workspace.planFreshness(), settings),
+          () -> stagingRefusal(options),
+          workspace::openMatchingPlan);
     LocalCommandPanel.withDefaults(panel, defaults);
     panel.attachActions(workspace);
     panel.onSubmitted((settings, run) -> {
@@ -192,6 +196,7 @@ final class CommandForms implements AutoCloseable {
   }
 
   private void showStaging(CommandForm.Selection selection) {
+    workspace.observeStageOrigin(selection);
     var options = PlanOptions.from(workspace.planFreshness(), selection);
     var refusal = stagingRefusal(options);
     if (refusal != null) {

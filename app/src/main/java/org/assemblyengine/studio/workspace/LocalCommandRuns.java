@@ -9,10 +9,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
@@ -608,13 +611,44 @@ public final class LocalCommandRuns {
         return null;
       }
       String fingerprint = settlePlan(site, plannedDesign, manifest);
-      return new SiteState.Planned(
-          finished.planId(),
-          fingerprint,
-          System.currentTimeMillis(),
-          namedFile(invocation.arguments(), "--snapshot"),
-          namedFile(invocation.arguments(), "--registry"),
-          manifest.manifestFingerprint());
+      var snapshot = optionValue(invocation.arguments(), "--snapshot");
+      var registry = optionValue(invocation.arguments(), "--registry");
+      var confirmation =
+          new SiteState.Planned(
+              finished.planId(),
+              fingerprint,
+              System.currentTimeMillis(),
+              SiteArtifacts.digest(snapshot),
+              SiteArtifacts.digest(registry),
+              manifest.manifestFingerprint());
+      var staged = confirmStage(finished, confirmation, snapshot, registry);
+      return cancellationRequested() || deadlineReached() ? null : staged;
+    }
+
+    /// The returned plan must record the stage choice the frozen command requested. An otherwise
+    /// useful observation can still be kept without stage evidence.
+    private SiteState.Planned confirmStage(
+        PlanEvents.Finished finished,
+        SiteState.Planned confirmation,
+        String snapshot,
+        String registry) {
+      var stage = SiteState.StageChoice.UNKNOWN;
+      if (confirmation.hasExactInputs()
+          && (".ae/plans/" + finished.planId()).equals(finished.path())) {
+        var inspected = PlanInspection.inspect(invocation.directory(), finished.planId());
+        if (confirmation.manifestFingerprint().equals(inspected.version())) {
+          var observed = PlanConfirmations.inspectedStage(inspected.manifest());
+          var expected =
+              PlanGeneration.invocation(
+                  invocation.executable(),
+                  invocation.directory(),
+                  snapshot,
+                  registry,
+                  PlanConfirmations.stageArgument(observed.limit()));
+          if (invocation.arguments().equals(expected.arguments())) stage = observed;
+        }
+      }
+      return confirmation.withStage(stage, List.of());
     }
 
     private static String settlePlan(
@@ -867,13 +901,12 @@ public final class LocalCommandRuns {
     return evicted;
   }
 
-  /// The stored file a plan command names after an option, when it names it by all 64 digits. A
-  /// shorter selector is left out: only the engine knows which file it chose.
-  private static String namedFile(List<String> arguments, String option) {
+  /// Keep the original spelling for verification against the plan command factory. A shortened
+  /// selector can reach the engine, but does not identify a saved input by itself.
+  private static String optionValue(List<String> arguments, String option) {
     int at = arguments.indexOf(option);
     if (at < 0 || at + 1 >= arguments.size()) return null;
-    String value = arguments.get(at + 1);
-    return value.matches("[0-9a-f]{64}") ? value : null;
+    return arguments.get(at + 1);
   }
 
   private static long reportSize(CommandReport report) {

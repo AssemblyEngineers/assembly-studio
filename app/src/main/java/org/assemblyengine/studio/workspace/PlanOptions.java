@@ -4,56 +4,83 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 
-/// Initial options come from the inspected generation. Only a confirmation of that generation can
-/// authorize opening it in place of a new compile.
+/// Initial options come from the inspected origin. Each saved choice binds to its own confirmed
+/// generation, and the origin remains the target of any reviewed compile.
 record PlanOptions(
-    CommandTarget target, PlanGenerationPanel.Settings defaults, SiteState.Planned exact) {
+    CommandTarget target, PlanGenerationPanel.Settings defaults, SiteState.Planned origin) {
   static final String CHANGED = "The plan or its inputs changed. Choose Change stage limit again.";
 
   static PlanOptions from(PlanFreshness freshness, CommandForm.Selection selection) {
     var target = selection.target();
-    var limit =
-        selection.plan().manifest().staging().map(staging -> Integer.toString(staging.maxCells()));
     var used = freshness.used();
     return new PlanOptions(
         target,
-        new PlanGenerationPanel.Settings(used.snapshot(), used.registry(), limit.orElse("")),
+        new PlanGenerationPanel.Settings(
+            used.snapshot(), used.registry(), stageOf(selection.plan().manifest())),
         freshness.exactConfirmation(target));
   }
 
-  boolean matches(PlanGenerationPanel.Settings choices) {
-    return exact != null
-        && defaults.inputs().equals(choices.inputs())
-        && defaults.stage().equals(choices.stage());
+  Match match(PlanFreshness freshness, PlanGenerationPanel.Settings choices) {
+    if (origin == null || !defaults.inputs().equals(choices.inputs()) || !stillAvailable(freshness))
+      return null;
+    var stage = choices.stage();
+    if (origin.stageLimit() != null
+        && defaults.stage().equals(stage)
+        && stage.equals(PlanConfirmations.stageArgument(origin.stageLimit())))
+      return new Match(target, origin, stage);
+    for (var alternative : freshness.confirmed().alternatives()) {
+      if (!stage.equals(PlanConfirmations.stageArgument(alternative.stageLimit()))) continue;
+      var candidate =
+          new CommandTarget(target.site(), alternative.planId(), alternative.manifestFingerprint());
+      var evidence = freshness.exactConfirmation(candidate);
+      if (evidence != null) return new Match(candidate, evidence, stage);
+    }
+    return null;
   }
 
   boolean stillAvailable(PlanFreshness freshness) {
     var saved = freshness.plan(target.id());
     return target.id().equals(freshness.stagingPlan())
         && defaults.inputs().equals(freshness.used())
-        && Objects.equals(exact, freshness.exactConfirmation(target))
+        && Objects.equals(origin, freshness.exactConfirmation(target))
         && saved != null
         && saved.designInputs() != null
         && !target.changed(saved.designInputs().manifestFingerprint());
   }
 
-  /// Recheck the design and every plan companion off the event thread. The manifest version alone
-  /// wouldn't notice a changed companion or changed data referenced by the design.
-  SiteArtifactReads.PlanDisplay inspectMatch() {
-    if (exact == null) return null;
-    var site = target.site();
-    try {
-      var manifest = PlanDesignInputs.read(site, target.id());
-      if (target.changed(manifest.manifestFingerprint())
-          || !PlanDesignMatches.matchesBytes(
-              site, DemoSite.scanFiles(site), manifest, exact.designFingerprint())) return null;
-      var displayed = SiteArtifactReads.PlanDisplay.read(site, target.id());
-      return target.changed(displayed.plan().version()) ? null : displayed;
-    } catch (IOException | UncheckedIOException | IllegalArgumentException | SecurityException e) {
-      return null;
+  private static String stageOf(PlanInspection.Manifest manifest) {
+    return PlanConfirmations.stageArgument(PlanConfirmations.inspectedStage(manifest).limit());
+  }
+
+  record Match(CommandTarget target, SiteState.Planned confirmation, String stage) {
+    /// The command origin and the match may be different generations. Check both on disk, since
+    /// neither a catalog read nor a matching manifest version detects a changed companion.
+    SiteArtifactReads.PlanDisplay inspect(CommandTarget origin) {
+      var site = target.site();
+      try {
+        if (!site.equals(origin.site()) || !site.equals(site.toRealPath())) return null;
+        if (!origin.equals(target) && CommandForm.PLAN.recheck(origin) != null) return null;
+        var manifest = PlanDesignInputs.read(site, target.id());
+        if (target.changed(manifest.manifestFingerprint())
+            || !PlanDesignMatches.matchesBytes(
+                site, DemoSite.scanFiles(site), manifest, confirmation.designFingerprint()))
+          return null;
+        var display = SiteArtifactReads.PlanDisplay.read(site, target.id());
+        return display.plan().manifest() != null
+                && !target.changed(display.plan().version())
+                && stage.equals(stageOf(display.plan().manifest()))
+            ? display
+            : null;
+      } catch (IOException
+          | UncheckedIOException
+          | IllegalArgumentException
+          | SecurityException e) {
+        return null;
+      }
     }
   }
 }

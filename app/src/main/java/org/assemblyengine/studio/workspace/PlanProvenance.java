@@ -30,7 +30,14 @@ record PlanProvenance(
   /// Older preferences can only distinguish a later write by its date. A new confirmation binds to
   /// exact manifest bytes, so replacing and restoring a generation also restores its evidence.
   SiteState.Planned confirmation(SiteState.Planned confirmed) {
-    if (confirmed == null || !confirmed.planId().equals(id)) return null;
+    if (confirmed == null) return null;
+    if (!confirmed.planId().equals(id)) {
+      for (var variant : confirmed.alternatives())
+        if (variant.planId().equals(id)
+            && variant.manifestFingerprint().equals(manifestFingerprint))
+          return confirmed.confirmationOf(variant);
+      return null;
+    }
     if (confirmed.manifestFingerprint() != null)
       return confirmed.manifestFingerprint().equals(manifestFingerprint) ? confirmed : null;
     return modified != null && modified.toEpochMilli() > confirmed.createdAt() ? null : confirmed;

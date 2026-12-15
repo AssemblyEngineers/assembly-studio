@@ -6,6 +6,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,11 +16,19 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
@@ -38,8 +47,10 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -52,33 +63,51 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanStagingWorkspaceTest {
-  private static final String SINGLE = "p-49bcd844612d72ac";
-  private static final String STAGED = "p-e97e74ba688be2ce";
+  private static final String SINGLE = "";
   private static final String LIMIT = "100";
+  private static final String WIDER = "128";
+  private static final List<String> DATA = List.of("data/ground.json", "data/solved.json");
   private static final Path FIXTURES = Path.of("src/test/resources/contracts/plan-directory");
+  private static final Path ONE_BOX = FIXTURES.resolve("one-box");
+  private static final Path TEMPLATE = ONE_BOX.resolve(".ae/plans/p-49bcd844612d72ac");
   @TempDir Path temporary;
 
   @ParameterizedTest
   @EnumSource(Theme.class)
-  void createsBothVariationsFromTheSameSavedInputsAndOpensTheMatchAfterReopen(Theme theme)
+  void opensConfirmedLimitsAndTheSingleStageAfterTheInputDatesAdvance(Theme theme)
       throws Exception {
     var site = Site.create(temporary);
     var view = site.open(theme);
     try {
-      site.create(view, CommandFlow.PLAN, "", "", SINGLE);
-      awaitCurrent(view, SINGLE);
+      site.create(view, CommandFlow.PLAN, "", SINGLE);
+      site.awaitCurrent(view, SINGLE);
       assertEquals(
           PlanFreshness.PLAN_IS_CURRENT, onEdt(() -> view.unavailableReason("plan.repeat")));
-      site.create(view, CommandFlow.STAGING, "", LIMIT, STAGED);
-      awaitCurrent(view, STAGED);
+      site.create(view, CommandFlow.STAGING, SINGLE, LIMIT);
+      site.awaitCurrent(view, LIMIT);
       assertEquals(
           new PlanInspection.Staging(3, 100),
-          PlanInspection.inspect(site.root(), STAGED).manifest().staging().orElseThrow());
+          PlanInspection.inspect(site.root(), site.id(LIMIT)).manifest().staging().orElseThrow());
+      var first = onEdt(() -> view.siteMemory().state().planned());
+      site.advanceInputDates();
+      site.create(view, CommandFlow.STAGING, LIMIT, WIDER);
+      site.awaitCurrent(view, WIDER);
+      assertEquals(
+          PlanDesignMatch.CONFIRMED,
+          onEdt(() -> view.planFreshness().facts().design(site.id(LIMIT))));
+      assertNull(onEdt(() -> view.planFreshness().compare(site.id(LIMIT), false)));
+      site.reopenChoice(view, WIDER, LIMIT);
+      assertEquals(first.createdAt(), onEdt(() -> view.siteMemory().state().planned().createdAt()));
+      assertEquals(
+          first.manifestFingerprint(),
+          onEdt(() -> view.siteMemory().state().planned().manifestFingerprint()));
       site.clearStagingFromSummary(view, theme);
-      awaitCurrent(view, SINGLE);
-      assertTrue(PlanInspection.inspect(site.root(), SINGLE).manifest().staging().isEmpty());
+      site.awaitCurrent(view, SINGLE);
+      assertTrue(
+          PlanInspection.inspect(site.root(), site.id(SINGLE)).manifest().staging().isEmpty());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -88,11 +117,11 @@ class PlanStagingWorkspaceTest {
   @Test
   void aCompletedRunWithUnconfirmedDesignBytesStillAllowsChangingTheLimit() throws Exception {
     var site = Site.create(temporary);
-    site.write(STAGED);
-    var manifest = PlanDesignInputs.read(site.root(), STAGED);
+    site.write(LIMIT);
+    var manifest = PlanDesignInputs.read(site.root(), site.id(LIMIT));
     var uncertain =
         new SiteState.Planned(
-            STAGED,
+            site.id(LIMIT),
             null,
             System.currentTimeMillis(),
             site.snapshot(),
@@ -103,7 +132,8 @@ class PlanStagingWorkspaceTest {
     var view = site.open(Theme.LIGHT);
     try {
       assertEquals(
-          PlanDesignMatch.UNCONFIRMED, onEdt(() -> view.planFreshness().facts().design(STAGED)));
+          PlanDesignMatch.UNCONFIRMED,
+          onEdt(() -> view.planFreshness().facts().design(site.id(LIMIT))));
       var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
       try {
         onEdt(() -> {
@@ -112,11 +142,79 @@ class PlanStagingWorkspaceTest {
           assertNull(named(panel, "planGenerationOpenSaved"));
           return null;
         });
-        site.submit(view, panel, "", SINGLE);
+        site.submit(view, panel, SINGLE);
       } finally {
         SwingUtilities.invokeAndWait(panel::close);
       }
-      awaitCurrent(view, SINGLE);
+      site.awaitCurrent(view, SINGLE);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void anOlderExactConfirmationCanLearnItsStageFromTheSameManifest() throws Exception {
+    var site = Site.create(temporary);
+    site.write(LIMIT);
+    var manifest = PlanDesignInputs.read(site.root(), site.id(LIMIT));
+    var source = DesignFingerprint.source(site.root(), DemoSite.scanFiles(site.root()));
+    var old =
+        new SiteState.Planned(
+            site.id(LIMIT),
+            DesignFingerprint.read(site.root(), source, manifest),
+            1L,
+            site.snapshot(),
+            site.registry(),
+            manifest.manifestFingerprint());
+    SiteStateStore.open(site.preferences().siteStatesDirectory(), site.root())
+        .save(SiteState.empty().withPlanned(old));
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.awaitCurrent(view, LIMIT);
+      site.create(view, CommandFlow.STAGING, LIMIT, WIDER);
+      site.awaitCurrent(view, WIDER);
+      site.reopenChoice(view, WIDER, LIMIT);
+      assertEquals(old.createdAt(), onEdt(() -> view.siteMemory().state().planned().createdAt()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {SINGLE, LIMIT})
+  void aReturnedStageMustMatchTheFrozenCommandWithFullPrefixedSelectors(String requested)
+      throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      var command =
+          PlanGeneration.invocation(
+              site.root().resolve("ae"),
+              site.root(),
+              "sha256:" + site.snapshot(),
+              "sha256:" + site.registry(),
+              requested);
+      var completed =
+          view.commandRuns()
+              .submit("planGeneration", command, site.adapterReturning(LIMIT), 10_000);
+      assertNotNull(completed);
+      assertEquals(command, site.runs().poll(10, TimeUnit.SECONDS));
+      site.awaitCurrent(view, LIMIT);
+      boolean matching = requested.equals(LIMIT);
+      assertEquals(
+          matching ? new SiteState.StageChoice(100) : SiteState.StageChoice.UNKNOWN,
+          completed.planConfirmation().stageChoice());
+      var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
+      try {
+        onEdt(() -> {
+          assertEquals(LIMIT, limit(panel).getText());
+          assertEquals(!matching, canCreate(panel));
+          assertEquals(matching, button(panel, "OpenSaved") != null);
+          return null;
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -127,11 +225,11 @@ class PlanStagingWorkspaceTest {
     var site = Site.create(temporary);
     var view = site.open(Theme.LIGHT);
     try {
-      site.create(view, CommandFlow.PLAN, "", LIMIT, STAGED);
-      awaitCurrent(view, STAGED);
+      site.create(view, CommandFlow.PLAN, "", LIMIT);
+      site.awaitCurrent(view, LIMIT);
       var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
       try {
-        Files.writeString(site.root().resolve(".ae/plans/" + STAGED + "/stages.json"), "{}");
+        Files.writeString(site.planFile(LIMIT, "stages.json"), "{}");
         onEdt(() -> {
           button(panel, "OpenSaved").doClick(0);
           return null;
@@ -147,7 +245,167 @@ class PlanStagingWorkspaceTest {
     }
   }
 
-  private static void awaitCurrent(WorkspaceView view, String plan) throws Exception {
+  @Test
+  void aReplacedAlternateManifestNeedsItsOwnNewConfirmation() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      var original = PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint();
+      var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
+      try {
+        onEdt(() -> {
+          limit(panel).setText(LIMIT);
+          assertNotNull(button(panel, "OpenSaved"));
+          return null;
+        });
+        var replaced = site.planFile(LIMIT, "manifest.json");
+        Files.writeString(
+            replaced, Files.readString(replaced).replace(site.snapshot(), "d".repeat(64)));
+        assertNotNull(PlanInspection.inspect(site.root(), site.id(LIMIT)).manifest());
+        SwingUtilities.invokeAndWait(() -> button(panel, "OpenSaved").doClick(0));
+        awaitState(() -> canCreate(panel), "a reviewed compile to replace the unavailable choice");
+        assertEquals(site.id(WIDER), onEdt(() -> view.currentDesignPlan().id()));
+        assertTrue(site.runs().isEmpty());
+        site.submit(view, panel, LIMIT);
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+      site.awaitCurrent(view, LIMIT);
+      var confirmed = onEdt(() -> view.siteMemory().state().planned());
+      assertNotEquals(original, confirmed.manifestFingerprint());
+      assertEquals(
+          PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint(),
+          confirmed.manifestFingerprint());
+      site.reopenChoice(view, LIMIT, WIDER);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void changedDataStartsANewSetEvenWhenTheManifestAndModelStayIdentical() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      var before = onEdt(() -> view.siteMemory().state().planned());
+      Files.writeString(site.root().resolve(DATA.getFirst()), "{\"ground\":1}");
+      SwingUtilities.invokeAndWait(() -> view.refreshArtifacts());
+      awaitState(
+          () -> view.planFreshness().facts().design(site.id(WIDER)) == PlanDesignMatch.CHANGED,
+          "the changed ground to invalidate the previous scope");
+      site.create(view, CommandFlow.PLAN, "", WIDER);
+      site.awaitCurrent(view, WIDER);
+      var after = onEdt(() -> view.siteMemory().state().planned());
+      assertEquals(before.manifestFingerprint(), after.manifestFingerprint());
+      assertNotEquals(before.designFingerprint(), after.designFingerprint());
+      assertTrue(after.alternatives().isEmpty());
+      var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
+      try {
+        onEdt(() -> {
+          limit(panel).setText(LIMIT);
+          assertTrue(canCreate(panel));
+          assertNull(button(panel, "OpenSaved"));
+          return null;
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void delayedReadsCannotOpenAnEarlierChoiceOrOpenAfterClose() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
+      var completed = new LinkedBlockingQueue<Runnable>();
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          panel.reuseDeliveryForTest(completed::add);
+          limit(panel).setText(LIMIT);
+          button(panel, "OpenSaved").doClick(0);
+        });
+        var earlier = nextReuse(completed);
+        SwingUtilities.invokeAndWait(() -> {
+          limit(panel).setText(WIDER);
+          earlier.run();
+          assertFalse(panel.dismissed());
+          assertEquals(site.id(WIDER), view.currentDesignPlan().id());
+          assertTrue(button(panel, "OpenSaved").isEnabled());
+          button(panel, "OpenSaved").doClick(0);
+        });
+        var closed = nextReuse(completed);
+        SwingUtilities.invokeAndWait(() -> {
+          panel.close();
+          closed.run();
+          assertFalse(panel.dismissed());
+          assertEquals(site.id(WIDER), view.currentDesignPlan().id());
+        });
+        assertTrue(site.runs().isEmpty());
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aDelayedMatchCannotOpenAfterTheOriginChanges() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.createTwoLimits(view);
+      var panel = site.form(view, () -> view.run(CommandFlow.STAGING));
+      var completed = new LinkedBlockingQueue<Runnable>();
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          panel.reuseDeliveryForTest(completed::add);
+          limit(panel).setText(LIMIT);
+          button(panel, "OpenSaved").doClick(0);
+        });
+        var before = nextReuse(completed);
+        var origin = site.planFile(WIDER, "manifest.json");
+        Files.writeString(
+            origin, Files.readString(origin).replace(site.snapshot(), "d".repeat(64)));
+        SwingUtilities.invokeAndWait(view::refreshArtifacts);
+        var version = PlanDesignInputs.read(site.root(), site.id(WIDER)).manifestFingerprint();
+        awaitState(
+            () ->
+                version.equals(
+                    view.planFreshness().plan(site.id(WIDER)).designInputs().manifestFingerprint()),
+            "the replacement origin to reach the workspace");
+        SwingUtilities.invokeAndWait(before);
+        assertFalse(onEdt(panel::dismissed));
+        assertTrue(site.runs().isEmpty());
+        assertEquals(site.id(WIDER), onEdt(() -> view.siteMemory().state().planned().planId()));
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static Runnable nextReuse(LinkedBlockingQueue<Runnable> reads)
+      throws InterruptedException {
+    var ready = reads.poll(10, TimeUnit.SECONDS);
+    assertNotNull(ready, "A completed read should be waiting to publish.");
+    return ready;
+  }
+
+  private static boolean canCreate(PlanGenerationPanel panel) {
+    var create = button(panel, "Run");
+    return create != null && create.isEnabled();
+  }
+
+  private static void awaitConfirmed(WorkspaceView view, String plan) throws Exception {
     awaitState(
         () ->
             plan.equals(view.currentDesignPlan().id())
@@ -221,22 +479,39 @@ class PlanStagingWorkspaceTest {
       StudioPreferences preferences,
       String snapshot,
       String registry,
+      Map<String, SavedPlan> plans,
       LinkedBlockingQueue<Invocation> runs) {
     static Site create(Path temporary) throws Exception {
-      var source = FIXTURES.resolve("one-box");
       var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
       for (var name : List.of("floor.ae", "site.ae"))
-        Files.copy(source.resolve(name), root.resolve(name));
+        Files.copy(ONE_BOX.resolve(name), root.resolve(name));
+      for (var name : DATA) {
+        var file = root.resolve(name);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{}");
+      }
       var stagePlan = SiteArtifacts.read(FIXTURES.resolve("staged")).plans().getFirst();
       var snapshot = stagePlan.snapshot();
       var registry = stagePlan.registry();
       Files.writeString(
           Files.createDirectories(root.resolve(".ae/snapshots")).resolve(snapshot + ".json"), "{}");
       Files.copy(
-          source.resolve(".ae/plans/" + SINGLE + "/registry.json"),
+          TEMPLATE.resolve("registry.json"),
           Files.createDirectories(root.resolve(".ae/registry")).resolve(registry + ".json"));
       var preferences = new StudioPreferences(temporary.resolve("preferences/settings.properties"));
-      return new Site(root, preferences, snapshot, registry, new LinkedBlockingQueue<>());
+      var plans =
+          Map.of(
+              SINGLE, SavedPlan.create(null),
+              LIMIT, SavedPlan.create("{\"max_cells\":100,\"stages\":[100,100,56]}"),
+              WIDER, SavedPlan.create("{\"max_cells\":128,\"stages\":[128,128]}"));
+      var site =
+          new Site(root, preferences, snapshot, registry, plans, new LinkedBlockingQueue<>());
+      // On a filesystem without change time, the worker learns dependency paths before the run
+      // from an existing manifest. Its old date leaves the normal Create plan action available.
+      site.write(SINGLE);
+      Files.setLastModifiedTime(
+          site.planFile(SINGLE, "manifest.json"), FileTime.from(Instant.EPOCH));
+      return site;
     }
 
     WorkspaceView open(Theme theme) throws Exception {
@@ -258,6 +533,7 @@ class PlanStagingWorkspaceTest {
                 WorkspaceEngine.fixed(new Engine(root.resolve("ae"))));
           });
       awaitLoaded(view);
+      SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
       return view;
     }
 
@@ -278,15 +554,21 @@ class PlanStagingWorkspaceTest {
       return panel;
     }
 
-    void create(WorkspaceView view, String action, String initial, String stage, String id)
-        throws Exception {
+    void create(WorkspaceView view, String action, String initial, String stage) throws Exception {
       var panel = form(view, () -> MenuBars.dispatch(view, action));
       try {
         assertEquals(initial, onEdt(() -> limit(panel).getText()));
-        submit(view, panel, stage, id);
+        submit(view, panel, stage);
       } finally {
         SwingUtilities.invokeAndWait(panel::close);
       }
+    }
+
+    void createTwoLimits(WorkspaceView view) throws Exception {
+      create(view, CommandFlow.PLAN, "", LIMIT);
+      awaitCurrent(view, LIMIT);
+      create(view, CommandFlow.STAGING, LIMIT, WIDER);
+      awaitCurrent(view, WIDER);
     }
 
     void clearStagingFromSummary(WorkspaceView view, Theme theme) throws Exception {
@@ -306,10 +588,13 @@ class PlanStagingWorkspaceTest {
           assertNull(named(panel, "planGenerationRun"));
           limit(panel).setText("");
           var size = panel.getPreferredSize();
-          screenshot(panel, "plan-staging-single-review-" + theme.id(), size.width, size.height);
+          screenshot(panel, "plan-staging-single-saved-" + theme.id(), size.width, size.height);
+          assertNotNull(named(panel, "planGenerationOpenSaved"));
+          button(panel, "OpenSaved").doClick(0);
           return null;
         });
-        submit(view, panel, "", SINGLE);
+        awaitState(panel::dismissed, "the saved single-stage plan to open");
+        assertTrue(runs.isEmpty());
       } finally {
         SwingUtilities.invokeAndWait(panel::close);
       }
@@ -323,14 +608,17 @@ class PlanStagingWorkspaceTest {
       var reopened = open(theme);
       try {
         awaitCurrent(reopened, SINGLE);
+        assertEquals(id(SINGLE), onEdt(reopened::selectedPlanId));
         var panel = form(reopened, () -> reopened.run(CommandFlow.STAGING));
         try {
           onEdt(() -> {
             assertEquals("", limit(panel).getText());
             assertNull(named(panel, "planGenerationRun"));
             assertTrue(button(panel, "OpenSaved").getParent().isVisible());
+            limit(panel).setText(WIDER);
             var size = panel.getPreferredSize();
             screenshot(panel, "plan-staging-open-saved-" + theme.id(), size.width, size.height);
+            assertEquals(id(SINGLE), reopened.currentDesignPlan().id());
             button(panel, "OpenSaved").doClick(0);
             return null;
           });
@@ -339,7 +627,7 @@ class PlanStagingWorkspaceTest {
                   panel.dismissed()
                       && reopened.statusBar().message().contains("Opened the saved plan"),
               "the matching plan to open");
-          assertEquals(SINGLE, onEdt(reopened::selectedPlanId));
+          assertEquals(id(WIDER), onEdt(reopened::selectedPlanId));
           assertTrue(runs.isEmpty());
           assertTrue(reopened.commandRuns().history(root, "planGeneration").isEmpty());
         } finally {
@@ -350,7 +638,42 @@ class PlanStagingWorkspaceTest {
       }
     }
 
-    private void submit(WorkspaceView view, PlanGenerationPanel panel, String stage, String id)
+    void reopenChoice(WorkspaceView view, String current, String choice) throws Exception {
+      var panel = form(view, () -> view.run(CommandFlow.STAGING));
+      try {
+        onEdt(() -> {
+          assertEquals(current, limit(panel).getText());
+          limit(panel).setText(choice);
+          assertEquals(id(current), view.currentDesignPlan().id());
+          button(panel, "OpenSaved").doClick(0);
+          return null;
+        });
+        awaitState(panel::dismissed, "the saved stage choice to open");
+        awaitCurrent(view, choice);
+        assertTrue(runs.isEmpty());
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    }
+
+    void awaitCurrent(WorkspaceView view, String stage) throws Exception {
+      awaitConfirmed(view, id(stage));
+    }
+
+    String id(String stage) {
+      return plans.get(stage).id();
+    }
+
+    Path planFile(String stage, String file) {
+      return root.resolve(".ae/plans").resolve(id(stage)).resolve(file);
+    }
+
+    void advanceInputDates() throws IOException {
+      var later = FileTime.from(Instant.now().plusSeconds(60));
+      for (var name : DATA) Files.setLastModifiedTime(root.resolve(name), later);
+    }
+
+    private void submit(WorkspaceView view, PlanGenerationPanel panel, String stage)
         throws Exception {
       var args =
           new ArrayList<>(
@@ -370,8 +693,10 @@ class PlanStagingWorkspaceTest {
       awaitState(
           () ->
               view.commandRuns().history(root, "planGeneration").stream()
-                  .anyMatch(
-                      entry -> entry.succeeded() && id.equals(entry.planConfirmation().planId())),
+                  .anyMatch(entry ->
+                      entry.invocation == invocation
+                          && entry.succeeded()
+                          && id(stage).equals(entry.planConfirmation().planId())),
           "the exact reviewed command to complete");
     }
 
@@ -384,15 +709,22 @@ class PlanStagingWorkspaceTest {
     }
 
     private PlanGenerationPanel.Run adapter() {
+      return adapterReturning(null);
+    }
+
+    private PlanGenerationPanel.Run adapterReturning(String returnedStage) {
       return new PlanGenerationPanel.Run() {
         @Override
         public CommandReport run(Invocation invocation) {
           assertFalse(SwingUtilities.isEventDispatchThread());
           runs.add(invocation);
           var args = invocation.arguments();
-          String id = args.contains("--stage") ? STAGED : SINGLE;
+          String stage =
+              returnedStage != null
+                  ? returnedStage
+                  : args.contains("--stage") ? args.getLast() : SINGLE;
           try {
-            write(id);
+            write(stage);
           } catch (IOException failure) {
             throw new UncheckedIOException(failure);
           }
@@ -401,7 +733,8 @@ class PlanStagingWorkspaceTest {
               "",
               "",
               ProcessRunner.Lifecycle.notLaunched(),
-              new CommandReport.Plan(new PlanEvents.Finished(id, ".ae/plans/" + id, List.of())));
+              new CommandReport.Plan(
+                  new PlanEvents.Finished(id(stage), ".ae/plans/" + id(stage), List.of())));
         }
 
         @Override
@@ -409,18 +742,42 @@ class PlanStagingWorkspaceTest {
       };
     }
 
-    private void write(String id) throws IOException {
-      var source =
-          FIXTURES.resolve(id.equals(STAGED) ? "staged" : "one-box").resolve(".ae/plans/" + id);
-      var destination = root.resolve(".ae/plans/" + id);
+    private void write(String stage) throws IOException {
+      var saved = plans.get(stage);
+      var destination = planFile(stage, "manifest.json").getParent();
       if (Files.exists(destination)) return;
-      try (var paths = Files.walk(source)) {
-        for (var path : paths.toList()) {
-          var target = destination.resolve(source.relativize(path));
-          if (Files.isDirectory(path)) Files.createDirectories(target);
-          else Files.copy(path, target);
-        }
+      Files.createDirectories(destination.resolve("cells"));
+      for (var file : List.of("cells/c.0.0.json", "order.json", "registry.json"))
+        Files.copy(TEMPLATE.resolve(file), destination.resolve(file));
+      if (saved.stages() != null)
+        Files.writeString(destination.resolve("stages.json"), saved.stages());
+      Files.writeString(destination.resolve("manifest.json"), saved.manifest());
+    }
+  }
+
+  /// The alternatives have the same cells, order, model and inputs. Only the stages companion
+  /// changes the content-addressed identity.
+  private record SavedPlan(String id, String manifest, String stages) {
+    static SavedPlan create(String stages) throws NoSuchAlgorithmException {
+      var manifest = new TreeMap<>(Json.object(Json.read(TEMPLATE.resolve("manifest.json"))));
+      var info = manifest.remove("info");
+      manifest.remove("plan_id");
+      manifest.put("data_files", DATA);
+      if (stages != null) {
+        var files = new TreeMap<>(Json.object(manifest.get("files")));
+        files.put("stages.json", "sha256:" + digest(stages));
+        manifest.put("files", files);
       }
+      var id = "p-" + digest(Json.encode(manifest)).substring(0, 16);
+      manifest.put("plan_id", id);
+      manifest.put("info", info);
+      return new SavedPlan(id, Json.encode(manifest), stages);
+    }
+
+    private static String digest(String value) throws NoSuchAlgorithmException {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
     }
   }
 }

@@ -2,15 +2,20 @@ package org.assemblyengine.studio.workspace;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanGeneration;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
@@ -42,9 +47,12 @@ final class PlanGenerationPanel extends LocalCommandPanel {
 
   private BiConsumer<Settings, LocalCommandRuns.Entry> submitted = (settings, entry) -> {};
   private final LatestRead reuse = new LatestRead();
+  private final Set<PlanOptions.Match> unavailableMatches = new HashSet<>();
+  private PlanOptions.Match offeredMatch;
   private PlanOptions options;
+  private Function<Settings, PlanOptions.Match> findMatch;
   private Supplier<String> stagingRefusal;
-  private Consumer<SiteArtifactReads.PlanDisplay> openPlan;
+  private BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> openPlan;
 
   private JTextField snapshot;
   private JTextField registry;
@@ -139,21 +147,27 @@ final class PlanGenerationPanel extends LocalCommandPanel {
             ? "Enter a whole number from 1 to 2,000,000 without commas."
             : "Enter 1 to 2,000,000 cells without commas. Leave blank for a single stage.",
         badLimit);
-    boolean matching = options != null && options.matches(settings());
-    showPlanAction(matching);
+    showPlanAction(savedMatch());
     if (snapshotProblem != null && registryProblem != null)
       return "Fetch a world snapshot and block list before planning.";
     if (snapshotProblem != null) return snapshotProblem;
     if (registryProblem != null) return registryProblem;
     if (badLimit) return "Correct the maximum cells per stage.";
-    return matching ? "A saved plan already uses these inputs." : null;
+    return offeredMatch != null ? "A saved plan already uses these inputs." : null;
   }
 
-  private void showPlanAction(boolean matching) {
+  private PlanOptions.Match savedMatch() {
+    if (options == null) return null;
+    var match = findMatch.apply(settings());
+    return unavailableMatches.contains(match) ? null : match;
+  }
+
+  private void showPlanAction(PlanOptions.Match match) {
     if (options == null) return;
-    if (!matching) reuse.cancel();
+    if (!Objects.equals(offeredMatch, match)) reuse.cancel();
+    offeredMatch = match;
     openSaved.setEnabled(!reuse.pending());
-    var action = matching ? openSaved : createPlan;
+    var action = match == null ? createPlan : openSaved;
     if (defaultButton() == action) return;
     primary(action);
     var root = getRootPane();
@@ -181,8 +195,12 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   void changeStaging(
-      PlanOptions options, Supplier<String> refusal, Consumer<SiteArtifactReads.PlanDisplay> open) {
+      PlanOptions options,
+      Function<Settings, PlanOptions.Match> findMatch,
+      Supplier<String> refusal,
+      BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> open) {
     this.options = options;
+    this.findMatch = findMatch;
     stagingRefusal = refusal;
     openPlan = open;
     heading("Choose the maximum cells per stage.");
@@ -202,25 +220,48 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   }
 
   private void openSavedPlan() {
-    if (reuse.pending() || !options.matches(settings())) return;
+    var match = offeredMatch;
+    if (reuse.pending() || match == null) return;
     var refusal = stagingRefusal.get();
     if (refusal != null) {
       showInputProblem(refusal);
       return;
     }
+    if (!match.equals(savedMatch())) {
+      selectionChanged();
+      return;
+    }
     openSaved.setEnabled(false);
-    reuse.start(options::inspectMatch, this::finishReuse, failure -> finishReuse(null));
+    var origin = options.target();
+    reuse.start(
+        () -> match.inspect(origin),
+        plan -> finishReuse(match, plan),
+        failure -> finishReuse(match, null));
   }
 
-  private void finishReuse(SiteArtifactReads.PlanDisplay plan) {
-    openSaved.setEnabled(true);
-    var refusal = plan == null ? PlanOptions.CHANGED : stagingRefusal.get();
+  private void finishReuse(PlanOptions.Match match, SiteArtifactReads.PlanDisplay plan) {
+    var refusal = stagingRefusal.get();
+    if (refusal == null && !match.equals(savedMatch())) refusal = PlanOptions.CHANGED;
     if (refusal != null) {
+      selectionChanged();
       showInputProblem(refusal);
       return;
     }
+    if (plan == null) {
+      unavailableMatches.add(match);
+      selectionChanged();
+      showInputProblem(
+          match.target().equals(options.target())
+              ? PlanOptions.CHANGED
+              : "This saved plan could not be opened. Review the command to create a plan.");
+      return;
+    }
     dismiss();
-    openPlan.accept(plan);
+    openPlan.accept(match.confirmation(), plan);
+  }
+
+  void reuseDeliveryForTest(Consumer<Runnable> delivery) {
+    reuse.deliveryForTest(delivery);
   }
 
   @Override
