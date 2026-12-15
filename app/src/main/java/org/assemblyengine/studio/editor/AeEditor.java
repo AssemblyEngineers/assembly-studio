@@ -136,6 +136,7 @@ public final class AeEditor {
     return area;
   }
 
+  /// An active input method draft makes this tab's linked Redo unavailable to the workspace.
   public Object linkedEdit(boolean redo) {
     return area.linkedUndo().linkedEdit(redo);
   }
@@ -154,6 +155,7 @@ public final class AeEditor {
     area.linkedUndo().forget(step);
   }
 
+  /// Returns -1 when the workspace cannot rewind typing to the step, including during composition.
   public int typingAboveHistoryStep(Object step) {
     return area.linkedUndo().typingAbove(step);
   }

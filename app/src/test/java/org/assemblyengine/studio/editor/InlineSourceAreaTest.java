@@ -18,7 +18,9 @@ import java.awt.event.FocusEvent;
 import java.awt.event.InputMethodEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
+import java.nio.file.Path;
 import java.text.AttributedString;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.JComponent;
@@ -36,6 +38,7 @@ import javax.swing.text.DefaultEditorKit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.fife.ui.rtextarea.RTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.fife.ui.rtextarea.SearchContext;
 import org.fife.ui.rtextarea.SearchEngine;
@@ -134,6 +137,200 @@ class InlineSourceAreaTest {
       area.redoLastAction();
       assertEquals("ba漢字se", area.getText());
       assertEquals(4, area.getCaretPosition());
+    });
+  }
+
+  @Test
+  void undoKeyLeavesOlderTypingInPlaceUntilCompositionEnds() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      area.setCaretPosition(4);
+      area.replaceSelection("Q");
+      area.setCaretPosition(2);
+      inputMethodDraft(area, "xy");
+      assertEquals("baxyseQ", area.getText());
+
+      area.pressUndo();
+      assertEquals("baxyseQ", area.getText());
+      assertTrue(area.canUndo());
+      assertFalse(area.canRedo());
+
+      inputMethodDraft(area, null);
+      assertEquals("baseQ", area.getText());
+      area.pressUndo();
+      assertEquals("base", area.getText());
+      area.redoLastAction();
+      assertEquals("baseQ", area.getText());
+      assertFalse(area.canRedo());
+    });
+  }
+
+  @Test
+  void redoWaitsForCompositionToLeaveItsInsertionOffset() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      typeGroup(area, "Q");
+      area.pressUndo();
+      area.setCaretPosition(2);
+      inputMethodDraft(area, "xy");
+
+      area.redoLastAction();
+      assertEquals("baxyse", area.getText());
+      assertTrue(area.canRedo());
+      assertFalse(area.canUndo());
+
+      inputMethodDraft(area, null);
+      area.redoLastAction();
+      assertEquals("baseQ", area.getText());
+      assertFalse(area.canRedo());
+    });
+  }
+
+  @Test
+  void sharedRedoWaitsForCompositionInTheOtherEditor() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var initiating = AeEditor.plainText(Path.of("first.txt"), "first");
+      var other = AeEditor.plainText(Path.of("second.txt"), "base");
+      try {
+        var step = new Object();
+        Consumer<Boolean> replay =
+            redo -> {
+              if (other.linkedEdit(redo) != step) return;
+              initiating.completeLinkedEdit(redo);
+              other.completeLinkedEdit(redo);
+            };
+        initiating.appendHistoryStep(step, "Shared edit", replay);
+        other.appendHistoryStep(step, "Shared edit", replay);
+        initiating.completeLinkedEdit(false);
+        other.completeLinkedEdit(false);
+        assertSame(step, other.linkedEdit(true));
+
+        var target = (InlineSourceArea) other.area();
+        target.setCaretPosition(2);
+        inputMethodDraft(target, "xy");
+        assertNull(other.linkedEdit(true));
+        initiating.area().redoLastAction();
+        assertSame(step, initiating.linkedEdit(true));
+        assertEquals("baxyse", target.getText());
+
+        inputMethodDraft(target, null);
+        assertSame(step, other.linkedEdit(true));
+        initiating.area().redoLastAction();
+        assertSame(step, initiating.linkedEdit(false));
+        assertSame(step, other.linkedEdit(false));
+        assertFalse(target.canRedo());
+
+        assertEquals(0, other.typingAboveHistoryStep(step));
+        inputMethodDraft(target, "z");
+        assertEquals(-1, other.typingAboveHistoryStep(step));
+        inputMethodDraft(target, null);
+        assertEquals(0, other.typingAboveHistoryStep(step));
+      } finally {
+        initiating.dispose();
+        other.dispose();
+      }
+    });
+  }
+
+  @Test
+  void publishingAnAlreadyReplayedLinkDuringCompositionKeepsTheFollowingRedo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("source.txt"), "base");
+      try {
+        var area = (InlineSourceArea) editor.area();
+        var step = new Object();
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        typeGroup(area, "Q");
+        area.undoLastAction();
+        editor.completeLinkedEdit(false);
+        assertSame(step, editor.linkedEdit(true));
+
+        area.setCaretPosition(2);
+        inputMethodDraft(area, "xy");
+        assertNull(editor.linkedEdit(true));
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        assertSame(step, editor.linkedEdit(false));
+
+        inputMethodDraft(area, null);
+        area.redoLastAction();
+        assertEquals("baseQ", area.getText());
+        assertFalse(area.canRedo());
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"x", "xy"})
+  void undoKeyRestoresComposedTextThatDeleteRemoved(String draft) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      typeGroup(area, "Q");
+      area.setCaretPosition(2);
+      inputMethodDraft(area, draft);
+      press(area, KeyEvent.VK_DELETE, 0);
+      assertEquals("ba" + draft.substring(1) + "seQ", area.getText());
+
+      area.pressUndo();
+      assertEquals("ba" + draft + "seQ", area.getText());
+      assertEquals(5, area.getInputMethodRequests().getCommittedTextLength());
+      area.redoLastAction();
+      assertEquals("ba" + draft.substring(1) + "seQ", area.getText());
+      area.pressUndo();
+      inputMethodDraft(area, null);
+      assertEquals("baseQ", area.getText());
+      assertFalse(area.canRedo());
+      area.pressUndo();
+      assertEquals("base", area.getText());
+      area.redoLastAction();
+      assertEquals("baseQ", area.getText());
+    });
+  }
+
+  @Test
+  void aDeletionOfDraftAndSourceKeepsOnlyTheSourceInHistoryAfterCancellation() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      area.setCaretPosition(2);
+      inputMethodDraft(area, "xy");
+      area.replaceRange("", 2, 5);
+      assertEquals("bae", area.getText());
+
+      inputMethodDraft(area, null);
+      area.pressUndo();
+      assertEquals("base", area.getText());
+      area.redoLastAction();
+      assertEquals("bae", area.getText());
+    });
+  }
+
+  @Test
+  void aMismatchRefusesTheWholeGroupBeforeChangingTextOrHistory() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var undo = area.linkedUndo();
+      area.beginAtomicEdit();
+      try {
+        area.append("A");
+        area.append("B");
+      } finally {
+        area.endAtomicEdit();
+      }
+      undo.withoutRecording(() -> area.replaceRange("X", 4, 5));
+
+      area.pressUndo();
+      assertEquals("baseXB", area.getText());
+      assertTrue(area.canUndo());
+      assertFalse(area.canRedo());
+
+      undo.withoutRecording(() -> area.replaceRange("A", 4, 5));
+      area.pressUndo();
+      assertEquals("base", area.getText());
+      area.redoLastAction();
+      assertEquals("baseAB", area.getText());
     });
   }
 
@@ -262,6 +459,19 @@ class InlineSourceAreaTest {
       assertFalse(area.canRedo());
       assertEquals("Keep", undo.name(false));
       assertEquals("base", area.getText());
+
+      typeGroup(area, "A");
+      typeGroup(area, "B");
+      area.undoLastAction();
+      var keep = new Object();
+      var afterA = undo.admitAcceptance();
+      area.undoLastAction();
+      undo.publishAcceptance(keep, "Keep", undo::complete, null, afterA);
+
+      assertSame(keep, undo.linkedEdit(false));
+      area.redoLastAction();
+      assertEquals("baseA", area.getText());
+      assertFalse(area.canRedo());
     });
   }
 
@@ -293,9 +503,9 @@ class InlineSourceAreaTest {
     });
   }
 
-  private static InlineSourceArea historyArea() {
+  private static HistoryArea historyArea() {
     StudioTheme.install(Theme.DARK);
-    var area = new InlineSourceArea("base");
+    var area = new HistoryArea();
     area.discardAllEdits();
     return area;
   }
@@ -595,6 +805,19 @@ class InlineSourceAreaTest {
     buttons.add(closeButton, BorderLayout.WEST);
     panel.add(buttons, BorderLayout.SOUTH);
     return panel;
+  }
+
+  private static final class HistoryArea extends InlineSourceArea {
+    HistoryArea() {
+      super("base");
+    }
+
+    void pressUndo() {
+      int shortcut = RTextArea.isOSX() ? KeyEvent.META_DOWN_MASK : KeyEvent.CTRL_DOWN_MASK;
+      var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcut);
+      var event = new KeyEvent(this, KeyEvent.KEY_PRESSED, 0, shortcut, KeyEvent.VK_Z, 'z');
+      assertTrue(processKeyBinding(stroke, event, WHEN_FOCUSED, true));
+    }
   }
 
   private static final class Fixture {
