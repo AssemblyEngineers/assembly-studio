@@ -600,8 +600,16 @@ public class DialogScaffold extends StudioPanel {
   }
 
   static JDialog popupWindow(Window owner, JComponent content) {
+    return popupWindow(owner, "", owner == null ? null : owner.getGraphicsConfiguration(), content);
+  }
+
+  /// Builds an undecorated, modeless popup with themed content. The caller sizes and shows it. Use
+  /// the anchor's screen configuration when the owner spans displays. A null configuration uses the
+  /// default screen.
+  public static JDialog popupWindow(
+      Window owner, String title, GraphicsConfiguration configuration, JComponent content) {
     StudioTheme.refreshTree(content);
-    var window = new JDialog(owner, Dialog.ModalityType.MODELESS);
+    var window = new JDialog(owner, title, Dialog.ModalityType.MODELESS, configuration);
     window.setUndecorated(true);
     window.setContentPane(content);
     return window;

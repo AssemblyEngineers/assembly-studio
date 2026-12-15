@@ -1,15 +1,12 @@
 package org.assemblyengine.studio.editor;
 
 import com.formdev.flatlaf.FlatClientProperties;
-import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.GraphicsConfiguration;
-import java.awt.GraphicsDevice.WindowTranslucency;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -23,35 +20,38 @@ import java.util.function.BooleanSupplier;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.PopupFactory;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.WindowConstants;
 import javax.swing.border.Border;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.editor.DocumentationHover.Mode;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogFocus;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.MarkdownPane;
-import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// The focusable reader and the transient preview share placement, but only the reader can take
-/// focus or scroll. The popup's measured bounds include its padding and elevation.
+/// focus or scroll. The reader owns its viewport, while the editor owns its lifetime.
 final class DocumentationPopup {
   private static final String TITLE = "Language help";
+  private static final String BACKGROUND = "surface-raised";
   private final MarkdownPane body = new MarkdownPane();
   private final StudioPanel header = new StudioPanel(new BorderLayout());
   private final StudioPanel content = new StudioPanel(new BorderLayout(0, px("space-6")));
-  private final Popover surface = new Popover(content);
+  private final Runnable close;
 
   DocumentationPopup(LanguageDocumentation documentation, Runnable close) {
+    this.close = close;
     if (documentation.markdown()) body.setMarkdown(documentation.text(), true);
     else body.setPlain(documentation.text());
     body.setFocusable(true);
@@ -60,42 +60,26 @@ final class DocumentationPopup {
     body.getAccessibleContext().setAccessibleName(TITLE);
     body.getAccessibleContext()
         .setAccessibleDescription("Use Page Up and Page Down to scroll. Press Escape to close.");
-    var scroll =
-        new JScrollPane(
-            body,
-            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-    scroll.setBorder(BorderFactory.createEmptyBorder());
-    scroll.setOpaque(false);
-    scroll.getViewport().setOpaque(false);
-    scroll.setFocusable(false);
-    var bar = scroll.getVerticalScrollBar();
-    bar.setFocusable(false);
-    bar.putClientProperty(
-        FlatClientProperties.STYLE,
-        Map.of(
-            "thumb", StudioTheme.color("border-control"),
-            "hoverThumbColor", StudioTheme.color("text-secondary")));
-
     var closeButton = Buttons.quiet("Close", Buttons.Height.COMPACT);
     closeButton.addActionListener(event -> close.run());
     header.setFocusable(false);
     header.setOpaque(false);
     header.add(Ui.title(TITLE), BorderLayout.CENTER);
     header.add(closeButton, BorderLayout.LINE_END);
-    content.setOpaque(false);
+    StudioTheme.bg(content, BACKGROUND);
     content.setFocusable(false);
-    content.setBorder(padding());
+    content.setBorder(
+        BorderFactory.createCompoundBorder(
+            Ui.outline("border-strong", px("stroke-hairline"), false), padding()));
     content.add(header, BorderLayout.NORTH);
-    content.add(scroll, BorderLayout.CENTER);
-    surface.setFocusable(false);
-    surface
+    content.add(readerScroll(), BorderLayout.CENTER);
+    content
         .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
-        .put(KeyStroke.getKeyStroke("ESCAPE"), "close");
-    surface
+        .put(KeyStroke.getKeyStroke("ESCAPE"), DialogScaffold.DISMISS);
+    content
         .getActionMap()
         .put(
-            "close",
+            DialogScaffold.DISMISS,
             new AbstractAction() {
               @Override
               public void actionPerformed(ActionEvent event) {
@@ -104,14 +88,35 @@ final class DocumentationPopup {
             });
   }
 
+  private JScrollPane readerScroll() {
+    var scroll =
+        new JScrollPane(
+            StudioTheme.bg(body, BACKGROUND),
+            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    scroll.setBorder(BorderFactory.createEmptyBorder());
+    scroll.setFocusable(false);
+    StudioTheme.bg(scroll, BACKGROUND);
+    var viewport = StudioTheme.bg(scroll.getViewport(), BACKGROUND);
+    // Repaint from the document on each scroll so the reader never copies a damaged frame.
+    viewport.setScrollMode(JViewport.SIMPLE_SCROLL_MODE);
+    var bar = scroll.getVerticalScrollBar();
+    bar.setFocusable(false);
+    bar.putClientProperty(
+        FlatClientProperties.STYLE,
+        Map.of(
+            "thumb", StudioTheme.color("border-control"),
+            "hoverThumbColor", StudioTheme.color("text-secondary")));
+    return scroll;
+  }
+
   JComponent component() {
-    return surface;
+    return content;
   }
 
   Rectangle fit(Rectangle screen, Rectangle anchor) {
-    var outside = surface.getInsets();
-    var inside = content.getInsets();
-    int sides = outside.left + outside.right + inside.left + inside.right;
+    var insets = content.getInsets();
+    int sides = insets.left + insets.right;
     int natural = Math.max(header.getPreferredSize().width, body.getPreferredSize().width) + sides;
     int width = Math.min(screen.width, Math.min(px("dialog-width-wide"), natural));
     // Measure the wrapped text at the chosen width before asking which side of the caret fits.
@@ -121,10 +126,8 @@ final class DocumentationPopup {
         body.getPreferredSize().height
             + header.getPreferredSize().height
             + px("space-6")
-            + outside.top
-            + outside.bottom
-            + inside.top
-            + inside.bottom;
+            + insets.top
+            + insets.bottom;
     return place(screen, anchor, new Dimension(width, height));
   }
 
@@ -159,16 +162,10 @@ final class DocumentationPopup {
       GraphicsConfiguration configuration,
       Rectangle bounds,
       BooleanSupplier dismiss) {
-    var window = new JDialog(owner, TITLE, Dialog.ModalityType.MODELESS, configuration);
-    window.setUndecorated(true);
-    var background = StudioTheme.color("surface-raised");
-    if (configuration
-        .getDevice()
-        .isWindowTranslucencySupported(WindowTranslucency.PERPIXEL_TRANSLUCENT)) {
-      background = ColorFunctions.fade(background, 0f);
-    }
-    window.setBackground(background);
-    window.setContentPane(component());
+    var window = DialogScaffold.popupWindow(owner, TITLE, configuration, content);
+    // An opaque window keeps the text surface out of the per-pixel compositing path.
+    window.setBackground(content.getBackground());
+    window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
     window.setFocusTraversalPolicy(
         new LayoutFocusTraversalPolicy() {
           @Override
@@ -189,11 +186,18 @@ final class DocumentationPopup {
           public void windowLostFocus(WindowEvent event) {
             dismiss.getAsBoolean();
           }
+
+          @Override
+          public void windowClosing(WindowEvent event) {
+            close.run();
+          }
         };
+    window.addWindowListener(focus);
     window.addWindowFocusListener(focus);
     window.setBounds(bounds);
     window.setVisible(true);
     return () -> {
+      window.removeWindowListener(focus);
       window.removeWindowFocusListener(focus);
       if (sourceCaret != null && !area.isFocusOwner()) sourceCaret.setVisible(false);
       window.dispose();

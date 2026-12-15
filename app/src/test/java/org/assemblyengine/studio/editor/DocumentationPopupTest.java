@@ -17,6 +17,7 @@ import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
@@ -24,6 +25,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
@@ -120,10 +122,12 @@ class DocumentationPopupTest {
     });
   }
 
-  @Test
-  void plainHelpStaysLiteralAndBothReaderControlsDismiss() throws Exception {
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void plainHelpStaysLiteralAndBothReaderControlsDismiss(Theme theme) throws Exception {
+    var image = new BufferedImage(450, 185, BufferedImage.TYPE_INT_RGB);
     SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
+      StudioTheme.install(theme);
       String literal = "<b>mode</b>  `mode`\n  two spaces\n\tthen a tab";
       var help =
           LanguageDocumentation.read(
@@ -134,6 +138,9 @@ class DocumentationPopupTest {
       place(popup, new Rectangle(0, 0, 900, 660), new Rectangle(40, 50, 1, 17));
       var body = component(card, MarkdownPane.class);
       assertEquals(literal, body.getText());
+      var accessible = body.getAccessibleContext();
+      assertEquals("Language help", accessible.getAccessibleName());
+      assertEquals(literal.length(), accessible.getAccessibleText().getCharCount());
       assertFalse(body.isEditable());
       assertTrue(body.isFocusable());
       assertTrue(
@@ -142,11 +149,28 @@ class DocumentationPopupTest {
           "Tab can reach the close button from the reader");
       assertFalse(component(card, JScrollPane.class).getVerticalScrollBar().isVisible());
       assertTrue(card.getWidth() < 450 && card.getHeight() < 160, card.getBounds()::toString);
+      var close = component(card, JButton.class);
+      assertTrue(close.isFocusable());
+      assertEquals("Close", close.getAccessibleContext().getAccessibleName());
       key(card, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "ESCAPE");
-      component(card, JButton.class).doClick(0);
+      close.doClick(0);
       assertEquals(2, closed.get());
       assertNull(LanguageDocumentation.read(Map.of("contents", " ")));
+      paintShortHelp(image, card);
     });
+    write(image, "editor-language-help-short-" + theme.id());
+  }
+
+  private static void paintShortHelp(BufferedImage image, JComponent card) {
+    var graphics = image.createGraphics();
+    try {
+      graphics.setColor(StudioTheme.color("surface-editor"));
+      graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
+      graphics.translate(card.getX(), card.getY());
+      card.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
   }
 
   @ParameterizedTest
@@ -218,6 +242,10 @@ class DocumentationPopupTest {
     assertFalse(anchor.intersects(card.getBounds()));
     var body = component(card, MarkdownPane.class);
     var scroll = component(card, JScrollPane.class);
+    assertTrue(card.isOpaque());
+    assertTrue(body.isOpaque());
+    assertTrue(scroll.getViewport().isOpaque());
+    assertEquals(JViewport.SIMPLE_SCROLL_MODE, scroll.getViewport().getScrollMode());
     assertRenderedDocument(body);
     assertTrue(scroll.getVerticalScrollBar().isVisible());
     assertFalse(scroll.getHorizontalScrollBar().isVisible());
@@ -231,6 +259,7 @@ class DocumentationPopupTest {
       source.getCaret().setVisible(false);
     }
     assertScrolls(body, scroll);
+    assertScrolledTextPaints(scroll.getViewport());
   }
 
   private static void assertRenderedDocument(MarkdownPane body) {
@@ -254,9 +283,11 @@ class DocumentationPopupTest {
   private static void assertScrolls(MarkdownPane body, JScrollPane scroll) {
     var bar = scroll.getVerticalScrollBar();
     key(body, JComponent.WHEN_FOCUSED, "PAGE_DOWN");
-    assertTrue(bar.getValue() > 0, "Page Down scrolls from the focused document");
+    int afterPageDown = bar.getValue();
+    assertTrue(afterPageDown > 0, "Page Down scrolls from the focused document");
     key(body, JComponent.WHEN_FOCUSED, "PAGE_UP");
     int before = bar.getValue();
+    assertTrue(before < afterPageDown, "Page Up scrolls back toward the start");
     scroll.dispatchEvent(
         new MouseWheelEvent(
             scroll,
@@ -271,12 +302,30 @@ class DocumentationPopupTest {
             3,
             2));
     assertTrue(bar.getValue() > before, "the wheel scrolls the document");
+    body.setCaretPosition(body.getDocument().getLength());
+    key(body, JComponent.WHEN_FOCUSED, "UP");
+    assertTrue(body.getCaretPosition() < body.getDocument().getLength());
     bar.setValue(bar.getMaximum());
     assertTrue(
         scroll
             .getViewport()
             .getViewRect()
             .contains(bounds(body, body.getDocument().getLength() - 1)));
+  }
+
+  private static void assertScrolledTextPaints(JViewport viewport) {
+    var image =
+        new BufferedImage(viewport.getWidth(), viewport.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      viewport.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    var pixels = image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
+    assertTrue(Arrays.stream(pixels).allMatch(pixel -> (pixel >>> 24) == 255));
+    int text = StudioTheme.color("text-primary").getRGB();
+    assertTrue(Arrays.stream(pixels).anyMatch(pixel -> pixel == text), "scrolled text is painted");
   }
 
   private static void key(JComponent target, int condition, String stroke) {
@@ -289,7 +338,9 @@ class DocumentationPopupTest {
 
   private static void place(DocumentationPopup popup, Rectangle screen, Rectangle anchor) {
     var card = popup.component();
-    card.setBounds(popup.fit(screen, anchor));
+    var bounds = popup.fit(screen, anchor);
+    StudioTheme.refreshTree(card);
+    card.setBounds(bounds);
     layout(card);
     layout(card);
   }

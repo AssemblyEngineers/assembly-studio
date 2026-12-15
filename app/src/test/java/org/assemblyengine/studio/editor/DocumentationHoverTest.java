@@ -126,6 +126,24 @@ class DocumentationHoverTest {
   }
 
   @Test
+  void onlyTheCurrentReaderCanDismissAndCaretMovementEndsItsLifetime() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      editor.hover.showDetails(REPLY, editor.point);
+      var first = editor.seen.dismiss();
+      assertTrue(first.getAsBoolean());
+      assertNull(editor.seen);
+
+      editor.hover.showDetails(REPLY, editor.point);
+      var second = editor.seen;
+      assertFalse(first.getAsBoolean(), "a queued close belongs to the previous reader");
+      assertSame(second, editor.seen);
+      editor.area.setCaretPosition(ELEMENT);
+      assertNull(editor.seen);
+      assertFalse(second.dismiss().getAsBoolean());
+    });
+  }
+
+  @Test
   void movementAndConnectionChangesInvalidatePointerReplies() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       editor.moveToMember();
