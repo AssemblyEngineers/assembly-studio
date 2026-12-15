@@ -41,12 +41,14 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.StudioModule;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -285,9 +287,10 @@ class NeedsSolveScreenshotTest {
         Json.encode(
             Map.of("components", Map.of("earthworks", "sha256:" + digest), "libraries", Map.of())));
     var model = DemoSite.openLocal(site);
-    var view = open(model, theme, null, null);
+    var view = openTrustedWithoutEngine(model, theme);
     try {
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+      assertEquals(LanguageServer.State.UNAVAILABLE, model.lsp().state());
       ReviewScreenshotTest.shoot("unsupported-extension", theme, view, WINDOW);
       edt(() -> {
         var notice = assertInstanceOf(JTextComponent.class, named(view, "extensionLoadNotice"));
@@ -310,6 +313,26 @@ class NeedsSolveScreenshotTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private WorkspaceView openTrustedWithoutEngine(DemoSite site, Theme theme) throws Exception {
+    var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
+    preferences.setSiteTrust(site.root(), true);
+    return edt(() -> {
+      StudioTheme.install(theme);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          site,
+          path -> {},
+          t -> {},
+          null,
+          preferences,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          new SessionOperations(),
+          LanguageStartup::forWorkspace,
+          WorkspaceEngine.none());
+    });
   }
 
   static java.util.stream.Stream<Theme> stopRepairThemes() {
