@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
@@ -21,6 +22,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -74,6 +76,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
 
 /// The selected element's facts, findings and editable members.
 ///
@@ -87,8 +90,8 @@ final class ElementInspector extends ToolWindow {
   private static final String RETRY_SETTINGS = "inspector.retry-settings";
   private static final String RETRY_EDIT = "inspector.retry-edit";
   private static final String RECOVER_SETTING = "inspector.recover-setting";
-  private static final String OPEN_BLOCKING_FINDING = "inspector.open-blocking-finding";
-  private static final String OPEN_SETTINGS_FILE = "inspector.open-settings-file";
+  static final String OPEN_BLOCKING_FINDING = "inspector.open-blocking-finding";
+  static final String OPEN_SETTINGS_FILE = "inspector.open-settings-file";
   private static final int SHOW_SAVING_MILLIS = 1_000;
   private static final int SLOW_SAVE_MILLIS = 10_000;
   private static final EditFailure EDIT_BUSY =
@@ -153,7 +156,7 @@ final class ElementInspector extends ToolWindow {
   private ElementShapes shapes;
   private ShapeDrawing drawing;
   private Supplier<String> gripFocusReason;
-  private java.util.function.BiFunction<Consumer<String>, Runnable, Registration> pickReference;
+  private BiFunction<Consumer<String>, Runnable, Registration> pickReference;
   private MemberPresentation.Provider presentations = MemberPresentation::fallback;
   private MemberPresentation.Provider presentationOverride;
   private MemberForm elementForm;
@@ -172,36 +175,21 @@ final class ElementInspector extends ToolWindow {
   private final Prose settingHelp = Prose.small("", "text-secondary");
   private ShapeId pendingShape;
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
-  private final JPanel settingsArea = new StudioPanel(new BorderLayout());
-  private final JPanel memberEditNotice = new StudioPanel(new BorderLayout());
-  private final JLabel setupSaving = Ui.small("", "text-secondary");
-  private final JButton cancelSetupSave = Buttons.link("Cancel", Buttons.Height.COMPACT);
-  private final JPanel setupSavingRow =
-      Ui.row(StudioTheme.px("space-6"), setupSaving, cancelSetupSave);
-  private final JPanel siteEditNotice = new StudioPanel(new BorderLayout());
-  private final Map<JPanel, Recovery> recoveries = new java.util.HashMap<>();
-  private final LevelSettingsBinding levels = new LevelSettingsBinding();
-  private WorkspaceClient.Settings currentSettings;
-  private EditSource settingsSource;
-  private ReadState settingsRequested;
-  private long settingsGeneration;
-  private final Map<JPanel, Runnable> refreshRecovery = new java.util.HashMap<>();
-  private Consumer<Diagnostic> openBlockingFinding;
-  private Runnable openSettingsFile;
-  private BooleanSupplier hasSettingsFile = () -> false;
+  private final EditNotice memberEditNotice = new EditNotice();
+  private DesignMessage.Action memberLoadRecovery;
+  private SiteSettingsPage siteSettings;
+  private RecoveryNavigation navigation = RecoveryNavigation.NONE;
   private ShapeId pendingMemberSetting;
   private MemberForm.ChoiceRepair choiceRepair;
 
-  private record Recovery(DesignMessage.Action action, BooleanSupplier available) {}
+  record RecoveryNavigation(
+      Consumer<Diagnostic> openFinding,
+      Runnable openSettingsFile,
+      BooleanSupplier hasSettingsFile) {
+    static final RecoveryNavigation NONE = new RecoveryNavigation(null, null, () -> false);
+  }
 
   private record EditFailure(String message, String details, boolean retryable) {}
-
-  private final Map<String, SiteForm> siteForms = new LinkedHashMap<>();
-  private SiteSetting pendingSiteSetting;
-
-  private record SiteSetting(String component, String member) {}
-
-  private record SiteForm(String component, MemberForm form) {}
 
   private final JTabbedPane tabs = Tabs.create();
   private final JPanel extensionSections = new StudioPanel();
@@ -232,14 +220,29 @@ final class ElementInspector extends ToolWindow {
 
   private record SolveSource(String element, Optional<String> snapshot, long connection) {}
 
-  private record ReadState(
+  record ReadState(
       LanguageServer.State state,
       boolean trusted,
       long connection,
       long revision,
       boolean checking,
       Optional<String> snapshot,
-      Map<String, Integer> versions) {}
+      Map<String, Integer> versions) {
+    static ReadState capture(LanguageServer lsp, boolean trusted) {
+      return new ReadState(
+          lsp.state(),
+          trusted,
+          lsp.connectionGeneration(),
+          lsp.designCheckRevision(),
+          lsp.checkingDesign(),
+          lsp.elementsSnapshot(),
+          lsp.fileVersions());
+    }
+
+    EditSource siteSource() {
+      return new EditSource(SITE_SCOPE, connection, snapshot, versions);
+    }
+  }
 
   private ReadState lastRead;
   private ReadState cachedAt;
@@ -247,19 +250,21 @@ final class ElementInspector extends ToolWindow {
       cachedMembers = new LinkedHashMap<>();
 
   private ReadState readState() {
-    return new ReadState(
-        lsp.state(),
-        trusted.getAsBoolean(),
-        lsp.connectionGeneration(),
-        lsp.designCheckRevision(),
-        lsp.checkingDesign(),
-        lsp.elementsSnapshot(),
-        lsp.fileVersions());
+    return ReadState.capture(lsp, trusted.getAsBoolean());
   }
 
   // A repaint or another members request is not a change to the source of an edit.
-  private record EditSource(
-      long selection, long connection, Optional<String> snapshot, Map<String, Integer> versions) {}
+  record EditSource(
+      long selection, long connection, Optional<String> snapshot, Map<String, Integer> versions) {
+    boolean current(LanguageServer lsp) {
+      var state = lsp.state();
+      return state != LanguageServer.State.STOPPED
+          && state != LanguageServer.State.UNAVAILABLE
+          && connection == lsp.connectionGeneration()
+          && snapshot.equals(lsp.elementsSnapshot())
+          && versions.equals(lsp.fileVersions());
+    }
+  }
 
   private static final long SITE_SCOPE = -1;
 
@@ -273,12 +278,8 @@ final class ElementInspector extends ToolWindow {
 
   private boolean editable(EditSource source) {
     return !disposed
-        && lsp.state() != LanguageServer.State.STOPPED
-        && lsp.state() != LanguageServer.State.UNAVAILABLE
         && (source.selection() == SITE_SCOPE || source.selection() == selectionGeneration)
-        && source.connection() == lsp.connectionGeneration()
-        && source.snapshot().equals(lsp.elementsSnapshot())
-        && source.versions().equals(lsp.fileVersions());
+        && source.current(lsp);
   }
 
   record MemberSelection(
@@ -295,26 +296,16 @@ final class ElementInspector extends ToolWindow {
     this.workspace = workspace;
     this.apply = (edit, title, done) -> apply.accept(edit, done);
     this.actions = actions;
-    siteEditNotice.setOpaque(false);
-    FocusReturn.install(siteEditNotice);
-    siteEditNotice.setBorder(Ui.pad(0, PaneContent.inset(), 0, PaneContent.inset()));
-    setupSavingRow.setBorder(Ui.pad(0, PaneContent.inset(), 0, PaneContent.inset()));
-    setupSavingRow.setVisible(false);
-    cancelSetupSave.setActionCommand("design.cancel-save");
-    cancelSetupSave.putClientProperty("studio.actionId", "design.cancel-save");
-    cancelSetupSave.addActionListener(event -> cancelSave());
     details.add(memberArea, BorderLayout.CENTER);
     body().remove(elementTab);
     tabs.setName("inspectorTabs");
     tabs.addTab("Element", elementTab);
-    var siteTab = new StudioPanel(new BorderLayout());
-    siteTab.setOpaque(false);
-    siteTab.add(siteEditNotice, BorderLayout.NORTH);
-    var settingsPage = new InspectorPage(PaneContent.fill(settingsArea));
-    siteTab.add(scrollPage(settingsPage), BorderLayout.CENTER);
-    tabs.addTab("Site settings", siteTab);
+    siteSettings = new SiteSettingsPage(lsp, workspace, actions, this::editSiteSetting);
+    var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
+    siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
+    tabs.addTab("Site settings", siteSettings);
     body().add(tabs, BorderLayout.CENTER);
-    body().add(setupSavingRow, BorderLayout.NORTH);
+    body().add(siteSettings.setupProgress(this::cancelSave), BorderLayout.NORTH);
     settingHelp.setName("inspectorSettingHelp");
     // A setting's help wraps under the scroll area instead of being cut at the dock's edge, and
     // the strip keeps room for the form's longest help, so hovering a row never moves the form.
@@ -353,6 +344,8 @@ final class ElementInspector extends ToolWindow {
         Ui.pad(0, PaneContent.inset(), StudioTheme.px("space-2"), PaneContent.inset()));
     helpStrip.add(settingHelp);
     settingHelp.setVisible(false);
+    // The model changes before Swing transfers focus into the newly selected tab.
+    tabs.getModel().addChangeListener(e -> siteSettings.selected(siteTabSelected()));
     tabs.addChangeListener(e -> {
       settingHelp.setText(" ");
       settingHelp.setVisible(tabs.getSelectedIndex() == 0 && shown != null);
@@ -370,11 +363,10 @@ final class ElementInspector extends ToolWindow {
     apply = edit;
   }
 
-  void onPickReference(
-      java.util.function.BiFunction<Consumer<String>, Runnable, Registration> picker) {
+  void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
     pickReference = picker;
     if (elementForm != null) elementForm.onPickReference(picker);
-    siteForms.values().forEach(site -> site.form().onPickReference(picker));
+    if (siteSettings != null) siteSettings.onPickReference(picker);
   }
 
   void onPreviewSaving(Consumer<EditSaveProgress> show) {
@@ -398,9 +390,8 @@ final class ElementInspector extends ToolWindow {
       Consumer<Diagnostic> openFinding,
       Runnable openSettingsFile,
       BooleanSupplier hasSettingsFile) {
-    this.openBlockingFinding = openFinding;
-    this.openSettingsFile = openSettingsFile;
-    this.hasSettingsFile = hasSettingsFile;
+    navigation = new RecoveryNavigation(openFinding, openSettingsFile, hasSettingsFile);
+    if (siteSettings != null) siteSettings.onRecoveryNavigation(navigation);
   }
 
   void runRecovery(String id) {
@@ -414,12 +405,12 @@ final class ElementInspector extends ToolWindow {
 
   DesignMessagePanel recoveryDetails() {
     if (disposed) return null;
-    boolean site = tabs.getSelectedIndex() == 1;
-    var notice = detailsOf(site ? siteEditNotice : memberEditNotice);
-    return notice == null ? detailsOf(site ? settingsArea : memberArea) : notice;
+    if (siteTabSelected()) return siteSettings.recoveryDetails();
+    var notice = detailsOf(memberEditNotice);
+    return notice == null ? detailsOf(memberArea) : notice;
   }
 
-  private static DesignMessagePanel detailsOf(JPanel area) {
+  static DesignMessagePanel detailsOf(JPanel area) {
     return area.getComponentCount() > 0
             && area.getComponent(0) instanceof DesignMessagePanel panel
             && panel.hasDetails()
@@ -428,11 +419,9 @@ final class ElementInspector extends ToolWindow {
   }
 
   private DesignMessage.Action recovery(String id) {
-    boolean site = tabs.getSelectedIndex() == 1;
-    var notice = recoveries.get(site ? siteEditNotice : memberEditNotice);
-    if (canRecover(notice, id)) return notice.action();
-    var load = recoveries.get(site ? settingsArea : memberArea);
-    if (canRecover(load, id)) return load.action();
+    if (disposed) return null;
+    var recovery = siteTabSelected() ? siteSettings.recovery(id) : memberRecovery(id);
+    if (recovery != null) return recovery;
     if (id.equals(OPEN_BLOCKING_FINDING) || id.equals(OPEN_SETTINGS_FILE)) {
       var form = activeForm();
       if (form != null && form.canRunAction(id))
@@ -441,10 +430,13 @@ final class ElementInspector extends ToolWindow {
     return null;
   }
 
-  private static boolean canRecover(Recovery recovery, String id) {
-    return recovery != null
-        && recovery.action().id().equals(id)
-        && recovery.available().getAsBoolean();
+  private DesignMessage.Action memberRecovery(String id) {
+    var notice = memberEditNotice.action(id);
+    return notice == null ? matchingAction(memberLoadRecovery, id) : notice;
+  }
+
+  static DesignMessage.Action matchingAction(DesignMessage.Action action, String id) {
+    return action != null && action.id().equals(id) ? action : null;
   }
 
   void onMembers(Consumer<MemberSelection> listener) {
@@ -510,14 +502,15 @@ final class ElementInspector extends ToolWindow {
     print(
         () ->
             printMember(
+                workspace,
                 WorkspaceClient.PrintRequest.set(selected.target(), member, value)
                     .at(selected.members().retained().snapshot()),
                 selected.members().members()),
         editSource(),
         locked(selected.target().path())
             ? lockedReason(selected.target().path())
-            : outdated(selected.members().retained())
-                ? readOnlyReason(selected.members().retained())
+            : outdated(lsp, selected.members().retained())
+                ? readOnlyReason(blockingFinding(lsp, selected.members().retained()))
                 : null,
         act + " " + label,
         label,
@@ -568,17 +561,14 @@ final class ElementInspector extends ToolWindow {
   }
 
   Optional<LevelSettings> levelSettings(String component, String element) {
-    if (members == null
-        || currentSettings == null
-        || lsp.checkingDesign()
-        || !editable(memberSource)
-        || !editable(settingsSource)) return Optional.empty();
+    if (siteSettings == null || members == null || lsp.checkingDesign() || !editable(memberSource))
+      return Optional.empty();
     var source = members.members().retained();
     if (!source.versions().equals(lsp.fileVersions())
         || lsp.elementsSnapshot().filter(source.snapshot()::equals).isEmpty()) {
       return Optional.empty();
     }
-    return levels.resolve(component, element, members.members(), currentSettings);
+    return siteSettings.levelSettings(component, element, members.members());
   }
 
   MemberSelection currentMembers() {
@@ -749,18 +739,21 @@ final class ElementInspector extends ToolWindow {
   }
 
   private MemberForm activeForm() {
-    var area = tabs.getSelectedIndex() == 1 ? settingsArea : memberArea;
-    return findForm(area);
+    return siteTabSelected() ? siteSettings.activeForm() : findForm(memberArea);
   }
 
-  private static MemberForm findForm(java.awt.Container parent) {
+  private boolean siteTabSelected() {
+    return siteSettings != null && tabs.getSelectedComponent() == siteSettings;
+  }
+
+  static MemberForm findForm(Container parent) {
     var focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     MemberForm latest = null;
     for (var child : parent.getComponents()) {
       if (child instanceof MemberForm form) {
         if (focus != null && SwingUtilities.isDescendingFrom(focus, form)) return form;
         if (latest == null || form.lastInteraction() > latest.lastInteraction()) latest = form;
-      } else if (child instanceof java.awt.Container container) {
+      } else if (child instanceof Container container) {
         var found = findForm(container);
         if (found != null && (latest == null || found.lastInteraction() > latest.lastInteraction()))
           latest = found;
@@ -849,8 +842,6 @@ final class ElementInspector extends ToolWindow {
     selectedRegion.setVisible(false);
     StudioTheme.bg(selectedRegion, "surface-panel");
     elementFacts.setOpaque(false);
-    memberEditNotice.setOpaque(false);
-    FocusReturn.install(memberEditNotice);
     elementFacts.setName("inspectorFixedRegion");
     int inset = PaneContent.inset();
     elementFacts.setBorder(Ui.pad(inset, inset, StudioTheme.px("space-4"), inset));
@@ -872,17 +863,6 @@ final class ElementInspector extends ToolWindow {
     name.setName("inspectorElementName");
     name.setFont(StudioTheme.font("code").deriveFont(Font.BOLD));
     what.setName("inspectorElementSource");
-  }
-
-  private void revealSiteSetting() {
-    if (pendingSiteSetting == null || tabs.getSelectedIndex() != 1) return;
-    for (var siteForm : siteForms.values()) {
-      if (pendingSiteSetting.component().equals(siteForm.component())
-          && siteForm.form().showSetting(pendingSiteSetting.member())) {
-        pendingSiteSetting = null;
-        return;
-      }
-    }
   }
 
   void showElementTab() {
@@ -923,7 +903,7 @@ final class ElementInspector extends ToolWindow {
     disposed = true;
     if (activeEdit != null) endSaveProgress();
     if (elementForm != null) elementForm.dispose();
-    clearSiteForms();
+    if (siteSettings != null) siteSettings.dispose();
     unsubscribeShapes.run();
     unsubscribeTheme.run();
     unsubscribe.run();
@@ -1009,9 +989,8 @@ final class ElementInspector extends ToolWindow {
     var snapshot = workspace == null ? Optional.<String>empty() : read.snapshot();
     var source = new SolveSource(element, snapshot, read.connection());
     if (snapshot.isEmpty() || !source.equals(solveSource)) clearSolved();
-    if (force || !read.checking()) loadSettings(read, force);
-    refreshEditRecovery(memberEditNotice);
-    refreshEditRecovery(siteEditNotice);
+    if (siteSettings != null) siteSettings.refresh(read, force);
+    memberEditNotice.refresh();
     var selected = elementForDisplay(element, read);
     if (selected == null) return;
     showElementFacts(selected);
@@ -1027,7 +1006,7 @@ final class ElementInspector extends ToolWindow {
     var selectedFile = selection.file();
     if (Objects.equals(element, scrollElement) && Objects.equals(selectedFile, scrollFile))
       return false;
-    clearRecovery(memberEditNotice);
+    memberEditNotice.clear();
     pendingMemberSetting = null;
     clearMemberForm();
     showDesignMessage(null, false);
@@ -1141,14 +1120,17 @@ final class ElementInspector extends ToolWindow {
   private void clearMembers() {
     if (members == null) return;
     members = null;
-    levels.clear();
+    if (siteSettings != null) siteSettings.clearLevelSettings();
     memberSource = null;
     membersChanged.accept(null);
     addressChanged.run();
   }
 
   private void clearMemberForm() {
-    clearRecovery(memberArea);
+    if (memberLoadRecovery != null) {
+      memberLoadRecovery = null;
+      replace(memberArea, null);
+    }
     clearMembers();
     // A recompile may briefly leave the selected element without members. Retire its controls,
     // but keep their disclosure state until we know which declaration replaces them.
@@ -1174,8 +1156,10 @@ final class ElementInspector extends ToolWindow {
     var snapshot = source.snapshot();
     // Keep the old extent while a refresh is in flight so the viewport is not clamped.
     var editSource = editSource();
-    if (recoveries.remove(memberArea) != null)
+    if (memberLoadRecovery != null) {
+      memberLoadRecovery = null;
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
+    }
     if (selectionChanged || memberArea.getComponentCount() == 0)
       replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     var target =
@@ -1200,11 +1184,13 @@ final class ElementInspector extends ToolWindow {
     if (failure != null) {
       clearSolved();
       clearMemberForm();
-      showLoadFailure(
-          memberArea,
-          failure,
-          "Studio couldn't load the settings for " + read.element().name() + ".",
-          () -> retryMembers(read.element(), read.source()));
+      var problem =
+          loadProblem(
+              failure,
+              "Studio couldn't load the settings for " + read.element().name() + ".",
+              () -> retryMembers(read.element(), read.source()));
+      memberLoadRecovery = problem == null ? null : problem.action();
+      replace(memberArea, problem == null ? null : new DesignMessagePanel(problem));
       return;
     }
     if (reply.retained().stale() && lsp.checkingDesign()) {
@@ -1222,13 +1208,13 @@ final class ElementInspector extends ToolWindow {
 
   /// Identical settings can keep a draft or its form while the solve state is refreshed.
   private void installMembers(MemberRead read, WorkspaceClient.Members reply) {
-    recoveries.remove(memberArea);
+    memberLoadRecovery = null;
     var target = read.target();
     var element = read.element();
     var editSource = read.editSource();
     var source = read.source();
     boolean locked = locked(target.path());
-    boolean outdated = outdated(reply.retained());
+    boolean outdated = outdated(lsp, reply.retained());
     presentations =
         presentationOverride == null ? MemberPresentation.from(reply) : presentationOverride;
     var next = new MemberSelection(target, reply, locked || outdated);
@@ -1245,7 +1231,9 @@ final class ElementInspector extends ToolWindow {
     memberSource = editSource;
     if (changed) membersChanged.accept(members);
     var reason =
-        locked ? lockedReason(target.path()) : outdated ? readOnlyReason(reply.retained()) : null;
+        locked
+            ? lockedReason(target.path())
+            : outdated ? readOnlyReason(blockingFinding(lsp, reply.retained())) : null;
     var elementNames = lsp.elements().stream().map(Element::name).toList();
     var binding = new FormBinding(next, editSource, reason, elementNames, presentationOverride);
     if (!canKeepForm(element, binding)) {
@@ -1258,7 +1246,7 @@ final class ElementInspector extends ToolWindow {
 
   /// A refresh can preserve a draft only while it still edits the same settings and source text.
   private boolean keepMemberDraft(EditSource source, MemberSelection next, boolean changed) {
-    return (activeEdit != null || refreshRecovery.containsKey(memberEditNotice))
+    return (activeEdit != null || memberEditNotice.hasRecovery())
         && pendingMemberSetting == null
         && source.equals(memberSource)
         && (!changed || sameMemberSettings(members, next));
@@ -1316,10 +1304,10 @@ final class ElementInspector extends ToolWindow {
 
   private void configureForm(
       MemberForm form, WorkspaceClient.Members reply, boolean repairable, String kind) {
-    form.referenceDetails(referenceDetails());
+    form.referenceDetails(referenceDetails(lsp.elements()));
     form.pictures(settingPictures(kind));
     if (repairable) form.onReadOnlyAction(blockingFindingAction(reply.retained()));
-    form.onInputChanged(() -> refreshEditRecovery(memberEditNotice));
+    form.onInputChanged(memberEditNotice::refresh);
     form.onUncheckedLevel(() ->
         SwingUtilities.invokeLater(() ->
             designEdited.accept(
@@ -1340,13 +1328,20 @@ final class ElementInspector extends ToolWindow {
     });
   }
 
-  private Map<String, org.assemblyengine.studio.ui.kit.ReferenceList.Reference> referenceDetails() {
-    var details =
-        new LinkedHashMap<String, org.assemblyengine.studio.ui.kit.ReferenceList.Reference>();
-    for (var element : lsp.elements()) {
+  private JButton blockingFindingAction(Retained retained) {
+    var blocking = blockingFinding(lsp, retained);
+    return blocking == null || navigation.openFinding() == null
+        ? null
+        : recoveryButton(
+            OPEN_BLOCKING_FINDING, "Open finding", () -> navigation.openFinding().accept(blocking));
+  }
+
+  static Map<String, Reference> referenceDetails(List<Element> elements) {
+    var details = new LinkedHashMap<String, Reference>();
+    for (var element : elements) {
       details.put(
           element.name(),
-          new org.assemblyengine.studio.ui.kit.ReferenceList.Reference(
+          new Reference(
               element.name(),
               element.kind(),
               element.kind() + " in " + displayPath(element.path()),
@@ -1401,6 +1396,7 @@ final class ElementInspector extends ToolWindow {
         memberEditNotice,
         () ->
             printMember(
+                workspace,
                 new WorkspaceClient.PrintRequest(
                     binding.selected().target(),
                     member,
@@ -1459,7 +1455,7 @@ final class ElementInspector extends ToolWindow {
 
   private void retryMembers(Element element, SolveSource source) {
     cachedMembers.clear();
-    recoveries.remove(memberArea);
+    memberLoadRecovery = null;
     replace(memberArea, Ui.small("Loading settings…", "text-secondary"));
     loadMembers(element, source, false);
   }
@@ -1484,214 +1480,41 @@ final class ElementInspector extends ToolWindow {
     selection.solved(Map.of());
   }
 
-  private void loadSettings(ReadState read, boolean force) {
-    if (workspace == null || !force && read.equals(settingsRequested)) return;
-    settingsRequested = read;
-    long ticket = ++settingsGeneration;
-    var snapshot = read.snapshot();
-    var editSource = new EditSource(SITE_SCOPE, read.connection(), snapshot, read.versions());
-    if (recoveries.remove(settingsArea) != null || settingsArea.getComponentCount() == 0)
-      replace(settingsArea, Ui.small("Loading settings…", "text-secondary"));
-    workspace
-        .settings(snapshot.orElse(null))
-        .whenComplete((reply, failure) ->
-            SwingUtilities.invokeLater(() -> {
-              if (disposed || settingsGeneration != ticket || !editable(editSource)) return;
-              if (failure != null) {
-                clearSiteForms();
-                showLoadFailure(
-                    settingsArea,
-                    failure,
-                    "Studio couldn't load site settings.",
-                    () -> {
-                      recoveries.remove(settingsArea);
-                      replace(settingsArea, Ui.small("Loading settings…", "text-secondary"));
-                      loadSettings(readState(), true);
-                    });
-                return;
-              }
-              if (reply.retained().stale() && lsp.checkingDesign()) {
-                clearSiteForms();
-                replace(settingsArea, null);
-                return;
-              }
-              recoveries.remove(settingsArea);
-              if (reply.equals(currentSettings)
-                  && editSource.equals(settingsSource)
-                  && pendingSiteSetting == null) return;
-              currentSettings = reply;
-              settingsSource = editSource;
-              showSiteForms(reply, editSource);
-            }));
+  private void editSiteSetting(SiteSettingsPage.Edit edit) {
+    editSetting(
+        siteSettings.notice(),
+        edit.print(),
+        edit.source(),
+        edit.readOnly(),
+        edit.historyName(),
+        edit.label(),
+        edit.success(),
+        edit.inputCurrent(),
+        edit.progress(),
+        () -> {
+          siteSettings.revealAfterRefresh(edit.address());
+          tabs.setSelectedComponent(siteSettings);
+          refresh();
+        },
+        edit.done());
   }
 
-  private void clearSiteForms() {
-    siteForms.values().forEach(siteForm -> siteForm.form().dispose());
-    siteForms.clear();
-    currentSettings = null;
-    levels.clear();
-    settingsSource = null;
-  }
-
-  private void showSiteForms(WorkspaceClient.Settings reply, EditSource editSource) {
-    var components = new LinkedHashMap<String, List<JComponent>>();
-    var previous = new LinkedHashMap<>(siteForms);
-    siteForms.clear();
-    var elementNames = lsp.elements().stream().map(Element::name).toList();
-    var referenceDetails = referenceDetails();
-    for (var group : reply.groups()) {
-      if (group.members().isEmpty()) continue;
-      var id = group.component();
-      var section = components.computeIfAbsent(id, ignored -> new ArrayList<>());
-      int qualifier = id.lastIndexOf('.');
-      var componentName = id.substring(qualifier + 1);
-      if (section.isEmpty()) {
-        var heading = Ui.title(Html.literal(MemberNames.label(componentName)));
-        heading.setToolTipText(Html.literal(id));
-        section.add(heading);
-      }
-      if (!componentName.equals(group.group()))
-        section.add(Ui.small(Html.literal(MemberNames.label(group.group())), "text-secondary"));
-      var form = siteGroupForm(group, reply.retained(), editSource, elementNames);
-      form.onInputChanged(() -> refreshEditRecovery(siteEditNotice));
-      form.referenceDetails(referenceDetails);
-      if (pickReference != null) form.onPickReference(pickReference);
-      form.onHelp(text -> {});
-      var before = previous.get(group.group());
-      if (before != null) form.restoreFrom(before.form());
-      siteForms.put(group.group(), new SiteForm(id, form));
-      section.add(form);
-    }
-    previous.values().forEach(siteForm -> siteForm.form().dispose());
-    var sections = new ArrayList<JComponent>();
-    for (var section : components.values())
-      sections.add(Ui.column(StudioTheme.px("space-4"), section.toArray(JComponent[]::new)));
-    if (sections.isEmpty())
-      sections.add(Ui.small("No extensions provide site settings.", "text-secondary"));
-    replace(
-        settingsArea, Ui.column(StudioTheme.px("space-12"), sections.toArray(JComponent[]::new)));
-    revealSiteSetting();
-  }
-
-  /// Sets up edit callbacks before a group form is mounted or receives its predecessor's draft.
-  private MemberForm siteGroupForm(
-      WorkspaceClient.SettingsGroup group,
-      Retained retained,
-      EditSource editSource,
-      List<String> elementNames) {
-    var id = group.component();
-    var lockedBlock = group.block().filter(block -> locked(block.path()));
-    boolean outdated = outdated(retained);
-    boolean needsFile = group.block().isEmpty() && !group.supportsCreation();
-    String reason = siteGroupReadOnlyReason(lockedBlock, retained, outdated, needsFile);
-    var required =
-        group.block().isPresent()
-            ? List.<Member>of()
-            : group.members().stream().filter(Member::required).toList();
-    var target = new WorkspaceClient.GroupTarget(group.group());
-    var snapshot = retained.snapshot();
-    var form =
-        MemberForm.siteSettings(
-            group.members(),
-            elementNames,
-            reason,
-            (member, value, inputCurrent, done) -> {
-              var label =
-                  MemberNames.label(
-                      member,
-                      Optional.ofNullable(group.presentation().get(member))
-                          .flatMap(WorkspaceClient.MemberFacts::label));
-              var inputForm = siteForms.get(group.group()).form();
-              editSetting(
-                  siteEditNotice,
-                  () ->
-                      printMember(
-                          new WorkspaceClient.PrintRequest(
-                              target, member, value, Optional.of(snapshot)),
-                          group.members()),
-                  editSource,
-                  reason,
-                  "Set " + label,
-                  label,
-                  label + " updated.",
-                  inputCurrent,
-                  progress -> inputForm.saveProgress(member, progress),
-                  () -> recoverSiteSetting(id, member),
-                  done);
-            },
-            actions,
-            MemberPresentation.from(group),
-            group.effective(),
-            required,
-            (values, inputCurrent, done) ->
-                editSetting(
-                    siteEditNotice,
-                    () -> workspace.printInitialSettings(target, values, snapshot),
-                    editSource,
-                    reason,
-                    "Set site settings",
-                    "Site settings",
-                    "Site settings updated.",
-                    inputCurrent,
-                    progress -> {
-                      setupSaving.setText(progress.message());
-                      cancelSetupSave.setVisible(progress.showCancel());
-                      setupSavingRow.setVisible(progress.message() != null);
-                    },
-                    () -> recoverSiteSetting(id, required.getFirst().name()),
-                    done));
-    if (lockedBlock.isEmpty() && outdated) {
-      form.onReadOnlyAction(blockingFindingAction(retained));
-    } else if (lockedBlock.isEmpty()
-        && needsFile
-        && openSettingsFile != null
-        && hasSettingsFile.getAsBoolean()) {
-      form.onReadOnlyAction(
-          recoveryButton(OPEN_SETTINGS_FILE, "Open settings.ae", openSettingsFile));
-    }
-    return form;
-  }
-
-  /// A locked source takes precedence over a stale check or a missing settings file.
-  private String siteGroupReadOnlyReason(
-      Optional<WorkspaceClient.SettingsBlock> lockedBlock,
-      Retained retained,
-      boolean outdated,
-      boolean needsFile) {
-    if (lockedBlock.isPresent()) return lockedReason(lockedBlock.orElseThrow().path());
-    if (outdated) return readOnlyReason(retained);
-    if (!needsFile) return null;
-    return hasSettingsFile.getAsBoolean()
-        ? "Add these site settings in settings.ae. This engine can't add them from the Inspector."
-        : "Create settings.ae before adding these site settings. This engine can't add them from the Inspector.";
-  }
-
-  private void recoverSiteSetting(String component, String member) {
-    pendingSiteSetting = new SiteSetting(component, member);
-    tabs.setSelectedIndex(1);
-    refresh();
-  }
-
-  private void showLoadFailure(JPanel area, Throwable failure, String headline, Runnable retry) {
+  static DesignMessage loadProblem(Throwable failure, String headline, Runnable retry) {
     var cause = unwrap(failure);
-    if (cause instanceof ServeError.ContentModified) {
-      // Superseded replies are replaced by the request for the next element snapshot.
-      replace(area, null);
-      return;
-    }
+    // A request for the next snapshot will replace a superseded reply.
+    if (cause instanceof ServeError.ContentModified) return null;
     if (cause instanceof org.assemblyengine.studio.demo.RecordedServe.MissingRecording missing) {
-      recoveries.remove(area);
-      replace(
-          area,
-          problem(
-              "The demo does not include these settings.",
-              missing.getMessage() + "\n" + missing.details(),
-              null));
-      return;
+      return new DesignMessage(
+          DesignMessage.Kind.PROBLEM,
+          "The demo does not include these settings.",
+          missing.getMessage() + "\n" + missing.details(),
+          null);
     }
-    var action = new DesignMessage.Action(RETRY_SETTINGS, "Retry", retry);
-    recoveries.put(area, new Recovery(action, () -> !disposed));
-    replace(area, problem(headline + knownReason(cause), diagnostic(cause), action));
+    return new DesignMessage(
+        DesignMessage.Kind.PROBLEM,
+        headline + knownReason(cause),
+        diagnostic(cause),
+        new DesignMessage.Action(RETRY_SETTINGS, "Retry", retry));
   }
 
   private static DesignMessagePanel problem(
@@ -1700,22 +1523,13 @@ final class ElementInspector extends ToolWindow {
         new DesignMessage(DesignMessage.Kind.PROBLEM, message, details, action));
   }
 
-  private String readOnlyReason(Retained retained) {
-    return blockingFinding(retained) != null
+  static String readOnlyReason(Diagnostic blocking) {
+    return blocking != null
         ? OUTDATED_SETTINGS
         : "These settings are from an earlier version of the design and can't be edited yet.";
   }
 
-  private javax.swing.JButton blockingFindingAction(Retained retained) {
-    if (openBlockingFinding == null) return null;
-    var blocking = blockingFinding(retained);
-    return blocking == null
-        ? null
-        : recoveryButton(
-            OPEN_BLOCKING_FINDING, "Open finding", () -> openBlockingFinding.accept(blocking));
-  }
-
-  private Diagnostic blockingFinding(Retained retained) {
+  static Diagnostic blockingFinding(LanguageServer lsp, Retained retained) {
     var versions = lsp.fileVersions();
     return lsp.diagnostics().stream()
         .filter(Diagnostic::error)
@@ -1727,25 +1541,60 @@ final class ElementInspector extends ToolWindow {
         .orElse(null);
   }
 
-  private static javax.swing.JButton recoveryButton(String id, String label, Runnable run) {
+  static JButton recoveryButton(String id, String label, Runnable run) {
     var button = Buttons.secondary(label, Buttons.Height.COMPACT);
     button.setActionCommand(id);
     button.addActionListener(event -> run.run());
     return button;
   }
 
-  private void clearRecovery(JPanel area) {
-    refreshRecovery.remove(area);
-    if (recoveries.remove(area) != null) replace(area, null);
+  static final class EditNotice extends StudioPanel {
+    private DesignMessage.Action action;
+    private Runnable update;
+
+    EditNotice() {
+      super(new BorderLayout());
+      setOpaque(false);
+      FocusReturn.install(this);
+    }
+
+    DesignMessage.Action action(String id) {
+      return matchingAction(action, id);
+    }
+
+    void clear() {
+      update = null;
+      if (action == null) return;
+      action = null;
+      replace(this, null);
+    }
+
+    boolean hasRecovery() {
+      return update != null;
+    }
+
+    void refresh() {
+      if (update != null) update.run();
+    }
+
+    void recover(EditFailure failure, BooleanSupplier matching, Runnable retry, Runnable go) {
+      update =
+          () -> {
+            String id =
+                failure.retryable() && matching.getAsBoolean() ? RETRY_EDIT : RECOVER_SETTING;
+            if (action(id) != null) return;
+            action =
+                id.equals(RETRY_EDIT)
+                    ? new DesignMessage.Action(RETRY_EDIT, "Retry", retry)
+                    : new DesignMessage.Action(RECOVER_SETTING, "Go to setting", go);
+            replace(this, problem(failure.message(), failure.details(), action));
+          };
+      refresh();
+    }
   }
 
-  private void refreshEditRecovery(JPanel area) {
-    var refresh = refreshRecovery.get(area);
-    if (refresh != null) refresh.run();
-  }
-
-  private CompletableFuture<WorkspaceClient.PrintResult> printMember(
-      WorkspaceClient.PrintRequest request, List<Member> declarations) {
+  static CompletableFuture<WorkspaceClient.PrintResult> printMember(
+      WorkspaceClient workspace, WorkspaceClient.PrintRequest request, List<Member> declarations) {
     var written =
         declarations.stream()
             .filter(member -> member.name().equals(request.member()))
@@ -1790,7 +1639,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   private void editSetting(
-      JPanel notice,
+      EditNotice notice,
       Supplier<CompletableFuture<WorkspaceClient.PrintResult>> request,
       EditSource source,
       String readOnly,
@@ -1803,7 +1652,7 @@ final class ElementInspector extends ToolWindow {
       Consumer<MemberForm.Submission> done) {
     org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.INSPECTOR_EDIT);
-    if (activeEdit == null) clearRecovery(notice);
+    if (activeEdit == null) notice.clear();
     print(
         request,
         source,
@@ -1814,7 +1663,7 @@ final class ElementInspector extends ToolWindow {
         progress,
         failure -> {
           if (failure == null) {
-            clearRecovery(notice);
+            notice.clear();
             done.accept(MemberForm.Submission.APPLIED);
             designEdited.accept(success + " " + Actions.designUndoHint());
             return;
@@ -1825,7 +1674,7 @@ final class ElementInspector extends ToolWindow {
               || notice == memberEditNotice && source.selection() != selectionGeneration) return;
           Runnable go =
               () -> {
-                clearRecovery(notice);
+                notice.clear();
                 goToSetting.run();
               };
           BooleanSupplier matching = () -> editable(source) && inputCurrent.getAsBoolean();
@@ -1845,20 +1694,7 @@ final class ElementInspector extends ToolWindow {
                       goToSetting,
                       done);
               };
-          refreshRecovery.put(
-              notice,
-              () -> {
-                String id =
-                    failure.retryable() && matching.getAsBoolean() ? RETRY_EDIT : RECOVER_SETTING;
-                if (canRecover(recoveries.get(notice), id)) return;
-                var action =
-                    id.equals(RETRY_EDIT)
-                        ? new DesignMessage.Action(RETRY_EDIT, "Retry", retry)
-                        : new DesignMessage.Action(RECOVER_SETTING, "Go to setting", go);
-                recoveries.put(notice, new Recovery(action, () -> !disposed));
-                replace(notice, problem(failure.message(), failure.details(), action));
-              });
-          refreshEditRecovery(notice);
+          notice.recover(failure, matching, retry, go);
         });
   }
 
@@ -1994,15 +1830,15 @@ final class ElementInspector extends ToolWindow {
   /// Whether a reply comes from text other than what the editor last sent. The engine marks every
   /// reply stale while the design has findings, even when its binding is of the current text, and
   /// settings bound from the current text stay editable so a finding can be fixed from here.
-  private boolean outdated(Retained retained) {
+  static boolean outdated(LanguageServer lsp, Retained retained) {
     return retained.stale() && !retained.versions().equals(lsp.fileVersions());
   }
 
-  private static boolean locked(String path) {
+  static boolean locked(String path) {
     return path.replace('\\', '/').startsWith(".ae/libraries/");
   }
 
-  private static String lockedReason(String path) {
+  static String lockedReason(String path) {
     return displayPath(path) + " is in a locked library and can't be edited here.";
   }
 
@@ -2109,7 +1945,7 @@ final class ElementInspector extends ToolWindow {
     }
   }
 
-  private static void replace(JPanel area, java.awt.Component component) {
+  static void replace(JPanel area, java.awt.Component component) {
     area.removeAll();
     if (component != null) area.add(component, BorderLayout.CENTER);
     area.revalidate();
