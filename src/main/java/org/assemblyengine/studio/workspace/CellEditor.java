@@ -510,12 +510,11 @@ final class CellEditor implements MemberForm.CellControls {
             id -> id,
             id -> {
               boolean allowed = selectable.test(id);
+              var description = id;
+              if (readOnly) description += ". " + readOnlyMessage(target.field());
+              else if (!allowed) description = "No recorded change for this block.";
               return new ListRows.Cell(
-                  name(id),
-                  id,
-                  swatches.getOrDefault(id, fallback),
-                  !allowed,
-                  readOnly || allowed ? id : "No recorded change for this block.");
+                  name(id), id, swatches.getOrDefault(id, fallback), !allowed, description);
             },
             recent,
             empty -> "No blocks match this search.",

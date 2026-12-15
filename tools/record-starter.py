@@ -378,6 +378,9 @@ def record(engine, site):
             if child.poll() is None:
                 child.kill()
     out["lsp/catalog.json"] = json_bytes(catalog(engine, site)) + b"\n"
+    # The browser checks the digest in the filename, so publish the exact Engine input bytes.
+    registry_file = f"{registry}.json"
+    out[f"block-lists/pavilion/{registry_file}"] = (site / ".ae/registry" / registry_file).read_bytes()
     print("ae --json fmt --check: two canonical design files")
     print("ae serve", *context)
     print("  Passed " + ", ".join(check["name"] for check in checks) + " with zero findings")
@@ -396,20 +399,21 @@ def main():
     build.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="starter-", dir=build) as copy:
         output = record(args.ae.resolve(strict=True), Path(copy))
-    generated = ("lsp/catalog.json", "lsp/pavilion/*.json", "lsp/pavilion/states/*.json",
+    generated = ("block-lists/pavilion/*.json", "lsp/catalog.json", "lsp/pavilion/*.json",
+                 "lsp/pavilion/states/*.json",
                  "lsp/pavilion/cells/*.json", "serve/*.jsonl", "serve/scene/.ae/scene/tiles/*.json")
     committed = {p.relative_to(STARTER).as_posix() for glob in generated for p in STARTER.glob(glob)}
     obsolete = committed - output.keys()
+    changed = {path for path, data in output.items()
+               if path not in committed or (STARTER / path).read_bytes() != data}
     if args.write:
-        for relative, data in output.items():
+        for relative in sorted(changed):
             path = STARTER / relative
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        for relative in obsolete:
+            path.write_bytes(output[relative])
+        for relative in sorted(obsolete):
             (STARTER / relative).unlink()
     else:
-        changed = {path for path, data in output.items()
-                   if path not in committed or (STARTER / path).read_bytes() != data}
         if changed or obsolete:
             raise SystemExit("Recordings differ: " + ", ".join(sorted(changed | obsolete)))
         print(f"Verified {len(output)} recordings byte for byte")

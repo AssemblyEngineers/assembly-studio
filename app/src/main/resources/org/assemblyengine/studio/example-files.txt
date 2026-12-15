@@ -1,5 +1,6 @@
 # Public files used by the recorded Pavilion sample.
 # Keep site files, language replies and replay data together under the sample root.
+starter/block-lists/pavilion/51df42cdd0e00dcb40c0b51b133dc9e45e704d2346f7d0b8f3191dc451a5a8ac.json
 starter/lsp/catalog.json
 starter/lsp/pavilion/cells/center_tiles.json
 starter/lsp/pavilion/cells/east_inlay.json

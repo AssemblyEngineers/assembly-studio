@@ -7,6 +7,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Window;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
@@ -27,25 +28,33 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JRootPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.EngineLocator;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lsp.DesignState;
+import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.SamplePreviewCapture;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.SampleBlockBrowse;
 import org.assemblyengine.studio.workspace.StudioDesk;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
@@ -54,7 +63,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PackagedExampleTest {
   private static final String EXAMPLE = "file.open-example";
+  private static final String BROWSE = "studio.choose-block";
+  private static final String RIDGE_BLOCK = "minecraft:prismarine_bricks";
+  private static final String GRASS_BLOCK = "minecraft:grass_block";
   private static final Path DESIGN = Path.of("pavilion.ae");
+  private static final Path BLOCK_LISTS = Path.of("starter/block-lists/pavilion");
   private static final Path RECORDING = Path.of("starter/serve/scene.jsonl");
 
   @TempDir Path temporary;
@@ -66,11 +79,30 @@ class PackagedExampleTest {
     assertEquals(
         Set.copyOf(ExampleSite.inventory().stream().map(Path::of).toList()), before.keySet());
     runFromElsewhere(installed, "available");
+    checkBlockStates(installed.resolve("demo").resolve(BLOCK_LISTS));
     assertEquals(before, files(installed.resolve("demo")));
     Files.delete(installed.resolve("demo").resolve(RECORDING));
     runFromElsewhere(installed, "missing");
     before.remove(RECORDING);
     assertEquals(before, files(installed.resolve("demo")));
+  }
+
+  private static void checkBlockStates(Path directory) throws IOException {
+    try (var files = Files.list(directory)) {
+      var lists = files.toList();
+      assertEquals(1, lists.size());
+      var blocks = Json.object(Json.object(Json.read(lists.getFirst())).get("blocks"));
+      var grass = Json.object(blocks.get(GRASS_BLOCK));
+      assertEquals(
+          Map.of(
+              "default",
+              Map.of("snowy", "false"),
+              "properties",
+              Map.of("snowy", List.of("false", "true"))),
+          grass.get("states"));
+      assertEquals(
+          Map.of("block_entity", false), Json.object(blocks.get("minecraft:air")).get("traits"));
+    }
   }
 
   private Path unpack() throws IOException {
@@ -110,6 +142,7 @@ class PackagedExampleTest {
             Probe.class.getName(),
             installed.toString(),
             state);
+    builder.environment().put("PATH", cwd.toString());
     var process =
         builder
             .directory(cwd.toFile())
@@ -173,6 +206,11 @@ class PackagedExampleTest {
                   ".config",
                   "assembly-studio",
                   "preferences.properties"));
+      require(
+          EngineLocator.locate(
+                  preferences.enginePath().orElse(null), preferences.runtimesDirectory())
+              .isEmpty(),
+          "The packaged example must be opened without an available Engine");
       var screens = new Screens(root, preferences);
       var chosen = new ArrayList<Screens.SiteSelection>();
       var theme = screenshots == null ? Theme.DARK : screenshots.theme();
@@ -324,20 +362,16 @@ class PackagedExampleTest {
               view.selectedGripUnavailable() != null, "The platform must not offer editable grips");
           return null;
         });
-        inspectAndEditSource(workspace, source, edit);
+        inspectSource(workspace, source);
+        SamplePreviewCapture.pickRoof(workspace, view);
+        browseRidge(workspace, source, sampleBlocks(site), screenshots);
+        require(
+            Files.readString(file).equals(source), "Browsing must leave the design file intact");
+        SamplePreviewCapture.pickInlayInSide(workspace, view);
+        saveSource(workspace, source, edit);
         await(() -> Files.readString(file).equals(source + edit));
         await(() -> onEdt(() -> !workspace.loading()));
-        SamplePreviewCapture.pickRoof(workspace, view);
-        await(() ->
-            onEdt(() -> {
-              var name =
-                  (JLabel)
-                      find(
-                          workspace,
-                          component -> "inspectorElementName".equals(component.getName()));
-              return name != null && "ridge".equals(name.getText());
-            }));
-        SamplePreviewCapture.pickInlayInSide(workspace, view);
+        checkPlans(workspace);
         closeWorkspace(workspace);
         return source + edit;
       } finally {
@@ -364,8 +398,7 @@ class PackagedExampleTest {
           }));
     }
 
-    private static void inspectAndEditSource(WorkspaceView workspace, String source, String edit)
-        throws Exception {
+    private static void inspectSource(WorkspaceView workspace, String source) throws Exception {
       onEdt(() -> {
         workspace.run("view.inspector");
         var name =
@@ -375,15 +408,153 @@ class PackagedExampleTest {
             name != null && "platform".equals(name.getText()), "The first declaration is selected");
         require(workspace.commandLine("server.fetch-world") == null, "No sample fetch command");
         require(workspace.unavailableReason("server.servers") != null, "No server access");
+        require(
+            workspace.unavailableReason("engine.change-block-list") != null,
+            "The sample list must not become a selectable Engine input");
+        require(
+            workspace.unavailableReason("studio.build-textures") != null,
+            "Building textures requires a local site");
         require(workspace.unavailableReason("demo.paused") != null, "No unrecorded demo states");
         var editor = sourceEditor(workspace, source);
         require(editor != null, "The recorded design file must open in the editor");
         require(editor.getCaretPosition() == 0, "Source opens at the first declaration");
+        return null;
+      });
+    }
+
+    private static void checkPlans(WorkspaceView workspace) throws Exception {
+      onEdt(() -> {
+        workspace.run("view.plan");
+        return null;
+      });
+      await(() ->
+          onEdt(() -> {
+            var status =
+                (JTextComponent)
+                    find(
+                        workspace,
+                        component -> "currentDesignPlanStatus".equals(component.getName()));
+            return status != null
+                && status.getText().equals("This sample contains no saved plans or receipts.");
+          }));
+    }
+
+    private static void saveSource(WorkspaceView workspace, String source, String edit)
+        throws Exception {
+      onEdt(() -> {
+        var editor = sourceEditor(workspace, source);
+        require(editor != null, "The design must still be open after browsing");
         editor.setCaretPosition(source.length());
         editor.replaceSelection(edit);
         workspace.run("file.save");
         return null;
       });
+    }
+
+    private static List<String> sampleBlocks(DemoSite site) {
+      var terrain = Stream.of("minecraft:air", "minecraft:dirt", GRASS_BLOCK, "minecraft:stone");
+      var language = site.lsp();
+      var design =
+          language.elements().stream()
+              .map(element -> language.elementCells(element.name()).orElseThrow())
+              .flatMap(cells -> cells.runs().stream())
+              .map(Run::block);
+      return Stream.concat(terrain, design).distinct().sorted().toList();
+    }
+
+    private static void browseRidge(
+        WorkspaceView workspace, String source, List<String> expected, Capture screenshots)
+        throws Exception {
+      await(() ->
+          onEdt(() -> {
+            var name =
+                (JLabel)
+                    find(
+                        workspace, component -> "inspectorElementName".equals(component.getName()));
+            var block = blockField(workspace);
+            return name != null
+                && "ridge".equals(name.getText())
+                && block != null
+                && RIDGE_BLOCK.equals(block.getText())
+                && workspace.unavailableReason(BROWSE) == null;
+          }));
+      var opened =
+          onEdt(() -> {
+            var button =
+                (JButton)
+                    find(
+                        workspace,
+                        component ->
+                            component instanceof JButton item
+                                && BROWSE.equals(item.getClientProperty("studio.actionId")));
+            require(button != null && button.isEnabled(), "The ridge must offer Browse blocks");
+            require(
+                button.getText().equals("Browse blocks…"), "The demo offers a read-only browser");
+            var popup = SampleBlockBrowse.observe(workspace);
+            button.doClick(0);
+            return popup;
+          });
+      await(() ->
+          onEdt(() -> {
+            var notice =
+                (JTextComponent)
+                    find(workspace, component -> "blockListMessage".equals(component.getName()));
+            require(notice != null, "The Inspector must show the block list status");
+            require(!notice.getText().contains("couldn’t read"), notice.getText());
+            return opened.isDone() && notice.getText().contains("read-only");
+          }));
+      onEdt(() -> {
+        var picker = opened.join();
+        if (screenshots != null) {
+          SampleBlockBrowse.capture(
+              picker,
+              screenshots
+                  .directory()
+                  .resolve("pavilion-blocks-" + screenshots.theme().id() + ".png"));
+        }
+        checkBlockResults(picker, expected);
+        var block = blockField(workspace);
+        require(
+            RIDGE_BLOCK.equals(block.getText()) && !block.isEditable(),
+            "Browsing leaves the ridge block unchanged");
+        require(
+            sourceEditor(workspace, source) != null, "Browsing must leave the editor text intact");
+        return null;
+      });
+    }
+
+    private static JTextField blockField(WorkspaceView workspace) {
+      return (JTextField) find(workspace, component -> "field-block".equals(component.getName()));
+    }
+
+    private static void checkBlockResults(QuickPicker<String> picker, List<String> expected) {
+      require(
+          picker.rows().equals(expected),
+          "The block browser should show all sample blocks, found " + picker.rows());
+      require(
+          RIDGE_BLOCK.equals(picker.results().getSelectedValue()),
+          "The ridge block is selected first");
+      picker.search().setText("minecraft:dark_prismarine");
+      require(picker.rows().equals(List.of("minecraft:dark_prismarine")), "Filter by block ID");
+      picker.search().setText("polished granite");
+      var granite = "minecraft:polished_granite";
+      require(picker.rows().equals(List.of(granite)), "Filter by display name");
+      var results = picker.results();
+      var row =
+          results.getCellRenderer().getListCellRendererComponent(results, granite, 0, true, false);
+      var description = row.getAccessibleContext();
+      require(
+          description.getAccessibleName().startsWith("Polished granite, " + granite),
+          "Each match names the material and gives its ID");
+      require(
+          description.getAccessibleDescription().contains("read-only"),
+          "The match explains that browsing cannot edit the block");
+      var search = picker.search();
+      var enter = search.getInputMap().get(KeyStroke.getKeyStroke("ENTER"));
+      search
+          .getActionMap()
+          .get(enter)
+          .actionPerformed(new ActionEvent(search, ActionEvent.ACTION_PERFORMED, "choose"));
     }
 
     private static void checkReopenedExample(
