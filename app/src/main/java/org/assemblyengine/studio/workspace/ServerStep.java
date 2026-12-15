@@ -40,6 +40,8 @@ final class ServerStep implements WizardStep {
   // that the file is missing and that adding a server makes it.
   private final JTextArea absent = WizardStep.text("startServersAbsent", "text-secondary");
   private final JButton choose = Buttons.secondary("Choose another file…");
+  private long fileChoice;
+  private boolean readingSelection;
 
   ServerStep(Journey journey) {
     this.journey = journey;
@@ -114,12 +116,13 @@ final class ServerStep implements WizardStep {
 
   @Override
   public void enter() {
-    if (journey.serversPath != null && journey.serversFile != null) return;
+    if (readingSelection || (journey.serversPath != null && journey.serversFile != null)) return;
     if (journey.serversPath == null) journey.serversPath = defaultFile();
     load();
   }
 
   private void chooseFile() {
+    if (journey.closed()) return;
     var chosen =
         journey.browser.file(
             panel,
@@ -127,23 +130,29 @@ final class ServerStep implements WizardStep {
             "Open servers file",
             journey.serversPath.getParent(),
             "json");
-    if (chosen.isEmpty()) return;
-    journey.serversPath = chosen.get();
-    var selection = journey.serversPath;
+    if (chosen.isEmpty() || journey.closed()) return;
+    var selection = chosen.get();
+    journey.serversPath = selection;
+    long choice = ++fileChoice;
+    readingSelection = true;
     beginLoad();
     problem.setText("Reading the selected servers file…");
     journey.changed.run();
-    Thread.ofVirtual()
-        .name("studio-read-picked-servers")
-        .start(() -> {
+    journey.work(
+        "studio-read-picked-servers",
+        () -> {
           try {
             var loaded = ServersFile.openOrNew(selection);
-            javax.swing.SwingUtilities.invokeLater(() -> {
-              if (selection.equals(journey.serversPath)) showLoaded(loaded);
+            journey.postIfOpen(() -> {
+              if (choice != fileChoice) return;
+              readingSelection = false;
+              showLoaded(loaded);
             });
           } catch (ServerConfiguration.ReadException unreadable) {
-            javax.swing.SwingUtilities.invokeLater(() -> {
-              if (selection.equals(journey.serversPath)) showFailure(unreadable);
+            journey.postIfOpen(() -> {
+              if (choice != fileChoice) return;
+              readingSelection = false;
+              showFailure(unreadable);
             });
           }
         });
@@ -152,6 +161,8 @@ final class ServerStep implements WizardStep {
   /// Reads the file and fills the list, choosing the server the Servers window chose, or the one
   /// server there is, or the row that adds one.
   void load() {
+    fileChoice++;
+    readingSelection = false;
     beginLoad();
     try {
       showLoaded(ServersFile.openOrNew(journey.serversPath));

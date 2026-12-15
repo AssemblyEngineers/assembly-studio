@@ -237,6 +237,7 @@ final class RegionStep implements WizardStep {
   }
 
   private void saveName() {
+    if (journey.closed()) return;
     var text = name.getText().strip();
     var found = new ArrayList<String>();
     var region = read(found);

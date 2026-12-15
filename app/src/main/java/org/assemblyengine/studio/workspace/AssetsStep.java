@@ -10,7 +10,6 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.cli.AssetsBuild;
@@ -262,6 +261,7 @@ final class AssetsStep implements WizardStep {
   }
 
   private void chooseArchive() {
+    if (journey.closed()) return;
     var start = journey.archive == null ? null : journey.archive.getParent();
     journey
         .browser
@@ -270,17 +270,18 @@ final class AssetsStep implements WizardStep {
   }
 
   private void validateArchive(Path path) {
+    if (journey.closed()) return;
     long sequence = ++archiveChoice;
     var game = journey.info.game();
     checkingArchive = true;
     problem.setText("");
     status.setText("Checking the selected asset archive…");
     journey.changed.run();
-    Thread.ofVirtual()
-        .name("studio-check-picked-assets")
-        .start(() -> {
+    journey.work(
+        "studio-check-picked-assets",
+        () -> {
           var archiveGame = GameAssets.archiveGame(path);
-          SwingUtilities.invokeLater(() -> {
+          journey.postIfOpen(() -> {
             if (sequence != archiveChoice) return;
             checkingArchive = false;
             if (journey.info == null || !game.equals(journey.info.game())) {
@@ -339,7 +340,7 @@ final class AssetsStep implements WizardStep {
   /// Runs `ae assets build`, as the button does.
   void runBuild() {
     var invocation = shown;
-    if (invocation == null || journey.running()) return;
+    if (invocation == null || journey.closed() || journey.running()) return;
     long sequence = ++archiveChoice;
     checkingArchive = false;
     problem.setText("");
@@ -358,8 +359,8 @@ final class AssetsStep implements WizardStep {
         invocation,
         build::cancel,
         listener -> build.run(invocation, listener),
-        outcome -> {
-          if (sequence == archiveChoice) finished(outcome, out);
+        completion -> {
+          if (sequence == archiveChoice) finished(completion.acceptedOutcome(), out);
           else refreshCommand();
         },
         null);

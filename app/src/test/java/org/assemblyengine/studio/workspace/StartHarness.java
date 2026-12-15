@@ -9,7 +9,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -19,9 +21,11 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.FakeAe;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServerKey;
 import org.assemblyengine.studio.contracts.ServersFile;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -89,14 +93,13 @@ final class StartHarness {
             return Optional.ofNullable(chosenFile);
           }
         };
-    var engine = org.assemblyengine.studio.cli.Engine.of(ae.executable());
+    var engine = Engine.of(ae.executable());
     var made = new AtomicReference<StartFromServer>();
     var held = new AtomicReference<Journey>();
     onEdt(() -> {
       StudioTheme.install(theme);
       var journey =
           new Journey(preferences, this::edit, browser, () -> Optional.of(engine), opened::add);
-      journey.engine = engine;
       held.set(journey);
       var wizard = new StartFromServer(journey);
       wizard.onClose(() -> closed = true);
@@ -105,6 +108,18 @@ final class StartHarness {
     });
     this.journey = held.get();
     this.wizard = made.get();
+    // Discovery refreshes the current step. Let it settle before driving any of the steps.
+    await("engine discovery", () -> !journey.searching);
+  }
+
+  /// Closes the wizard and waits for its accepted writes on the test thread.
+  void close() throws Exception {
+    onEdt(wizard::close);
+    awaitSiteLocation();
+    await("the engine command to finish", () -> !journey.running());
+    // The EDT has accepted writes from discovery, closing the site state and command completion.
+    CompletableFuture.allOf(preferences.flushWrites(), SiteStateStore.flushWrites())
+        .get(20, TimeUnit.SECONDS);
   }
 
   // ---- the editor of servers.json: confirms or declines, as the person would ----
@@ -207,6 +222,9 @@ final class StartHarness {
   }
 
   void await(String what, BooleanSupplier condition) throws Exception {
+    if (SwingUtilities.isEventDispatchThread()) {
+      throw new IllegalStateException("Wait for " + what + " on the test thread");
+    }
     long end = System.nanoTime() + 20_000_000_000L;
     while (System.nanoTime() < end) {
       if (onEdt(condition::getAsBoolean)) return;

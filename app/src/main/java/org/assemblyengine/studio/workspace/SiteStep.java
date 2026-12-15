@@ -11,7 +11,6 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -156,14 +155,14 @@ final class SiteStep implements WizardStep {
   }
 
   private void refresh() {
+    if (journey.closed()) return;
     validationSequence++;
     validatedSite = null;
     siteCreationFailed = false;
     outcome.setText("");
     StartProblems.showDetails(problemDetails, "startSiteDetails", null);
     if (journey.siteCreated) {
-      validation.stop();
-      checking = false;
+      stopValidation();
       summary.setText("");
       problem.setText("");
       outcome.setText(
@@ -182,21 +181,21 @@ final class SiteStep implements WizardStep {
     long sequence = validationSequence;
     Path folder = currentParent();
     String siteName = name.getText();
-    Thread.ofVirtual()
-        .name("studio-check-site-location")
-        .start(() -> {
+    var servers = journey.serversPath;
+    journey.work(
+        "studio-check-site-location",
+        () -> {
           var errors = problems(folder, siteName);
           // The servers file was chosen first, so the site is what has to go elsewhere.
-          if (errors.isEmpty()
-              && ServerFileLocation.inSite(target(folder, siteName), journey.serversPath)) {
+          if (errors.isEmpty() && ServerFileLocation.inSite(target(folder, siteName), servers)) {
             errors.add(
                 "The servers file "
-                    + journey.serversPath
+                    + servers
                     + " would be in this site's folder. A servers file holds a key and must"
                     + " not be in a site folder. Choose another folder or name for the site.");
           }
           var site = errors.isEmpty() ? target(folder, siteName) : null;
-          SwingUtilities.invokeLater(() -> {
+          journey.postIfOpen(() -> {
             if (sequence != validationSequence) return;
             checking = false;
             validatedSite = site;
@@ -209,6 +208,11 @@ final class SiteStep implements WizardStep {
 
   boolean checking() {
     return checking;
+  }
+
+  void stopValidation() {
+    validation.stop();
+    checking = false;
   }
 
   private String summary(Path target, String siteName) {
@@ -255,6 +259,7 @@ final class SiteStep implements WizardStep {
 
   @Override
   public void next() {
+    if (journey.closed()) return;
     if (journey.siteCreated) {
       journey.advance.run();
       return;
@@ -314,6 +319,7 @@ final class SiteStep implements WizardStep {
   /// The change to the file was confirmed and written. Find the server that now lists the site,
   /// which for a new server is the one the person just named, and make the folder.
   private void written(Path site) {
+    if (journey.closed()) return;
     try {
       journey.serversFile = ServersFile.open(journey.serversPath);
     } catch (ServerConfiguration.ReadException unreadable) {

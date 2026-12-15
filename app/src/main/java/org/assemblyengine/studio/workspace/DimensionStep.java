@@ -124,7 +124,7 @@ final class DimensionStep implements WizardStep {
   /// Runs `ae info`, as the button does.
   void run() {
     var invocation = shown;
-    if (invocation == null || journey.running()) return;
+    if (invocation == null || journey.closed() || journey.running()) return;
     problem.setText("");
     tooOld.setText("");
     StartProblems.showDetails(problemDetails, "startInfoDetails", null);
@@ -136,7 +136,7 @@ final class DimensionStep implements WizardStep {
         invocation,
         info::cancel,
         listener -> info.run(invocation, listener),
-        this::finished,
+        result -> finished(result.acceptedOutcome()),
         null);
     refresh();
   }

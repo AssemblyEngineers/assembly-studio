@@ -11,7 +11,6 @@ import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineLocator;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -39,6 +38,7 @@ public final class StartFromServer extends DialogScaffold {
   private static final String TITLE = "New site from a server";
 
   private final Journey journey;
+  private final SiteStep site;
   private final List<WizardStep> steps;
   private final CardLayout cards = new CardLayout();
   private final JPanel deck = new StudioPanel(cards);
@@ -48,16 +48,16 @@ public final class StartFromServer extends DialogScaffold {
   private final JButton back = Buttons.secondary("Back");
   private final JButton next;
   private int index = -1;
-  private boolean disposed;
   private Runnable closeAction = () -> {};
 
   StartFromServer(Journey journey) {
     super(Width.WIDE, Risk.WORLD_OR_SERVER);
     this.journey = journey;
+    this.site = new SiteStep(journey);
     this.steps =
         List.of(
             new ServerStep(journey),
-            new SiteStep(journey),
+            site,
             new DimensionStep(journey),
             new RegionStep(journey),
             new AssetsStep(journey),
@@ -91,13 +91,15 @@ public final class StartFromServer extends DialogScaffold {
     chooseRuntime.setVisible(false);
     chooseRuntime.addActionListener(e -> pickRuntime());
     back.addActionListener(e -> go(index - 1));
-    next.addActionListener(e -> steps.get(index).next());
+    next.addActionListener(e -> {
+      if (!journey.closed()) steps.get(index).next();
+    });
     secondary(back);
     onDismiss(this::close);
 
     journey.changed = this::refresh;
     journey.advance = () -> go(index + 1);
-    journey.close = this::dispose;
+    journey.onClose = this::finishClosing;
     journey.owner = this;
   }
 
@@ -114,7 +116,10 @@ public final class StartFromServer extends DialogScaffold {
             () -> discover(preferences),
             openSite);
     var wizard = new StartFromServer(journey);
-    wizard.closeAction = wizard::dismiss;
+    wizard.closeAction =
+        () -> {
+          if (wizard.isDisplayable()) wizard.dismiss();
+        };
     wizard.begin();
     return wizard.show(parent, TITLE);
   }
@@ -124,9 +129,9 @@ public final class StartFromServer extends DialogScaffold {
     go(0);
     journey.searching = true;
     refresh();
-    Thread.ofVirtual()
-        .name("studio-start-runtime")
-        .start(() -> {
+    journey.work(
+        "studio-start-runtime",
+        () -> {
           Optional<Engine> found;
           try {
             found = journey.finder.get();
@@ -134,8 +139,7 @@ public final class StartFromServer extends DialogScaffold {
             found = Optional.empty();
           }
           var engine = found;
-          SwingUtilities.invokeLater(() -> {
-            if (disposed) return;
+          journey.postIfOpen(() -> {
             journey.searching = false;
             if (engine.isPresent()) useEngine(engine.get());
             else refreshEngine();
@@ -150,25 +154,25 @@ public final class StartFromServer extends DialogScaffold {
   }
 
   private void pickRuntime() {
+    if (journey.closed()) return;
     journey.browser.engine(this, "Choose the ae program").ifPresent(this::engineChosen);
   }
 
   private void engineChosen(Path chosen) {
+    if (journey.closed()) return;
     chooseRuntime.setEnabled(false);
     runtime.setText("Checking the engine…");
-    Thread.ofVirtual()
-        .name("studio-start-picked-engine")
-        .start(() -> {
+    journey.work(
+        "studio-start-picked-engine",
+        () -> {
           try {
             var engine = WorkspaceEngine.resolvePickedEngine(chosen);
-            SwingUtilities.invokeLater(() -> {
-              if (disposed) return;
+            journey.postIfOpen(() -> {
               chooseRuntime.setEnabled(true);
               useEngine(engine);
             });
           } catch (IllegalArgumentException invalid) {
-            SwingUtilities.invokeLater(() -> {
-              if (disposed) return;
+            journey.postIfOpen(() -> {
               chooseRuntime.setEnabled(true);
               runtime.setText(invalid.getMessage());
             });
@@ -200,7 +204,7 @@ public final class StartFromServer extends DialogScaffold {
   }
 
   private void go(int to) {
-    if (to < 0 || to >= steps.size()) return;
+    if (journey.closed() || to < 0 || to >= steps.size()) return;
     index = to;
     var step = steps.get(to);
     cards.show(deck, CARD_PREFIX + to);
@@ -215,7 +219,7 @@ public final class StartFromServer extends DialogScaffold {
 
   /// Brings the buttons in line with the step shown and with whether a command is running.
   private void refresh() {
-    if (index < 0) return;
+    if (journey.closed() || index < 0) return;
     var step = steps.get(index);
     boolean running = journey.running();
     next.setText(step.nextLabel());
@@ -230,18 +234,21 @@ public final class StartFromServer extends DialogScaffold {
   /// Ends what is running, saves what the person asked to keep, and closes the dialog. Nothing is
   /// undone: the site and the entry in servers.json exist once they were confirmed.
   void close() {
-    journey.cancelRunning();
-    dispose();
+    journey.close();
   }
 
-  private void dispose() {
-    if (disposed) return;
-    disposed = true;
-    journey.log.dispose();
-    if (journey.memory != null) {
-      journey.memory.close();
-      journey.memory = null;
-    }
+  @Override
+  public void removeNotify() {
+    super.removeNotify();
+    // Owner disposal removes the panel before Swing delivers the queued window-closed event.
+    close();
+  }
+
+  private void finishClosing() {
+    site.stopValidation();
+    next.setEnabled(false);
+    back.setEnabled(false);
+    chooseRuntime.setEnabled(false);
     closeAction.run();
   }
 

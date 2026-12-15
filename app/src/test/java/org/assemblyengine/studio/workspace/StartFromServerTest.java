@@ -10,8 +10,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import javax.swing.JComboBox;
@@ -21,8 +23,10 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.CommandBlock;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,9 +35,25 @@ import org.junit.jupiter.params.provider.ValueSource;
 /// The guided way from a server to a site, end to end against a stand-in `ae`.
 class StartFromServerTest {
   @TempDir Path temp;
+  private StartHarness harness;
 
-  private SiteState state(StartHarness h) throws Exception {
-    return SiteMemory.prepare(h.preferences.siteStatesDirectory(), h.site()).saved();
+  private StartHarness start() throws Exception {
+    return start(true, false);
+  }
+
+  private StartHarness start(boolean withServer, boolean listsSite) throws Exception {
+    harness = new StartHarness(temp, withServer, listsSite);
+    return harness;
+  }
+
+  @AfterEach
+  void closeWizard() throws Exception {
+    if (harness != null) harness.close();
+  }
+
+  private static SiteState state(StartHarness h) throws Exception {
+    SiteStateStore.flushWrites().get(20, TimeUnit.SECONDS);
+    return SiteStateStore.open(h.preferences.siteStatesDirectory(), h.site()).load();
   }
 
   private static String commands(List<String> calls) {
@@ -42,19 +62,16 @@ class StartFromServerTest {
 
   @Test
   void theEngineFoundForTheServerFlowIsRememberedForLaterWorkspaces() throws Exception {
-    var h = new StartHarness(temp, true);
-    try {
-      h.await("engine discovery", () -> !h.journey.searching);
-      assertEquals(h.ae.executable().toRealPath(), h.preferences.enginePath().orElseThrow());
-      assertTrue(h.calls().isEmpty());
-    } finally {
-      StartHarness.onEdt(h.wizard::close);
-    }
+    var h = start();
+    h.preferences.flushWrites().get(20, TimeUnit.SECONDS);
+    var reopened = new StudioPreferences(h.config.resolve("preferences.properties"));
+    assertEquals(h.ae.executable().toRealPath(), reopened.enginePath().orElseThrow());
+    assertTrue(h.calls().isEmpty());
   }
 
   @Test
   void theWizardShowsCopiesAndRunsTheSameArgumentVector() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     var runtime = Files.createDirectories(temp.resolve("Builder's $runtime"));
     var executable = runtime.resolve("ae");
     Files.writeString(
@@ -67,7 +84,6 @@ class StartFromServerTest {
     Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"));
     var engine = Engine.of(executable);
     var copied = new AtomicReference<String>();
-    h.await("engine discovery", () -> !h.journey.searching);
     StartHarness.onEdt(() -> h.journey.engine = engine);
     h.goTo(2);
     StartHarness.onEdt(() -> {
@@ -93,7 +109,7 @@ class StartFromServerTest {
 
   @Test
   void aServerBecomesASiteThatOpensOnItsWorldWithEveryCommandShownFirst() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     selectServerAndConfirmSite(h);
     inspectServerAndSaveRegion(h);
     var archive = buildOfferedArchive(h);
@@ -250,7 +266,7 @@ class StartFromServerTest {
 
   @Test
   void decliningTheConfirmationLeavesTheFilesAsTheyWere() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.confirm = false;
     var before = Files.readString(h.servers);
     h.click("startNext");
@@ -270,7 +286,7 @@ class StartFromServerTest {
   }
 
   /// What is on disk under the test's folder, other than the stand-in's own files.
-  private List<String> files(Path root) throws Exception {
+  private static List<String> files(Path root) throws Exception {
     try (Stream<Path> walk = Files.walk(root)) {
       return walk.filter(p -> !p.startsWith(root.resolve("bin")))
           .filter(p -> !p.equals(root))
@@ -283,12 +299,11 @@ class StartFromServerTest {
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2, 3, 4, 5})
   void cancellingAtAnyStepLeavesExactlyWhatWasConfirmed(int step) throws Exception {
-    var h = new StartHarness(temp, true);
-    h.await("engine discovery", () -> !h.journey.searching);
+    var h = start();
     h.goTo(step);
     assertEquals(step, h.step());
     var servers = Files.readString(h.servers);
-    StartHarness.onEdt(h.wizard::close);
+    h.close();
 
     assertTrue(h.closed);
     assertTrue(h.opened.isEmpty(), "nothing was opened");
@@ -300,33 +315,35 @@ class StartFromServerTest {
     assertFalse(Files.exists(h.preferences.siteStatesDirectory()), "no state was saved");
     assertEquals(
         Optional.empty(), AssetArchiveStore.forSite(h.preferences, h.site(), "harbor").read());
-    var found = files(temp);
+    assertEquals(confirmedFiles(step), files(temp));
+    assertEquals(servers, Files.readString(h.servers));
     if (step < 2) {
-      // Remembering the discovered engine changes preferences, not the site or servers file.
-      assertEquals(
-          List.of("config", "config/preferences.properties", "config/servers.json", "sites"),
-          found);
       assertTrue(servers.contains("elsewhere") && !servers.contains("harbor"));
     } else {
-      // After it: the site folder with its site.ae, listed in servers.json, and nothing else.
-      assertTrue(found.contains("sites/harbor/site.ae"), found.toString());
       assertTrue(servers.contains("harbor"));
-      assertEquals(
-          List.of("site.ae"),
-          Files.list(h.site()).map(p -> p.getFileName().toString()).toList(),
-          "no fetch ran, so the site holds only its site.ae");
       assertEquals(SiteFile.starter("harbor"), Files.readString(h.site().resolve("site.ae")));
     }
+  }
+
+  private static List<String> confirmedFiles(int step) {
+    var expected =
+        new ArrayList<>(
+            List.of("config", "config/preferences.properties", "config/servers.json", "sites"));
+    if (step >= 2) expected.addAll(List.of("sites/harbor", "sites/harbor/site.ae"));
     if (step >= 5) {
-      // The asset build was the person's, shown and run, and it is not remembered for the game.
-      assertTrue(found.contains("config/asset-archives/games/1.20.1.zip"), found.toString());
-      assertFalse(found.contains("config/asset-archives/games/1.20.1.txt"));
+      expected.addAll(
+          List.of(
+              "client.jar",
+              "config/asset-archives",
+              "config/asset-archives/games",
+              "config/asset-archives/games/1.20.1.zip"));
     }
+    return expected.stream().sorted().toList();
   }
 
   @Test
   void cancellingWhileTheFetchRunsStopsItAndKeepsWhatIsStored() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     h.ae.slow("snapshot", 30);
     h.click("startNext");
@@ -347,7 +364,7 @@ class StartFromServerTest {
 
   @Test
   void aRegionIsCheckedAgainstTheEnginesRulesBeforeAnythingRuns() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(3);
     var number = NumberFormat.getIntegerInstance();
     assertTrue(h.enabled("startNext"), "the first region is 16 by 16 chunks from the origin");
@@ -395,7 +412,7 @@ class StartFromServerTest {
 
   @Test
   void aRegionIsSavedByNameWithTheSiteAndChosenAgainFromTheList() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(3);
     h.set("startRegionX", "5");
     h.set("startRegionZ", "6");
@@ -420,7 +437,7 @@ class StartFromServerTest {
     assertTrue(h.text("startRegionSaveNote").contains("one to 64 characters"));
 
     // The name is written with the site's state in Studio's folder, before any fetch.
-    StartHarness.onEdt(() -> h.journey.memory.close());
+    h.close();
     var saved = state(h).regions();
     assertEquals(List.of("harbor mouth"), List.copyOf(saved.keySet()));
     assertEquals(
@@ -436,7 +453,7 @@ class StartFromServerTest {
 
   @Test
   void aSyncModThatIsTooOldIsSaidPlainlyWithHowToUpdateIt() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.ae.refuse(
         "info",
         "info",
@@ -469,7 +486,7 @@ class StartFromServerTest {
 
   @Test
   void aFetchThatTheEngineRefusesForAnOldModStoresNothingAndSaysHowToUpdate() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     h.ae.refuse(
         "snapshot",
@@ -490,7 +507,7 @@ class StartFromServerTest {
 
   @Test
   void aSiteMadeFromAServerOpensOnItsFetchAndFollowsALaterFetchWorld() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     h.click("startNext");
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
@@ -556,7 +573,7 @@ class StartFromServerTest {
 
   @Test
   void aServerThatCannotBeReachedIsSaidSoWithWhatToCheck() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.ae.unreachable("info", "info");
     h.goTo(2);
     h.click("startRunInfo");
@@ -573,7 +590,7 @@ class StartFromServerTest {
   /// and the box shows that one command, which is what Retry fetch runs.
   @Test
   void aRetryAfterTheBlockListFailsShowsOnlyTheCommandItRuns() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     assertTrue(h.text("startFetchPreview").contains("fetch snapshot "));
     h.ae.refuse("registry", "fetch registry", "AE6017", "unfinished", "The stream did not finish.");
@@ -587,7 +604,7 @@ class StartFromServerTest {
 
   @Test
   void aFetchThatEndsEarlyKeepsItsTilesAndOffersAnotherTry() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     h.ae.refuse(
         "snapshot",
@@ -630,7 +647,7 @@ class StartFromServerTest {
 
   @Test
   void aPersonWithNoServersFileGetsOneAfterConfirmingTheirFirstServer() throws Exception {
-    var h = new StartHarness(temp, false);
+    var h = start(false, false);
     assertFalse(Files.exists(h.servers));
     assertEquals(h.servers.toString(), h.journey.serversPath.toString());
     assertEquals(1, h.list("startServers").getModel().getSize());
@@ -659,7 +676,7 @@ class StartFromServerTest {
 
   @Test
   void aSiteTheServerAlreadyListsIsNotListedAgain() throws Exception {
-    var h = new StartHarness(temp, true, true);
+    var h = start(true, true);
     var before = Files.readString(h.servers);
     h.click("startNext");
     h.set("startSiteParent", h.sites.toString());
@@ -674,7 +691,7 @@ class StartFromServerTest {
 
   @Test
   void aFolderThatIsNotUsableIsSaidSoBeforeAnythingIsAsked() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.click("startNext");
     Files.createDirectories(h.sites.resolve("taken"));
     Files.writeString(h.sites.resolve("taken/x.txt"), "x");
@@ -698,7 +715,7 @@ class StartFromServerTest {
 
   @Test
   void anArchiveKnownForTheGameIsUsedWithoutBuildingOne() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     var archive = FakeAe.archive(temp.resolve("assets-1.20.1.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
@@ -713,7 +730,7 @@ class StartFromServerTest {
   /// not taken for this one, whatever it is remembered as.
   @Test
   void anArchiveRememberedForTheGameButBuiltForAnotherIsNotUsed() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     var archive = FakeAe.archive(temp.resolve("assets-1.20.1.zip"), "1.19");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
@@ -724,7 +741,7 @@ class StartFromServerTest {
 
   @Test
   void aSecondGameVersionDoesNotBorrowTheArchiveOfTheFirst() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     var archive = FakeAe.archive(temp.resolve("assets-1.19.zip"), "1.19");
     h.journey.games.remember("1.19", archive);
     h.goTo(4);
@@ -736,7 +753,7 @@ class StartFromServerTest {
 
   @Test
   void anArchiveCanBeChosenOrSkippedAndTheFetchStillRuns() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(4);
     var chosen = FakeAe.archive(temp.resolve("mine.zip"), "1.20.1");
     h.chosenFile = chosen;
@@ -746,7 +763,7 @@ class StartFromServerTest {
     assertTrue(h.enabled("startNext"));
 
     h.chosenFile = null;
-    h.journey.archive = null;
+    StartHarness.onEdt(() -> h.journey.archive = null);
     h.click("startAssetsWithout");
     assertTrue(h.enabled("startNext"));
     assertTrue(h.text("startAssetsStatus").contains("without an asset archive"));
@@ -763,7 +780,7 @@ class StartFromServerTest {
 
   @Test
   void chosenArchivesMustRecordTheServerGame() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(4);
     h.chosenFile = Files.writeString(temp.resolve("not-an-archive.zip"), "zip");
     h.click("startAssetsChoose");
@@ -786,7 +803,7 @@ class StartFromServerTest {
 
   @Test
   void aBuildDoesNotAcceptAnUnreadableResult() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(4);
     Files.writeString(temp.resolve("bin/archive-1.20.1.zip"), "not a zip");
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
@@ -801,7 +818,7 @@ class StartFromServerTest {
 
   @Test
   void rebuildingAnExistingArchiveDoesNotKeepAnInvalidReplacement() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     var output = h.journey.games.built("1.20.1");
     Files.createDirectories(output.getParent());
     FakeAe.archive(output, "1.20.1");
@@ -820,7 +837,7 @@ class StartFromServerTest {
 
   @Test
   void skippingTexturesWhileBuildingKeepsTheExplicitChoice() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(4);
     h.ae.slow("assets", 1);
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
@@ -836,7 +853,7 @@ class StartFromServerTest {
 
   @Test
   void regionShowsInclusiveBlockBoundsForNegativeChunks() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(3);
     h.set("startRegionX", "-1");
     h.set("startRegionZ", "0");
@@ -849,7 +866,7 @@ class StartFromServerTest {
 
   @Test
   void aFetchedSiteCanAddTheNamedExampleWithoutAnotherEngineCommand() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(3);
     h.set("startRegionCountX", "1");
     h.set("startRegionCountZ", "1");
@@ -881,7 +898,7 @@ class StartFromServerTest {
 
   @Test
   void changedSiteSettingsStopExampleCreation() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(4);
     h.click("startAssetsWithout");
     h.click("startNext");
@@ -895,7 +912,7 @@ class StartFromServerTest {
 
   @Test
   void aBuildThatTheEngineRefusesSaysWhyAndLeavesTheStepOpen() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.ae.refuse(
         "assets",
         "assets build",
@@ -917,7 +934,7 @@ class StartFromServerTest {
 
   @Test
   void theWizardNeverWritesAKeyAnywhereItShows() throws Exception {
-    var h = new StartHarness(temp, true);
+    var h = start();
     h.goTo(5);
     var everything = new StringBuilder();
     for (var name :

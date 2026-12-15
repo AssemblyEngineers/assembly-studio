@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -16,6 +17,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
@@ -85,7 +87,7 @@ final class Journey {
   Component owner;
   Runnable changed = () -> {};
   Runnable advance = () -> {};
-  Runnable close = () -> {};
+  Runnable onClose = () -> {};
 
   Engine engine;
   boolean searching = true;
@@ -125,7 +127,8 @@ final class Journey {
   String manifest;
   String registry;
 
-  private volatile Runnable cancelRunning;
+  private volatile boolean closed;
+  private Command<?> command;
 
   Journey(
       StudioPreferences preferences,
@@ -150,10 +153,46 @@ final class Journey {
         .orElse(null);
   }
 
-  /// Opens the site in a workspace window, which starts the language service for a trusted site and
-  /// asks about any other.
+  boolean closed() {
+    return closed;
+  }
+
+  /// Withdraws permission for continuations before cancelling the active process or notifying the
+  /// window. Saves the site state that was already accepted.
+  void close() {
+    if (closed) return;
+    closed = true;
+    log.dispose();
+    if (memory != null) {
+      memory.close();
+      memory = null;
+    }
+    onClose.run();
+  }
+
+  /// Opens the site once, after the wizard has saved its last accepted state and closed.
   void open() {
-    openSite.accept(siteFolder);
+    if (closed) return;
+    var site = siteFolder;
+    close();
+    openSite.accept(site);
+  }
+
+  /// Admits background work only while the wizard is open. Work already admitted may finish.
+  void work(String name, Runnable task) {
+    if (closed) return;
+    Thread.ofVirtual()
+        .name(name)
+        .start(() -> {
+          if (!closed) task.run();
+        });
+  }
+
+  /// Delivers a worker's result only if the wizard still owns it when the EDT can apply it.
+  void postIfOpen(Runnable task) {
+    SwingUtilities.invokeLater(() -> {
+      if (!closed) task.run();
+    });
   }
 
   /// The stores the fetch writes into the site's `.ae` folder. Anything else there, such as the
@@ -245,13 +284,24 @@ final class Journey {
 
   /// Whether a command is running.
   boolean running() {
-    return cancelRunning != null;
+    return command != null;
   }
 
-  /// Ends the running command, if there is one.
+  /// Cancels the current operation through delivery of its result. The process can already have
+  /// finished by the time its step sees that result.
   void cancelRunning() {
-    var cancel = cancelRunning;
-    if (cancel != null) cancel.run();
+    if (!closed && command != null) command.cancel();
+  }
+
+  /// Retains what the engine actually returned, even when cancellation superseded the result.
+  record CommandResult<T>(EngineOutcome<T> outcome, boolean cancelled) {
+    EngineOutcome<T> acceptedOutcome() {
+      return cancelled && outcome instanceof EngineOutcome.Done<T> ? cancelledOutcome() : outcome;
+    }
+  }
+
+  private static <T> EngineOutcome<T> cancelledOutcome() {
+    return new EngineOutcome.NotRun<>("The command was cancelled.");
   }
 
   /// One command, shown in the Run pane while it runs.
@@ -261,54 +311,101 @@ final class Journey {
   /// @param canceller ends the command's process
   /// @param work runs the command off the event thread, handing its lines to the listener it is
   ///   given
-  /// @param done receives the outcome on the event thread, after the pane has every line
+  /// @param done receives the outcome on the event thread if the wizard is still open
   /// @param progress told of each line on the event thread, or null
   <T> void run(
       String title,
       Invocation invocation,
       Runnable canceller,
       Function<StreamingRunner.Listener, EngineOutcome<T>> work,
-      Consumer<EngineOutcome<T>> done,
+      Consumer<CommandResult<T>> done,
       Consumer<StreamingRunner.Event> progress) {
+    if (closed) return;
     if (running()) throw new IllegalStateException("a command is already running");
-    var entry = log.start(title, invocation.preview(), canceller);
-    cancelRunning = entry::cancel;
+    var active = new Command<>(done, progress);
+    command = active;
+    active.entry = log.start(title, invocation.preview(), canceller);
+    if (closed) {
+      active.skipLaunch();
+      return;
+    }
+    if (active.cancelled()) active.cancel();
     changed.run();
-    var tee =
-        new StreamingRunner.Listener() {
-          public void event(StreamingRunner.Event event) {
-            entry.event(event);
-            if (progress != null) progress.accept(event);
-          }
-
-          public void finished(org.assemblyengine.studio.cli.ProcessRunner.Result result) {
-            entry.finished(result);
-          }
-        };
-    Thread.ofVirtual()
-        .name("studio-start-from-server")
-        .start(() -> {
-          EngineOutcome<T> outcome;
-          try {
-            outcome = work.apply(tee);
-          } catch (RuntimeException failure) {
-            outcome =
-                new EngineOutcome.NotRun<>("The command could not start.", failure.toString());
-          }
-          var result = outcome;
-          // Queued after the lines and the end the runner posted, so the pane is complete.
-          SwingUtilities.invokeLater(() -> {
-            entry.settle("The command did not start.");
-            cancelRunning = null;
-            changed.run();
-            done.accept(result);
-          });
-        });
+    Thread.ofVirtual().name("studio-start-from-server").start(() -> active.perform(work));
   }
 
-  /// Runs `task` on the event thread now, or later when called from another thread.
-  static void onEventThread(Runnable task) {
-    if (SwingUtilities.isEventDispatchThread()) task.run();
-    else SwingUtilities.invokeLater(task);
+  private final class Command<T> implements StreamingRunner.Listener {
+    private final Consumer<CommandResult<T>> done;
+    private final Consumer<StreamingRunner.Event> progress;
+    private RunLog.Run entry;
+    private volatile boolean stopRequested;
+    private boolean receivedLine;
+    private EngineOutcome<T> outcome;
+
+    Command(Consumer<CommandResult<T>> done, Consumer<StreamingRunner.Event> progress) {
+      this.done = done;
+      this.progress = progress;
+    }
+
+    void cancel() {
+      stopRequested = true;
+      if (entry != null) entry.cancel();
+    }
+
+    boolean cancelled() {
+      return stopRequested || entry.cancelRequested();
+    }
+
+    void perform(Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
+      // A queued worker still needs admission. After admission close requests process cancellation
+      // without waiting for the runner to start or stop.
+      if (closed || stopRequested) {
+        SwingUtilities.invokeLater(this::skipLaunch);
+        return;
+      }
+      EngineOutcome<T> result;
+      try {
+        result = work.apply(this);
+      } catch (RuntimeException failure) {
+        result = new EngineOutcome.NotRun<>("The command could not start.", failure.toString());
+      }
+      var completed = result;
+      SwingUtilities.invokeLater(() -> returned(completed));
+    }
+
+    void skipLaunch() {
+      var empty = new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
+      finished(new ProcessRunner.Cancelled(empty, ProcessRunner.Lifecycle.notLaunched()));
+      returned(cancelledOutcome());
+    }
+
+    @Override
+    public void event(StreamingRunner.Event event) {
+      receivedLine = true;
+      entry.event(event);
+      if (!closed && command == this && !cancelled() && progress != null) progress.accept(event);
+    }
+
+    @Override
+    public void finished(ProcessRunner.Result result) {
+      entry.finished(result);
+      if (outcome != null) finish();
+    }
+
+    private void returned(EngineOutcome<T> result) {
+      outcome = result;
+      // The terminal notification is queued before the outcome, but a burst of events can move
+      // it to a later EDT batch. A command with no stream has no terminal notification to await.
+      if (!receivedLine || entry.state() != RunLog.State.RUNNING) finish();
+    }
+
+    private void finish() {
+      if (command != this) return;
+      entry.settle("The command did not start.");
+      command = null;
+      if (closed) return;
+      changed.run();
+      if (!closed) done.accept(new CommandResult<>(outcome, cancelled()));
+    }
   }
 }

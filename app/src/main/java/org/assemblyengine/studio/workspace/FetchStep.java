@@ -171,8 +171,8 @@ final class FetchStep implements WizardStep {
 
   @Override
   public void next() {
+    if (journey.closed()) return;
     if (done) {
-      journey.close.run();
       journey.open();
       return;
     }
@@ -211,19 +211,21 @@ final class FetchStep implements WizardStep {
     progressText.setText("Tile " + finished + " of " + total);
   }
 
-  private void snapshotFinished(EngineOutcome<String> outcome, Invocation registry) {
-    if (outcome instanceof EngineOutcome.Done<String> stored) {
+  private void snapshotFinished(Journey.CommandResult<String> completion, Invocation registry) {
+    if (completion.outcome() instanceof EngineOutcome.Done<String> stored) {
       journey.manifest = FetchTiles.digest(stored.value());
       // A retry now fetches only the block list, but the box goes on showing both commands of
       // this fetch: they are what ran. It shows the retry's one command if the block list fails.
       shownSnapshot = null;
       shownRegistry = registry;
-      progressText.setText("Tiles stored");
-      fetchRegistry(registry);
-      return;
+      if (!completion.cancelled()) {
+        progressText.setText("Tiles stored");
+        fetchRegistry(registry);
+        return;
+      }
     }
     stopped(
-        outcome,
+        completion.acceptedOutcome(),
         "Nothing past the tiles already stored was fetched. The tiles stored stay in the site.");
   }
 
@@ -238,7 +240,7 @@ final class FetchStep implements WizardStep {
         invocation,
         tiles::cancel,
         listener -> tiles.runRegistry(invocation, listener),
-        this::registryFinished,
+        completion -> registryFinished(completion.acceptedOutcome()),
         null);
   }
 
@@ -390,7 +392,7 @@ final class FetchStep implements WizardStep {
   }
 
   private void addExample() {
-    if (!done || makingExample || !siteFinished) return;
+    if (journey.closed() || !done || makingExample || !siteFinished) return;
     makingExample = true;
     example.setEnabled(false);
     exampleNote.setText("Adding the example design…");
@@ -400,9 +402,9 @@ final class FetchStep implements WizardStep {
     var dimension = journey.dimension;
     var identity = journey.siteIdentity;
     var siteText = journey.siteText;
-    Thread.ofVirtual()
-        .name("studio-create-starter-example")
-        .start(() -> {
+    journey.work(
+        "studio-create-starter-example",
+        () -> {
           String failure = null;
           StarterExample created = null;
           try {
@@ -417,7 +419,7 @@ final class FetchStep implements WizardStep {
           }
           var message = failure;
           var starter = created;
-          javax.swing.SwingUtilities.invokeLater(() -> {
+          journey.postIfOpen(() -> {
             makingExample = false;
             if (starter != null) {
               if (journey.memory != null) journey.memory.update(starter::firstView);
