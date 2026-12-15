@@ -112,7 +112,7 @@ final class FindingFixPresenter implements AutoCloseable {
     if (!drawerVisible()) dock.showPane("findings");
     if (!dock.isOpen("editor")) dock.showPane("editor");
     boolean fromReview = reviewSelected();
-    session = new Session(findings.filter(), editor.findingFixSelection(), fromReview);
+    session = new Session(findings.filter(), editor.sourceRevision(), fromReview);
     if (!editor.showFindingComparison(comparison, this::yieldComparison)) {
       end("Pause the open comparison to review fixes.");
       return;
@@ -159,7 +159,7 @@ final class FindingFixPresenter implements AutoCloseable {
   private List<Diagnostic> eligible() {
     if (!placementCurrent() || !session.filter.equals(findings.filter())) return List.of();
     // Once accepted, the model can mount the target file as part of that decision.
-    if (!session.deciding && !session.source.equals(editor.findingFixSelection())) return List.of();
+    if (!session.deciding && !session.source.equals(editor.sourceRevision())) return List.of();
     return findings.navigable().stream().map(Finding::diagnostic).toList();
   }
 
@@ -183,7 +183,7 @@ final class FindingFixPresenter implements AutoCloseable {
     if (session != null && !placementCurrent()) end(null);
     if (session != null
         && session.handoff != null
-        && !session.handoff.source().equals(editor.findingFixSelection())) retireHandoff();
+        && !session.handoff.source().equals(editor.sourceRevision())) retireHandoff();
     refreshControls();
   }
 
@@ -340,7 +340,7 @@ final class FindingFixPresenter implements AutoCloseable {
             findings.listFocusTarget(),
             origin == focused ? null : origin,
             findings.selectedLiveFinding(),
-            editor.findingFixSelection(),
+            editor.sourceRevision(),
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FOCUS_WAIT_MILLIS),
             action);
     current.handoff = handoff;
@@ -377,7 +377,7 @@ final class FindingFixPresenter implements AutoCloseable {
     retireHandoff();
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     if (placementCurrent()
-        && handoff.source().equals(editor.findingFixSelection())
+        && handoff.source().equals(editor.sourceRevision())
         && keys.getPermanentFocusOwner() == handoff.target()
         && keys.getFocusOwner() == handoff.target()) handoff.action().run();
   }
@@ -453,13 +453,13 @@ final class FindingFixPresenter implements AutoCloseable {
 
   private static final class Session {
     private final AllFindings.Filter filter;
-    private final EditorPanel.FindingFixSelection source;
+    private final EditorPanel.SourceRevision source;
     private final boolean fromReview;
     private FindingFixReview.Update update = new FindingFixReview.Update(List.of(), true, null);
     private Handoff handoff;
     private boolean deciding;
 
-    Session(AllFindings.Filter filter, EditorPanel.FindingFixSelection source, boolean fromReview) {
+    Session(AllFindings.Filter filter, EditorPanel.SourceRevision source, boolean fromReview) {
       this.filter = filter;
       this.source = source;
       this.fromReview = fromReview;
@@ -474,7 +474,7 @@ final class FindingFixPresenter implements AutoCloseable {
       JComponent target,
       Component paletteOrigin,
       Finding finding,
-      EditorPanel.FindingFixSelection source,
+      EditorPanel.SourceRevision source,
       long deadline,
       Runnable action) {
     boolean expired() {

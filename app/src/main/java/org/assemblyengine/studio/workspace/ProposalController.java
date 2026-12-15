@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Component;
 import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -19,6 +22,7 @@ import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
@@ -51,6 +55,7 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
@@ -244,17 +249,27 @@ final class ProposalController implements AutoCloseable {
       Path file,
       int line,
       ShapeId address,
-      java.awt.Component focus,
+      WeakReference<Component> focus,
       Path caretFile,
       int caretLine,
       int caretColumn) {
-    ReviewReturn withFocus(java.awt.Component next) {
+    ReviewReturn withFocus(Component next) {
       return new ReviewReturn(
-          pane, element, file, line, address, next, caretFile, caretLine, caretColumn);
+          pane,
+          element,
+          file,
+          line,
+          address,
+          new WeakReference<>(next),
+          caretFile,
+          caretLine,
+          caretColumn);
     }
   }
 
+  private final ReviewNavigation reviewNavigation;
   private ReviewReturn reviewReturn;
+  private ReviewNavigation.Revision endingReviewAt;
   private boolean comparisonPaused;
   private ReviewView view = ReviewView.CHANGES;
 
@@ -278,6 +293,7 @@ final class ProposalController implements AutoCloseable {
     this.selection = selection;
     this.scene = scene;
     this.links = links;
+    this.reviewNavigation = new ReviewNavigation(editor, selection, links::selectedTaskPane);
     this.checkpoints =
         new CheckpointReview(
             site,
@@ -377,6 +393,10 @@ final class ProposalController implements AutoCloseable {
     // A reopened decision is historical. Its after lines can belong to bytes absent from disk.
     int line =
         proposal.reopened() ? 1 : editor.comparisonAfterLine(file.path()).orElseGet(firstChange);
+    reviewNavigation.revealSource(() -> openComparisonFile(path, line));
+  }
+
+  private void openComparisonFile(Path path, int line) {
     boolean agentReview = pane.showingAgent();
     if (agentReview) pauseComparison();
     links.showPane("editor");
@@ -568,7 +588,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   void togglePreview() {
-    if (previewUnavailable() == null) solveView.togglePreview();
+    if (previewUnavailable() == null) reviewNavigation.reveal(solveView::togglePreview);
   }
 
   /// Why the command with this id cannot run now, or null when it can.
@@ -990,7 +1010,7 @@ final class ProposalController implements AutoCloseable {
     if (id.equals(ACCEPT)
         || id.equals(REJECT)
         || id.equals("proposal.accept-file")
-        || id.equals("proposal.reject-file")) noteWorkFocus();
+        || id.equals("proposal.reject-file")) beginReviewDecision();
     if (solves.batch() != null) runSetCommand(id);
     else if (solves.single() != null) runStoreCommand(id);
     else runProposalCommand(id);
@@ -1012,6 +1032,7 @@ final class ProposalController implements AutoCloseable {
       case REJECT -> declineStore();
       case CANCEL_ACCEPT -> {
         clearDeferredSolveAcceptance();
+        endReviewDecision();
         refreshActions();
         links.changed();
         status.message("Accept cancelled.");
@@ -1122,10 +1143,11 @@ final class ProposalController implements AutoCloseable {
             file,
             line,
             links.currentAddress(),
-            workFocus(),
+            new WeakReference<>(workFocus()),
             editor.currentFile(),
             editor.caretLine(),
             editor.caretColumn());
+    reviewNavigation.opened();
   }
 
   private ElementLocation reviewElement(String name, Path file) {
@@ -1139,10 +1161,12 @@ final class ProposalController implements AutoCloseable {
 
   private void showReviewTab(boolean focus) {
     rememberReviewReturn();
-    comparisonPaused = false;
-    if (focus) links.focusPane("review");
-    else links.showPane("review");
-    showComparison();
+    reviewNavigation.activate(() -> {
+      comparisonPaused = false;
+      if (focus) links.focusPane("review");
+      else links.showPane("review");
+      showComparison();
+    });
   }
 
   // ---- a job's result ----
@@ -1443,7 +1467,7 @@ final class ProposalController implements AutoCloseable {
     noteDesignChangedAfterSolve();
     if (closed || solves.single() != review) return;
     showReviewTab(true);
-    solveView.reveal(review);
+    reviewNavigation.reveal(() -> solveView.reveal(review));
     links.changed();
   }
 
@@ -1481,7 +1505,7 @@ final class ProposalController implements AutoCloseable {
     if (closed || solves.single() == null || !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason))
       return false;
     if (!solveAcceptanceDeferred()) {
-      noteWorkFocus();
+      beginReviewDecision();
       deferSolveAcceptance(editor.designEditGeneration());
     }
     return true;
@@ -1508,6 +1532,7 @@ final class ProposalController implements AutoCloseable {
     var review = waiting.review();
     var refusal = solves.deferredRefusal(waiting, editor.designEditGeneration(), results::owns);
     if (refusal != null) {
+      endReviewDecision();
       solveView.endProgress(review);
       solves.requireRerun(review);
       previews.revokeData(review.offer().job(), review.origin(), "discarded");
@@ -1555,6 +1580,7 @@ final class ProposalController implements AutoCloseable {
       deferSolveAcceptance(designGeneration);
       return;
     }
+    endReviewDecision();
     solveView.endProgress(review);
     if (problem.details() == null) status.message(problem.message());
     else {
@@ -1918,13 +1944,15 @@ final class ProposalController implements AutoCloseable {
           status.message(outcome);
         },
         failure -> {
-          if (!retired(review))
+          if (!retired(review)) {
+            endReviewDecision();
             reviewProblem(
                 "The engine couldn’t discard this job. Try Reject again.",
                 failure.toString(),
                 null,
                 null,
                 null);
+          }
         });
   }
 
@@ -1943,7 +1971,10 @@ final class ProposalController implements AutoCloseable {
   private void decide(Command command) {
     switch (reviewDecisions()
         .admit(command, pane.proposalFiles.selectedPath(), editor.dirtyFiles())) {
-      case Block block -> status.message(block.reason());
+      case Block block -> {
+        endReviewDecision();
+        status.message(block.reason());
+      }
       case Decision decision -> {
         if (command.keeps()) keep(decision);
         else undo(decision);
@@ -1981,6 +2012,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void acceptFailed(Throwable problem) {
+    endReviewDecision();
     if (problem instanceof CheckpointStore.StaleReview)
       reviewProblem(
           "The saved files don’t match this comparison. Refresh Review and try again.",
@@ -2018,8 +2050,10 @@ final class ProposalController implements AutoCloseable {
     checkpointStep(
         () -> checkpoints.keepFiles(owner, decision),
         acceptance -> {
-          if (isOpen()) refresh();
-          else {
+          if (isOpen()) {
+            endReviewDecision();
+            refresh();
+          } else {
             if (acceptance != null) history.remember(owner, acceptance, List.of());
             closeReview();
           }
@@ -2041,6 +2075,10 @@ final class ProposalController implements AutoCloseable {
           () -> checkpoints.prepareCheckpointUndo(owner, decision),
           undo -> {
             if (currentUndo(decision)) confirmUndo(undo);
+          },
+          failure -> {
+            endReviewDecision();
+            reviewFailed(failure);
           });
   }
 
@@ -2049,7 +2087,9 @@ final class ProposalController implements AutoCloseable {
     var plan = undo.plan();
     var approval = new RestoreApproval(editor, plan, decision.view().checkpoint());
     var rejection = decision.rejection(plan);
-    if (!plan.empty() && !undoConfirmation.test(rejection, approval.unsaved())) {
+    if (!plan.empty()
+        && !reviewNavigation.confirm(() -> undoConfirmation.test(rejection, approval.unsaved()))) {
+      endReviewDecision();
       if (rejection.checkpointComparison()) status.message("Checkpoint restore cancelled.");
       else if (decision.target() != Target.FILES) status.message("The proposal is kept.");
       return;
@@ -2061,6 +2101,7 @@ final class ProposalController implements AutoCloseable {
   private boolean currentUndo(Decision decision) {
     if (closed) return false;
     if (reviewDecisions().recheck(decision, editor.dirtyFiles()) instanceof Block block) {
+      endReviewDecision();
       status.message(block.reason());
       return false;
     }
@@ -2071,8 +2112,10 @@ final class ProposalController implements AutoCloseable {
     boolean agent = decision.view().agentReview();
     switch (decision.target()) {
       case FILES -> {
-        if (isOpen()) refresh();
-        else closeReview();
+        if (isOpen()) {
+          endReviewDecision();
+          refresh();
+        } else closeReview();
         var says =
             decision.command().singleFile()
                 ? "Undid the agent’s changes to " + decision.files().getFirst().path() + ". "
@@ -2124,6 +2167,7 @@ final class ProposalController implements AutoCloseable {
       Consumer<CheckpointReview.Restored> complete) {
     if (closed) return;
     if (agentOwnsDisk()) {
+      endReviewDecision();
       status.message("Wait for the agent to finish, then review the changes before restoring.");
       return;
     }
@@ -2131,6 +2175,7 @@ final class ProposalController implements AutoCloseable {
         || solves.open()
         || !approval.covers(proposal.checkpoint())
         || !editor.beginRestore(approval)) {
+      endReviewDecision();
       status.message("The open files changed or are busy. Review them before restoring.");
       return;
     }
@@ -2147,7 +2192,12 @@ final class ProposalController implements AutoCloseable {
                 links.sitePublished(result.files());
                 result
                     .interruption()
-                    .ifPresentOrElse(this::reportInterruption, () -> complete.accept(result));
+                    .ifPresentOrElse(
+                        interruption -> {
+                          endReviewDecision();
+                          reportInterruption(interruption);
+                        },
+                        () -> complete.accept(result));
                 if (!failures.isEmpty())
                   status.message(
                       "The files were restored, but Studio couldn’t reload "
@@ -2155,6 +2205,7 @@ final class ProposalController implements AutoCloseable {
               });
         },
         failure -> {
+          endReviewDecision();
           finishRestore();
           reviewProblem(
               "Studio couldn’t restore these files. Review them again.",
@@ -2208,6 +2259,7 @@ final class ProposalController implements AutoCloseable {
   private void completeAcceptanceReplay(
       Proposal.Acceptance decision, boolean redo, String problem) {
     changingFiles = false;
+    if (problem != null) endReviewDecision();
     if (problem == null && !closed) {
       if (decision.solve()) {
         solveView.clearAccepted();
@@ -2327,12 +2379,11 @@ final class ProposalController implements AutoCloseable {
 
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
   private void closeReview() {
-    boolean restoreLocation =
-        !pane.showingAgent()
-            || !comparisonPaused
-                && (editor.comparing()
-                    || pane.isShowing()
-                    || "review".equals(links.selectedTaskPane()));
+    var previous = reviewReturn;
+    var expected = prepareReviewReturn();
+    reviewReturn = null;
+    endingReviewAt = null;
+    reviewNavigation.ended();
     solveView.clear();
     scheduleWaitingJob();
     reviewSession.closeReview();
@@ -2347,31 +2398,72 @@ final class ProposalController implements AutoCloseable {
     showIdleReview();
     showComparison();
     updateAgentReviewNotice();
-    var previous = reviewReturn;
-    reviewReturn = null;
-    if (previous != null && restoreLocation) restoreReviewLocation(previous);
+    if (expected != null
+        && (!returnStillCurrent(expected) || !restoreReviewLocation(previous, expected))) {
+      reviewNavigation.stopTracking(expected);
+    }
   }
 
-  private void restoreReviewLocation(ReviewReturn previous) {
+  private ReviewNavigation.Revision prepareReviewReturn() {
+    if (closed
+        || reviewReturn == null
+        || !reviewNavigation.ownsLocation()
+        || !agentReturnAvailable()
+        || endingReviewAt != null && !returnStillCurrent(endingReviewAt)) {
+      reviewNavigation.stopTrackingFocus();
+      return null;
+    }
+    if (endingReviewAt == null) reviewNavigation.trackFocus();
+    return reviewNavigation.revision();
+  }
+
+  private boolean agentReturnAvailable() {
+    return !pane.showingAgent()
+        || !comparisonPaused
+            && (editor.comparing()
+                || pane.isShowing()
+                || "review".equals(links.selectedTaskPane()));
+  }
+
+  private boolean returnStillCurrent(ReviewNavigation.Revision expected) {
+    return !closed && reviewNavigation.matches(expected);
+  }
+
+  private boolean restoreReviewLocation(ReviewReturn previous, ReviewNavigation.Revision expected) {
     links.changed();
+    if (!returnStillCurrent(expected)) return false;
     if (previous.pane() != null && !previous.pane().equals("review")) {
       links.showPane(previous.pane());
+      if (closed || !reviewNavigation.matchesPaneChange(expected)) return false;
     }
-    if (previous.element() != null) {
-      var location =
-          lsp.designCurrent() ? reviewElement(previous.element(), previous.file()) : null;
-      if (location != null) editor.restoreOpenElement(location.file(), location.line(), 1);
-      else if (previous.file() != null)
-        editor.restoreOpenElement(previous.file(), previous.line(), 1);
-    }
+    if (!restoreReviewSource(previous, reviewNavigation.revision())) return false;
+    restoreFocus(previous.focus().get(), reviewNavigation.revision());
+    return true;
+  }
+
+  private boolean restoreReviewSource(ReviewReturn previous, ReviewNavigation.Revision active) {
+    if (!restoreReviewElement(previous) || closed || !reviewNavigation.stillReturning(active))
+      return false;
+    long selected = selection.navigationRevision();
     selection.select(previous.element(), previous.file());
-    if (previous.caretFile() != null)
-      editor.restoreOpenElement(previous.caretFile(), previous.caretLine(), previous.caretColumn());
-    // The element and the address in it are what the builder was working on: they stay, and
-    // focus goes back to where the builder was, not to Review or the agent.
+    if (closed
+        || selection.navigationRevision() > selected + 1
+        || !reviewNavigation.stillReturning(active)) return false;
+    if (previous.caretFile() != null
+        && !editor.restoreOpenElement(
+            previous.caretFile(), previous.caretLine(), previous.caretColumn())) return false;
+    if (closed || !reviewNavigation.stillReturning(active)) return false;
     if (previous.element() != null && previous.address() != null)
       links.showAddress(new DesignAddress(previous.element(), previous.address()));
-    restoreFocus(previous.focus());
+    return !closed && reviewNavigation.stillReturning(active);
+  }
+
+  private boolean restoreReviewElement(ReviewReturn previous) {
+    if (previous.element() == null) return true;
+    var location = lsp.designCurrent() ? reviewElement(previous.element(), previous.file()) : null;
+    if (location != null) return editor.restoreOpenElement(location.file(), location.line(), 1);
+    return previous.file() == null
+        || editor.restoreOpenElement(previous.file(), previous.line(), 1);
   }
 
   // ---- the review ----
@@ -2628,12 +2720,14 @@ final class ProposalController implements AutoCloseable {
     @Override
     public void changeSelected(ChangeTree.Target target) {
       if (!reviewEvidenceAvailable()) return;
-      selection.select(target.element());
-      boolean framed = scene.lookAt(target);
-      // Selecting checkpoint source in a folded task pane must leave its navigator open.
-      if (pane.showingCheckpoint())
-        revealCheckpointSource(target.element(), checkpointSourceSide());
-      else if (framed) links.showPane("view3d");
+      reviewNavigation.reveal(() -> {
+        selection.select(target.element());
+        boolean framed = scene.lookAt(target);
+        // Selecting checkpoint source in a folded task pane must leave its navigator open.
+        if (pane.showingCheckpoint())
+          revealCheckpointSource(target.element(), checkpointSourceSide());
+        else if (framed) links.showPane("view3d");
+      });
     }
 
     @Override
@@ -2649,9 +2743,11 @@ final class ProposalController implements AutoCloseable {
                 + " Files.");
         return;
       }
-      links.showPane("editor");
-      if (!editor.reveal(element.get()))
-        status.message("Cannot open element: invalid source location.");
+      reviewNavigation.revealSource(() -> {
+        links.showPane("editor");
+        if (!editor.reveal(element.get()))
+          status.message("Cannot open element: invalid source location.");
+      });
     }
 
     @Override
@@ -2666,8 +2762,10 @@ final class ProposalController implements AutoCloseable {
         status.message(file.path() + " is deleted, so there is no file to open.");
         return;
       }
-      links.showPane("editor");
-      editor.open(Path.of(file.path()), line, 1);
+      reviewNavigation.revealSource(() -> {
+        links.showPane("editor");
+        editor.open(Path.of(file.path()), line, 1);
+      });
     }
 
     @Override
@@ -2679,7 +2777,8 @@ final class ProposalController implements AutoCloseable {
 
     @Override
     public void findingActivated(Finding finding) {
-      if (reviewEvidenceAvailable()) links.openFinding(finding);
+      if (reviewEvidenceAvailable())
+        reviewNavigation.revealSource(() -> links.openFinding(finding));
     }
 
     @Override
@@ -2693,14 +2792,16 @@ final class ProposalController implements AutoCloseable {
     @Override
     public void addressSelected(AddressChanges.Change change) {
       if (!reviewEvidenceAvailable() || !reviewSession.changes().contains(change)) return;
-      links.showAddress(change.designAddress());
-      if (pane.showingAgent()) showComparison();
-      scene.lookAt(change);
-      revealCheckpointSource(
-          change.element(),
-          change.kind() == AddressChanges.Kind.REMOVED
-              ? DiffView.Side.BEFORE
-              : DiffView.Side.AFTER);
+      reviewNavigation.reveal(() -> {
+        links.showAddress(change.designAddress());
+        if (pane.showingAgent()) showComparison();
+        scene.lookAt(change);
+        revealCheckpointSource(
+            change.element(),
+            change.kind() == AddressChanges.Kind.REMOVED
+                ? DiffView.Side.BEFORE
+                : DiffView.Side.AFTER);
+      });
     }
   }
 
@@ -2711,8 +2812,10 @@ final class ProposalController implements AutoCloseable {
     if (target instanceof ChangeTree.Target.OfCells row)
       pane.selectCellsQuietly(row.element(), row.cells());
     else pane.selectElementQuietly(target.element());
-    selection.select(target.element());
-    revealCheckpointSource(target.element(), checkpointSourceSide());
+    reviewNavigation.reveal(() -> {
+      selection.select(target.element());
+      revealCheckpointSource(target.element(), checkpointSourceSide());
+    });
     return true;
   }
 
@@ -2826,8 +2929,10 @@ final class ProposalController implements AutoCloseable {
 
   /// Where the builder was working when Review opened: not Review and not the agent, which are
   /// where the decision is made, but the editor, preview or Inspector it interrupted.
-  private java.awt.Component workFocus() {
-    var owner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+  private Component workFocus() {
+    var owner =
+        CommandPalette.focusBeforePalette(
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
     if (editor.comparisonHasFocus(owner)) return null;
     for (var up = owner; up != null; up = up.getParent())
       if (up == pane || up instanceof ToolWindow window && "Agent".equals(window.getName()))
@@ -2835,20 +2940,39 @@ final class ProposalController implements AutoCloseable {
     return owner;
   }
 
-  private void noteWorkFocus() {
+  private void beginReviewDecision() {
+    if (reviewReturn == null || !reviewNavigation.ownsLocation()) return;
     var now = workFocus();
-    if (now != null && reviewReturn != null) reviewReturn = reviewReturn.withFocus(now);
+    if (now != null) reviewReturn = reviewReturn.withFocus(now);
+    reviewNavigation.trackFocus();
+    endingReviewAt = reviewNavigation.revision();
   }
 
-  private void restoreFocus(java.awt.Component target) {
-    if (GraphicsEnvironment.isHeadless()) return;
+  private void endReviewDecision() {
+    endingReviewAt = null;
+    reviewNavigation.stopTrackingFocus();
+  }
+
+  private void restoreFocus(Component target, ReviewNavigation.Revision expected) {
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    if (GraphicsEnvironment.isHeadless() && !(keys instanceof FocusReturn.Grants)) {
+      reviewNavigation.stopTracking(expected);
+      return;
+    }
     SwingUtilities.invokeLater(() -> {
-      if (closed) return;
-      if (target != null
-          && target.isShowing()
-          && target.isFocusable()
-          && target.requestFocusInWindow()) return;
-      links.focusPane("editor");
+      try {
+        if (!returnStillCurrent(expected)) return;
+        if (target != null && target.isFocusable() && target.isEnabled()) {
+          if (keys instanceof FocusReturn.Grants grants) {
+            grants.grant(target);
+            return;
+          }
+          if (target.isShowing() && target.requestFocusInWindow()) return;
+        }
+        links.focusPane("editor");
+      } finally {
+        reviewNavigation.stopTracking(expected);
+      }
     });
   }
 
@@ -3017,6 +3141,9 @@ final class ProposalController implements AutoCloseable {
   public void close() {
     if (closed) return;
     closed = true;
+    reviewReturn = null;
+    reviewNavigation.ended();
+    endReviewDecision();
     editor.reviewDiff(null);
     openingJob = null;
     cancelStaleSolve();

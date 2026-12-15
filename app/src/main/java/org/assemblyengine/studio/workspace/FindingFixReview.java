@@ -25,8 +25,8 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.CatalogEntry;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
-import org.assemblyengine.studio.workspace.EditorPanel.FindingFixSelection;
 import org.assemblyengine.studio.workspace.EditorPanel.FindingFixTarget;
+import org.assemblyengine.studio.workspace.EditorPanel.SourceRevision;
 import org.assemblyengine.studio.workspace.FindingFix.Check;
 import org.assemblyengine.studio.workspace.FindingFix.SavedText;
 
@@ -138,7 +138,7 @@ final class FindingFixReview implements AutoCloseable {
       finish(STALE);
       return;
     }
-    var next = new Decision(candidate, current.scope, editor.findingFixSelection());
+    var next = new Decision(candidate, current.scope, editor.sourceRevision());
     decision = next;
     timer.start();
     publish(List.of(), true, "Rechecking the selected fix…");
@@ -263,8 +263,7 @@ final class FindingFixReview implements AutoCloseable {
   private boolean openingCurrent(Decision selected) {
     // The open advances navigation itself, but the builder's original tab and caret must stay
     // put until the editor selects the destination. The editor owns the navigation generation.
-    return selected.selection.samePlace(editor.findingFixSelection())
-        && transitionMatches(selected);
+    return selected.selection.samePlace(editor.sourceRevision()) && transitionMatches(selected);
   }
 
   private void opened(Decision selected, EditorPanel.DiagnosticNavigation outcome) {
@@ -279,7 +278,7 @@ final class FindingFixReview implements AutoCloseable {
       finish("Studio couldn't open the reviewed design text. Review the fix again.");
       return;
     }
-    selected.selection = editor.findingFixSelection();
+    selected.selection = editor.sourceRevision();
     selected.phase = Phase.SETTLING;
     tick();
   }
@@ -294,7 +293,7 @@ final class FindingFixReview implements AutoCloseable {
   }
 
   private void settle(Decision selected) {
-    if (!selected.selection.equals(editor.findingFixSelection()) || !transitionMatches(selected)) {
+    if (!selected.selection.equals(editor.sourceRevision()) || !transitionMatches(selected)) {
       finish(STALE);
       return;
     }
@@ -453,7 +452,7 @@ final class FindingFixReview implements AutoCloseable {
     return decision == selected
         && !expired(selected.deadline)
         && current(selected.scope)
-        && selected.selection.equals(editor.findingFixSelection());
+        && selected.selection.equals(editor.sourceRevision());
   }
 
   private boolean available() {
@@ -586,10 +585,10 @@ final class FindingFixReview implements AutoCloseable {
     private final Prepared candidate;
     private final long deadline = deadline(DECISION_LIMIT);
     private Scope scope;
-    private FindingFixSelection selection;
+    private SourceRevision selection;
     private Phase phase = Phase.VERIFYING;
 
-    Decision(Prepared candidate, Scope scope, FindingFixSelection selection) {
+    Decision(Prepared candidate, Scope scope, SourceRevision selection) {
       this.candidate = candidate;
       this.scope = scope;
       this.selection = selection;

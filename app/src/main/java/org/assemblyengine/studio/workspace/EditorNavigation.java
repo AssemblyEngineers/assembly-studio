@@ -25,8 +25,14 @@ final class EditorNavigation {
     REPLACE_PENDING
   }
 
-  /// Focus belongs to the initiating interaction, including when delivery leaves its quiet scope.
-  record Intent(long generation, boolean takesFocus) {}
+  /// Lets a transient surface retain ownership of source presentation across the file read.
+  @FunctionalInterface
+  interface Presentation {
+    boolean show(Runnable placement);
+  }
+
+  /// Focus and presentation belong to the initiating interaction, including after a file read.
+  record Intent(long generation, boolean takesFocus, Presentation presentation) {}
 
   record PendingOpen(Path file, Intent intent, LoadMode mode) {}
 
@@ -37,8 +43,14 @@ final class EditorNavigation {
   private int index = -1;
   private long generation;
   private long selectionRevision;
+  private long authoringCaretRevision;
   private int selecting;
   private int quietScopes;
+  private Presentation presentation =
+      placement -> {
+        placement.run();
+        return true;
+      };
 
   long generation() {
     return generation;
@@ -48,8 +60,27 @@ final class EditorNavigation {
     generation++;
   }
 
+  long authoringCaretRevision() {
+    return authoringCaretRevision;
+  }
+
+  /// An explicit caret choice supersedes a temporary source reveal, even at the same offset.
+  void authoringCaretMoved() {
+    authoringCaretRevision++;
+  }
+
   Intent intent() {
-    return new Intent(generation, quietScopes == 0);
+    return new Intent(generation, quietScopes == 0, presentation);
+  }
+
+  void presentThrough(Presentation next, Runnable action) {
+    var previous = presentation;
+    presentation = next;
+    try {
+      action.run();
+    } finally {
+      presentation = previous;
+    }
   }
 
   boolean current(Intent intent) {

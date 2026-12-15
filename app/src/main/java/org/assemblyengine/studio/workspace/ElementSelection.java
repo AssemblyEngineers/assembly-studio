@@ -29,6 +29,7 @@ final class ElementSelection {
   private Map<String, SolveState> solved = Map.of();
   private String element;
   private Path file;
+  private long navigationRevision;
   private boolean disposed;
 
   /// The selected element's name, or null when nothing is selected.
@@ -39,6 +40,16 @@ final class ElementSelection {
   /// The source file when the surface selecting the element already knows it.
   Path file() {
     return file;
+  }
+
+  /// The element and its address are one work location. A new choice supersedes a pending return
+  /// even if the builder subsequently comes back to the same element or address.
+  long navigationRevision() {
+    return navigationRevision;
+  }
+
+  void addressNavigated() {
+    navigationRevision++;
   }
 
   /// Selects an element, or clears the selection with null. Listeners hear only a change, so a
@@ -54,6 +65,7 @@ final class ElementSelection {
     }
     if (disposed) return;
     if (Objects.equals(element, name) && (source == null || source.equals(file))) return;
+    navigationRevision++;
     element = name;
     file = source;
     solved = Map.of();
@@ -106,6 +118,7 @@ final class ElementSelection {
   /// Ends the selection: clears it silently and drops the listeners.
   void dispose() {
     disposed = true;
+    navigationRevision++;
     element = null;
     file = null;
     solved = Map.of();

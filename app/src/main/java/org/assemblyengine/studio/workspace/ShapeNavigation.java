@@ -44,11 +44,12 @@ final class ShapeNavigation {
   }
 
   void supersedeReveal() {
+    selection.addressNavigated();
     reviewAddress = null;
   }
 
   void elementSelected(String element) {
-    if (reviewAddress != null && !reviewAddress.element().equals(element)) supersedeReveal();
+    if (reviewAddress != null && !reviewAddress.element().equals(element)) reviewAddress = null;
   }
 
   void restoreRememberedAddress(ShapeId address) {

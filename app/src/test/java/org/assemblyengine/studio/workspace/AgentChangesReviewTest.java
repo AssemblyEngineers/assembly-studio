@@ -654,8 +654,10 @@ class AgentChangesReviewTest {
     assertEquals(new DesignAddress("gate", AREA), ui(view::shownAddressForTest));
   }
 
-  @Test
-  void nextShapeSupersedesAReviewAddressBeforeMembersReload() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void keepingFromAnAddressRevealRespectsIndependentShapeNavigation(boolean cycle)
+      throws Exception {
     var next = new ShapeId("areas", 1, "box");
     var original = new ShapeId("areas", 2, "box");
     SwingUtilities.invokeAndWait(() -> {
@@ -672,20 +674,22 @@ class AgentChangesReviewTest {
       selectFirstReviewAddress();
       assertEquals(AREA, view.elementInspector().currentAddress());
 
-      // Both navigation actions run in one event turn, before a member reply can be installed.
-      assertNull(view.unavailableReason("scene.next-shape"));
-      view.run("scene.next-shape");
-      assertEquals(next, view.elementInspector().currentAddress());
+      if (cycle) {
+        // Move away from the Review address before a member reply can be installed.
+        assertNull(view.unavailableReason("scene.next-shape"));
+        view.run("scene.next-shape");
+        assertEquals(next, view.elementInspector().currentAddress());
+      }
 
       shapes.rebuild(threeAreaMembers());
-      assertEquals(next, view.elementInspector().currentAddress());
+      assertEquals(cycle ? next : AREA, view.elementInspector().currentAddress());
     });
 
     run("proposal.accept");
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());
     SwingUtilities.invokeAndWait(() -> {
       view.shapesForTest().rebuild(threeAreaMembers());
-      assertEquals(original, view.elementInspector().currentAddress());
+      assertEquals(cycle ? next : original, view.elementInspector().currentAddress());
     });
   }
 

@@ -1,5 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.shapes.AddressFixtures.areas;
+import static org.assemblyengine.studio.shapes.AddressFixtures.reply;
+import static org.assemblyengine.studio.shapes.AddressFixtures.span;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -12,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -62,9 +67,11 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
@@ -1052,6 +1059,204 @@ class JobResultWorkspaceTest {
     assertTrue(channel.methods().contains("ae/job/discard"));
   }
 
+  private enum NavigationDuringDiscard {
+    TAB,
+    ELEMENT,
+    ADDRESS,
+    CARET,
+    TASK_PANE
+  }
+
+  @Test
+  void leavingTheSolvedElementFromBeforePersistsWhenRejectIsPressed() throws Exception {
+    var source = Path.of("site.ae");
+    var solved = Path.of("decks.ae");
+    var editor = view.editorPanel();
+    var area = new ShapeId("areas", 0, "box");
+    SwingUtilities.invokeAndWait(() -> editor.open(source));
+    until(() -> ui(() -> source.equals(editor.currentFile())));
+    SwingUtilities.invokeAndWait(() -> editor.open(solved, 3, 4));
+    until(() -> ui(() -> solved.equals(editor.currentFile())));
+    var result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectElementForTest("crossing");
+      view.shapesForTest().rebuild(reply("crossing", areas(span(4, 11))));
+      view.shapesForTest().select(area, this);
+      assertEquals(area, view.elementInspector().currentAddress());
+      offerComparison(result).preparePreview(() -> comparisonAt(42, side -> {}));
+    });
+    preview(JobSite.DONE);
+    SwingUtilities.invokeAndWait(() -> {
+      previewButton("solvePreviewBefore").doClick(0);
+      assertTrue(previewButton("solvePreviewBefore").isSelected());
+      assertTrue(editor.selectPath(source));
+      var text = editor.selectedEditor().area();
+      text.setCaretPosition(text.getText().indexOf("language"));
+    });
+
+    step("proposal.reject");
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(source, ui(editor::currentFile));
+    assertEquals(2, ui(editor::caretLine));
+    assertEquals(3, ui(editor::caretColumn));
+    assertNull(ui(view::selectedElementForTest));
+    assertNull(ui(view::shownAddressForTest));
+  }
+
+  @ParameterizedTest
+  @EnumSource(NavigationDuringDiscard.class)
+  void rejectingASolvePreservesNavigationWhileDiscardIsPending(NavigationDuringDiscard move)
+      throws Exception {
+    var original = Path.of("decks.ae");
+    var other = Path.of("approach.ae");
+    Files.writeString(site.resolve(other), "deck ramp {\n  grade = 3\n}\n");
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(other, 2, 3));
+    until(() -> ui(() -> other.equals(editor.currentFile())));
+    SwingUtilities.invokeAndWait(() -> editor.open(original, 3, 4));
+    until(() -> ui(() -> original.equals(editor.currentFile())));
+    var first = new ShapeId("areas", 0, "box");
+    var second = new ShapeId("areas", 1, "box");
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectElementForTest("crossing");
+      view.shapesForTest().rebuild(reply("crossing", areas(span(4, 11), span(12, 19))));
+      view.shapesForTest().select(first, this);
+    });
+    preview(JobSite.DONE);
+
+    var discard = channel.deferDiscard();
+    try {
+      runWhenAvailable("proposal.reject");
+      channel.awaitDiscard();
+      SwingUtilities.invokeAndWait(() -> {
+        switch (move) {
+          case TAB -> assertTrue(editor.selectPath(other));
+          case ELEMENT -> view.selectElementForTest("ramp");
+          case ADDRESS -> view.shapesForTest().selectInCanvas(second);
+          case CARET -> editor.selectedEditor().area().setCaretPosition(5);
+          case TASK_PANE -> view.run("view.annotations");
+        }
+      });
+    } finally {
+      discard.complete(null);
+    }
+
+    until(this::settled);
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("Job result rejected."), statusText());
+    switch (move) {
+      case TAB -> {
+        assertEquals(other, ui(editor::currentFile));
+        assertEquals(2, ui(editor::caretLine));
+        assertEquals(3, ui(editor::caretColumn));
+      }
+      case ELEMENT -> assertEquals("ramp", ui(view::selectedElementForTest));
+      case ADDRESS -> assertEquals(second, ui(() -> view.elementInspector().currentAddress()));
+      case CARET -> assertEquals(5, ui(() -> editor.selectedEditor().area().getCaretPosition()));
+      case TASK_PANE -> assertEquals("annotations", ui(() -> view.dockHost().selectedTaskPane()));
+    }
+  }
+
+  private enum FocusDuringDiscard {
+    UNINTERRUPTED,
+    WHILE_REPLY_PENDING,
+    WHILE_RETURN_QUEUED,
+    AWAY_AND_BACK_WHILE_RETURN_QUEUED,
+    CARET_WHILE_RETURN_QUEUED,
+    DISPOSE_WHILE_RETURN_QUEUED
+  }
+
+  @ParameterizedTest
+  @EnumSource(FocusDuringDiscard.class)
+  void rejectingASolveReturnsFocusOnlyWhileItsReturnIsCurrent(FocusDuringDiscard move)
+      throws Exception {
+    var focus = ui(ReviewFocus::new);
+    try {
+      verifyDiscardFocus(move, focus);
+    } finally {
+      SwingUtilities.invokeAndWait(focus::close);
+    }
+  }
+
+  private void verifyDiscardFocus(FocusDuringDiscard move, ReviewFocus focus) throws Exception {
+    var file = Path.of("decks.ae");
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(file, 3, 4));
+    until(() -> ui(() -> file.equals(editor.currentFile())));
+    var source = ui(() -> editor.selectedEditor().area());
+    SwingUtilities.invokeAndWait(() -> focus.grant(source));
+    preview(JobSite.DONE);
+    var elsewhere = view.view3dPane();
+    var status = ui(() -> component(view.statusBar(), JLabel.class, "statusMessage"));
+    var reviewControl = ui(this::solveAcceptButton);
+    int priorListeners = ui(() -> focus.getPropertyChangeListeners("focusOwner").length);
+    SwingUtilities.invokeAndWait(() -> {
+      focus.grant(reviewControl);
+      // The rejection publishes its outcome after queuing focus, in the same EDT turn.
+      status.addPropertyChangeListener(
+          "text",
+          event -> {
+            if (!"Job result rejected. No files changed.".equals(event.getNewValue())) return;
+            if (move == FocusDuringDiscard.WHILE_RETURN_QUEUED) focus.grant(elsewhere);
+            if (move == FocusDuringDiscard.AWAY_AND_BACK_WHILE_RETURN_QUEUED) {
+              focus.grant(elsewhere);
+              focus.grant(reviewControl);
+            }
+            if (move == FocusDuringDiscard.CARET_WHILE_RETURN_QUEUED) source.setCaretPosition(5);
+            if (move == FocusDuringDiscard.DISPOSE_WHILE_RETURN_QUEUED) view.dispose();
+          });
+    });
+
+    var discard = channel.deferDiscard();
+    try {
+      runWhenAvailable("proposal.reject");
+      channel.awaitDiscard();
+      if (move == FocusDuringDiscard.WHILE_REPLY_PENDING)
+        SwingUtilities.invokeAndWait(() -> focus.grant(elsewhere));
+    } finally {
+      discard.complete(null);
+    }
+
+    until(() -> !ui(() -> view.proposals().isOpen()));
+    switch (move) {
+      case UNINTERRUPTED -> assertSame(source, ui(focus::getFocusOwner));
+      case WHILE_REPLY_PENDING, WHILE_RETURN_QUEUED ->
+          assertSame(elsewhere, ui(focus::getFocusOwner));
+      case AWAY_AND_BACK_WHILE_RETURN_QUEUED -> assertSame(reviewControl, ui(focus::getFocusOwner));
+      case CARET_WHILE_RETURN_QUEUED -> {
+        assertEquals(5, ui(source::getCaretPosition));
+        assertSame(reviewControl, ui(focus::getFocusOwner));
+      }
+      case DISPOSE_WHILE_RETURN_QUEUED -> {
+        assertTrue(ui(editor::formatDisposed));
+        assertNotSame(source, ui(focus::getFocusOwner));
+      }
+    }
+    assertEquals(priorListeners, ui(() -> focus.getPropertyChangeListeners("focusOwner").length));
+  }
+
+  private static final class ReviewFocus extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants, AutoCloseable {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+
+    ReviewFocus() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    @Override
+    public void grant(Component target) {
+      setGlobalFocusOwner(target);
+      setGlobalPermanentFocusOwner(target);
+    }
+
+    @Override
+    public void close() {
+      grant(null);
+      setCurrentKeyboardFocusManager(previous);
+    }
+  }
+
   @Test
   void acceptKeepsTheChangesAndSendsDiscardForTheJob() throws Exception {
     var decisions = new ArrayList<String>();
@@ -1490,7 +1695,7 @@ class JobResultWorkspaceTest {
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
-  void decidingReviewRestoresTheElementSelectedBeforeThePreviewEdit(boolean accept)
+  void decidingReviewReturnsToTheElementAndCaretWhenWorkHasNotMoved(boolean accept)
       throws Exception {
     channel.enableStore(site);
     SwingUtilities.invokeAndWait(() -> {
@@ -1508,10 +1713,6 @@ class JobResultWorkspaceTest {
 
     step("job.preview-result");
     assertTrue(ui(() -> view.proposals().isOpen()), statusText());
-    SwingUtilities.invokeAndWait(() -> {
-      editor.caret(4, 1);
-      view.previewSlice().choose("another");
-    });
     if (accept) acceptSolve();
     else step("proposal.reject");
     assertFalse(ui(() -> view.proposals().isOpen()), statusText());

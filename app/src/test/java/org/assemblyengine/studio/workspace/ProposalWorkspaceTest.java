@@ -743,6 +743,35 @@ class ProposalWorkspaceTest {
     assertFalse(read("gate.ae").endsWith("# Unsaved\n"));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void keepingAfterOpeningComparisonSourceRespectsWhoMovedTheCaret(boolean moveCaret)
+      throws Exception {
+    var source = Path.of("site.ae");
+    var changed = Path.of("gate.ae");
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(source, 2, 4));
+    until(() -> ui(() -> source.equals(editor.currentFile()) && !editor.isBusy()));
+    step("checkpoint.save");
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    step("proposal.review");
+    awaitReviewedFiles("gate.ae");
+    run("proposal.review-files");
+    assertFalse(ui(() -> editor.hasTab(changed)));
+
+    openSourceAtLine(5);
+    if (moveCaret) {
+      SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().setCaretPosition(2));
+    }
+    run("proposal.review-files");
+    step("proposal.accept");
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(moveCaret ? changed : source, ui(editor::currentFile));
+    assertEquals(moveCaret ? 1 : 2, ui(editor::caretLine));
+    assertEquals(moveCaret ? 3 : 4, ui(editor::caretColumn));
+  }
+
   @Test
   void openSourceInAHeldAgentReviewUsesTheWorkingCopyRatherThanAHistoricalLine() throws Exception {
     openGateSource();

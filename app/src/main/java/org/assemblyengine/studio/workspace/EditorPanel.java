@@ -278,13 +278,7 @@ final class EditorPanel extends ToolWindow {
     publishCaretPosition();
     var tab = current();
     if (tab == null) return;
-    var location =
-        new ComparisonReturn(
-            tab,
-            navigation.generation(),
-            navigation.selectionRevision(),
-            tab.buffer.caretRevision(),
-            tab.buffer.editRevision());
+    var location = sourceRevision();
     SwingUtilities.invokeLater(() -> {
       if (!sourceReturnCurrent(revision, location)) return;
       var window = SwingUtilities.getWindowAncestor(this);
@@ -294,19 +288,9 @@ final class EditorPanel extends ToolWindow {
     });
   }
 
-  private boolean sourceReturnCurrent(long revision, ComparisonReturn location) {
-    var tab = current();
-    return !disposed
-        && revision == comparisonRevision
-        && tab == location.tab()
-        && navigation.generation() == location.navigation()
-        && navigation.selectionRevision() == location.selection()
-        && tab.buffer.caretRevision() == location.caret()
-        && tab.buffer.editRevision() == location.edit();
+  private boolean sourceReturnCurrent(long revision, SourceRevision location) {
+    return !disposed && revision == comparisonRevision && location.equals(sourceRevision());
   }
-
-  private record ComparisonReturn(
-      Tab tab, long navigation, long selection, long caret, long edit) {}
 
   private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea textInComparison(Component part) {
     if (part instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area) return area;
@@ -983,11 +967,7 @@ final class EditorPanel extends ToolWindow {
     var stamp = FindingFix.Check.capture(lsp);
     var target =
         new FindingFixTarget(
-            file,
-            snapshot.text(),
-            null,
-            stamp.versions().get(diagnostic.file()),
-            findingFixSelection());
+            file, snapshot.text(), null, stamp.versions().get(diagnostic.file()), sourceRevision());
     var catalog = lsp.catalog(diagnostic.code());
     BooleanSupplier active =
         () ->
@@ -1048,11 +1028,11 @@ final class EditorPanel extends ToolWindow {
         && site.root().equals(root);
   }
 
-  /// A review may open a target itself. Once it has selected the target it takes a new snapshot, so
-  /// a later caret move, tab switch or edit cannot be mistaken for the opening it requested.
-  record FindingFixSelection(
-      AeEditor editor, long navigation, long selection, long edit, long caret) {
-    boolean samePlace(FindingFixSelection other) {
+  /// Identity of the selected source and its revisions. An intent can advance navigation before it
+  /// reaches a destination, even while the selected tab, text and caret are still the same.
+  record SourceRevision(AeEditor editor, long navigation, long selection, long edit, long caret) {
+    /// Some callers have already checked ownership of an intent and only need its visible origin.
+    boolean samePlace(SourceRevision other) {
       return editor == other.editor
           && selection == other.selection
           && edit == other.edit
@@ -1060,9 +1040,9 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
-  FindingFixSelection findingFixSelection() {
+  SourceRevision sourceRevision() {
     var tab = current();
-    return new FindingFixSelection(
+    return new SourceRevision(
         tab == null ? null : tab.editor,
         navigation.generation(),
         navigation.selectionRevision(),
@@ -1075,7 +1055,7 @@ final class EditorPanel extends ToolWindow {
       String text,
       FindingFix.SavedText disk,
       Integer version,
-      FindingFixSelection selection) {}
+      SourceRevision selection) {}
 
   /// Only the verified tab is available to the applier during the first write. Returning a buffer
   /// even if that tab closed makes the edit fail closed instead of falling back to the saved file.
@@ -1094,7 +1074,7 @@ final class EditorPanel extends ToolWindow {
         () ->
             !disposeRequested
                 && active.getAsBoolean()
-                && target.selection().equals(findingFixSelection())
+                && target.selection().equals(sourceRevision())
                 && tab.editor.area().getText().equals(target.text())
                 && target.version().equals(lsp.fileVersions().get(SitePath.slashed(target.file())));
     var buffer = new FindingFixBuffer(tab, new FindingFixGuard(verified, target.disk()));
@@ -2290,6 +2270,10 @@ final class EditorPanel extends ToolWindow {
     return navigation.generation();
   }
 
+  long authoringCaretRevision() {
+    return navigation.authoringCaretRevision();
+  }
+
   static final String SOLVE_ADMISSION_WAIT = "Waiting for the design check to finish.";
 
   long designEditGeneration() {
@@ -2542,6 +2526,10 @@ final class EditorPanel extends ToolWindow {
     navigation.withoutFocus(action);
   }
 
+  void presentNavigationThrough(EditorNavigation.Presentation presentation, Runnable action) {
+    navigation.presentThrough(presentation, action);
+  }
+
   /// A live diagnostic caller receives a terminal result, including supersession. The workspace
   /// presentation callback for a finding never receives an obsolete result.
   enum DiagnosticNavigation {
@@ -2726,9 +2714,13 @@ final class EditorPanel extends ToolWindow {
       refuseOpen(request, Outcome.SUPERSEDED);
     } else if (disposition == Destination.BACKGROUND) {
       backgroundOpen(attempt, read);
-    } else if (owns(attempt) && request.originMatches()) {
-      applyLocationRead(attempt, read);
-    } else refuseOpen(request, Outcome.SUPERSEDED);
+    } else {
+      boolean presented =
+          owns(attempt)
+              && request.originMatches()
+              && attempt.intent().presentation().show(() -> applyLocationRead(attempt, read));
+      if (!presented) refuseOpen(request, Outcome.SUPERSEDED);
+    }
     if (!disposed) stateChanged.run();
   }
 
@@ -2956,25 +2948,25 @@ final class EditorPanel extends ToolWindow {
 
   /// Caret movement or a design edit supersedes replies for the old position or overlay.
   private void observeLocationTab(Tab tab, boolean design) {
-    if (design) {
-      tab.editor
-          .area()
-          .addMouseListener(
-              new MouseAdapter() {
-                @Override
-                public void mousePressed(MouseEvent event) {
-                  // Selecting the character already under the caret produces no caret event.
-                  if (current() == tab && SwingUtilities.isLeftMouseButton(event))
-                    language.sourceChanged();
-                }
-              });
-    }
+    tab.editor
+        .area()
+        .addMouseListener(
+            new MouseAdapter() {
+              @Override
+              public void mousePressed(MouseEvent event) {
+                // Selecting the character already under the caret produces no caret event.
+                if (current() != tab || !SwingUtilities.isLeftMouseButton(event)) return;
+                navigation.authoringCaretMoved();
+                if (design) language.sourceChanged();
+              }
+            });
     tab.editor
         .area()
         .addCaretListener(e -> {
           tab.buffer.caretMoved();
           if (current() != tab) return;
           if (!navigation.changingSelection()) {
+            if (!editing.replacingText()) navigation.authoringCaretMoved();
             stopRestoringTabs();
             language.sourceChanged();
           }
@@ -3483,14 +3475,29 @@ final class EditorPanel extends ToolWindow {
     placeCaret(line, column, true);
   }
 
-  /// Restores a place in an open design without turning it into a navigation.
-  void restoreOpenElement(Path file, int line, int column) {
-    int index = indexOf(file);
-    if (disposed || index < 0 || line < 1) return;
-    navigation.changeSelection(() -> {
-      tabs.setSelectedIndex(index);
-      placeCaret(line, column, false);
-    });
+  /// Skips a place in a closed design. A caller can continue restoring its other surfaces only if
+  /// the workspace and any tab selected here are still current after Swing listeners run.
+  boolean restoreOpenElement(Path file, int line, int column) {
+    if (disposed || disposeRequested) return false;
+    var tab = openTab(file);
+    if (tab == null || line < 1) return true;
+    long intent = navigation.generation();
+    long caret = tab.buffer.caretRevision();
+    long selected = selectLocationTab(tab);
+    // Tab listeners can synchronously navigate again. The original caret belongs to this tab
+    // only while it is still selected by the return.
+    if (!ownsReturnSelection(tab, intent, selected) || caret != tab.buffer.caretRevision())
+      return false;
+    navigation.changeSelection(() -> positionCaret(tab.editor.area(), line, column));
+    return ownsReturnSelection(tab, intent, selected);
+  }
+
+  private boolean ownsReturnSelection(Tab tab, long intent, long selected) {
+    return !disposed
+        && !disposeRequested
+        && current() == tab
+        && intent == navigation.generation()
+        && selected == navigation.selectionRevision();
   }
 
   private void placeCaret(int line, int column, boolean focus) {
