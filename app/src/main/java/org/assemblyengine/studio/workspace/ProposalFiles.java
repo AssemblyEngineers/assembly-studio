@@ -272,6 +272,16 @@ final class ProposalFiles extends StudioPanel {
     editor.setVisible(true);
   }
 
+  String decisionCaption(String actionId) {
+    var button =
+        switch (actionId) {
+          case ProposalController.ACCEPT -> acceptAll;
+          case ProposalController.REJECT -> rejectAll;
+          default -> null;
+        };
+    return button != null && button.isVisible() ? button.getText() : "";
+  }
+
   private JButton action(String id, JButton button) {
     button.setName(id);
     button.putClientProperty("studio.actionId", id);

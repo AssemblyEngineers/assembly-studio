@@ -9,9 +9,13 @@ import org.assemblyengine.studio.ui.QuickPicker;
 public final class PaletteSelection {
   private PaletteSelection() {}
 
+  public static QuickPicker<StudioAction> open(ActionContext context, Component origin) {
+    return CommandPalette.createPicker(context, new QuickPicker.Recents(5), origin);
+  }
+
   public static QuickPicker<StudioAction> forAction(
       ActionContext context, String id, Component origin) {
-    var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5), origin);
+    var picker = open(context, origin);
     picker.search().setText(id);
     assertEquals(id, picker.results().getSelectedValue().id());
     return picker;

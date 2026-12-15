@@ -262,6 +262,24 @@ final class ReviewPane extends ToolWindow {
     resumeBar.setVisible(paused);
   }
 
+  /// Read captions from the active review card so Find action uses the same wording as its buttons.
+  String actionCaption(String actionId) {
+    if (review == null) return "";
+    return switch (actionId) {
+      case REVIEW_FILES -> resumeBar.isVisible() ? resumeComparison.getText() : "";
+      case ACCEPT, REJECT -> decisionCaption(actionId);
+      default -> "";
+    };
+  }
+
+  private String decisionCaption(String actionId) {
+    if (showingAgent()) return proposalFiles.decisionCaption(actionId);
+    if (reviewSource != Source.CHECKPOINT && reviewSource != Source.AGENT) return "";
+    // The decision on an empty comparison closes it without restoring files.
+    if (actionId.equals(REJECT) && review.files().isEmpty()) return "";
+    return buttons.get(actionId).getText();
+  }
+
   ReviewPane(ActionContext context, Host host) {
     super("review", "Review", "proposal");
     this.context = context;

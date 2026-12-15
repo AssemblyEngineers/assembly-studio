@@ -13,17 +13,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
+import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
+import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
@@ -33,14 +40,18 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.PaletteSelection;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class FindingDestinationDeskTest {
   private static final String SOURCE = "finding.go-to-source";
@@ -86,8 +97,13 @@ class FindingDestinationDeskTest {
       var closing = view;
       view = null;
       if (closing == null) return;
-      closing.onStateChanged(() -> {});
-      closing.dispose();
+      var window = SwingUtilities.getWindowAncestor(closing);
+      try {
+        closing.onStateChanged(() -> {});
+        closing.dispose();
+      } finally {
+        if (window != null) window.dispose();
+      }
     });
   }
 
@@ -349,6 +365,195 @@ class FindingDestinationDeskTest {
           view.statusBar().message().contains("design file is unavailable"),
           () -> "Status after the failed read: " + view.statusBar().message());
     });
+  }
+
+  @Test
+  void findActionUsesThePausedCheckpointCaptionsFromFindings(@TempDir Path temporary)
+      throws Exception {
+    var site = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site bank {\n  language = 1\n}\n");
+    var file = Path.of("bank.ae");
+    var revised = "// Bank\n// Changed line\n";
+    Files.writeString(site.resolve(file), "// Bank\n// Original line\n");
+    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    openCheckpointComparison(site, file, revised, preferences);
+
+    openComparisonSource(file);
+    SwingUtilities.invokeAndWait(() -> {
+      actionButton(view, "resumeComparison").doClick(0);
+      assertTrue(view.editorPanel().comparing());
+      assertEquals(2, view.editorPanel().comparisonAfterLine(file.toString()).orElseThrow());
+    });
+    openComparisonSource(file);
+
+    SwingUtilities.invokeAndWait(() -> {
+      reviewSource(revised).replaceSelection("\n// Unsaved note\n");
+      view.run("view.findings");
+      assertTrue(view.allFindings().surface().isVisible());
+      assertFalse(view.editorPanel().comparing());
+      chooseResumeComparison();
+      assertTrue(view.editorPanel().comparing());
+      assertEquals(2, view.editorPanel().comparisonAfterLine(file.toString()).orElseThrow());
+    });
+  }
+
+  private void openCheckpointComparison(
+      Path site, Path file, String revised, StudioPreferences preferences) throws Exception {
+    SwingUtilities.invokeAndWait(() -> openReviewWorkspace(site, preferences));
+    var editor = view.editorPanel();
+    afterReviewState(
+        "the initial source",
+        () -> editor.currentFile() != null && !editor.isBusy(),
+        () -> editor.open(file));
+    awaitReviewState(
+        "the original source", () -> file.equals(editor.currentFile()) && !editor.isBusy());
+    runReviewCommand("checkpoint.save");
+    awaitReviewState(
+        "the saved checkpoint",
+        () -> view.unavailableReason("proposal.review") == null && !editor.writes().pending());
+
+    // Save through the editor so Review sees the same revision as the source and the watcher.
+    SwingUtilities.invokeAndWait(() -> reviewSource(editor.currentText()).setText(revised));
+    runReviewCommand("file.save");
+    awaitReviewState(
+        "the saved source",
+        () -> !editor.currentDirty() && !editor.isBusy() && !editor.writes().pending());
+    assertEquals(revised, Files.readString(site.resolve(file)));
+
+    runReviewCommand("proposal.review");
+    awaitReviewState(
+        "the reviewed revision",
+        () -> {
+          var review = view.proposals().review();
+          return review != null
+              && review.files().stream()
+                  .anyMatch(change ->
+                      change.path().equals(file.toString()) && revised.equals(change.after()));
+        });
+    runReviewCommand("proposal.review-files");
+    awaitReviewState("the checkpoint comparison", editor::comparing);
+  }
+
+  private void openReviewWorkspace(Path site, StudioPreferences preferences) {
+    StudioTheme.install(Theme.DARK);
+    var previousHost = WorkspaceView.hostFactory;
+    WorkspaceView.hostFactory = StudioDesk::new;
+    try {
+      view =
+          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+    } finally {
+      WorkspaceView.hostFactory = previousHost;
+    }
+    if (GraphicsEnvironment.isHeadless()) return;
+
+    // Desktop Review mounts the comparison when its pane is showing in an attached workspace.
+    var frame = new JFrame("Checkpoint review");
+    frame.setAutoRequestFocus(false);
+    frame.setFocusableWindowState(false);
+    frame.setContentPane(view);
+    frame.setSize(1440, 900);
+    frame.setVisible(true);
+  }
+
+  private void openComparisonSource(Path file) throws Exception {
+    SwingUtilities.invokeAndWait(() -> actionButton(view, "openComparisonSource").doClick(0));
+    awaitReviewState(
+        "the working source",
+        () ->
+            file.equals(view.editorPanel().currentFile())
+                && !view.editorPanel().isBusy()
+                && !view.editorPanel().comparing());
+  }
+
+  private JTextComponent reviewSource(String text) {
+    var source =
+        find(
+            view.editorPanel(),
+            JTextComponent.class,
+            field -> field.isEditable() && text.equals(field.getText()));
+    assertNotNull(source, "The working source is editable.");
+    return source;
+  }
+
+  private void runReviewCommand(String id) throws Exception {
+    afterReviewState(id, () -> view.unavailableReason(id) == null, () -> view.run(id));
+  }
+
+  private void awaitReviewState(String description, BooleanSupplier ready) throws Exception {
+    afterReviewState(description, ready, () -> {});
+  }
+
+  private void afterReviewState(String description, BooleanSupplier ready, Runnable act)
+      throws Exception {
+    var reached = new CompletableFuture<Void>();
+    // Let the publisher finish before rechecking readiness and acting in the same EDT turn.
+    Runnable changed =
+        () ->
+            SwingUtilities.invokeLater(() -> {
+              if (reached.isDone()) return;
+              try {
+                if (!ready.getAsBoolean()) return;
+                act.run();
+                reached.complete(null);
+              } catch (RuntimeException | AssertionError failure) {
+                reached.completeExceptionally(failure);
+              }
+            });
+    var unsubscribe =
+        onEdt(() -> {
+          var remove = view.onAvailabilityChanged(changed);
+          changed.run();
+          return remove;
+        });
+    try {
+      reached.get(10, TimeUnit.SECONDS);
+    } catch (TimeoutException timeout) {
+      reached.cancel(false);
+      var status = onEdt(() -> view.statusBar().message());
+      throw new AssertionError(
+          "Timed out waiting for " + description + ". Status: " + status, timeout);
+    } finally {
+      reached.cancel(false);
+      SwingUtilities.invokeAndWait(unsubscribe);
+    }
+  }
+
+  private void chooseResumeComparison() {
+    var picker = PaletteSelection.open(view, view.allFindings().surface());
+    assertNotNull(view.unavailableReason("proposal.accept"));
+    assertReviewMatch(picker, "proposal.accept", "Keep changes", "Accept changes", "Keep changes");
+    assertReviewMatch(
+        picker, "proposal.reject", "Restore checkpoint…", "Reject changes", "Restore checkpoint");
+    assertReviewMatch(
+        picker,
+        "proposal.review-files",
+        "Resume comparison",
+        "Review changed files",
+        "Resume",
+        "Resume comparison");
+    pressKey(picker.search(), KeyStroke.getKeyStroke("ENTER"));
+    picker.refresh();
+    assertTrue(picker.rows().isEmpty());
+    assertReviewMatch(
+        picker, "proposal.review-files", "Review changed files", "Review changed files");
+  }
+
+  private void assertReviewMatch(
+      QuickPicker<StudioAction> picker, String id, String caption, String... queries) {
+    var action = Actions.get(id);
+    assertEquals(action.name(), view.actionName(action));
+    var key = action.keyText();
+    var reason = view.unavailableReason(id);
+    var name = caption + (key.isEmpty() ? "" : ", " + key) + (reason == null ? "" : ", " + reason);
+    for (var query : queries) {
+      picker.search().setText(query);
+      assertEquals(List.of(action), picker.rows(), query);
+      var results = picker.results();
+      var row =
+          results.getCellRenderer().getListCellRendererComponent(results, action, 0, true, false);
+      assertEquals(name, row.getAccessibleContext().getAccessibleName(), query);
+    }
   }
 
   @Test

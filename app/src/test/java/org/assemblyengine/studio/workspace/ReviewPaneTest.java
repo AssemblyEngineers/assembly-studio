@@ -586,6 +586,45 @@ class ReviewPaneTest {
     });
   }
 
+  @Test
+  void actionCaptionsFollowTheDecisionsShownInReview() throws Exception {
+    var changed = demoReview();
+    var unchanged =
+        new Review(
+            2,
+            Instant.EPOCH,
+            List.of(),
+            Optional.empty(),
+            "",
+            Optional.empty(),
+            Optional.empty(),
+            List.of());
+    onEdt(() -> {
+      var pane = new ReviewPane(new Context(), new Heard());
+      pane.showReview(changed, ReviewPane.Source.CHECKPOINT);
+      assertEquals("Keep changes", pane.actionCaption("proposal.accept"));
+      assertEquals("Restore checkpoint…", pane.actionCaption("proposal.reject"));
+
+      pane.showReview(unchanged, ReviewPane.Source.CHECKPOINT);
+      assertEquals("", pane.actionCaption("proposal.reject"));
+
+      pane.showAgent(changed, 2, Map.of(), "", null, false, false);
+      assertEquals("Keep changes", pane.actionCaption("proposal.accept"));
+      assertEquals("Undo changes…", pane.actionCaption("proposal.reject"));
+
+      pane.showAgent(changed, 2, Map.of(), "", null, true, false);
+      assertEquals("Undo changes", pane.actionCaption("proposal.reject"));
+
+      pane.showAgent(unchanged, 2, Map.of(), "", null, false, false);
+      assertEquals("", pane.actionCaption("proposal.accept"));
+      assertEquals("", pane.actionCaption("proposal.reject"));
+
+      pane.showReview(changed, ReviewPane.Source.JOB);
+      assertEquals("", pane.actionCaption("proposal.accept"));
+      assertEquals("", pane.actionCaption("proposal.reject"));
+    });
+  }
+
   /// A stopped check has its next step as a button under the line, and each button runs the action
   /// it is named for. A line about anything else has no button, and no room kept for one.
   @Test
