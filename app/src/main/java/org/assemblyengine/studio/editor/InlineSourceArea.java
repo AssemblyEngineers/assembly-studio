@@ -239,8 +239,8 @@ class InlineSourceArea extends OffscreenTextArea {
       super.processInputMethodEvent(event);
     } finally {
       document.setUpdatingComposition(wasUpdating);
-      if (previousDraft != null && previousDraft != document.composition()) {
-        linkedUndo().releaseFinishedDrafts();
+      if (previousDraft != document.composition()) {
+        linkedUndo().compositionChanged();
       }
     }
   }
@@ -264,7 +264,7 @@ class InlineSourceArea extends OffscreenTextArea {
       super.restoreComposedText();
     } finally {
       document.setUpdatingComposition(wasUpdating);
-      linkedUndo().releaseFinishedDrafts();
+      linkedUndo().compositionChanged();
     }
   }
 

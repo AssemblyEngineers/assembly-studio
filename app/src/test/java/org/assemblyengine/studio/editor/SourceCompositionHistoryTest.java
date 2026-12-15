@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.editor;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -155,6 +156,9 @@ class SourceCompositionHistoryTest {
       assertEquals("baxyzse", area.getText());
       deleteGroup(area, 4, 6);
       assertEquals("baxye", area.getText());
+      for (int i = 0; i < 128; i++) area.replaceRange(i % 2 == 0 ? "B" : "b", 0, 1);
+      assertEquals("baxye", area.getText());
+      assertEquals(1, retainedDraftGroups(area));
       deleteGroup(area, 3, 5);
       assertEquals("bax", area.getText());
 
@@ -165,6 +169,67 @@ class SourceCompositionHistoryTest {
       assertEquals("bae", area.getText());
       area.redoLastAction();
       assertEquals("ba", area.getText());
+    });
+  }
+
+  @Test
+  void draftRedoKeepsOnlyDeletionsBeforeAnEvictedRedoGroup() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new InlineSourceArea("base");
+      area.discardAllEdits();
+      area.setCaretPosition(2);
+      inputMethodText(area, "wxyzuv", 0);
+      deleteGroup(area, 2, 3);
+      deleteGroup(area, 6, 8);
+      deleteGroup(area, 2, 3);
+      deleteGroup(area, 4, 6);
+      deleteGroup(area, 3, 4);
+      assertEquals("bay", area.getText());
+
+      for (int i = 0; i < 4; i++) undoKey(area);
+      assertEquals("baxyzuvse", area.getText());
+      area.getUndoManager().setLimit(1);
+      assertEquals(3, retainedDraftGroups(area));
+
+      area.redoLastAction();
+      assertEquals("baxyzue", area.getText());
+      area.redoLastAction();
+      assertEquals("bayzue", area.getText());
+      assertFalse(area.canRedo());
+      for (int i = 0; i < 3; i++) undoKey(area);
+      assertEquals("bawxyzuvse", area.getText());
+      assertFalse(area.canUndo());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void installingOrRestoringDraftKeepsItsDeletionIndependentlyUndoable(boolean restore)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new InlineSourceArea("base");
+      area.discardAllEdits();
+      area.setCaretPosition(2);
+      if (restore) {
+        inputMethodText(area, "xy", 0);
+        area.replaceSelection("甲");
+        area.setCaretPosition(3);
+      } else {
+        inputMethodText(area, "甲xy", 1);
+      }
+      assertEquals("ba甲xyse", area.getText());
+      press(area, KeyEvent.VK_DELETE, 0);
+      assertEquals("ba甲yse", area.getText());
+
+      undoKey(area);
+      assertEquals("ba甲xyse", area.getText());
+      inputMethodText(area, null, 0);
+      assertEquals("ba甲se", area.getText());
+      undoKey(area);
+      assertEquals("base", area.getText());
+      assertFalse(area.canUndo());
     });
   }
 
@@ -196,6 +261,18 @@ class SourceCompositionHistoryTest {
       area.redoLastAction();
       assertEquals("ba甲乙se", area.getText());
       assertFalse(area.canRedo());
+    });
+  }
+
+  private static int retainedDraftGroups(InlineSourceArea area) {
+    // The Undo barrier behaves the same if history still holds dead groups.
+    return assertDoesNotThrow(() -> {
+      var draftField = LinkedUndo.class.getDeclaredField("draftHistory");
+      draftField.setAccessible(true);
+      var history = draftField.get(area.linkedUndo());
+      var groupsField = history.getClass().getDeclaredField("groups");
+      groupsField.setAccessible(true);
+      return ((List<?>) groupsField.get(history)).size();
     });
   }
 

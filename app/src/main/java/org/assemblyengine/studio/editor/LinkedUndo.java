@@ -3,6 +3,7 @@ package org.assemblyengine.studio.editor;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -53,7 +54,6 @@ final class LinkedUndo extends RUndoManager {
   // we can check their offsets in replay order before changing either the cursor or the text.
   private static final class Group extends CompoundEdit {
     private boolean changesCommittedSource;
-    private boolean appliedWhenDiscarded;
 
     void record(UndoableEdit edit, boolean changesSource) {
       addEdit(edit);
@@ -66,15 +66,8 @@ final class LinkedUndo extends RUndoManager {
       return false;
     }
 
-    boolean isApplied() {
-      return canUndo() || appliedWhenDiscarded;
-    }
-
     @Override
     public void die() {
-      // While a draft is live, an evicted native group still bounds the provisional edits that
-      // depend on it. Keep its position relative to the cursor and release its document edits.
-      appliedWhenDiscarded = isApplied();
       super.die();
       edits.clear();
     }
@@ -125,33 +118,49 @@ final class LinkedUndo extends RUndoManager {
 
     Group target(boolean redo) {
       for (var group : redo ? groups : groups.reversed()) {
-        if (group.isApplied() != redo) return group;
+        if (group.canUndo() != redo) return group;
       }
       return null;
     }
 
     void record(Group group, boolean newGroup) {
-      discardRedo(group.changesCommittedSource);
+      // The native history retires its own redo when it admits a committed change.
+      groups.removeIf(entry -> entry.canRedo() && discardProvisional(entry));
       if (!newGroup) return;
       var next = target(true);
       groups.add(next == null ? groups.size() : groups.indexOf(next), group);
     }
 
-    private void discardRedo(boolean committedChange) {
-      // A new draft edit can replace provisional redo. Committed redo survives that branch.
-      for (var iterator = groups.iterator(); iterator.hasNext(); ) {
-        var group = iterator.next();
-        if (!group.isApplied() && (committedChange || !group.changesCommittedSource)) {
-          if (!group.changesCommittedSource) group.die();
-          iterator.remove();
-        }
+    void trimNativeGroups(List<UndoableEdit> discarded) {
+      if (groups.isEmpty()) return;
+      var removed = new HashSet<>(discarded);
+      int undoEnd = 0;
+      int redoStart = groups.size();
+      for (int i = 0; i < groups.size(); i++) {
+        var group = groups.get(i);
+        if (!removed.contains(group)) continue;
+        if (group.canUndo()) undoEnd = i + 1;
+        else redoStart = Math.min(redoStart, i);
       }
+      // Provisional edits beyond an evicted native group depend on a revision we can no longer
+      // reach. Remove them with the barrier itself, keeping any native groups Swing still owns.
+      groups
+          .subList(redoStart, groups.size())
+          .removeIf(group -> removed.contains(group) || discardProvisional(group));
+      groups
+          .subList(0, undoEnd)
+          .removeIf(group -> removed.contains(group) || discardProvisional(group));
+    }
+
+    private static boolean discardProvisional(Group group) {
+      if (group.changesCommittedSource) return false;
+      group.die();
+      return true;
     }
 
     void release() {
       for (var group : groups) {
-        if (!group.changesCommittedSource) group.die();
-        else group.releaseFinishedDrafts();
+        if (!discardProvisional(group)) group.releaseFinishedDrafts();
       }
     }
   }
@@ -196,7 +205,8 @@ final class LinkedUndo extends RUndoManager {
   }
 
   private void record(UndoableEdit edit, boolean changesSource) {
-    releaseReplacedDraft();
+    // Swing can report a commit after removing the old draft, before the input event returns.
+    syncComposition();
     int caret = area.getCaretPosition();
     boolean newline = edit instanceof SourceTextEdit text && text.isSingleNewline();
     if (newline || Math.abs(caret - lastCaret) > 1) sealTyping();
@@ -212,30 +222,27 @@ final class LinkedUndo extends RUndoManager {
   }
 
   private void publishGroup(Group group, boolean newGroup) {
-    var draft = composition();
-    if (draft != null) {
-      if (draftHistory == null) draftHistory = new DraftHistory(draft);
-      draftHistory.record(group, newGroup);
-    }
+    if (draftHistory != null) draftHistory.record(group, newGroup);
     // Swing clears redo when a group enters the native history, including an open group that
     // starts with draft-only removals and later acquires a committed edit.
     if (group.changesCommittedSource) super.addEdit(group);
     updateActions();
   }
 
-  void releaseFinishedDrafts() {
-    releaseReplacedDraft();
-    if (atomicDepth != 0 && typing != null && typing.releaseFinishedDrafts()) {
-      typing = null;
-    }
+  void compositionChanged() {
+    syncComposition();
     updateActions();
   }
 
-  private void releaseReplacedDraft() {
-    if (draftHistory == null || draftHistory.draft == composition()) return;
-    if (atomicDepth == 0 && typing != null && !typing.changesCommittedSource) typing = null;
-    draftHistory.release();
-    draftHistory = null;
+  private void syncComposition() {
+    var draft = composition();
+    if (draft == (draftHistory == null ? null : draftHistory.draft)) return;
+    // A commit can already be in native history when Swing installs the next draft at the same
+    // caret. Seal it here so the draft's first deletion cannot join that published typing.
+    sealTyping();
+    if (draftHistory != null) draftHistory.release();
+    if (typing != null && typing.releaseFinishedDrafts()) typing = null;
+    draftHistory = draft == null ? null : new DraftHistory(draft);
   }
 
   // Eviction can remove the edit before a checkpoint while leaving later draft edits in history.
@@ -286,6 +293,8 @@ final class LinkedUndo extends RUndoManager {
   @Override
   protected void trimEdits(int from, int to) {
     trimMarks(from, to);
+    if (draftHistory != null && from <= to)
+      draftHistory.trimNativeGroups(edits.subList(from, to + 1));
     int open = typing == null ? -1 : edits.indexOf(typing);
     if (open >= 0 && open >= from && open <= to) typing = null;
     super.trimEdits(from, to);
