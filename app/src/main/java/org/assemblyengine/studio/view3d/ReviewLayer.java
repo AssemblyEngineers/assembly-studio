@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 
@@ -19,8 +21,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 ///
 /// Boxes are built on a thread of its own (see [LayerBuild]), and a call supersedes the one before
 /// it. At most [#MAX_RUNS] boxes are drawn, so a design with a great many cells is a mesh of
-/// bounded size; [#omitted] says how many were left out. Picking reads only the boxes held, so a
-/// click does no I/O.
+/// bounded size; [#omitted] says how many were left out. The box list is available immediately.
+/// Picking waits for the associated meshes to be published, and does no I/O.
 ///
 /// Safe from any thread.
 public final class ReviewLayer implements AutoCloseable {
@@ -55,22 +57,31 @@ public final class ReviewLayer implements AutoCloseable {
 
   private final Runnable changed;
   private final LayerBuild build;
-  private volatile List<Box> boxes = List.of();
-  private volatile int omitted;
+  private volatile Contents contents = Contents.EMPTY;
   private volatile boolean visible = true;
+
+  /// The runs retain the design's marks. A null run list means the boxes describe changes.
+  private record Contents(List<Box> boxes, List<Run> runs) {
+    static final Contents EMPTY = new Contents(List.of(), null);
+
+    List<TileMesh> meshes() {
+      return runs == null ? changeMeshes(boxes) : cellMeshes(runs);
+    }
+  }
 
   /// @param changed called, on no particular thread, when the boxes change
   public ReviewLayer(Runnable changed) {
+    this(changed, SwingUtilities::invokeLater);
+  }
+
+  ReviewLayer(Runnable changed, Executor publishOn) {
     this.changed = changed;
-    this.build = new LayerBuild("studio-review-layer", changed);
+    this.build = new LayerBuild("studio-review-layer", changed, publishOn);
   }
 
   /// Draws the boxes that changed, replacing whatever was drawn.
   public void showChanges(List<Box> next) {
-    var held = List.copyOf(next);
-    boxes = held;
-    omitted = Math.max(0, held.size() - MAX_RUNS);
-    build.replace(() -> changeMeshes(held));
+    show(new Contents(List.copyOf(next), null));
   }
 
   /// Draws design cells with the design layer's colors, replacing whatever was drawn.
@@ -79,20 +90,29 @@ public final class ReviewLayer implements AutoCloseable {
     var all = new ArrayList<Box>(held.size());
     for (var run : held)
       all.add(new Box(run.owner(), -1, null, run.x(), run.y(), run.z(), run.length(), 1));
-    boxes = List.copyOf(all);
-    omitted = Math.max(0, held.size() - MAX_RUNS);
-    build.replace(() -> cellMeshes(held));
+    show(new Contents(List.copyOf(all), held));
+  }
+
+  private synchronized void show(Contents next) {
+    if (build.isClosed()) return;
+    if (contents.equals(next) && (build.isBuilding() || !build.meshes().isEmpty())) {
+      // The row associated with an existing mesh can change without its cells moving.
+      changed.run();
+      return;
+    }
+    contents = next;
+    if (next.boxes().isEmpty()) build.clear();
+    else build.replace(next::meshes);
   }
 
   /// Draws nothing.
   public void clear() {
-    boxes = List.of();
-    omitted = 0;
-    build.clear();
+    show(Contents.EMPTY);
   }
 
   /// Shows or hides the boxes. Hidden boxes are not drawn and not picked.
-  public void setVisible(boolean show) {
+  public synchronized void setVisible(boolean show) {
+    if (visible == show) return;
     visible = show;
     changed.run();
   }
@@ -101,31 +121,35 @@ public final class ReviewLayer implements AutoCloseable {
     return visible;
   }
 
+  /// Whether this visible layer is still preparing the meshes for its current boxes.
+  public synchronized boolean isBuilding() {
+    return visible && build.isBuilding();
+  }
+
   /// The boxes to draw: none while hidden.
   public List<TileMesh> meshes() {
     return visible ? build.meshes() : List.of();
   }
 
-  /// The boxes held, which are the ones drawn and the ones a click can pick.
+  /// The requested boxes, available to callers while their meshes are still being built.
   public List<Box> boxes() {
-    return boxes;
+    return contents.boxes();
   }
 
   /// How many boxes have no mesh because there are more than [#MAX_RUNS].
   public int omitted() {
-    return omitted;
+    return Math.max(0, boxes().size() - MAX_RUNS);
   }
 
   /// The box the ray enters first among cells no higher than `cutLevel`, or empty for none.
   public Optional<Box> pick(Ray ray, Integer cutLevel) {
-    if (!visible) return Optional.empty();
     int top = cutLevel == null ? Integer.MAX_VALUE : cutLevel;
     double[] low = new double[3];
     double[] high = new double[3];
     double best = Double.POSITIVE_INFINITY;
     Box found = null;
     int seen = 0;
-    for (Box box : boxes) {
+    for (Box box : pickableBoxes()) {
       if (seen++ >= MAX_RUNS) break;
       if (box.y() > top) continue;
       low[0] = box.x();
@@ -141,6 +165,10 @@ public final class ReviewLayer implements AutoCloseable {
       }
     }
     return Optional.ofNullable(found);
+  }
+
+  private synchronized List<Box> pickableBoxes() {
+    return meshes().isEmpty() ? List.of() : contents.boxes();
   }
 
   private static List<TileMesh> changeMeshes(List<Box> boxes) {
@@ -207,8 +235,10 @@ public final class ReviewLayer implements AutoCloseable {
   }
 
   @Override
-  public void close() {
-    boxes = List.of();
+  public synchronized void close() {
+    boolean hadBoxes = !boxes().isEmpty();
+    contents = Contents.EMPTY;
     build.close();
+    if (hadBoxes) changed.run();
   }
 }

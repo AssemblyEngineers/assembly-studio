@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Review;
@@ -108,13 +109,19 @@ class ReviewComparisonTest {
 
   @Test
   void sceneClaimsStayWithTheSingle3dViewAcrossModesAndComparison() throws Exception {
+    var opened = new AtomicReference<View3dPane>();
+    var picks = new ArrayList<Ray>();
     onEdt(() -> {
-      var pane = new View3dPane(WORLD, ignored -> {});
-      var picks = new ArrayList<Ray>();
+      var pane = new View3dPane(new TestScene(), ignored -> {});
       pane.onPickClaim(picks::add);
-      try {
-        pane.setSize(800, 520);
-        View3dPaneTest.layoutAfresh(pane);
+      pane.setSize(800, 520);
+      View3dPaneTest.layoutAfresh(pane);
+      opened.set(pane);
+    });
+    var pane = opened.get();
+    try {
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      onEdt(() -> {
         sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
         sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
         assertEquals(1, picks.size());
@@ -145,13 +152,16 @@ class ReviewComparisonTest {
 
         pane.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
         View3dPaneTest.layoutAfresh(pane);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      onEdt(() -> {
         sceneMouse(pane, MouseEvent.MOUSE_PRESSED);
         sceneMouse(pane, MouseEvent.MOUSE_RELEASED);
         assertEquals(2, picks.size());
-      } finally {
-        pane.close();
-      }
-    });
+      });
+    } finally {
+      onEdt(pane::close);
+    }
   }
 
   private static void sceneMouse(Component view, int type) {

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -46,10 +47,15 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.ChangeTree;
+import org.assemblyengine.studio.review.DesignChanges.CellChange;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.TestScene;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1053,54 +1059,100 @@ class ProposalWorkspaceTest {
   }
 
   @Test
-  void clickingACellOfAChangeInThe3DViewSelectsItsRowAndLeavesTheCameraAlone() throws Exception {
+  void aProposalWithoutAWorldKeepsItsSelectedRowWhenTheCanvasIsClicked() throws Exception {
     startProposal();
     reviewAfterEditing();
-    until(() -> !ui(() -> view.sceneLayers().review().boxes().isEmpty()));
     var pane = ui(() -> view.proposals().pane());
-    var design = ui(() -> pane.review().design()).orElseThrow();
-    // An element with one box of changed cells, so the click cannot land on a neighbour of it.
-    var alone =
-        design.elements().stream().filter(e -> e.cells().size() == 1).findFirst().orElseThrow();
-    var cells = alone.cells().getFirst();
+    var cells =
+        ui(() ->
+            pane.review().design().orElseThrow().elements().stream()
+                .filter(element ->
+                    element.cells().size() == 1 && !element.name().equals("platform_deck"))
+                .flatMap(element -> element.cells().stream())
+                .findFirst()
+                .orElseThrow());
+    var preview = view.view3dPane();
     SwingUtilities.invokeAndWait(() -> {
-      var base = view.view3dPane().camera();
-      view.view3dPane()
-          .moveTo(
-              new Camera(
-                  cells.x() + 0.5,
-                  cells.y() + 0.5,
-                  cells.z() + 0.5,
-                  base.yaw(),
-                  base.pitch(),
-                  base.distance()));
       pane.changeTree().select("platform_deck");
+      preview.moveTo(aimAtChange(preview.camera(), cells));
+      View3dPaneTest.layoutAfresh(preview);
     });
+    var review = view.sceneLayers().review();
+    until(() -> !review.meshes().isEmpty());
+    SwingUtilities.invokeAndWait(() -> View3dPaneTest.startHeadless(preview));
+    View3dPaneTest.awaitFrame(preview);
     SwingUtilities.invokeAndWait(() -> {
-      // Back to the lone element's cell, which the selection above moved away from.
-      var base = view.view3dPane().camera();
-      view.view3dPane()
-          .moveTo(
-              new Camera(
-                  cells.x() + 0.5,
-                  cells.y() + 0.5,
-                  cells.z() + 0.5,
-                  base.yaw(),
-                  base.pitch(),
-                  base.distance()));
+      var camera = preview.camera();
+      var hit = review.pick(camera.targetRay(), preview.cutLevel()).orElseThrow();
+      assertNotEquals("platform_deck", hit.element());
+      assertFalse(preview.canPickSceneCells(), "review overlays alone do not present a 3D scene");
+      preview.click(400, 260);
+      assertEquals(
+          new ChangeTree.Target.OfElement("platform_deck"),
+          pane.changeTree().selected().orElseThrow());
+      assertEquals(camera, preview.camera());
     });
-    var aimed = ui(() -> view.view3dPane().camera());
+  }
 
-    SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.view3d.View3dPaneTest.layoutAfresh(view.view3dPane());
-      view.view3dPane().click(400, 260);
-    });
+  @Test
+  void clickingPresentedReviewCellsSelectsTheirRowAndLeavesTheCameraAlone() throws Exception {
+    startProposal();
+    reviewAfterEditing();
+    var pane = ui(() -> view.proposals().pane());
+    var facts = ui(pane::review);
+    var alone =
+        facts.design().orElseThrow().elements().stream()
+            .filter(element -> element.cells().size() == 1)
+            .findFirst()
+            .orElseThrow();
+    var cells = alone.cells().getFirst();
+    var aimed = aimAtChange(Camera.initial(), cells);
+    var layers = new LayeredScene(new TestScene());
+    var preview = ui(() -> new View3dPane(layers, ignored -> {}, aimed));
+    var marks = ui(() -> new SceneMarks(preview, layers));
+    var scene = ui(() -> new ReviewScene(preview, layers, marks));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        scene.onPick(target -> {
+          if (!(target instanceof ChangeTree.Target.OfCells row)) return false;
+          pane.selectCellsQuietly(row.element(), row.cells());
+          return true;
+        });
+        pane.selectElementQuietly("platform_deck");
+        scene.show(ReviewView.CHANGES, facts, ReviewScene.CellNotice.IN_REVIEW);
+        preview.setSize(800, 520);
+        View3dPaneTest.layoutAfresh(preview);
+      });
+      until(() -> !layers.review().meshes().isEmpty());
+      View3dPaneTest.awaitCurrentSceneFrame(preview);
+      SwingUtilities.invokeAndWait(() -> {
+        preview.click(400, 260);
+        assertEquals(
+            new ChangeTree.Target.OfCells(alone.name(), cells),
+            pane.changeTree().selected().orElseThrow());
+        assertEquals(aimed, preview.camera());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        scene.close();
+        marks.close();
+        try {
+          preview.close();
+        } finally {
+          layers.close();
+        }
+      });
+    }
+  }
 
-    var selected = ui(() -> pane.changeTree().selected()).orElseThrow();
-    assertEquals(alone.name(), selected.element());
-    assertTrue(selected instanceof ChangeTree.Target.OfCells);
-    assertEquals(cells, ((ChangeTree.Target.OfCells) selected).cells());
-    assertEquals(aimed.x(), ui(() -> view.view3dPane().camera().x()), 0.001, "no recentring");
+  private static Camera aimAtChange(Camera base, CellChange cells) {
+    return new Camera(
+        cells.x() + 0.5,
+        cells.y() + 0.5,
+        cells.z() + 0.5,
+        base.yaw(),
+        base.pitch(),
+        base.distance());
   }
 
   @Test

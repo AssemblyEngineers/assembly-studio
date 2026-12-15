@@ -60,7 +60,7 @@ final class ReviewScene {
     this.layers = layers;
     this.layer = layers.review();
     this.marks = marks;
-    pane.onPickClaim(this::claim);
+    pane.onPickClaim(this::claim, layer::isBuilding);
   }
 
   /// Chooses how a click on drawn cells selects a row of the change list.
@@ -272,6 +272,7 @@ final class ReviewScene {
   /// Takes a click on drawn cells, selecting their row. A click elsewhere is left to the layers
   /// below.
   private boolean claim(org.assemblyengine.studio.view3d.Ray ray) {
+    if (closed) return false;
     var hit = layer.pick(ray, pane.cutLevel());
     if (hit.isEmpty()) return false;
     var box = hit.get();

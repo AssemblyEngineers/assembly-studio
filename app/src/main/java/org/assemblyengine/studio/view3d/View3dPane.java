@@ -506,7 +506,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
   private java.util.function.BiConsumer<Ray, Boolean> scenePick;
   private Consumer<DeclarationPick> declarationPick;
-  private final List<Predicate<Ray>> pickClaims = new CopyOnWriteArrayList<>();
+
+  private record ScenePickClaim(Predicate<Ray> pick, BooleanSupplier building) {}
+
+  private final List<ScenePickClaim> pickClaims = new CopyOnWriteArrayList<>();
   private Supplier<List<String>> sceneElementNames = List::of;
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
   private final ElementPicker elementPicker;
@@ -2022,11 +2025,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     showReadout();
   }
 
-  /// Offers the canvas click to `claim` before the selection listeners. A claim can consume the
-  /// click before it reaches a declaration or a design cell. Claims that read scene cells also
-  /// check [#canPickSceneCells].
+  /// Offers a click on a compatible 3D frame to `claim` before declaration and design selection.
   public void onPickClaim(Predicate<Ray> claim) {
-    pickClaims.add(claim);
+    onPickClaim(claim, () -> false);
+  }
+
+  /// A layer that builds independently can defer mesh-backed clicks until its new markers are
+  /// ready. A miss during that handoff could otherwise select a cell behind a retained marker.
+  public void onPickClaim(Predicate<Ray> claim, BooleanSupplier building) {
+    pickClaims.add(new ScenePickClaim(claim, building));
   }
 
   /// Offers the clicked ray to the live design, after marker claims. A near miss can retain the
@@ -3726,18 +3733,28 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   public void click(int x, int y) {
     if (elementPicker.isActive()) {
-      if (canPickSceneElementAt(x, y)) elementPicker.chooseScene(rayAt(x, y));
+      if (canClickSceneMeshes() && editBounds().contains(x, y))
+        elementPicker.chooseScene(rayAt(x, y));
       return;
     }
     if (scenePick == null && declarationPick == null && pickClaims.isEmpty()) return;
     if (!sceneAllowsOverlayPicks() || !editBounds().contains(x, y)) return;
     var ray = rayAt(x, y);
-    if (openingPreview.picksMeshes()) {
-      for (var claim : pickClaims) if (claim.test(ray)) return;
-    }
+    if (claimSceneClick(ray)) return;
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
-    if (scenePick != null && canPickSceneCells())
+    if (scenePick != null && canClickSceneMeshes())
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+  }
+
+  private boolean claimSceneClick(Ray ray) {
+    if (!canClickSceneMeshes()) return false;
+    for (var claim : pickClaims) if (claim.pick().test(ray)) return true;
+    return false;
+  }
+
+  private boolean canClickSceneMeshes() {
+    for (var claim : pickClaims) if (claim.building().getAsBoolean()) return false;
+    return canPickSceneCells();
   }
 
   private boolean sceneAllowsOverlayPicks() {

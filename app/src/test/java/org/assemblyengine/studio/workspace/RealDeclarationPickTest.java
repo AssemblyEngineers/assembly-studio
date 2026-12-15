@@ -21,7 +21,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import javax.swing.JButton;
@@ -289,7 +288,15 @@ class RealDeclarationPickTest {
     verifyPointerPriority(view, pane, point);
     pane.cutAbove(69);
     var camera = pane.camera();
+    assertTrue(pane.hasSceneDeclarationsToPick());
+    assertFalse(pane.canPickSceneCells());
+    var meshClaims = new AtomicInteger();
+    pane.onPickClaim(ray -> {
+      meshClaims.incrementAndGet();
+      return true;
+    });
     click(pane, point);
+    assertEquals(0, meshClaims.get(), "a visible declaration does not need a mesh claim");
     assertSelected(view, "se", 21);
     assertEquals(camera, pane.camera());
     assertEquals(69, pane.cutLevel());
@@ -305,12 +312,6 @@ class RealDeclarationPickTest {
     assertNotEquals(camera, pane.camera());
     assertSelected(view, "nw", 6);
     pane.moveTo(camera);
-
-    var claimed = new AtomicBoolean(true);
-    pane.onPickClaim(ray -> claimed.get());
-    click(pane, point);
-    assertSelected(view, "nw", 6);
-    claimed.set(false);
 
     var references = new AtomicInteger();
     var registration =

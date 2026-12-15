@@ -107,6 +107,7 @@ class ReviewLayerTest {
               box("deck", 0, ReviewLayer.Kind.ADDED, 0, 5, 0, 2, 1),
               box("deck", 1, ReviewLayer.Kind.CHANGED, 0, 9, 0, 2, 1),
               box("rail", 0, ReviewLayer.Kind.REMOVED, 10, 5, 4, 1, 2)));
+      built(layer, true);
 
       assertEquals(Optional.of(1), layer.pick(down(0.5, 0.5), null).map(ReviewLayer.Box::index));
       assertEquals(Optional.of(0), layer.pick(down(0.5, 0.5), 6).map(ReviewLayer.Box::index));

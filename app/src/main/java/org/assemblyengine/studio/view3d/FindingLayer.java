@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 
@@ -13,8 +15,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile.Run;
 /// The layer is given the findings the list shows, each with an id of the caller's choosing, and
 /// draws a box on every cell they list. A finding lists at most 16 cells, but findings are many, so
 /// the layer builds at most [#MAX_CELLS] boxes and leaves out the rest; [#omitted] says how many.
-/// Boxes are built on a thread of its own (see [LayerBuild]). Picking reads only the markers held,
-/// so a click does no I/O.
+/// List and focus queries read the requested markers immediately. Picking waits for the associated
+/// meshes to be published, and does no I/O.
 ///
 /// Safe from any thread.
 public final class FindingLayer implements AutoCloseable {
@@ -47,25 +49,43 @@ public final class FindingLayer implements AutoCloseable {
 
   /// @param changed called, on no particular thread, when the boxes or the visibility change
   public FindingLayer(Runnable changed) {
+    this(changed, SwingUtilities::invokeLater);
+  }
+
+  FindingLayer(Runnable changed, Executor publishOn) {
     this.changed = changed;
-    this.build = new LayerBuild("studio-finding-layer", changed);
+    this.build = new LayerBuild("studio-finding-layer", changed, publishOn);
   }
 
   /// Replaces the markers.
-  public void show(List<Marker> next) {
+  public synchronized void show(List<Marker> next) {
+    if (build.isClosed()) return;
     var held = List.copyOf(next);
+    if (markers.equals(held) && (build.isBuilding() || !build.meshes().isEmpty())) {
+      // An unchanged mesh can name a new finding in the list. Retire the old frame anyway.
+      changed.run();
+      return;
+    }
     markers = held;
-    build.replace(() -> meshes(held));
+    if (held.stream().anyMatch(marker -> !marker.cells().isEmpty()))
+      build.replace(() -> meshes(held));
+    else build.clear();
   }
 
   /// Shows or hides the markers. Hidden markers are not drawn and not picked.
-  public void setVisible(boolean show) {
+  public synchronized void setVisible(boolean show) {
+    if (visible == show) return;
     visible = show;
     changed.run();
   }
 
   public boolean isVisible() {
     return visible;
+  }
+
+  /// Whether this visible layer is still preparing the meshes for its current markers.
+  public synchronized boolean isBuilding() {
+    return visible && build.isBuilding();
   }
 
   /// The boxes to draw: none while hidden.
@@ -94,7 +114,6 @@ public final class FindingLayer implements AutoCloseable {
 
   /// The marker the ray enters first among cells no higher than `cutLevel`, or empty for none.
   public Optional<Integer> pick(Ray ray, Integer cutLevel) {
-    if (!visible) return Optional.empty();
     int top = cutLevel == null ? Integer.MAX_VALUE : cutLevel;
     double reach = MARGIN / (double) VertexLayout.UNITS;
     double[] low = new double[3];
@@ -102,7 +121,7 @@ public final class FindingLayer implements AutoCloseable {
     double best = Double.POSITIVE_INFINITY;
     Integer found = null;
     int seen = 0;
-    for (Marker marker : markers) {
+    for (Marker marker : pickableMarkers()) {
       for (Cell cell : marker.cells()) {
         if (seen++ >= MAX_CELLS) return Optional.ofNullable(found);
         if (cell.y() > top) continue;
@@ -120,6 +139,11 @@ public final class FindingLayer implements AutoCloseable {
       }
     }
     return Optional.ofNullable(found);
+  }
+
+  private synchronized List<Marker> pickableMarkers() {
+    // Take the input and mesh readiness together, then walk the immutable input outside the lock.
+    return meshes().isEmpty() ? List.of() : markers;
   }
 
   private static List<TileMesh> meshes(List<Marker> markers) {
@@ -149,8 +173,10 @@ public final class FindingLayer implements AutoCloseable {
   }
 
   @Override
-  public void close() {
+  public synchronized void close() {
+    boolean hadMarkers = !markers.isEmpty();
     markers = List.of();
     build.close();
+    if (hadMarkers) changed.run();
   }
 }

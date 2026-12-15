@@ -84,9 +84,10 @@ class FindingLayerTest {
   }
 
   @Test
-  void aRayThroughACellPicksItsFinding() {
+  void aRayThroughACellPicksItsFinding() throws Exception {
     try (var layer = new FindingLayer(() -> {})) {
       layer.show(List.of(marker(4, "error", cell(3, 5, -2)), marker(9, "warning", cell(8, 5, 0))));
+      built(layer, 12);
 
       assertEquals(Optional.of(4), layer.pick(down(3.5, -1.5), null));
       assertEquals(Optional.of(9), layer.pick(down(8.5, 0.5), null));
@@ -95,18 +96,20 @@ class FindingLayerTest {
   }
 
   @Test
-  void ofTwoMarkersOnARayTheNearerIsPicked() {
+  void ofTwoMarkersOnARayTheNearerIsPicked() throws Exception {
     try (var layer = new FindingLayer(() -> {})) {
       layer.show(List.of(marker(1, "error", cell(0, 2, 0)), marker(2, "error", cell(0, 8, 0))));
+      built(layer, 12);
 
       assertEquals(Optional.of(2), layer.pick(down(0.5, 0.5), null));
     }
   }
 
   @Test
-  void aCutHidesTheMarkersAboveItFromPicking() {
+  void aCutHidesTheMarkersAboveItFromPicking() throws Exception {
     try (var layer = new FindingLayer(() -> {})) {
       layer.show(List.of(marker(1, "error", cell(0, 2, 0)), marker(2, "error", cell(0, 8, 0))));
+      built(layer, 12);
 
       assertEquals(Optional.of(1), layer.pick(down(0.5, 0.5), 5));
     }

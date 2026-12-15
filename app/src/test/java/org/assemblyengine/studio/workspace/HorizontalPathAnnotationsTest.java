@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +44,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.view3d.Bounds;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.SceneSource;
@@ -51,6 +53,8 @@ import org.assemblyengine.studio.view3d.TextureAtlas;
 import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -169,24 +173,48 @@ class HorizontalPathAnnotationsTest {
       assertEquals(POINT, entered.memberAddress().orElseThrow().part());
 
       var picked = new Annotation.Position(9, -42, 11);
-      var pin = new AtomicReference<DialogScaffold>();
-      SwingUtilities.invokeAndWait(() -> {
-        fixture.panel.picker(ray -> Optional.of(picked));
-        fixture.panel.addPromptForTest(
-            at -> pin.set(fixture.panel.addForm(at, new JTextArea("Check here."))));
-        fixture.panel.run("annotations.add-by-click");
-        org.assemblyengine.studio.view3d.View3dPaneTest.layoutAfresh(fixture.scene);
-        fixture.scene.click(300, 200);
-        assertEquals(List.of("9", "-42", "11"), coordinates(pin.get()));
-        pin.get().primaryButton().doClick(0);
-      });
-      awaitState(() -> pin.get().dismissed(), "saved picked annotation", 5);
+      placePin(fixture, picked);
       var saved = Annotations.read(root).getLast();
       assertEquals(Optional.of(picked), saved.at());
       assertEquals(POINT, saved.memberAddress().orElseThrow().part());
     } finally {
       SwingUtilities.invokeAndWait(fixture::close);
     }
+  }
+
+  private static void placePin(PathNotes fixture, Annotation.Position picked) throws Exception {
+    var pin = new AtomicReference<DialogScaffold>();
+    int surface = picked.y() + 1;
+    var design = List.of(topFace("pin", picked.x(), surface, picked.z()));
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.panel.picker(ray ->
+          Optional.ofNullable(
+                  WorldCellPick.pick(ray, fixture.scene.cutLevel(), fixture.world.designMeshes()))
+              .map(WorldCellPick.Hit::cell)
+              .map(cell ->
+                  new Annotation.Position(
+                      Math.toIntExact(cell.x()),
+                      Math.toIntExact(cell.y()),
+                      Math.toIntExact(cell.z()))));
+      fixture.panel.addPromptForTest(
+          at -> pin.set(fixture.panel.addForm(at, new JTextArea("Check here."))));
+      fixture.panel.run("annotations.add-by-click");
+      fixture.world.use(new GroundScene(List.of(), design));
+      fixture.scene.moveTo(new Camera(picked.x() + 0.5, surface, picked.z() + 0.5, 0, 0.8, 12));
+      View3dPaneTest.layoutAfresh(fixture.scene);
+      fixture.scene.click(300, 200);
+      assertNull(pin.get(), "the ray's design cell has yet to appear in a frame");
+    });
+    View3dPaneTest.awaitCurrentSceneFrame(fixture.scene);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(fixture.scene.editBounds().contains(300, 200));
+      fixture.scene.click(300, 200);
+      var form = pin.get();
+      assertNotNull(form, "clicking the presented design cell opens the annotation form");
+      assertEquals(List.of("9", "-42", "11"), coordinates(form));
+      form.primaryButton().doClick(0);
+    });
+    awaitState(() -> pin.get().dismissed(), "saved picked annotation", 5);
   }
 
   private PathNotes open(boolean withGround) throws Exception {
@@ -207,11 +235,19 @@ class HorizontalPathAnnotationsTest {
   }
 
   private static TileMesh topFace(String key, int y) {
-    // Whole-block upward face at the bounds center of WRITTEN, in the Engine's vertex layout.
+    return topFace(key, 4, y, 6);
+  }
+
+  private static TileMesh topFace(String key, int x, int y, int z) {
+    // A whole-block upward face in the Engine's vertex layout.
     var vertices =
         ByteBuffer.allocateDirect(VertexLayout.BYTES_PER_QUAD).order(ByteOrder.LITTLE_ENDIAN);
     for (var corner :
-        List.of(new Point(4, y, 6), new Point(4, y, 7), new Point(5, y, 7), new Point(5, y, 6))) {
+        List.of(
+            new Point(x, y, z),
+            new Point(x, y, z + 1),
+            new Point(x + 1, y, z + 1),
+            new Point(x + 1, y, z))) {
       vertices.putShort((short) (corner.x() * VertexLayout.UNITS));
       vertices.putShort((short) (corner.y() * VertexLayout.UNITS));
       vertices.putShort((short) (corner.z() * VertexLayout.UNITS));

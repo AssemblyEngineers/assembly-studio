@@ -76,7 +76,7 @@ final class SceneMarks {
     this.plan = scene.plan();
     this.markers = scene.findings();
     scene.onChange(() -> SwingUtilities.invokeLater(this::note));
-    pane.onPickClaim(this::claim);
+    pane.onPickClaim(this::claim, markers::isBuilding);
   }
 
   /// Chooses how a click on a finding's marker selects that finding in the list. The answer says
@@ -244,6 +244,7 @@ final class SceneMarks {
   /// Takes a click that lands on a marker, selecting its finding in the list. A click elsewhere is
   /// left to the design layer.
   private boolean claim(org.assemblyengine.studio.view3d.Ray ray) {
+    if (closed) return false;
     var id = markers.pick(ray, pane.cutLevel());
     if (id.isEmpty() || id.get() >= shown.size()) return false;
     clearFindingProblem();
