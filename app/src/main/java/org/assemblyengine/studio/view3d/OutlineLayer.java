@@ -15,6 +15,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
@@ -49,6 +50,7 @@ final class OutlineLayer {
   private List<Declaration> reported = List.of();
   private ElementShapes shapes;
   private Span siteBounds;
+  private GroundPaths groundPaths = new GroundPaths();
 
   void siteBounds(Span bounds) {
     siteBounds = bounds;
@@ -75,18 +77,40 @@ final class OutlineLayer {
 
   void bind(ElementShapes model) {
     shapes = model;
+    trackGroundPaths();
+  }
+
+  void groundPaths(GroundPaths heights) {
+    groundPaths = heights;
+    trackGroundPaths();
+    groundChanged();
   }
 
   void rebuild() {
-    hits.clear();
     declarations = reported;
-    paintedBounds.setBounds(0, 0, 0, 0);
     if (selected != null && shapes != null && !shapes.shapes().isEmpty()) {
       var all = new ArrayList<Declaration>(reported.size() + 1);
       for (var declaration : reported) if (!isSelected(declaration)) all.add(declaration);
       all.add(new Declaration(selectedFile, selected, shapes.shapes()));
       declarations = all;
     }
+    trackGroundPaths();
+    groundChanged();
+  }
+
+  private void trackGroundPaths() {
+    var declared = declarations.stream().flatMap(declaration -> declaration.values().stream());
+    var tracked =
+        shapes != null && selected == null
+            ? Stream.concat(declared, shapes.shapes().stream())
+            : declared;
+    groundPaths.track(tracked, siteBounds);
+  }
+
+  /// A new plane invalidates both the measured outline and any hits from the last paint.
+  void groundChanged() {
+    hits.clear();
+    paintedBounds.setBounds(0, 0, 0, 0);
     extent = bounds(null, 0);
   }
 

@@ -36,7 +36,12 @@ public final class ElementShapes {
       boolean closed,
       boolean footprint,
       double footprintY,
-      boolean hasFootprintLevel) {}
+      boolean hasFootprintLevel) {
+    /// The footprint uses the written X and Z; its display elevation comes from the world.
+    public boolean horizontalPath() {
+      return footprint && kind == ShapeKind.POINTS;
+    }
+  }
 
   public record LevelId(String member, int row, String field) {
     public ShapeId address() {
@@ -412,10 +417,10 @@ public final class ElementShapes {
       String name,
       int role,
       WorkspaceClient.Members reply) {
+    var facts = facts(reply, id);
+    boolean footprint = facts != null && facts.footprint();
     if (value instanceof MemberValue.BoxValue box) {
-      var facts = facts(reply, id);
-      boolean flat = facts != null && facts.footprint();
-      double y = flat ? footprintLevel(reply, id) : Double.NaN;
+      double y = footprint ? footprintLevel(reply, id) : Double.NaN;
       boolean hasLevel = !Double.isNaN(y);
       found.add(
           new Shape(
@@ -425,17 +430,25 @@ public final class ElementShapes {
               role,
               value,
               false,
-              flat,
+              footprint,
               hasLevel ? y : box.span().min().y(),
               hasLevel));
     } else if (value instanceof MemberValue.PositionsValue) {
       found.add(
-          new Shape(id, ShapeKind.POINTS, name, role, value, closed(reply, id), false, 0, false));
+          new Shape(
+              id,
+              ShapeKind.POINTS,
+              name,
+              role,
+              value,
+              closed(reply, facts),
+              id.row() < 0 && footprint,
+              0,
+              false));
     }
   }
 
-  private static boolean closed(WorkspaceClient.Members reply, ShapeId id) {
-    var facts = facts(reply, id);
+  private static boolean closed(WorkspaceClient.Members reply, WorkspaceClient.MemberFacts facts) {
     if (facts == null) return false;
     var when = facts.closedWhen().orElse(null);
     if (when == null) return false;

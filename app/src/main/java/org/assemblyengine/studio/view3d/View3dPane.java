@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -179,6 +180,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JButton checkedSource = Buttons.link("Show finding", Buttons.Height.COMPACT);
   private final JPanel checkedBar = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
   private final AtomicBoolean captionQueued = new AtomicBoolean();
+  private final GroundPaths groundPaths = new GroundPaths();
   private final OutlineLayer outlines = new OutlineLayer();
   private final ViewSelection selection = new ViewSelection(outlines);
   private Runnable disconnectShapes = () -> {};
@@ -221,6 +223,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.selectionBounds(selection.sliceFrame());
     refreshEmptyState();
     refreshOutOfView();
+  }
+
+  /// The cached display elevation of a horizontal path at its tracked center column. Empty while
+  /// sampling or when the resident world has no whole-block face there. EDT only.
+  public OptionalLong footprintHeight(ElementShapes.Shape shape) {
+    return groundPaths.height(shape);
+  }
+
+  private void groundPathsChanged() {
+    // Recompute the fit and slice inputs without running the initial framing workflow.
+    outlines.groundChanged();
+    refreshSelectionBounds();
+    repaint();
   }
 
   /// The visible 3D scene in pane coordinates. The projection and rays still use the full pane, so
@@ -1188,6 +1203,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           repaint();
         });
     getAccessibleContext().setAccessibleName("3D view");
+    outlines.groundPaths(groundPaths);
+    groundPaths.connect(source, this::groundPathsChanged);
     source.onChange(this::sceneSourceChanged);
   }
 
@@ -1445,12 +1462,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void sceneSourceChanged() {
+    if (closed) return;
+    if (SwingUtilities.isEventDispatchThread()) groundPaths.refresh();
     var pair = comparison;
     if (pair != null) pair.worldChanged();
     if (captionQueued.compareAndSet(false, true))
       SwingUtilities.invokeLater(() -> {
         captionQueued.set(false);
         if (!closed) {
+          groundPaths.refresh();
           elementPicker.sceneCellsChanged();
           refreshSceneCaption();
         }
@@ -1560,6 +1580,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void close() {
     if (closed) return;
     closed = true;
+    groundPaths.close();
     sightRecheck.stop();
     heldFrameDeadline.stop();
     pointerRest.stop();
@@ -2819,9 +2840,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public void siteBounds(Span bounds) {
+    var before = outlines.selectedExtent();
     selection.siteBounds(bounds);
     outlines.siteBounds(bounds);
-    outlinesChanged();
+    if (!Objects.equals(before, outlines.selectedExtent())) refreshSelectionBounds();
+    else outlinesChanged();
+    repaint();
   }
 
   /// The engine's references, narrowed to elements whose members declare a solve.
@@ -3098,6 +3122,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void pointerSceneChanged() {
     requirePickEdt();
     if (closed) return;
+    groundPaths.refresh();
     elementPicker.clearTarget();
     discardScenePosition();
     pointerGeometryChanged();
