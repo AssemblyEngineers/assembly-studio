@@ -323,8 +323,8 @@ class ReviewPaneTest {
       assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
       assertTrue(keep.isEnabled());
       assertEquals(
-          "2 findings outside these files stop a plan. Keep changes keeps the files as the agent"
-              + " wrote them, and the site cannot be planned until they are fixed.",
+          "2 findings outside these files stop a plan. You can still keep the changes. Fix the"
+              + " findings before planning the site.",
           ((javax.swing.text.JTextComponent) find(pane, "agentKeepMeaning")).getText());
       var all = (javax.swing.JButton) find(pane, "agentFindingsAll");
       assertEquals(

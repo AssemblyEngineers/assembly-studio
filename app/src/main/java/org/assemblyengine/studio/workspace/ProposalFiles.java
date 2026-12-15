@@ -5,8 +5,11 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Rectangle;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -49,10 +52,12 @@ final class ProposalFiles extends StudioPanel {
           "Studio couldn’t read the design before the agent’s change, so this shows the text difference.",
           "text-secondary");
   private final Prose savedAddresses = Prose.small("", "text-secondary");
+  private final Prose fileHelp = Prose.small("", "text-secondary");
+  private final Prose decisionHelp = Prose.small("", "text-primary");
   private final Prose conflictNote = Prose.of("", "text-primary");
   private final JButton openConflict;
   private final JPanel conflictCard;
-  private java.nio.file.Path conflict;
+  private Path conflict;
   private final Prose cellResult = Prose.small("Cells pending a solve.", "text-primary");
   private final JLabel when = Ui.small("", "text-secondary"),
       files = Ui.title("Files changed"),
@@ -91,12 +96,14 @@ final class ProposalFiles extends StudioPanel {
 
   private final Map<String, Counts> counts = new java.util.HashMap<>();
   private final JButton accept, reject, acceptAll, rejectAll;
+  private final JPanel fileActions;
   private final JPanel comments = new StudioPanel(new BorderLayout());
   private final ActionContext actions;
   private Map<String, FileDecision> decisions = Map.of();
   private boolean changing;
   private Review review;
   private Review.FileDiff diffFile;
+  private JLabel diffSource;
   private JComponent diff;
   Runnable selected = () -> {};
   java.util.function.Consumer<AddressChanges.Change> addressSelected = change -> {};
@@ -111,6 +118,7 @@ final class ProposalFiles extends StudioPanel {
     int gap = StudioTheme.px("space-8");
     accept = action("proposal.accept-file", Buttons.secondary("Keep file", Buttons.Height.COMPACT));
     reject = action("proposal.reject-file", Buttons.quiet("Undo file…", Buttons.Height.COMPACT));
+    fileActions = Ui.row(gap, accept, reject);
     acceptAll = action("proposal.accept", Buttons.primary("Keep changes", Buttons.Height.COMPACT));
     rejectAll = action("proposal.reject", Buttons.quiet("Undo changes…", Buttons.Height.COMPACT));
     addresses.onSelect(change -> addressSelected.accept(change));
@@ -121,7 +129,8 @@ final class ProposalFiles extends StudioPanel {
     findingSection = createFindingSection(gap);
     blocking.setName("agentKeepMeaning");
     blocking.setVisible(false);
-    decision = Ui.stack(gap, blocking, Ui.row(gap, acceptAll, rejectAll));
+    decisionHelp.setName("agentDecisionHelp");
+    decision = Ui.stack(gap, blocking, decisionHelp, Ui.row(gap, acceptAll, rejectAll));
     setupCheckAction();
 
     conflictNote.setName("agentEditConflict");
@@ -138,7 +147,6 @@ final class ProposalFiles extends StudioPanel {
   private void setupFileList() {
     list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     list.setName("proposalFiles");
-    list.getAccessibleContext().setAccessibleName("Changed design files");
     list.setFixedCellHeight(ListRows.height());
     list.setCellRenderer(new ChangeRow());
     ToolTipManager.sharedInstance().registerComponent(list);
@@ -183,7 +191,7 @@ final class ProposalFiles extends StudioPanel {
     applied.setName("agentApplied");
     cellResult.setName("agentCellResult");
     cellResult.setVisible(false);
-    var actionsRow = Ui.row(gap, accept, reject);
+    fileHelp.setName("agentFileHelp");
     var fullList = new StudioPanel(new BorderLayout());
     fullList.setOpaque(false);
     fullList.add(list);
@@ -195,12 +203,7 @@ final class ProposalFiles extends StudioPanel {
     unreadBefore.setName("agentBeforeUnavailable");
     unreadBefore.setVisible(false);
     var banner =
-        new Banner(
-            Banner.Kind.INFO,
-            "",
-            "Keep and Undo change only local files. Nothing changes in the world.",
-            null,
-            null);
+        new Banner(Banner.Kind.INFO, "", "Review decisions affect only local files.", null, null);
     // A stack, so the sections that are hidden, which is most of them most of the time, leave no
     // band of empty gaps between the ones that show.
     var page =
@@ -217,11 +220,8 @@ final class ProposalFiles extends StudioPanel {
             when,
             files,
             fullList,
-            actionsRow,
-            Prose.small(
-                "Keep leaves this file as the agent wrote it. Undo puts it back as the checkpoint"
-                    + " had it, or removes it if the agent added it.",
-                "text-secondary"),
+            fileActions,
+            fileHelp,
             // With the page, not in the footer: it is the same for every review, and the footer
             // is for what this one needs decided.
             banner);
@@ -238,8 +238,10 @@ final class ProposalFiles extends StudioPanel {
 
   private JComponent decisionFooter(int gap) {
     comments.setOpaque(false);
+    comments.setName("agentReviewComments");
+    remaining.setName("agentRemaining");
     var footer =
-        Ui.column(
+        Ui.stack(
             gap,
             Ui.row(gap, Ui.title("Your decision"), Box.createHorizontalGlue(), remaining),
             checkBlock,
@@ -287,15 +289,18 @@ final class ProposalFiles extends StudioPanel {
         boolean focus) {
       selectedRow = selected;
       name.setText(file.path());
-      state.setText(
-          switch (decisions.get(file.path())) {
-            case KEPT -> "Kept";
-            case UNDONE -> "Undone";
-            case null -> file.text() ? "" : "Non-text file";
-          });
+      var standing = rowStanding(file);
+      state.setText(standing);
+      getAccessibleContext()
+          .setAccessibleName(standing.isEmpty() ? file.path() : file.path() + ", " + standing);
       var delta = counts.get(file.path());
       plus.setText(delta == null || delta.added() == 0 ? "" : "+" + delta.added());
       minus.setText(delta == null || delta.removed() == 0 ? "" : "−" + delta.removed());
+      // A detached renderer can outlive a theme switch in the list that uses it.
+      name.setForeground(StudioTheme.color("text-primary"));
+      state.setForeground(StudioTheme.color("text-secondary"));
+      plus.setForeground(StudioTheme.color("success-text"));
+      minus.setForeground(StudioTheme.color("danger-text"));
       setToolTipText(file.path());
       // Lists reuse the same renderer, including when the dock has no display peer.
       setBounds(0, 0, Math.max(list.getWidth(), 1), ListRows.height());
@@ -304,7 +309,7 @@ final class ProposalFiles extends StudioPanel {
     }
 
     // The same four labels paint every row. Measure their current strings, not the previous
-    // row's layout cache, so an Accepted state or a negative count cannot be clipped away.
+    // row's layout cache, so a decision or a negative count cannot be clipped away.
     @Override
     public void doLayout() {
       int right = place(minus, getWidth() - gap);
@@ -335,6 +340,19 @@ final class ProposalFiles extends StudioPanel {
       if (selectedRow) ListRows.paintSelection(g, getWidth(), getHeight(), false);
       super.paintComponent(g);
     }
+  }
+
+  private String rowStanding(Review.FileDiff file) {
+    return switch (decisions.get(file.path())) {
+      case KEPT -> "Kept";
+      case UNDONE -> "Undone";
+      case null ->
+          switch (file.kind()) {
+            case ADDED -> "Added";
+            case DELETED -> "Removed";
+            case CHANGED -> file.text() ? "" : "Non-text file";
+          };
+    };
   }
 
   /// The page of the pane: it takes the pane's width, so wrapped sentences get a width to wrap in.
@@ -392,12 +410,12 @@ final class ProposalFiles extends StudioPanel {
     } finally {
       changing = false;
     }
-    showReviewSummary(next, saved, reopened, cellsPending);
+    showReviewSummary(next, saved, cellsPending);
     if (newReview) {
       setAddresses(List.of());
       forgetFindings();
     }
-    remaining.setText(files(pending().size()) + " to decide");
+    showDecisionScope();
     showCheck(check, checkAction);
     selection();
   }
@@ -420,28 +438,60 @@ final class ProposalFiles extends StudioPanel {
     if (!rows.isEmpty()) list.setSelectedIndex(selectedIndex);
   }
 
-  private void showReviewSummary(Review next, int saved, boolean reopened, boolean cellsPending) {
-    applied.setText(
-        ReviewPane.withReferences(
-            reopened
-                ? "Not in your files now. Keep changes puts them back."
-                : "The agent saved these changes on disk. Checkpoint "
-                    + next.checkpoint()
-                    + " keeps the files from before the turn.",
-            next));
+  private void showReviewSummary(Review next, int saved, boolean cellsPending) {
+    applied.setText(reopened ? savedReviewSummary(next) : agentTurnSummary(next));
     cellResult.setVisible(cellsPending);
     when.setText(
-        "Saved "
+        "Checkpoint saved "
             + Dates.format(next.created())
             + " · "
             + saved
             + " local design "
             + (saved == 1 ? "file" : "files"));
-    files.setText("Files changed  " + rows.size());
+    files.setText((reopened ? "Files in this review  " : "Files changed  ") + rows.size());
+    list.getAccessibleContext()
+        .setAccessibleName(reopened ? "Files in the saved review" : "Changed files");
+  }
+
+  private static String agentTurnSummary(Review review) {
+    return ReviewPane.withReferences(
+        "The agent made these changes on disk. Checkpoint "
+            + review.checkpoint()
+            + " keeps the files from before the turn.",
+        review);
+  }
+
+  private static String savedReviewSummary(Review review) {
+    String summary =
+        "These changes were undone. This review shows the saved changes you previously kept.";
+    var inputs = review.compared().referencedData();
+    if (inputs.isEmpty()) return summary;
+    String paths = String.join(", ", new TreeSet<>(inputs.keySet()));
+    return summary + "\nThe saved design uses " + paths + ". Those existing files stay in place.";
+  }
+
+  private void showDecisionScope() {
+    int undecided = pending().size();
+    remaining.setText(files(undecided) + " to decide");
+    remaining.setVisible(!reopened);
+    rejectAll.setText(reopened ? "Undo changes" : "Undo changes…");
+    // A reopened review has no Send back command. Keep the draft in the shared comment editor.
+    comments.setVisible(!reopened);
+    String help = "";
+    if (reopened)
+      help =
+          "Keep changes puts back all the saved changes in this review. It can also bring back"
+              + " unsaved edits undone at the same time. Undo changes closes this review and"
+              + " leaves your files and open edits as they are.";
+    else if (undecided < rows.size())
+      help = "Keep changes and Undo changes apply only to files still to decide.";
+    decisionHelp.setText(help);
+    decisionHelp.setVisible(!help.isEmpty());
   }
 
   private void showCheck(String check, String checkAction) {
     checked.setText(check);
+    checkBlock.setVisible(!check.isBlank() || checkAction != null);
     checkStepId = checkAction;
     checkStep.putClientProperty("studio.actionId", checkAction);
     if (checkAction != null) checkStep.setText(Actions.get(checkAction).name());
@@ -456,7 +506,7 @@ final class ProposalFiles extends StudioPanel {
       "The check is not current. These are what it last found: some may already be fixed, and"
           + " there may be others.";
   static final String HELD_NOTE =
-      "Findings are left out. These changes are not in your files now, so they are not checked.";
+      "Findings are unavailable for this saved review. The engine checks the files in use.";
 
   /// Lists what the check found in the changed files, each with its code, message and place, and
   /// counts the findings that stop a plan in files the agent did not change: a change in one file
@@ -597,10 +647,9 @@ final class ProposalFiles extends StudioPanel {
               + elsewhere
               + " outside them stop a plan.";
     return lead
-        + " Keep changes keeps the files as the agent wrote them, and the site cannot be planned"
-        + " until "
-        + (all == 1 ? "it is" : "they are")
-        + " fixed.";
+        + " You can still keep the changes. Fix "
+        + (all == 1 ? "the finding" : "the findings")
+        + " before planning the site.";
   }
 
   /// Lists the changes by address above the files. They arrive after the review, when the engine
@@ -624,41 +673,68 @@ final class ProposalFiles extends StudioPanel {
 
   private void selection() {
     var file = list.getSelectedValue();
-    if (file != null) {
+    boolean canDecide = !reopened && ReviewDecisions.isPending(file, decisions);
+    if (canDecide) {
       accept.setText("Keep " + file.path());
       reject.setText("Undo " + file.path() + "…");
     }
-    boolean undecided = selectedFile() != null && !reopened;
-    accept.setVisible(undecided);
-    reject.setVisible(undecided);
-    if (!java.util.Objects.equals(diffFile, file)) {
+    fileActions.setVisible(canDecide);
+    fileHelp.setVisible(file != null);
+    // A choice can change the standing of the same comparison. Keep its scroll position.
+    if (!Objects.equals(diffFile, file)) {
       diffFile = file;
-      if (file == null) diff = null;
-      else {
-        var panel = new StudioPanel(new BorderLayout());
-        StudioTheme.bg(panel, "surface-editor");
-        panel.add(
-            PaneContent.header(
-                Ui.column(
-                    StudioTheme.px("space-4"),
-                    Ui.title(file.path()),
-                    Ui.small(
-                        "Checkpoint " + review.checkpoint() + " compared with the agent’s file",
-                        "text-secondary"))),
-            BorderLayout.NORTH);
-        panel.add(
-            file.text()
-                ? new DiffView(file.path(), file.before(), file.after())
-                : PaneContent.top(
-                    Prose.of("This file cannot be compared line by line.", "text-secondary")));
-        diff = panel;
-      }
+      diffSource = null;
+      diff = file == null ? null : comparison(file);
+    }
+    if (file != null) {
+      fileHelp.setText(fileHelp(file));
+      diffSource.setText(
+          "Checkpoint " + review.checkpoint() + " compared with " + comparedTo(file));
     }
     refreshActions();
     selected.run();
   }
 
-  void reviewNotices(java.nio.file.Path conflict, boolean beforeUnavailable) {
+  private String fileHelp(Review.FileDiff file) {
+    if (reopened) return "Select a file to inspect its saved change.";
+    return switch (decisions.get(file.path())) {
+      case KEPT -> "You kept this change. You can still compare it here.";
+      case UNDONE -> "You undid this change. The comparison shows the agent’s saved change.";
+      case null ->
+          switch (file.kind()) {
+            case ADDED -> "Keep leaves the new file in place. Undo removes it.";
+            case DELETED -> "Keep leaves the file deleted. Undo brings back the checkpoint copy.";
+            case CHANGED ->
+                "Keep leaves the saved file in place. Undo restores the checkpoint copy.";
+          };
+    };
+  }
+
+  private String comparedTo(Review.FileDiff file) {
+    if (reopened) return "the saved change you previously kept";
+    return switch (decisions.get(file.path())) {
+      case KEPT -> "the change you kept";
+      case UNDONE -> "the saved change you undid";
+      case null -> "the agent’s saved change";
+    };
+  }
+
+  private JComponent comparison(Review.FileDiff file) {
+    var panel = new StudioPanel(new BorderLayout());
+    StudioTheme.bg(panel, "surface-editor");
+    diffSource = Ui.small("", "text-secondary");
+    panel.add(
+        PaneContent.header(Ui.column(StudioTheme.px("space-4"), Ui.title(file.path()), diffSource)),
+        BorderLayout.NORTH);
+    panel.add(
+        file.text()
+            ? new DiffView(file.path(), file.before(), file.after())
+            : PaneContent.top(
+                Prose.of("This file cannot be compared line by line.", "text-secondary")));
+    return panel;
+  }
+
+  void reviewNotices(Path conflict, boolean beforeUnavailable) {
     this.conflict = conflict;
     unreadBefore.setVisible(beforeUnavailable);
     conflictCard.setVisible(conflict != null);
@@ -686,6 +762,7 @@ final class ProposalFiles extends StudioPanel {
       decisions = Map.of();
       review = null;
       diffFile = null;
+      diffSource = null;
       diff = null;
       forgetFindings();
       reviewNotices(null, false);
@@ -699,6 +776,7 @@ final class ProposalFiles extends StudioPanel {
       var why = actions.unavailableReason((String) b.getClientProperty("studio.actionId"));
       b.setEnabled(why == null);
       b.setToolTipText(why);
+      b.getAccessibleContext().setAccessibleDescription(why);
     }
   }
 

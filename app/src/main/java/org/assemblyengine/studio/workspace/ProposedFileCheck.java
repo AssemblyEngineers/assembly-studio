@@ -27,7 +27,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     CURRENT,
     /// A check is running, stopped, or of other text: what it last found may not hold now.
     STALE,
-    /// The changes are held and not in the files, so the check says nothing of them.
+    /// A reopened review shows saved changes, outside the scope of the live check.
     HELD
   }
 
@@ -159,11 +159,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   }
 
   static ProposedFileCheck held() {
-    return new ProposedFileCheck(
-        Standing.HELD,
-        "These changes are held for you. Your files are as they were before them.",
-        null,
-        false);
+    return new ProposedFileCheck(Standing.HELD, "", null, false);
   }
 
   static ProposedFileCheck adopting() {

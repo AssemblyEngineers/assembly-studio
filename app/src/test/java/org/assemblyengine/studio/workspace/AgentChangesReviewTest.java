@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -34,6 +36,7 @@ import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
+import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -338,7 +341,9 @@ class AgentChangesReviewTest {
             "proposal.accept-file", "proposal.reject-file", "proposal.accept", "proposal.reject")) {
       var decision = button(action);
       assertTrue(ui(() -> decision.isVisible() && !decision.isEnabled()), action);
-      assertNotNull(ui(() -> view.unavailableReason(action)), action);
+      var reason = ui(() -> view.unavailableReason(action));
+      assertNotNull(reason, action);
+      assertEquals(reason, ui(() -> decision.getAccessibleContext().getAccessibleDescription()));
     }
     assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
     assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
@@ -446,6 +451,9 @@ class AgentChangesReviewTest {
     assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
     assertEquals("Keep changes", button("proposal.accept").getText());
     assertEquals("Undo changes…", button("proposal.reject").getText());
+    assertTrue(ui(() -> showsText(view.proposals().pane(), "1 file to decide")));
+    assertFileChoices(true);
+    assertFileHelp("Keep leaves the saved file in place. Undo restores the checkpoint copy.");
     assertFalse(ui(() -> showsText(view.proposals().pane(), "Accept all 1 file")));
     var listed = ui(() -> view.proposals().pane().addresses().changes());
     assertEquals(List.of(MOVE), listed.stream().map(c -> c.sentence()).toList());
@@ -926,22 +934,187 @@ class AgentChangesReviewTest {
     until(() -> view.proposals().isOpen() && view.proposals().review() != null);
     until(() -> view.proposals().pane().showingAgent());
 
-    // The same screen, in the same words, with the same changes listed.
+    // The same comparison and addresses return, with one decision for the saved changes.
     assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
     assertEquals("Keep changes", button("proposal.accept").getText());
-    assertEquals("Undo changes…", button("proposal.reject").getText());
+    assertEquals("Undo changes", button("proposal.reject").getText());
     assertEquals(
         List.of(MOVE),
         ui(() -> view.proposals().pane().addresses().changes()).stream()
             .map(c -> c.sentence())
             .toList());
-    assertFalse(button("proposal.accept-file").isVisible(), "no per-file choice for held changes");
+    assertFileChoices(false);
     assertEquals(MOVED.replace("# The agent moved the area\n", ""), read("gate.ae"));
 
     run("proposal.accept");
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());
     assertEquals(MOVED, read("gate.ae"));
     assertTrue(statusText().contains("Changes kept."), statusText());
+  }
+
+  @Test
+  void reopenedReviewOffersOneDecisionForTheKeptPartOfTheTurn() throws Exception {
+    var controller = view.proposals();
+    var pane = controller.pane();
+    write("fence.ae", "# Fence\n");
+    write("rail.ae", "# Rail\n");
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var turn = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    Files.delete(site.resolve("fence.ae"));
+    Files.delete(site.resolve("rail.ae"));
+    write("gate.ae", MOVED);
+    write("signal.ae", "# New signal\n");
+    ui(() -> controller.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> pane.showingAgent() && !controller.busy());
+
+    decidePartOfTurn(pane);
+    ReviewScreenshotTest.shootEveryTheme(
+        "review-agent-partly-decided", pane, new Dimension(460, 700));
+    selectReviewFile("signal.ae");
+    assertFileChoices(true);
+    assertFileHelp("Keep leaves the new file in place. Undo removes it.");
+    run("proposal.accept");
+    until(() -> !controller.isOpen() && !controller.busy());
+
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    undoKeptChanges();
+    until(() -> pane.showingAgent() && controller.proposal().reopened());
+    assertReopenedDecision(pane);
+    ReviewScreenshotTest.shootEveryTheme(
+        "review-agent-reopened-part", pane, new Dimension(460, 700));
+
+    dropReviewWithNewTyping();
+  }
+
+  private void decidePartOfTurn(ReviewPane pane) throws Exception {
+    selectReviewFile("gate.ae");
+    var diff = ui(pane.proposalFiles::diff);
+    run("proposal.accept-file");
+    until(() -> pane.proposalFiles.pending().size() == 3);
+    assertSelectedFile("gate.ae, Kept");
+    assertSame(diff, ui(pane.proposalFiles::diff));
+    assertFileChoices(false);
+    assertFileHelp("You kept this change. You can still compare it here.");
+
+    selectReviewFile("fence.ae");
+    assertFileHelp("Keep leaves the file deleted. Undo brings back the checkpoint copy.");
+    run("proposal.reject-file");
+    until(() -> pane.proposalFiles.pending().size() == 2);
+    assertSelectedFile("fence.ae, Undone");
+    assertFileChoices(false);
+    assertFileHelp("You undid this change. The comparison shows the agent’s saved change.");
+    assertTrue(
+        ui(() ->
+            showsText(
+                pane.proposalFiles.diff(),
+                "Checkpoint "
+                    + pane.review().checkpoint()
+                    + " compared with the saved change you undid")));
+    assertTrue(ui(() -> showsText(pane, "2 files to decide")));
+    assertTrue(
+        ui(() ->
+            showsText(pane, "Keep changes and Undo changes apply only to files still to decide.")));
+  }
+
+  private void assertReopenedDecision(ReviewPane pane) throws Exception {
+    assertEquals(
+        List.of("gate.ae", "rail.ae", "signal.ae"),
+        ui(() -> pane.review().files().stream().map(file -> file.path()).toList()));
+    selectReviewFile("signal.ae");
+    assertSelectedFile("signal.ae, Added");
+    assertFileChoices(false);
+    assertFileHelp("Select a file to inspect its saved change.");
+    selectReviewFile("rail.ae");
+    assertSelectedFile("rail.ae, Removed");
+    assertFileChoices(false);
+    assertTrue(
+        ui(() ->
+            showsText(
+                pane.proposalFiles.diff(),
+                "Checkpoint "
+                    + pane.review().checkpoint()
+                    + " compared with the saved change you previously kept")));
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(ExtensionUiFixture.named(pane, "agentRemaining").isVisible());
+      var commentHost = (Container) ExtensionUiFixture.named(pane, "agentReviewComments");
+      assertFalse(
+          commentHost.isVisible(), "Send back and its draft are out of the reopened review");
+      assertEquals(0, commentHost.getAccessibleContext().getAccessibleChildrenCount());
+      var summary = (JTextComponent) ExtensionUiFixture.named(pane, "agentApplied");
+      assertTrue(
+          summary.getText().contains("This review shows the saved changes you previously kept."));
+      var decision = (JTextComponent) ExtensionUiFixture.named(pane, "agentDecisionHelp");
+      assertTrue(decision.isVisible());
+      assertTrue(decision.getText().contains("all the saved changes in this review"));
+      assertTrue(decision.getText().contains("unsaved edits undone at the same time"));
+      assertTrue(decision.getText().contains("leaves your files and open edits as they are"));
+    });
+    var keep = button("proposal.accept");
+    var undo = button("proposal.reject");
+    assertTrue(ui(() -> keep.isVisible() && keep.isEnabled() && keep.isFocusable()));
+    assertTrue(ui(() -> undo.isVisible() && undo.isEnabled() && undo.isFocusable()));
+    assertEquals("Undo changes", ui(() -> undo.getAccessibleContext().getAccessibleName()));
+  }
+
+  private void dropReviewWithNewTyping() throws Exception {
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# My new edit\n"));
+    selectReviewFile("gate.ae");
+    var keep = button("proposal.accept");
+    var reason = ui(() -> view.unavailableReason("proposal.accept"));
+    assertNotNull(reason);
+    assertFalse(ui(keep::isEnabled));
+    assertEquals(reason, ui(() -> keep.getAccessibleContext().getAccessibleDescription()));
+    run("proposal.reject");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertEquals(GATE + "# My new edit\n", ui(editor::currentText));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals("# Fence\n", read("fence.ae"));
+    assertEquals("# Rail\n", read("rail.ae"));
+    assertFalse(Files.exists(site.resolve("signal.ae")));
+  }
+
+  private void assertSelectedFile(String spoken) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var list = (JList<?>) ExtensionUiFixture.named(view.proposals().pane(), "proposalFiles");
+      var selection = list.getAccessibleContext().getAccessibleSelection();
+      assertEquals(
+          spoken, selection.getAccessibleSelection(0).getAccessibleContext().getAccessibleName());
+    });
+  }
+
+  private void selectReviewFile(String path) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var files = (JList<?>) ExtensionUiFixture.named(view.proposals().pane(), "proposalFiles");
+      for (int i = 0; i < files.getModel().getSize(); i++) {
+        if (((FileDiff) files.getModel().getElementAt(i)).path().equals(path)) {
+          files.setSelectedIndex(i);
+          return;
+        }
+      }
+      throw new AssertionError("Missing review file " + path);
+    });
+  }
+
+  private void assertFileChoices(boolean visible) throws Exception {
+    for (var action : List.of("proposal.accept-file", "proposal.reject-file")) {
+      var control = button(action);
+      assertEquals(visible, ui(() -> control.getParent().isVisible()), action);
+      if (visible) assertTrue(ui(() -> control.isEnabled() && control.isFocusable()), action);
+      else
+        assertEquals(
+            0, ui(() -> control.getParent().getAccessibleContext().getAccessibleChildrenCount()));
+    }
+  }
+
+  private void assertFileHelp(String expected) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var help =
+          (JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "agentFileHelp");
+      assertTrue(help.isVisible());
+      assertEquals(expected, help.getText());
+    });
   }
 
   @Test
