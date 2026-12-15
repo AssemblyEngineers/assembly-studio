@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -9,10 +10,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.SiteState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +72,7 @@ class SiteArtifactReadsTest {
     SwingUtilities.invokeAndWait(() -> {
       reads.refresh(
           null,
-          org.assemblyengine.studio.settings.SiteState.empty(),
+          SiteState.empty(),
           null,
           site::discoverEditorFiles,
           catalog -> show("catalog"),
@@ -81,6 +84,29 @@ class SiteArtifactReadsTest {
       reads.plan(PLAN, plan -> show("closed"), result::completeExceptionally);
       assertFalse(reads.scanning());
       assertFalse(reads.readingPlan());
+      assertFalse(result.isDone());
+    });
+  }
+
+  @Test
+  void aCompletedCatalogCannotPublishAfterClose() throws Exception {
+    var ready = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      reads.catalogDeliveryForTest(ready::add);
+      reads.refresh(
+          null,
+          SiteState.empty(),
+          null,
+          site::discoverEditorFiles,
+          catalog -> show("catalog"),
+          result::completeExceptionally);
+    });
+    var late = ready.poll(10, TimeUnit.SECONDS);
+    assertNotNull(late);
+    SwingUtilities.invokeAndWait(() -> {
+      reads.close();
+      late.run();
+      assertFalse(reads.scanning());
       assertFalse(result.isDone());
     });
   }

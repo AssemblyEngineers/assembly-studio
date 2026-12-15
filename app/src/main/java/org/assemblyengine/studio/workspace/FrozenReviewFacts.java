@@ -20,6 +20,8 @@ import org.assemblyengine.studio.ui.Ui;
 
 /** Consequences come before paths and arguments. Nothing here grants permission to run. */
 final class FrozenReviewFacts extends StudioPanel {
+  private final Prose designNotice = prose("mutationPlanOutOfDate", "", "warning-text");
+
   FrozenReviewFacts() {
     super(new BorderLayout(0, StudioTheme.px("space-8")));
     setOpaque(false);
@@ -60,7 +62,7 @@ final class FrozenReviewFacts extends StudioPanel {
     setVisible(true);
   }
 
-  private static void addApplyFacts(
+  private void addApplyFacts(
       Rows facts,
       MutationReview review,
       String snapshotAge,
@@ -84,7 +86,7 @@ final class FrozenReviewFacts extends StudioPanel {
     facts.exact("Plan", review.artifact());
   }
 
-  private static void addSnapshotFacts(
+  private void addSnapshotFacts(
       Rows facts, String snapshotAge, String confirmation, String outOfDate, JButton fetch) {
     facts.row(
         "World snapshot",
@@ -95,9 +97,19 @@ final class FrozenReviewFacts extends StudioPanel {
     // different snapshot, so they have their own rows.
     if (!confirmation.isEmpty())
       facts.control(prose("mutationPlanConfirmation", confirmation, "text-primary"));
-    if (!outOfDate.isEmpty())
-      facts.control(prose("mutationPlanOutOfDate", outOfDate, "warning-text"));
+    planFreshness(outOfDate);
+    facts.control(designNotice);
     facts.control(fetch);
+  }
+
+  /// The comparison with the current design can change while the reviewed command stays frozen.
+  boolean planFreshness(String text) {
+    boolean visible = !text.isEmpty();
+    if (text.equals(designNotice.getText()) && visible == designNotice.isVisible()) return false;
+    designNotice.setText(text);
+    designNotice.getAccessibleContext().setAccessibleName(text);
+    designNotice.setVisible(visible);
+    return true;
   }
 
   private static void addStageProgress(

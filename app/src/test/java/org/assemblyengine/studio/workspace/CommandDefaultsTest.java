@@ -13,6 +13,11 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -21,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CommandDefaultsTest {
+  private static final String APPLIED_PLAN = "p-49bcd844612d72ac";
+  private static final String OTHER_SNAPSHOT = "f".repeat(64);
   @TempDir Path temp;
 
   private static String digest(char c) {
@@ -117,6 +124,89 @@ class CommandDefaultsTest {
 
   @Test
   void planIdentityIncludesItsRecordedApplyState() throws IOException {
+    var site = siteWithAppliedPlan();
+    assertEquals(
+        ReceiptStoreInspection.Status.RECORDED, ReceiptStoreInspection.inspect(site).status());
+    var loaded = CommandDefaults.load(site, null, null, null, null, null);
+    assertTrue(loaded.labels().get(APPLIED_PLAN).contains(" · p-49bcd844 · "));
+    assertTrue(loaded.labels().get(APPLIED_PLAN).endsWith("Apply recorded"));
+    assertEquals(loaded.labels(), loaded.selected(APPLIED_PLAN, null).labels());
+    // The plan was made from the fixture's snapshot. A site that uses that one adds nothing to the
+    // label, and a site that has moved to another says so, since Apply still takes the plan.
+    String made = "bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7";
+    var same = new LanguageContext(1, new LanguageContext.Input(made, "client"), null);
+    assertEquals(
+        loaded.labels(), CommandDefaults.load(site, null, same, null, null, null).labels());
+    var moved = new LanguageContext(1, new LanguageContext.Input(OTHER_SNAPSHOT, "client"), null);
+    assertTrue(
+        CommandDefaults.load(site, null, moved, null, null, null)
+            .labels()
+            .get(APPLIED_PLAN)
+            .endsWith("Apply recorded · Another world snapshot"));
+  }
+
+  @Test
+  void legacyConfirmationDateMustCoverTheSavedManifest() throws IOException {
+    var site = siteWithAppliedPlan();
+    var written = SiteArtifacts.planModified(site, APPLIED_PLAN);
+    var later = written.plusSeconds(60);
+    var earlier = written.minusSeconds(60);
+    assertPlanLabels(
+        site,
+        new SiteState.Planned(
+            APPLIED_PLAN, digest('e'), later.toEpochMilli(), OTHER_SNAPSHOT, null),
+        "Confirmed " + Dates.format(later),
+        "Apply recorded");
+    assertPlanLabels(
+        site,
+        new SiteState.Planned(
+            APPLIED_PLAN, digest('e'), earlier.toEpochMilli(), OTHER_SNAPSHOT, null),
+        "File modified " + Dates.format(written),
+        "Apply recorded · Another world snapshot");
+  }
+
+  @Test
+  void currentConfirmationMustNameTheSavedManifestEvenWhenItsDateIsLater() throws IOException {
+    var site = siteWithAppliedPlan();
+    var written = SiteArtifacts.planModified(site, APPLIED_PLAN);
+    var confirmed = written.plusSeconds(60);
+    var version = PlanInspection.inspect(site, APPLIED_PLAN).version();
+    assertPlanLabels(
+        site,
+        new SiteState.Planned(
+            APPLIED_PLAN, null, confirmed.toEpochMilli(), OTHER_SNAPSHOT, null, version),
+        "Confirmed " + Dates.format(confirmed),
+        "Apply recorded");
+    assertPlanLabels(
+        site,
+        new SiteState.Planned(
+            APPLIED_PLAN,
+            null,
+            confirmed.toEpochMilli(),
+            OTHER_SNAPSHOT,
+            null,
+            "sha256:" + digest('0')),
+        "File modified " + Dates.format(written),
+        "Apply recorded · Another world snapshot");
+  }
+
+  private static void assertPlanLabels(
+      Path site, SiteState.Planned confirmation, String date, String apply) throws IOException {
+    var moved = new LanguageContext(1, new LanguageContext.Input(OTHER_SNAPSHOT, "client"), null);
+    var state = SiteState.empty().withPlanned(confirmation);
+    var loaded = CommandDefaults.load(site, null, moved, null, null, state);
+    assertEquals(date + " · p-49bcd844 · " + apply, loaded.labels().get(APPLIED_PLAN));
+
+    var catalog = SiteArtifacts.read(site);
+    var dates =
+        ArtifactDate.recorded(
+            site, confirmation, new LocalCommandRuns(), new MutationRuns(), catalog, Map.of());
+    assertEquals(
+        date,
+        ArtifactDate.label(dates, APPLIED_PLAN, SiteArtifacts.planModified(site, APPLIED_PLAN)));
+  }
+
+  private Path siteWithAppliedPlan() throws IOException {
     var site = site().toRealPath();
     for (var source :
         List.of(
@@ -132,54 +222,7 @@ class CommandDefaultsTest {
         }
       }
     }
-    assertEquals(
-        org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status.RECORDED,
-        org.assemblyengine.studio.artifacts.ReceiptStoreInspection.inspect(site).status());
-    var loaded = CommandDefaults.load(site, null, null, null, null, null);
-    assertTrue(loaded.labels().get("p-49bcd844612d72ac").contains(" · p-49bcd844 · "));
-    assertTrue(loaded.labels().get("p-49bcd844612d72ac").endsWith("Apply recorded"));
-    assertEquals(loaded.labels(), loaded.selected("p-49bcd844612d72ac", null).labels());
-    // The plan was made from the fixture's snapshot. A site that uses that one adds nothing to the
-    // label, and a site that has moved to another says so, since Apply still takes the plan.
-    String made = "bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7";
-    var same = new LanguageContext(1, new LanguageContext.Input(made, "client"), null);
-    assertEquals(
-        loaded.labels(), CommandDefaults.load(site, null, same, null, null, null).labels());
-    var moved = new LanguageContext(1, new LanguageContext.Input("f".repeat(64), "client"), null);
-    assertTrue(
-        CommandDefaults.load(site, null, moved, null, null, null)
-            .labels()
-            .get("p-49bcd844612d72ac")
-            .endsWith("Apply recorded · Another world snapshot"));
-    var recorded = new SiteState.Planned("p-49bcd844612d72ac", "e".repeat(64), 1000);
-    var confirmed =
-        CommandDefaults.load(site, null, null, null, null, SiteState.empty().withPlanned(recorded));
-    assertTrue(
-        confirmed
-            .labels()
-            .get(recorded.planId())
-            .startsWith("Confirmed " + Dates.format(Instant.ofEpochMilli(1000))));
-    // Create plan gave the same plan for the snapshot the site moved to, so the label has nothing
-    // to add. A confirmation older than the manifest says nothing of the plan as it is now.
-    long written =
-        Files.getLastModifiedTime(site.resolve(".ae/plans/p-49bcd844612d72ac/manifest.json"))
-            .toMillis();
-    var later =
-        new SiteState.Planned(
-            "p-49bcd844612d72ac", "e".repeat(64), written + 1, "f".repeat(64), null);
-    assertTrue(
-        CommandDefaults.load(site, null, moved, null, null, SiteState.empty().withPlanned(later))
-            .labels()
-            .get("p-49bcd844612d72ac")
-            .endsWith("Apply recorded"));
-    var earlier =
-        new SiteState.Planned(
-            "p-49bcd844612d72ac", "e".repeat(64), written - 1, "f".repeat(64), null);
-    assertTrue(
-        CommandDefaults.load(site, null, moved, null, null, SiteState.empty().withPlanned(earlier))
-            .labels()
-            .get("p-49bcd844612d72ac")
-            .endsWith("Apply recorded · Another world snapshot"));
+    return site;
   }
 
   @Test

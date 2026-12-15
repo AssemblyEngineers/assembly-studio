@@ -12,6 +12,7 @@ import javax.swing.SwingWorker;
 /// callback, and an interrupted filesystem read may still return successfully.
 final class LatestRead implements AutoCloseable {
   private SwingWorker<?, ?> current;
+  private Consumer<Runnable> delivery = Runnable::run;
   private boolean closed;
 
   boolean pending() {
@@ -21,6 +22,7 @@ final class LatestRead implements AutoCloseable {
   <T> void start(Callable<T> read, Consumer<T> publish, Consumer<Throwable> failed) {
     if (closed) return;
     cancel();
+    var deliver = delivery;
     current =
         new SwingWorker<T, Void>() {
           @Override
@@ -30,6 +32,10 @@ final class LatestRead implements AutoCloseable {
 
           @Override
           protected void done() {
+            if (this == current) deliver.accept(this::publishIfCurrent);
+          }
+
+          private void publishIfCurrent() {
             if (this != current) return;
             current = null;
             try {
@@ -43,6 +49,10 @@ final class LatestRead implements AutoCloseable {
           }
         };
     current.execute();
+  }
+
+  void deliveryForTest(Consumer<Runnable> delivery) {
+    this.delivery = delivery;
   }
 
   void cancel() {

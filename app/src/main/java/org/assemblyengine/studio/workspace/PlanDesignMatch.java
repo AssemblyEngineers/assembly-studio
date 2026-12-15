@@ -11,6 +11,7 @@ enum PlanDesignMatch {
   CHANGED(false, "Saved design inputs differ from those used by this plan."),
   UNCONFIRMED(false, "Create plan finished, but Studio could not confirm its saved design inputs."),
   UNREADABLE(false, "Studio could not read all the saved inputs used by this plan."),
+  CHECKING(false, "Studio is checking this plan against the saved design."),
   UNKNOWN(false, "Studio could not check this plan against the saved design.");
 
   private final boolean current;

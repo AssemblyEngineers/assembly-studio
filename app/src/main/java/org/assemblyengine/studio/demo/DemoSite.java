@@ -252,7 +252,7 @@ public final class DemoSite {
                 return FileVisitResult.CONTINUE;
               var relative = root.relativize(file);
               if (managed(relative)) return FileVisitResult.CONTINUE;
-              if (relative.toString().endsWith(".ae") && visibleDesignPath(relative)) {
+              if (isDesignFilePath(relative)) {
                 if (designPath(root, file)) files.add(relative);
               } else if (includeText && !engineRecords(relative) && textFile(root, file)) {
                 text.add(relative);
@@ -277,7 +277,9 @@ public final class DemoSite {
     }
   }
 
-  private static boolean visibleDesignPath(Path file) {
+  /// Whether a relative path can name a design file, before checking its type or target.
+  public static boolean isDesignFilePath(Path file) {
+    if (!file.toString().endsWith(".ae")) return false;
     for (var part : file) if (part.toString().startsWith(".")) return false;
     return !file.getName(0).toString().equalsIgnoreCase("data");
   }

@@ -7,13 +7,13 @@ import org.assemblyengine.studio.ui.RenderPanel;
 /// edit and any changes to the world snapshot or block list.
 record PlanOutOfDate(String row, String brief, String sentence, boolean design, boolean inputs) {
   static final String OUT_OF_DATE = "Out of date";
+  static final String DESIGN_UNCHECKED = "Design match not checked";
 
   static final PlanOutOfDate DESIGN =
       new PlanOutOfDate(OUT_OF_DATE, "Design changed", RenderPanel.DESIGN_CHANGED, true, false);
 
   static PlanOutOfDate unchecked(String reason) {
-    return new PlanOutOfDate(
-        "Design match not checked", "Design match not checked", reason, true, false);
+    return new PlanOutOfDate(DESIGN_UNCHECKED, DESIGN_UNCHECKED, reason, true, false);
   }
 
   /// A plan made from inputs the site no longer uses, and of another design when `design` is true.

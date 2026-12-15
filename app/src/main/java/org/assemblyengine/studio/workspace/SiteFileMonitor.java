@@ -27,7 +27,10 @@ final class SiteFileMonitor implements AutoCloseable {
   }
 
   void watch(
-      LongConsumer designChanged, Consumer<List<Path>> pathsChanged, Consumer<Exception> failed) {
+      LongConsumer designChanged,
+      Consumer<List<Path>> inputsChanged,
+      Consumer<List<Path>> pathsChanged,
+      Consumer<Exception> failed) {
     if (stopped || site.isDemo()) return;
     Thread.ofVirtual()
         .name("open-artifact-watcher")
@@ -42,6 +45,7 @@ final class SiteFileMonitor implements AutoCloseable {
               }
               watcher = opened;
               watcher.onDesignChange(designChanged);
+              watcher.onFilesObserved(inputsChanged);
               watcher.onChange(pathsChanged);
             });
           } catch (IOException failure) {

@@ -1214,7 +1214,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           proposals.fileOperationsChanged();
           for (var listener : List.copyOf(availabilityListeners)) listener.run();
         });
-    files.watch(proposals::designFileChanged, this::siteFilesChanged, this::artifactWatchFailed);
+    files.watch(
+        proposals::designFileChanged,
+        this::invalidatePlanInputs,
+        this::siteFilesChanged,
+        this::artifactWatchFailed);
     refreshArtifacts();
   }
 
@@ -1229,8 +1233,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     files.stopWatching();
   }
 
+  void catalogDeliveryForTest(Consumer<Runnable> delivery) {
+    artifactReads.catalogDeliveryForTest(delivery);
+  }
+
   private void artifactWatchFailed(Exception failure) {
     if (disposed) return;
+    // The debounce cannot deliver the replacement read after the watcher stops.
+    if (commandFacts.designs().containsValue(PlanDesignMatch.CHECKING)) refreshArtifacts();
     String text = "Studio can’t watch for changes to site files.";
     status.persistentProblem(
         text,
@@ -2785,7 +2795,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         planPane.isReceiptShowing() ? selectedReceiptId : selectedPlanId);
     // An edit makes a plan out of date with no new plan or receipt for the list to show.
     planPane.records.refreshStatus();
-    if (selectedPlanId != null) planPane.updateMetadata(planMetadata(selectedPlanId));
+    var shown = planPane.selectedPlanId();
+    if (shown != null && !planPane.isReceiptShowing()) planPane.updateMetadata(planMetadata(shown));
     planPane.setActionAvailability(renderCommandReason(), applyCommandReason());
     var compared = activeComparison();
     if (compared != null) compared.refreshActions();
@@ -2866,13 +2877,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Studio writers report directly because the site watcher can lag or be disabled.
   void reviewedSiteChanged(SiteDiskChange change) {
+    if (disposed) return;
+    var paths = change.paths();
+    // A read in flight may have discovered a manifest the published catalog has not seen.
+    if (invalidatePlanInputs(paths.isEmpty() ? null : paths) || artifactReads.scanning())
+      refreshArtifacts();
     var form = commandForms.mutation();
     if (form == null) return;
     switch (change) {
-      case SiteDiskChange.Written(var paths) ->
-          form.siteFilesWritten(paths.stream().map(site.root()::resolve).toList());
+      case SiteDiskChange.Written written ->
+          form.siteFilesWritten(written.paths().stream().map(site.root()::resolve).toList());
       case SiteDiskChange.Recheck ignored -> form.siteFilesMayHaveChanged(List.of());
     }
+  }
+
+  private boolean invalidatePlanInputs(List<Path> paths) {
+    if (disposed) return false;
+    var affected = artifactReads.invalidateDesignInputs(paths);
+    if (affected.isEmpty()) return false;
+    var pending = commandFacts.checkingDesign(affected);
+    if (pending != commandFacts) {
+      commandFacts = pending;
+      refreshCommandAvailability();
+    }
+    return true;
   }
 
   /// Stands in for opening Apply, which needs a window.

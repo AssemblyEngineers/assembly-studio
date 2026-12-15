@@ -10,12 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -32,6 +34,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -63,18 +66,13 @@ class PlanFreshnessWorkspaceTest {
       renderPlan(view, site, plan);
       awaitCurrent(view, plan);
 
-      runWhenAvailable(view, "proposal.undo-accept");
-      awaitState(
-          () -> needsSolve(engine) && !view.planOutOfDateSentence(plan).isBlank(),
-          "undo to make the saved plan out of date",
-          60);
+      checkUndoWhileReading(view, engine, plan, theme);
       earlier.assertRestored(site);
       assertArrayEquals(
           source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
       assertUndoStatus(view, plan, theme);
 
-      runWhenAvailable(view, "edit.redo-workspace-edit");
-      awaitCurrent(view, plan);
+      checkRedoWhileReading(view, engine, plan, theme);
       accepted.assertRestored(site);
       assertArrayEquals(
           source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
@@ -89,6 +87,70 @@ class PlanFreshnessWorkspaceTest {
     } finally {
       SwingUtilities.invokeAndWait(reopened::dispose);
     }
+  }
+
+  private static void checkUndoWhileReading(
+      WorkspaceView view, LanguageServerSession engine, String plan, Theme theme) throws Exception {
+    var catalogs = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      // History must invalidate the plan on its own, even when there is no file watcher.
+      view.stopWatchingSiteForTest();
+      view.catalogDeliveryForTest(catalogs::add);
+      ((AbstractButton) named(view.planPane(), "planDetailsDisclosure")).doClick(0);
+      view.refreshArtifacts();
+    });
+    var beforeUndo = nextCatalog(catalogs);
+    runWhenAvailable(view, "proposal.undo-accept");
+    var afterUndo = nextCatalog(catalogs);
+    awaitState(() -> needsSolve(engine), "Undo to restore the design's need for a solve", 60);
+    onEdt(() -> {
+      beforeUndo.run();
+      assertChecking(view, plan);
+      assertEquals(SOLVE_STEP, view.currentDesignPlan().text());
+      screenshot(view, theme, "undo-pending");
+      afterUndo.run();
+      return null;
+    });
+    awaitState(
+        () -> PlanDesignMatch.CHANGED.note().equals(planNote(view)),
+        "the post-Undo catalog to replace the pending plan evidence");
+  }
+
+  private static void checkRedoWhileReading(
+      WorkspaceView view, LanguageServerSession engine, String plan, Theme theme) throws Exception {
+    var catalogs = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(catalogs::add));
+    runWhenAvailable(view, "edit.redo-workspace-edit");
+    var afterRedo = nextCatalog(catalogs);
+    awaitState(() -> !needsSolve(engine), "Redo to restore the solved design", 60);
+    onEdt(() -> {
+      assertChecking(view, plan);
+      assertEquals(PlanDesignMatch.CHECKING.note(), view.currentDesignPlan().text());
+      screenshot(view, theme, "redo-pending");
+      afterRedo.run();
+      view.catalogDeliveryForTest(Runnable::run);
+      return null;
+    });
+    awaitCurrent(view, plan);
+  }
+
+  private static Runnable nextCatalog(LinkedBlockingQueue<Runnable> results)
+      throws InterruptedException {
+    var catalog = results.poll(30, TimeUnit.SECONDS);
+    assertNotNull(catalog, "a completed catalog awaiting publication");
+    return catalog;
+  }
+
+  private static void assertChecking(WorkspaceView view, String plan) {
+    assertEquals(PlanDesignMatch.CHECKING.note(), planNote(view));
+    assertNull(view.currentDesignPlan().id());
+    assertTrue(view.planOutOfDateSentence(plan).contains(PlanDesignMatch.CHECKING.note()));
+    var rows = (JList<?>) named(view.planPane(), "planRecords");
+    var marker = WorkspaceTestSupport.component(firstRow(rows), Chip.class).getText();
+    assertTrue(List.of(PlanOutOfDate.DESIGN_UNCHECKED, "Not checked").contains(marker), marker);
+    assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
+    var savedApply = (JButton) named(view.planPane(), "applyPlan");
+    assertTrue(savedApply.isEnabled(), "The saved plan remains available for deliberate review.");
   }
 
   private static void openGrade(
@@ -277,8 +339,7 @@ class PlanFreshnessWorkspaceTest {
       assertTrue(summary.contains(SOLVE_STEP), summary);
       assertTrue(summary.contains("Apply opens a review for this saved plan."), summary);
       assertTrue(rowName((JList<?>) named(view.planPane(), "planRecords")).contains("Out of date"));
-      ((AbstractButton) named(view.planPane(), "planDetailsDisclosure")).doClick(0);
-      screenshot(view, theme);
+      screenshot(view, theme, "undo");
       return null;
     });
   }
@@ -288,13 +349,15 @@ class PlanFreshnessWorkspaceTest {
   }
 
   private static <E> String rowName(JList<E> list) {
-    return list.getCellRenderer()
-        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, true, false)
-        .getAccessibleContext()
-        .getAccessibleName();
+    return firstRow(list).getAccessibleContext().getAccessibleName();
   }
 
-  private static void screenshot(WorkspaceView view, Theme theme) throws Exception {
+  private static <E> Component firstRow(JList<E> list) {
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, true, false);
+  }
+
+  private static void screenshot(WorkspaceView view, Theme theme, String state) throws Exception {
     view.setSize(1440, 900);
     layout(view);
     var image = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_RGB);
@@ -306,7 +369,9 @@ class PlanFreshnessWorkspaceTest {
     }
     var output = Files.createDirectories(Path.of(System.getProperty("studio.screenshots")));
     ImageIO.write(
-        image, "png", output.resolve("plan-freshness-undo-" + theme.id() + ".png").toFile());
+        image,
+        "png",
+        output.resolve("plan-freshness-" + state + "-" + theme.id() + ".png").toFile());
   }
 
   private static void layout(Container root) {

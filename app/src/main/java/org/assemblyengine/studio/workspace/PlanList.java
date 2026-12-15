@@ -143,7 +143,7 @@ final class PlanList extends StudioPanel {
       Map.of(
           "Plan needs attention",
           "Blocked",
-          "Design match not checked",
+          PlanOutOfDate.DESIGN_UNCHECKED,
           "Not checked",
           "Has block changes",
           "Changes",
@@ -374,7 +374,7 @@ final class PlanList extends StudioPanel {
     boolean known = evidence != null && evidence.modified().equals(row.modified());
     if (known && evidence.state() == CellState.EMPTY) return "No cells";
     if (known && evidence.state() == CellState.IN_WORLD) return snapshotStatus(row.id());
-    if (!row.id().equals(shownCurrent)) return "Design match not checked";
+    if (!row.id().equals(shownCurrent)) return PlanOutOfDate.DESIGN_UNCHECKED;
     if (!known) return "Cells not read";
     return switch (evidence.state()) {
       case NO_BLOCK_CHANGES -> "No block changes";
@@ -481,6 +481,7 @@ final class PlanList extends StudioPanel {
     var late = late(id);
     if (late != null
         && detail.getText().equals(late.row())
+        && !late.row().equals(PlanOutOfDate.DESIGN_UNCHECKED)
         && cell.getPreferredSize().width > width) detail.setText(OUT_OF_DATE);
     if (detail.getText().equals(CommandDefaults.APPLY_RECORDED)
         && cell.getPreferredSize().width > width) detail.setText(APPLIED);

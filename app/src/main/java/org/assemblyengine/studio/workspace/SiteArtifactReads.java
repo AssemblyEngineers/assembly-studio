@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
@@ -25,6 +26,7 @@ final class SiteArtifactReads implements AutoCloseable {
       SiteArtifacts.Snapshot artifacts,
       Map<String, ArtifactDate> dates,
       CommandFlow.Facts facts,
+      PlanInputScope inputScope,
       DemoSite.Listing designs,
       List<String> components,
       Optional<SnapshotExtent.SiteBounds> bounds,
@@ -39,6 +41,7 @@ final class SiteArtifactReads implements AutoCloseable {
   private final MutationRuns mutations;
   private final LatestRead catalog = new LatestRead();
   private final LatestRead details = new LatestRead();
+  private PlanInputScope inputScope = PlanInputScope.EMPTY;
   private long generation;
   private boolean readingPlan;
 
@@ -56,8 +59,20 @@ final class SiteArtifactReads implements AutoCloseable {
     return catalog.pending();
   }
 
+  void catalogDeliveryForTest(Consumer<Runnable> delivery) {
+    catalog.deliveryForTest(delivery);
+  }
+
   boolean readingPlan() {
     return details.pending() && readingPlan;
+  }
+
+  /// Retire a read that could have passed an affected input before the write. Keep the artifact
+  /// inspection available for review while the next catalog establishes current design evidence.
+  Set<String> invalidateDesignInputs(List<Path> paths) {
+    var affected = inputScope.affected(site.root(), paths);
+    if (!affected.isEmpty()) catalog.cancel();
+    return affected;
   }
 
   /// Capture the server, dates and selectors together on the event thread. Even the applied status
@@ -70,7 +85,13 @@ final class SiteArtifactReads implements AutoCloseable {
       Consumer<Catalog> publish,
       Consumer<Throwable> failed) {
     long request = ++generation;
-    catalog.start(() -> read(request, confirmed, state, usedSnapshot, discovery), publish, failed);
+    catalog.start(
+        () -> read(request, confirmed, state, usedSnapshot, discovery),
+        loaded -> {
+          inputScope = loaded.inputScope();
+          publish.accept(loaded);
+        },
+        failed);
   }
 
   private Catalog read(
@@ -88,6 +109,7 @@ final class SiteArtifactReads implements AutoCloseable {
           SiteArtifacts.read(root),
           Map.of(),
           CommandFlow.Facts.EMPTY,
+          PlanInputScope.EMPTY,
           DemoSite.Listing.none(),
           List.of(),
           SnapshotExtent.readSiteBounds(root),
@@ -105,6 +127,7 @@ final class SiteArtifactReads implements AutoCloseable {
         artifacts,
         dates,
         facts,
+        new PlanInputScope(designs.files(), artifacts.plans()),
         designs,
         SiteComponents.read(root),
         SnapshotExtent.readSiteBounds(root),

@@ -5,6 +5,8 @@ import java.util.List;
 
 /// A local writer's report to the workspace about the site's saved inputs.
 sealed interface SiteDiskChange {
+  List<Path> paths();
+
   /// Site-relative files and folders the writer changed.
   record Written(List<Path> paths) implements SiteDiskChange {
     public Written {
@@ -12,8 +14,12 @@ sealed interface SiteDiskChange {
     }
   }
 
-  /// The writer cannot establish the changed paths or whether their contents differ.
-  enum Recheck implements SiteDiskChange {
-    REQUIRED
+  /// The named paths may have changed. An empty list means the writer could not identify them.
+  record Recheck(List<Path> paths) implements SiteDiskChange {
+    static final Recheck REQUIRED = new Recheck(List.of());
+
+    public Recheck {
+      paths = List.copyOf(paths);
+    }
   }
 }

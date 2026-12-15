@@ -114,6 +114,8 @@ final class EditorFileOperations {
   private void finishSave(
       Tab tab, StudioDocument document, SaveOutcome outcome, Consumer<SaveOutcome> done) {
     if (editor.formatDisposed()) return;
+    // A save can publish identical bytes. Request a check before the buffer becomes clean.
+    if (outcome.result() == SaveResult.SAVED) editor.recheckSiteFiles(List.of(outcome.path()));
     editor.setFileOperationBusy(false);
     tab.saving(false);
     if (outcome.result() == SaveResult.SAVED) {
@@ -124,8 +126,6 @@ final class EditorFileOperations {
     document.setText(tab.buffer.liveText());
     editor.refreshTab(tab);
     editor.notifyStateChanged();
-    // Save can publish identical bytes. Check each completed file even if Save all later stops.
-    if (outcome.result() == SaveResult.SAVED) editor.recheckSiteFiles();
     completeFileOperation(outcome, done);
   }
 

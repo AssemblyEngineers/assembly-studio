@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.RealRenderFixture;
@@ -241,6 +244,60 @@ class PlanConfirmationTest {
     } finally {
       SwingUtilities.invokeAndWait(reopened::dispose);
     }
+  }
+
+  @Test
+  void unrelatedWritesKeepTheMatchAndAFailedRereadCannotRestoreIt() throws Exception {
+    var site = site();
+    data(site);
+    var store = Files.createDirectories(site.resolve("data/stores/terrain")).resolve("ground");
+    var preferences =
+        new StudioPreferences(directory.resolve("preferences/preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    var mutations = new MutationRuns();
+    var runs = new LocalCommandRuns(mutations.ownership());
+    var entry = submit(runs, site, PlanConfirmationTest::success);
+    done(entry);
+    SiteStateStore.open(preferences.siteStatesDirectory(), site)
+        .save(SiteState.empty().withPlanned(entry.planConfirmation()));
+    var view = openSyntheticWorkspace(site, preferences, mutations, runs);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingTestSignals.awaitState(
+          () -> PLAN.equals(view.currentDesignPlan().id()), "the saved confirmation");
+      SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+      Files.writeString(store, "not referenced in the manifest");
+      SwingUtilities.invokeAndWait(() -> {
+        view.reviewedSiteChanged(new SiteDiskChange.Written(List.of(store)));
+        assertEquals(PlanDesignMatch.CONFIRMED.note(), displayedDesignNote(view));
+        assertEquals(PLAN, view.currentDesignPlan().id());
+      });
+
+      var lock = site.resolve("ae.lock");
+      Files.writeString(lock, "{}");
+      SwingUtilities.invokeAndWait(() -> {
+        view.fileDiscoveryForTest(
+            () -> {
+              throw new UncheckedIOException(new IOException("Site listing unavailable"));
+            },
+            () -> {});
+        view.reviewedSiteChanged(new SiteDiskChange.Recheck(List.of(lock)));
+        assertEquals(PlanDesignMatch.CHECKING.note(), displayedDesignNote(view));
+        assertEquals(PlanDesignMatch.CHECKING.note(), view.currentDesignPlan().text());
+        assertNull(view.currentDesignPlan().id());
+      });
+      SwingTestSignals.awaitState(
+          () -> PlanDesignMatch.UNKNOWN.note().equals(displayedDesignNote(view)),
+          "the failed catalog to leave the plan unchecked");
+      assertNull(SwingTestSignals.onEdt(() -> view.currentDesignPlan().id()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static String displayedDesignNote(WorkspaceView view) {
+    return ((JTextComponent) ExtensionUiFixture.named(view.planPane(), "selectedPlanDesign"))
+        .getText();
   }
 
   private static WorkspaceView openSyntheticWorkspace(

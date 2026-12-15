@@ -113,6 +113,9 @@ public final class ArtifactWatcher implements AutoCloseable {
       new CopyOnWriteArrayList<>();
   private final CopyOnWriteArrayList<java.util.function.LongConsumer> designListeners =
       new CopyOnWriteArrayList<>();
+  // The watcher acknowledges its registration with an empty event before reporting changes.
+  private boolean registering = true;
+  private Consumer<java.util.List<Path>> inputsObserved = paths -> {};
   private volatile boolean closed;
 
   public ArtifactWatcher(Path root, Consumer<Exception> failure) throws IOException {
@@ -127,6 +130,11 @@ public final class ArtifactWatcher implements AutoCloseable {
         SiteWatcher.forWorkspace(
             root,
             changes -> {
+              if (registering) {
+                registering = false;
+                refresh();
+                return;
+              }
               long observed = System.nanoTime();
               var paths =
                   changes.stream()
@@ -138,15 +146,9 @@ public final class ArtifactWatcher implements AutoCloseable {
                         if (!path.startsWith(root)) return false;
                         return designFile(root.relativize(path));
                       });
-              if (design)
-                SwingUtilities.invokeLater(() -> {
-                  if (!closed) designListeners.forEach(listener -> listener.accept(observed));
-                });
-              SwingUtilities.invokeLater(() -> {
-                if (!closed) batches.changed(paths);
-              });
+              reportFiles(paths, design, observed);
             },
-            this::refresh,
+            () -> reportFiles(java.util.List.of(), false, 0),
             exception ->
                 SwingUtilities.invokeLater(() -> {
                   if (!closed) failure.accept(exception);
@@ -168,6 +170,21 @@ public final class ArtifactWatcher implements AutoCloseable {
 
   void onDesignChange(java.util.function.LongConsumer listener) {
     if (!closed) designListeners.add(listener);
+  }
+
+  /// Retire evidence as soon as a disk event arrives. The catalog read stays debounced, and a
+  /// command's refresh request cannot stand in for an observation that inputs changed.
+  void onFilesObserved(Consumer<java.util.List<Path>> listener) {
+    inputsObserved = listener;
+  }
+
+  private void reportFiles(java.util.List<Path> paths, boolean design, long observed) {
+    SwingUtilities.invokeLater(() -> {
+      if (closed) return;
+      inputsObserved.accept(paths.isEmpty() ? null : paths);
+      if (design) designListeners.forEach(listener -> listener.accept(observed));
+      batches.changed(paths);
+    });
   }
 
   /// Requests the same debounced refresh after a local command or mutation finishes.

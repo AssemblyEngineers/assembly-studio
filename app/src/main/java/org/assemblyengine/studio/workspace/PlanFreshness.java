@@ -72,10 +72,13 @@ record PlanFreshness(
   }
 
   CurrentDesignPlan nextDesignPlan(boolean dirty, String blocked, String action) {
+    var newest = facts.newestPlan();
+    var match = facts.design(newest);
+    if (!dirty && match == PlanDesignMatch.CHECKING)
+      return new CurrentDesignPlan(null, match.note(), null);
     if (blocked != null) return new CurrentDesignPlan(null, blocked, null);
     if (dirty) return new CurrentDesignPlan(null, "Save the design before creating a plan.", null);
-    var newest = facts.newestPlan();
-    var note = newest == null ? "" : designNote(newest, false) + " ";
+    var note = newest == null ? "" : match.note() + " ";
     return new CurrentDesignPlan(null, note + nextStep(action), action);
   }
 

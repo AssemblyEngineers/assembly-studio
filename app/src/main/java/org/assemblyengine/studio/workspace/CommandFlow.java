@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 
 /// The toolbar offers only the actions useful for the current design.
@@ -77,6 +79,13 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
 
     Facts withoutDesignEvidence() {
       return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.of());
+    }
+
+    Facts checkingDesign(Set<String> affected) {
+      if (affected.stream().allMatch(id -> design(id) == PlanDesignMatch.CHECKING)) return this;
+      var pending = new HashMap<>(designs);
+      for (var id : affected) pending.put(id, PlanDesignMatch.CHECKING);
+      return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.copyOf(pending));
     }
   }
 

@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -70,6 +71,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -440,6 +442,10 @@ final class EditorPanel extends ToolWindow {
 
   void recheckSiteFiles() {
     siteDiskChanged.accept(SiteDiskChange.Recheck.REQUIRED);
+  }
+
+  void recheckSiteFiles(List<Path> paths) {
+    siteDiskChanged.accept(new SiteDiskChange.Recheck(paths));
   }
 
   private void publishDiskWrites(List<Path> paths) {
@@ -2151,11 +2157,12 @@ final class EditorPanel extends ToolWindow {
           () -> {
             // Keep close and quit blocked through publication of the committed decision.
             try {
+              if (failed == null) recheckSiteFiles(solveDestinations(offers));
+              else recheckSiteFiles();
               done.accept(offers, failed);
             } finally {
               release.run();
             }
-            recheckSiteFiles();
             if (failed == null)
               for (var offer : offers)
                 lsp.watchedFileChanged(
@@ -2165,6 +2172,15 @@ final class EditorPanel extends ToolWindow {
                         : LanguageServer.FileEvent.CHANGED);
           });
     });
+  }
+
+  private static List<Path> solveDestinations(List<SolverOffer> offers) {
+    var paths = new LinkedHashSet<Path>();
+    for (var offer : offers) {
+      paths.add(offer.solved().to());
+      for (var companion : offer.companions()) paths.add(companion.to());
+    }
+    return List.copyOf(paths);
   }
 
   boolean isBusy() {

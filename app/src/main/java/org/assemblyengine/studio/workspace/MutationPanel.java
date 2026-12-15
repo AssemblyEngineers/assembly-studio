@@ -237,6 +237,7 @@ final class MutationPanel extends DialogScaffold {
   void siteInputsMayHaveChanged() {
     if (closed || prepared == null || prepared.mode() != MutationReview.Mode.APPLY) return;
     if (!java.util.Objects.equals(siteUses.get(), usedAtReview)) endReview(INPUTS_MOVED);
+    else if (facts.planFreshness(planOutOfDate.apply(prepared.artifact()))) fit();
   }
 
   private static java.time.Instant modified(Path file) {

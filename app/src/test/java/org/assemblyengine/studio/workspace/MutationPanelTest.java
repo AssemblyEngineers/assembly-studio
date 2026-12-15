@@ -397,14 +397,15 @@ class MutationPanelTest {
       var recorded = (javax.swing.JTextArea) findLabel(panel[0], "World snapshot").getLabelFor();
       assertTrue(line.getY() >= recorded.getY() + recorded.getHeight(), "under the snapshot");
       assertEquals(recorded.getX(), line.getX());
-      // Reviewed again with the plan current, the line is gone.
+      // The command is still frozen while the comparison is reread.
+      said[0] = PlanDesignMatch.CHECKING.note();
+      panel[0].siteInputsMayHaveChanged();
+      assertEquals(said[0], line.getText());
+      assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
       said[0] = "";
-      ((JButton) named(panel[0], "mutationEdit")).doClick();
-      ((JButton) named(panel[0], "mutationReview")).doClick();
-    });
-    awaitEnabled(panel[0], "mutationEdit");
-    SwingUtilities.invokeAndWait(() -> {
-      assertNull(named(panel[0], "mutationPlanOutOfDate"));
+      panel[0].siteInputsMayHaveChanged();
+      assertFalse(line.isVisible());
+      assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
       panel[0].close();
     });
   }
