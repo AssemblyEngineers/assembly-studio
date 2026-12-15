@@ -3,13 +3,20 @@ package org.assemblyengine.studio.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.OptionalInt;
+import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.assemblyengine.studio.contracts.RollbackLeft.Cause;
 import org.junit.jupiter.api.Test;
 
 class MutationEventsTest {
   private static final String PLAN = "p-7ec90a3f5aa5d8b2";
+  private static final String ORIGINAL = "r-000000000001";
+  private static final String STAGE_LEFT =
+      "[{\"at\":[3,0,1],\"cause\":\"unit\"},{\"at\":[3,1,1],\"cause\":\"changed\"}]";
 
   private static String fixture(String name) throws Exception {
     try (var in =
@@ -17,6 +24,113 @@ class MutationEventsTest {
       assertNotNull(in);
       return new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
+  }
+
+  @Test
+  void parsesRecordedLiveRollbacks() throws Exception {
+    var individual =
+        completedLiveRollback(
+            fixture("rollback-live-rolled-back-left-json"), MutationReview.Mode.ROLLBACK);
+    assertEquals(2L, individual.reportedTerminal().cells());
+    assertEquals(
+        List.of(new RollbackLeft.Cell(1, 0, 0, Cause.CHANGED)),
+        individual.reportedTerminal().left().cells());
+
+    var staged =
+        completedLiveRollback(
+            fixture("rollback-live-rolled-back-stages-json"), MutationReview.Mode.ROLLBACK_STAGED);
+    var allLeft = staged.reportedStages().getLast();
+    assertEquals(0L, allLeft.cells());
+    assertEquals(
+        List.of(
+            new RollbackLeft.Cell(3, 0, 1, Cause.UNIT),
+            new RollbackLeft.Cell(3, 1, 1, Cause.CHANGED)),
+        allLeft.left().cells());
+    assertThrows(UnsupportedOperationException.class, () -> allLeft.left().cells().clear());
+    assertEquals(RollbackLeft.NONE, staged.reportedStages().getFirst().left());
+    assertEquals(RollbackLeft.NONE, staged.reportedTerminal().left());
+    assertEquals(1L, staged.reportedTerminal().cells());
+  }
+
+  private static MutationEvents.Evidence completedLiveRollback(
+      String text, MutationReview.Mode mode) {
+    var process = new ProcessRunner.Completed(text, "", ProcessLifecycleFixtures.exited());
+    var observation = new MutationRuns.Observation(process, null, false, false, false);
+    var outcome = MutationOutcome.interpret(observation, mode, ORIGINAL, "live");
+    assertEquals(MutationOutcome.Status.REPORTED_SUCCESS, outcome.status());
+    assertEquals(MutationOutcome.Completeness.COMPLETE, outcome.completeness());
+    return outcome.reportedEvents();
+  }
+
+  @Test
+  void malformedLeftKeepsEarlierStages() throws Exception {
+    String staged = fixture("rollback-live-rolled-back-stages-json");
+    for (String invalid :
+        List.of(
+            "null",
+            "[]",
+            "{\"at\":[3,0,1],\"cause\":\"unit\"}",
+            "[{\"at\":[3,0,1]}]",
+            "[{\"at\":[3,0,1],\"cause\":\"unit\",\"extra\":0}]",
+            STAGE_LEFT.replace("[3,0,1]", "[3,0]"),
+            STAGE_LEFT.replace("[3,0,1]", "[3,0.0,1]"),
+            STAGE_LEFT.replace("[3,0,1]", "[9223372036854775808,0,1]"),
+            STAGE_LEFT.replace("\"unit\"", "\"future\""),
+            STAGE_LEFT.replace("[3,1,1]", "[3,0,1]"),
+            STAGE_LEFT.replace("[3,1,1]", "[3,0,0]"),
+            STAGE_LEFT.replace("[3,1,1]", "[2,0,1]"))) {
+      var result =
+          parseLiveRollback(
+              staged.replace(STAGE_LEFT, invalid), MutationReview.Mode.ROLLBACK_STAGED);
+      assertEquals(MutationEvents.Status.INCOMPLETE, result.status(), invalid);
+      assertEquals(1, result.reportedStages().size(), invalid);
+      assertNull(result.reportedTerminal(), invalid);
+    }
+  }
+
+  @Test
+  void rejectsLeftOnApplyAndStagedAggregate() throws Exception {
+    String staged = fixture("rollback-live-rolled-back-stages-json");
+    String aggregateLeft =
+        staged.replace(
+            "\"event\":\"finished\",", "\"event\":\"finished\",\"left\":" + STAGE_LEFT + ",");
+    var rollback = parseLiveRollback(aggregateLeft, MutationReview.Mode.ROLLBACK_STAGED);
+    assertEquals(MutationEvents.Status.INCOMPLETE, rollback.status());
+    assertEquals(2, rollback.reportedStages().size());
+    assertNull(rollback.reportedTerminal());
+
+    String applyStageLeft =
+        fixture("apply-applied-staged-json")
+            .replace("\"stage\":0", "\"left\":" + STAGE_LEFT + ",\"stage\":0");
+    assertEquals(
+        MutationEvents.Status.INCOMPLETE,
+        parse(applyStageLeft, 0, MutationReview.Mode.APPLY, PLAN, true).status());
+    String applyTerminalLeft =
+        fixture("apply-applied-json")
+            .replace(
+                "\"event\":\"finished\",", "\"event\":\"finished\",\"left\":" + STAGE_LEFT + ",");
+    assertEquals(
+        MutationEvents.Status.INCOMPLETE,
+        parse(applyTerminalLeft, 0, MutationReview.Mode.APPLY, "p-5160af9d302b9546", true)
+            .status());
+  }
+
+  private static MutationEvents.Evidence parseLiveRollback(String text, MutationReview.Mode mode) {
+    return MutationEvents.parse(text, OptionalInt.of(0), mode, ORIGINAL, "live", true);
+  }
+
+  @Test
+  void individualLeftPreservesSignedCoordinatesAndRequiresACellWhenPresent() throws Exception {
+    String text = fixture("rollback-live-rolled-back-left-json");
+    String wide = text.replace("[1,0,0]", "[-9223372036854775808,-1,9223372036854775807]");
+    var recorded = completedLiveRollback(wide, MutationReview.Mode.ROLLBACK).reportedTerminal();
+    assertEquals(
+        List.of(new RollbackLeft.Cell(Long.MIN_VALUE, -1, Long.MAX_VALUE, Cause.CHANGED)),
+        recorded.left().cells());
+    String empty = text.replace("[{\"at\":[1,0,0],\"cause\":\"changed\"}]", "[]");
+    var incomplete = parseLiveRollback(empty, MutationReview.Mode.ROLLBACK);
+    assertEquals(MutationEvents.Status.INCOMPLETE, incomplete.status());
+    assertNull(incomplete.reportedTerminal());
   }
 
   private static MutationEvents.Evidence parse(

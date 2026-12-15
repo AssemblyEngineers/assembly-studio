@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /// Inspects a selected receipt and its request without verifying the receipt store.
 public final class ReceiptInspection {
@@ -59,7 +60,37 @@ public final class ReceiptInspection {
       String rollsBack,
       Long written,
       Long cells,
-      Long clears) {
+      Long clears,
+      RollbackLeft left) {
+    public Receipt {
+      Objects.requireNonNull(left);
+    }
+
+    public Receipt(
+        String receiptId,
+        String planId,
+        String kind,
+        String server,
+        String state,
+        String requestFingerprint,
+        String rollsBack,
+        Long written,
+        Long cells,
+        Long clears) {
+      this(
+          receiptId,
+          planId,
+          kind,
+          server,
+          state,
+          requestFingerprint,
+          rollsBack,
+          written,
+          cells,
+          clears,
+          RollbackLeft.NONE);
+    }
+
     public Receipt(
         String receiptId,
         String planId,
@@ -179,12 +210,12 @@ public final class ReceiptInspection {
       if (!(value instanceof Map<?, ?> map))
         return result(Status.MALFORMED, "Receipt must be an object");
       if (ArtifactJson.hasNull(value)) return result(Status.MALFORMED, "Null receipt value");
-      ReceiptSchema.validate(map);
+      RollbackLeft left = ReceiptSchema.validate(map);
       String id = (String) map.get("receipt_id");
       if (!id.equals(receiptId))
         return result(Status.MALFORMED, "Receipt ID does not match directory");
-      if (!withRequest) return readable(map, null);
-      var checked = inspectFiles(directory, map);
+      if (!withRequest) return readable(map, null, left);
+      var checked = inspectFiles(directory, map, left);
       return checked.receipt() == null
           ? checked
           : new Result(
@@ -196,10 +227,11 @@ public final class ReceiptInspection {
     }
   }
 
-  private static Result inspectFiles(Path directory, Map<?, ?> receipt) throws IOException {
+  private static Result inspectFiles(Path directory, Map<?, ?> receipt, RollbackLeft left)
+      throws IOException {
     Result layoutFailure = checkDirectory(directory);
     if (layoutFailure != null) return layoutFailure;
-    return inspectRequest(directory.resolve("request.json"), receipt);
+    return inspectRequest(directory.resolve("request.json"), receipt, left);
   }
 
   private static Result checkDirectory(Path directory) throws IOException {
@@ -222,22 +254,23 @@ public final class ReceiptInspection {
     return null;
   }
 
-  private static Result inspectRequest(Path requestFile, Map<?, ?> receipt) throws IOException {
+  private static Result inspectRequest(Path requestFile, Map<?, ?> receipt, RollbackLeft left)
+      throws IOException {
     if (Files.isSymbolicLink(requestFile))
       return result(Status.REFUSED, "Symbolic link in receipt request");
     if (!receipt.containsKey("request")) {
       if (Files.exists(requestFile, LinkOption.NOFOLLOW_LINKS))
         return result(Status.MALFORMED, "Request file has no recorded fingerprint");
-      return readable(receipt, null);
+      return readable(receipt, null, left);
     }
     if (Files.notExists(requestFile, LinkOption.NOFOLLOW_LINKS))
       return result(Status.PARTIAL, "Receipt request is absent");
     if (!Files.isRegularFile(requestFile, LinkOption.NOFOLLOW_LINKS))
       return result(Status.UNREADABLE, "Receipt request is not a regular file");
-    return inspectRequestBytes(ArtifactJson.read(requestFile), receipt);
+    return inspectRequestBytes(ArtifactJson.read(requestFile), receipt, left);
   }
 
-  private static Result inspectRequestBytes(String text, Map<?, ?> receipt) {
+  private static Result inspectRequestBytes(String text, Map<?, ?> receipt, RollbackLeft left) {
     Object value = ArtifactJson.parse(text);
     if (!(value instanceof Map<?, ?> request))
       return result(Status.MALFORMED, "Receipt request must be an object");
@@ -247,7 +280,9 @@ public final class ReceiptInspection {
     String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
     if (!key.equals(request.get("key")))
       return result(Status.MALFORMED, "Receipt request key does not match receipt identity");
-    if (!(receipt.get("result") instanceof Map<?, ?> answer)) return readable(receipt, null);
+    if (!ReceiptSchema.rollbackOrderMatchesUnits(receipt, ((List<?>) request.get("units")).size()))
+      return result(Status.MALFORMED, "Invalid rollback order for receipt request units");
+    if (!(receipt.get("result") instanceof Map<?, ?> answer)) return readable(receipt, null, left);
     var counts = RequestCounts.of(request);
     if (!key.equals(answer.get("key"))
         || !("tx-" + digest(key)).equals(answer.get("id"))
@@ -255,7 +290,7 @@ public final class ReceiptInspection {
         || (answer.containsKey("request") && !receipt.get("request").equals(answer.get("request"))))
       return result(Status.MALFORMED, "Receipt result does not match its request");
     // A partial outcome supplies a written count, but cannot establish which clears occurred.
-    return readable(receipt, counts.clearsIfFullyWritten(answer.get("written")));
+    return readable(receipt, counts.clearsIfFullyWritten(answer.get("written")), left);
   }
 
   private record RequestCounts(long cells, long clears) {
@@ -276,7 +311,7 @@ public final class ReceiptInspection {
     }
   }
 
-  private static Result readable(Map<?, ?> map, Long clears) {
+  private static Result readable(Map<?, ?> map, Long clears, RollbackLeft left) {
     Map<?, ?> transaction = map.get("result") instanceof Map<?, ?> recorded ? recorded : null;
     var receipt =
         new Receipt(
@@ -289,7 +324,8 @@ public final class ReceiptInspection {
             (String) map.get("rolls_back"),
             transaction == null ? null : (Long) transaction.get("written"),
             transaction == null ? null : (Long) transaction.get("cells"),
-            clears);
+            clears,
+            left);
     return new Result(
         Status.UNVERIFIED,
         "Receipt and request read. They do not prove the receipt store is complete or what changed in the world.",

@@ -17,9 +17,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.LongStream;
-import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /** A frozen local observation, not proof of provenance, server identity, or world state. */
 public final class MutationEvidence {
@@ -141,13 +142,21 @@ public final class MutationEvidence {
       matches.add(
           matcher.match(
               new ReceiptEvent(
-                  stage.receiptId(), stage.rollsBack(), stage.stage(), stage.cells())));
+                  stage.receiptId(),
+                  stage.rollsBack(),
+                  stage.stage(),
+                  stage.cells(),
+                  stage.left())));
     var terminal = events.reportedTerminal();
     if (terminal != null && terminal.receiptId() != null)
       matches.add(
           matcher.match(
               new ReceiptEvent(
-                  terminal.receiptId(), terminal.rollsBack(), null, terminal.cells())));
+                  terminal.receiptId(),
+                  terminal.rollsBack(),
+                  null,
+                  terminal.cells(),
+                  terminal.left())));
     return matches;
   }
 
@@ -206,7 +215,8 @@ public final class MutationEvidence {
     };
   }
 
-  private record ReceiptEvent(String id, String original, Long stage, Long cells) {
+  private record ReceiptEvent(
+      String id, String original, Long stage, Long cells, RollbackLeft left) {
     boolean agreesWithStage(ReceiptStoreInspection.Receipt stagedApply) {
       return stage == null
           || (stagedApply != null
@@ -260,10 +270,10 @@ public final class MutationEvidence {
       if (!expected.apply() && !isReversed(original))
         return new Match(
             id, Status.MISMATCH, "Original apply is not recorded as rolled back and indexed");
-      var metadata = MutationArtifactInspection.receipt(review.site(), id);
-      if (!metadata.available())
-        return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
-      return matchCells(event, receipt, metadata.metadata());
+      var inspected = ReceiptInspection.inspect(review.site(), id);
+      if (inspected.receipt() == null)
+        return new Match(id, Status.UNKNOWN, "Receipt request evidence unavailable");
+      return matchCellEvidence(event, receipt, inspected.receipt());
     }
 
     private static boolean isReversed(ReceiptStoreInspection.Receipt original) {
@@ -271,20 +281,22 @@ public final class MutationEvidence {
     }
   }
 
-  private static Match matchCells(
+  private static Match matchCellEvidence(
       ReceiptEvent event,
       ReceiptStoreInspection.Receipt receipt,
-      MutationArtifactInspection.Receipt metadata) {
+      ReceiptInspection.Receipt inspected) {
     String id = event.id();
-    Long cells = event.cells();
-    if (metadata.cells().isEmpty()) {
-      if (!receipt.hasRequest() && cells != null && cells == 0)
-        return new Match(id, Status.CONSISTENT, "Index-only receipt reports zero request cells");
-      if (!receipt.hasRequest() && cells != null)
-        return new Match(id, Status.MISMATCH, "Index-only receipt reports nonzero request cells");
-      return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
-    }
-    if (cells == null || metadata.cells().getAsLong() != cells)
+    if (!event.left().equals(inspected.left()))
+      return new Match(id, Status.MISMATCH, "Left cells differ from the event");
+    // An index-only receipt can still record left cells. Compare them before the zero count.
+    if (!receipt.hasRequest())
+      return Long.valueOf(0).equals(event.cells())
+          ? new Match(id, Status.CONSISTENT, "Index-only receipt reports zero request cells")
+          : new Match(id, Status.MISMATCH, "Index-only receipt reports nonzero request cells");
+    // Inspection has bound the recorded result's count to the request bytes.
+    Long requested = inspected.cells();
+    if (requested == null) return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
+    if (!requested.equals(event.cells()))
       return new Match(id, Status.MISMATCH, "Request cell count differs from the event");
     return new Match(id, Status.CONSISTENT, "Event and local records agree");
   }

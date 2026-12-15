@@ -1,19 +1,15 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.util.BitSet;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /** Validation of receipt.json against the pinned engine receipt schema. */
 final class ReceiptSchema {
   private static final String FP = "sha256:[0-9a-f]{64}";
   private static final String RECEIPT = "r-[0-9]{12}";
-  private static final Comparator<PlanCellPosition> LEFT_ORDER =
-      Comparator.comparingLong(PlanCellPosition::y)
-          .thenComparingLong(PlanCellPosition::z)
-          .thenComparingLong(PlanCellPosition::x);
 
   static final class Unsupported extends IllegalArgumentException {
     Unsupported() {
@@ -23,7 +19,7 @@ final class ReceiptSchema {
 
   private ReceiptSchema() {}
 
-  static void validate(Map<?, ?> receipt) {
+  static RollbackLeft validate(Map<?, ?> receipt) {
     object(
         receipt,
         Set.of("kind", "plan_id", "receipt_id", "server", "state"),
@@ -47,8 +43,9 @@ final class ReceiptSchema {
     validateIdentity(receipt);
     validateCoordinatesAndOrder(receipt);
     validateResultAndIndex(receipt);
-    validateKind(receipt);
+    RollbackLeft left = validateKind(receipt);
     validateOutcome(receipt);
+    return left;
   }
 
   private static void validateIdentity(Map<?, ?> receipt) {
@@ -65,31 +62,19 @@ final class ReceiptSchema {
     choice(receipt.get("state"), "prepared", "done", "failed", "rolled_back");
   }
 
-  private static void validateKind(Map<?, ?> receipt) {
+  private static RollbackLeft validateKind(Map<?, ?> receipt) {
     if (receipt.get("kind").equals("rollback")) {
       present(receipt, "rolls_back");
       absent(receipt, "confirm_chunks", "release_chunks", "stage", "supports", "rollback_order");
-      if (receipt.containsKey("left")) validateLeft(receipt.get("left"));
-    } else {
-      absent(receipt, "rolls_back", "left");
-      if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Integer.MAX_VALUE);
+      try {
+        return RollbackLeft.fromJson(receipt);
+      } catch (RollbackLeft.UnsupportedMember e) {
+        throw new Unsupported();
+      }
     }
-  }
-
-  private static void validateLeft(Object value) {
-    var cells = list(value);
-    require(!cells.isEmpty());
-    PlanCellPosition previous = null;
-    for (Object entry : cells) {
-      var cell = map(entry);
-      object(cell, Set.of("at", "cause"), Set.of("at", "cause"));
-      position(cell.get("at"), 3, false);
-      choice(cell.get("cause"), "changed", "support", "unit");
-      var at = PlanCellPosition.fromValidatedCell(cell);
-      // Strict coordinate order also rules out a position repeated with a different cause.
-      require(previous == null || LEFT_ORDER.compare(previous, at) < 0);
-      previous = at;
-    }
+    absent(receipt, "rolls_back", "left");
+    if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Integer.MAX_VALUE);
+    return RollbackLeft.NONE;
   }
 
   private static void validateCoordinatesAndOrder(Map<?, ?> receipt) {

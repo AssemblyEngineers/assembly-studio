@@ -4,10 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
+import java.util.TreeMap;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -44,27 +51,22 @@ class MutationEvidenceTest {
   }
 
   private MutationOutcome.Result outcome(long cells) {
-    String text =
-        "{\"event\":\"started\",\"command\":\"rollback\",\"server\":\"sandbox\",\"receipt_id\":\""
-            + ORIGINAL
-            + "\"}\n"
-            + "{\"event\":\"finished\",\"receipt_id\":\""
-            + NEW
-            + "\",\"rolls_back\":\""
-            + ORIGINAL
-            + "\",\"path\":\"receipts/"
-            + NEW
-            + "\",\"cells\":"
-            + cells
-            + "}\n";
-    var events =
-        MutationEvents.parse(
-            text, OptionalInt.of(0), MutationReview.Mode.ROLLBACK, ORIGINAL, "sandbox", true);
-    return new MutationOutcome.Result(
-        MutationOutcome.Status.REPORTED_SUCCESS,
-        MutationOutcome.Completeness.COMPLETE,
-        "reported",
-        events);
+    return reported(rollbackEvents(cells), MutationReview.Mode.ROLLBACK, ORIGINAL);
+  }
+
+  private static String rollbackEvents(long cells) {
+    return "{\"event\":\"started\",\"command\":\"rollback\",\"server\":\"sandbox\",\"receipt_id\":\""
+        + ORIGINAL
+        + "\"}\n"
+        + "{\"event\":\"finished\",\"receipt_id\":\""
+        + NEW
+        + "\",\"rolls_back\":\""
+        + ORIGINAL
+        + "\",\"path\":\"receipts/"
+        + NEW
+        + "\",\"cells\":"
+        + cells
+        + "}\n";
   }
 
   private MutationOutcome.Result reported(String text, MutationReview.Mode mode, String input) {
@@ -246,6 +248,115 @@ class MutationEvidenceTest {
     assertEquals(
         MutationEvidence.Status.UNKNOWN, MutationEvidence.inspect(review, interrupted).status());
     assertNotNull(result.observedAt());
+  }
+
+  @Test
+  void individualRollbackMatchesLeftPositionsAndCausesAlongsideRequestCount() throws Exception {
+    Path site = baseline();
+    var review = review(site);
+    Files.delete(site.resolve("index/minecraft/overworld/r.0.0/c.0.0.own"));
+    copy(Path.of("src/test/resources/ownership-index/unmerged"), site);
+    List<Map<String, Object>> left =
+        List.of(new TreeMap<>(Map.of("at", List.of(0L, 0L, 0L), "cause", "support")));
+    leaveLastRollbackUnit(site.resolve("receipts").resolve(NEW), left);
+
+    String matching =
+        rollbackEvents(255)
+            .replace("\"cells\":255}", "\"cells\":255,\"left\":" + Json.encode(left) + "}");
+    var mode = MutationReview.Mode.ROLLBACK;
+    var result = MutationEvidence.inspect(review, reported(matching, mode, ORIGINAL));
+    assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
+    for (String different :
+        List.of(
+            rollbackEvents(255),
+            matching.replace("[0,0,0]", "[1,0,0]"),
+            matching.replace("\"support\"", "\"changed\""))) {
+      assertEquals(
+          new MutationEvidence.Match(
+              NEW, MutationEvidence.Status.MISMATCH, "Left cells differ from the event"),
+          MutationEvidence.inspect(review, reported(different, mode, ORIGINAL))
+              .events()
+              .getFirst());
+    }
+    assertEquals(
+        MutationEvidence.Status.MISMATCH,
+        MutationEvidence.inspect(
+                review,
+                reported(matching.replace("\"cells\":255", "\"cells\":256"), mode, ORIGINAL))
+            .status());
+  }
+
+  private static void leaveLastRollbackUnit(Path directory, List<Map<String, Object>> left)
+      throws Exception {
+    Path requestFile = directory.resolve("request.json");
+    var request = Json.object(Json.read(requestFile));
+    var units = Json.array(request.get("units"));
+    units.removeLast();
+    String requestText = Json.encode(request);
+    Files.writeString(requestFile, requestText);
+    String fingerprint =
+        "sha256:"
+            + HexFormat.of()
+                .formatHex(
+                    MessageDigest.getInstance("SHA-256")
+                        .digest(requestText.getBytes(StandardCharsets.UTF_8)));
+
+    Path receiptFile = directory.resolve("receipt.json");
+    var receipt = new TreeMap<>(Json.object(Json.read(receiptFile)));
+    var transaction = Json.object(receipt.get("result"));
+    // The fixture has one cell per unit, so the omitted unit also reduces each count by one.
+    transaction.put("cells", units.size());
+    transaction.put("written", units.size());
+    transaction.put("request", fingerprint);
+    receipt.put("request", fingerprint);
+    receipt.put("left", left);
+    Files.writeString(receiptFile, Json.encode(receipt));
+  }
+
+  @Test
+  void stagedAllLeftReceiptMatchesZeroRequestedCells() throws Exception {
+    Path site = temp.toRealPath().resolve("site");
+    var mode = MutationReview.Mode.ROLLBACK_STAGED;
+    stagedFiles(site, "applied-staged", "merged-staged");
+    var review = stagedReview(site, mode, ORIGINAL);
+    Files.delete(site.resolve("index/minecraft/overworld/r.0.0/c.0.0.own"));
+    stagedFiles(site, "staged-rolled-back", "unmerged-staged-all");
+    String left = "[{\"at\":[3,0,1],\"cause\":\"unit\"},{\"at\":[3,1,1],\"cause\":\"changed\"}]";
+    leaveEntireStage(site.resolve("receipts/r-000000000004"), left);
+
+    String matching =
+        Files.readString(
+                Path.of(
+                    "src/test/resources/cli/mutation/rollback-live-rolled-back-stages-json.jsonl"))
+            .replace("\"server\":\"live\"", "\"server\":\"sandbox\"");
+    var result = MutationEvidence.inspect(review, reported(matching, mode, ORIGINAL));
+    assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
+    assertEquals(2, result.events().size());
+
+    String missingLeft = matching.replace(",\"left\":" + left, "");
+    var different = MutationEvidence.inspect(review, reported(missingLeft, mode, ORIGINAL));
+    assertEquals(MutationEvidence.Status.MISMATCH, different.status());
+    assertEquals(MutationEvidence.Status.CONSISTENT, different.events().getFirst().status());
+    assertEquals("Left cells differ from the event", different.events().getLast().reason());
+
+    String nonzero =
+        matching
+            .replace("\"cells\":0", "\"cells\":2")
+            .replace("\"cells\":1,\"event\":\"finished\"", "\"cells\":3,\"event\":\"finished\"");
+    assertEquals(
+        MutationEvidence.Status.MISMATCH,
+        MutationEvidence.inspect(review, reported(nonzero, mode, ORIGINAL)).status());
+  }
+
+  private static void leaveEntireStage(Path directory, String left) throws Exception {
+    Path file = directory.resolve("receipt.json");
+    var receipt = new TreeMap<>(Json.object(Json.read(file)));
+    receipt.remove("request");
+    receipt.remove("result");
+    receipt.put("dimension", "minecraft:overworld");
+    receipt.put("left", Json.parse(left));
+    Files.delete(directory.resolve("request.json"));
+    Files.writeString(file, Json.encode(receipt));
   }
 
   @Test

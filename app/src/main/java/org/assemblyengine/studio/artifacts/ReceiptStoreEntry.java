@@ -15,16 +15,17 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Failure;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.IndexReceipt;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Receipt;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 
 /// A decoded receipt with its own request and transaction result bound to its identity. A null
 /// request denotes an index-only receipt, whose dimension is on the receipt itself.
 record ReceiptStoreEntry(
-    Receipt receipt, Request request, Optional<String> indexAfter, List<PlanCellPosition> left) {
+    Receipt receipt, Request request, Optional<String> indexAfter, RollbackLeft left) {
   static ReceiptStoreEntry decode(String id, EntryFiles files, ReceiptStoreFiles store)
       throws IOException, Failure {
     Map<?, ?> receipt = canonicalObject(store.read(files.receipt()));
     if (ArtifactJson.hasNull(receipt)) throw malformed("Null receipt value");
-    ReceiptSchema.validate(receipt);
+    RollbackLeft left = ReceiptSchema.validate(receipt);
     if (!id.equals(receipt.get("receipt_id"))) throw malformed("Receipt identity mismatch");
     Request request = decodeRequest(id, receipt, files.request(), store);
     Optional<String> indexAfter =
@@ -32,15 +33,7 @@ record ReceiptStoreEntry(
             ? Optional.of((String) index.get("after"))
             : Optional.empty();
     return new ReceiptStoreEntry(
-        summary(id, receipt, request, files.reviewPresent()), request, indexAfter, left(receipt));
-  }
-
-  private static List<PlanCellPosition> left(Map<?, ?> receipt) {
-    if (!(receipt.get("left") instanceof List<?> cells)) return List.of();
-    // Store validation needs the positions. The schema checks the recorded causes.
-    return cells.stream()
-        .map(cell -> PlanCellPosition.fromValidatedCell((Map<?, ?>) cell))
-        .toList();
+        summary(id, receipt, request, files.reviewPresent()), request, indexAfter, left);
   }
 
   private static Request decodeRequest(
@@ -138,11 +131,12 @@ record ReceiptStoreEntry(
     }
 
     /// Every recorded left cell belongs to the Apply and every affected unit is left whole.
-    BitSet unitsLeft(List<PlanCellPosition> left) throws Failure {
+    BitSet unitsLeft(RollbackLeft left) throws Failure {
       var omitted = new BitSet();
       if (left.isEmpty()) return omitted;
       var matched = new HashMap<PlanCellPosition, Boolean>();
-      for (var position : left) matched.put(position, false);
+      for (var cell : left.cells())
+        matched.put(new PlanCellPosition(cell.x(), cell.y(), cell.z()), false);
       for (int i = 0; i < units.size(); i++) {
         var unit = unit(i);
         int count = matchLeftCells(unit, matched);

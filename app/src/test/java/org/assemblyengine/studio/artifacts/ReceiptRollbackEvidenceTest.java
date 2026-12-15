@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
+import org.assemblyengine.studio.contracts.RollbackLeft.Cause;
+import org.assemblyengine.studio.contracts.RollbackLeft.Cell;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -73,10 +75,21 @@ class ReceiptRollbackEvidenceTest {
 
   @Test
   void checksPermutationEvenBeforeARollbackExists() throws IOException {
-    for (var order : List.of(List.of(), List.of(0L, 1L), List.of(0L, 1L, 3L))) {
-      saveApply(Map.of("rollback_order", order));
+    for (var order :
+        List.of(List.of(), List.of(0L, 1L), List.of(0L, 1L, 3L), List.of(0L, 1L, 2L, 3L))) {
+      // A prepared receipt has a request but no result to trigger further validation.
+      saveApply(Map.of("rollback_order", order, "state", "prepared"));
       assertMalformed("Invalid rollback order");
+      var inspected = ReceiptInspection.inspect(site(), APPLY);
+      assertEquals(ReceiptInspection.Status.MALFORMED, inspected.status());
+      assertTrue(inspected.reason().contains("rollback order"), inspected.reason());
     }
+    saveApply(Map.of("rollback_order", ORDER, "state", "prepared"));
+    assertEquals(
+        ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), APPLY).status());
+    saveApply(Map.of("state", "prepared"));
+    assertEquals(
+        ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), APPLY).status());
   }
 
   @Test
@@ -84,8 +97,11 @@ class ReceiptRollbackEvidenceTest {
     saveApply(Map.of("rollback_order", ORDER, "stage", 2L));
     saveRollback(Map.of("left", LEFT_BANK), List.of(RESTORE_STRUCTURE, RESTORE_WATER));
     assertTrue(assertRecorded().receipts().getLast().hasRequest());
+    var inspected = ReceiptInspection.inspect(site(), ROLLBACK);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, inspected.status());
     assertEquals(
-        ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), ROLLBACK).status());
+        List.of(new Cell(7, 0, 0, Cause.UNIT), new Cell(-8, 0, 1, Cause.SUPPORT)),
+        inspected.receipt().left().cells());
   }
 
   @Test
@@ -212,6 +228,10 @@ class ReceiptRollbackEvidenceTest {
       saveRequest(directory, receipt, id, units);
     }
     receipt.putAll(members);
+    if ("prepared".equals(receipt.get("state"))) {
+      receipt.remove("index");
+      receipt.remove("result");
+    }
     Files.writeString(directory.resolve("receipt.json"), CanonicalJson.encode(receipt));
   }
 

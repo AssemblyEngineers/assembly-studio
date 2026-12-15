@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.contracts.RollbackLeft;
 import org.assemblyengine.studio.json.Json;
 
 /** Parses reported mutation events without asserting artifact integrity or world state. */
@@ -26,9 +28,27 @@ public final class MutationEvents {
     INCOMPLETE
   }
 
+  /// For rollback, `cells` is the size of the reversal request, zero when no request was sent.
   public record Stage(
-      long stage, String receiptId, String path, String planId, String rollsBack, long cells) {}
+      long stage,
+      String receiptId,
+      String path,
+      String planId,
+      String rollsBack,
+      long cells,
+      RollbackLeft left) {
+    public Stage {
+      Objects.requireNonNull(left);
+    }
 
+    public Stage(
+        long stage, String receiptId, String path, String planId, String rollsBack, long cells) {
+      this(stage, receiptId, path, planId, rollsBack, cells, RollbackLeft.NONE);
+    }
+  }
+
+  /// The staged rollback terminal totals the stage request counts. Each stage event owns its left
+  /// cells.
   public record Terminal(
       String event,
       String receiptId,
@@ -39,9 +59,36 @@ public final class MutationEvents {
       List<EngineFinding> findings,
       String faultKind,
       String faultDetail,
-      String faultMessage) {
+      String faultMessage,
+      RollbackLeft left) {
     public Terminal {
       findings = List.copyOf(findings);
+      Objects.requireNonNull(left);
+    }
+
+    public Terminal(
+        String event,
+        String receiptId,
+        String path,
+        String planId,
+        String rollsBack,
+        Long cells,
+        List<EngineFinding> findings,
+        String faultKind,
+        String faultDetail,
+        String faultMessage) {
+      this(
+          event,
+          receiptId,
+          path,
+          planId,
+          rollsBack,
+          cells,
+          findings,
+          faultKind,
+          faultDetail,
+          faultMessage,
+          RollbackLeft.NONE);
     }
   }
 
@@ -137,31 +184,36 @@ public final class MutationEvents {
     /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
     private void stageFinished(Map<String, Object> event) {
       if (mode == MutationReview.Mode.ROLLBACK) throw bad("unexpected stage");
+      Stage stage = readStage(event);
+      boolean ordered = apply ? stage.stage() > previous : stage.stage() < previous;
+      if (!ordered) throw bad("stage order");
+      if (!receipts.add(stage.receiptId()) || (!apply && !originals.add(stage.rollsBack())))
+        throw bad("duplicate receipt");
+      try {
+        sum = Math.addExact(sum, stage.cells());
+      } catch (ArithmeticException e) {
+        throw bad("cell sum overflow");
+      }
+      stages.add(stage);
+      previous = stage.stage();
+    }
+
+    private Stage readStage(Map<String, Object> event) {
       keys(
           event,
           apply
               ? Set.of("event", "stage", "receipt_id", "path", "plan_id", "cells")
               : Set.of("event", "stage", "receipt_id", "path", "rolls_back", "cells"),
-          Set.of());
+          apply ? Set.of() : Set.of("left"));
       long stage = integer(event, "stage");
       if (stage > Integer.MAX_VALUE) throw bad("stage out of range");
-      boolean ordered = apply ? stage > previous : stage < previous;
-      if (!ordered) throw bad("stage order");
       String receipt = receipt(event, "receipt_id");
       String path = path(event, receipt);
       String plan = apply ? string(event, "plan_id") : null;
       String original = apply ? null : receipt(event, "rolls_back");
       if (apply && !inputFullId.equals(plan)) throw bad("stage plan mismatch");
-      if (!receipts.add(receipt) || (!apply && !originals.add(original)))
-        throw bad("duplicate receipt");
       long cells = integer(event, "cells");
-      try {
-        sum = Math.addExact(sum, cells);
-      } catch (ArithmeticException e) {
-        throw bad("cell sum overflow");
-      }
-      stages.add(new Stage(stage, receipt, path, plan, original, cells));
-      previous = stage;
+      return new Stage(stage, receipt, path, plan, original, cells, RollbackLeft.fromJson(event));
     }
 
     private Terminal finished(Map<String, Object> event) {
@@ -189,12 +241,22 @@ public final class MutationEvents {
     }
 
     private Terminal rolledBack(Map<String, Object> event, long cells) {
-      keys(event, Set.of("event", "receipt_id", "rolls_back", "path", "cells"), Set.of());
+      keys(event, Set.of("event", "receipt_id", "rolls_back", "path", "cells"), Set.of("left"));
       String id = receipt(event, "receipt_id");
       if (!inputFullId.equals(receipt(event, "rolls_back")))
         throw bad("rollback identity mismatch");
       return new Terminal(
-          "finished", id, path(event, id), null, inputFullId, cells, List.of(), null, null, null);
+          "finished",
+          id,
+          path(event, id),
+          null,
+          inputFullId,
+          cells,
+          List.of(),
+          null,
+          null,
+          null,
+          RollbackLeft.fromJson(event));
     }
 
     private Terminal stagesRolledBack(Map<String, Object> event, long cells) {
