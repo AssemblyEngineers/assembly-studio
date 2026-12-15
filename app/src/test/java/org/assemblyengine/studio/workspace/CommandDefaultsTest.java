@@ -128,21 +128,54 @@ class CommandDefaultsTest {
     assertEquals(
         ReceiptStoreInspection.Status.RECORDED, ReceiptStoreInspection.inspect(site).status());
     var loaded = CommandDefaults.load(site, null, null, null, null, null);
-    assertTrue(loaded.labels().get(APPLIED_PLAN).contains(" · p-49bcd844 · "));
-    assertTrue(loaded.labels().get(APPLIED_PLAN).endsWith("Apply recorded"));
-    assertEquals(loaded.labels(), loaded.selected(APPLIED_PLAN, null).labels());
+    var label = loaded.planDetails().labels().get(APPLIED_PLAN);
+    assertEquals(APPLIED_PLAN + " · Apply recorded locally", label.summary(APPLIED_PLAN));
+    assertTrue(label.description().contains("r-000000000001\nServer: sandbox"));
+    assertEquals(loaded.planDetails(), loaded.selected(APPLIED_PLAN, null).planDetails());
     // The plan was made from the fixture's snapshot. A site that uses that one adds nothing to the
     // label, and a site that has moved to another says so, since Apply still takes the plan.
     String made = "bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7";
     var same = new LanguageContext(1, new LanguageContext.Input(made, "client"), null);
     assertEquals(
-        loaded.labels(), CommandDefaults.load(site, null, same, null, null, null).labels());
+        loaded.planDetails(),
+        CommandDefaults.load(site, null, same, null, null, null).planDetails());
     var moved = new LanguageContext(1, new LanguageContext.Input(OTHER_SNAPSHOT, "client"), null);
-    assertTrue(
+    assertEquals(
+        "Another world snapshot",
         CommandDefaults.load(site, null, moved, null, null, null)
+            .planDetails()
             .labels()
             .get(APPLIED_PLAN)
-            .endsWith("Apply recorded · Another world snapshot"));
+            .inputs());
+  }
+
+  @Test
+  void rollBackIsRecordedEvenBeforeTheApplyReceiptIsUpdated() throws IOException {
+    var site = siteWithReceiptStore("rolled-back");
+    var original = site.resolve("receipts/r-000000000001/receipt.json");
+    Files.writeString(
+        original,
+        Files.readString(original).replace("\"state\":\"rolled_back\"", "\"state\":\"done\""));
+    var loaded = CommandDefaults.load(site, null, null, null, null, null);
+    var label = loaded.planDetails().labels().get(APPLIED_PLAN);
+    assertEquals("Roll back recorded locally", label.receipts().state());
+    assertTrue(label.description().contains("Roll back recorded locally · r-000000000002"));
+    assertTrue(label.description().contains("Apply receipt r-000000000001"));
+    assertTrue(loaded.receipts().rollbackIds().isEmpty());
+  }
+
+  @Test
+  void incompleteAndUnreadableReceiptsAreDifferentFromMissingHistory() throws IOException {
+    var site = siteWithReceiptStore("prepared");
+    var prepared = CommandDefaults.load(site, null, null, null, null, null);
+    assertEquals(
+        "Apply completion unrecorded",
+        prepared.planDetails().labels().get(APPLIED_PLAN).receipts().state());
+    Files.writeString(site.resolve("receipts/r-000000000001/receipt.json"), "{");
+    var unreadable = CommandDefaults.load(site, null, null, null, null, null);
+    assertEquals(
+        "Receipt history unavailable",
+        unreadable.planDetails().labels().get(APPLIED_PLAN).receipts().state());
   }
 
   @Test
@@ -156,13 +189,13 @@ class CommandDefaultsTest {
         new SiteState.Planned(
             APPLIED_PLAN, digest('e'), later.toEpochMilli(), OTHER_SNAPSHOT, null),
         "Confirmed " + Dates.format(later),
-        "Apply recorded");
+        "");
     assertPlanLabels(
         site,
         new SiteState.Planned(
             APPLIED_PLAN, digest('e'), earlier.toEpochMilli(), OTHER_SNAPSHOT, null),
         "File modified " + Dates.format(written),
-        "Apply recorded · Another world snapshot");
+        "Another world snapshot");
   }
 
   @Test
@@ -176,7 +209,7 @@ class CommandDefaultsTest {
         new SiteState.Planned(
             APPLIED_PLAN, null, confirmed.toEpochMilli(), OTHER_SNAPSHOT, null, version),
         "Confirmed " + Dates.format(confirmed),
-        "Apply recorded");
+        "");
     assertPlanLabels(
         site,
         new SiteState.Planned(
@@ -187,15 +220,18 @@ class CommandDefaultsTest {
             null,
             "sha256:" + digest('0')),
         "File modified " + Dates.format(written),
-        "Apply recorded · Another world snapshot");
+        "Another world snapshot");
   }
 
   private static void assertPlanLabels(
-      Path site, SiteState.Planned confirmation, String date, String apply) throws IOException {
+      Path site, SiteState.Planned confirmation, String date, String inputs) throws IOException {
     var moved = new LanguageContext(1, new LanguageContext.Input(OTHER_SNAPSHOT, "client"), null);
     var state = SiteState.empty().withPlanned(confirmation);
     var loaded = CommandDefaults.load(site, null, moved, null, null, state);
-    assertEquals(date + " · p-49bcd844 · " + apply, loaded.labels().get(APPLIED_PLAN));
+    var label = loaded.planDetails().labels().get(APPLIED_PLAN);
+    assertEquals(date, label.date());
+    assertEquals("Apply recorded locally", label.receipts().state());
+    assertEquals(inputs, label.inputs());
 
     var catalog = SiteArtifacts.read(site);
     var dates =
@@ -207,11 +243,15 @@ class CommandDefaultsTest {
   }
 
   private Path siteWithAppliedPlan() throws IOException {
+    return siteWithReceiptStore("applied");
+  }
+
+  private Path siteWithReceiptStore(String store) throws IOException {
     var site = site().toRealPath();
     for (var source :
         List.of(
             Path.of("src/test/resources/contracts/plan-directory/one-box/.ae/plans"),
-            Path.of("src/test/resources/contracts/receipt-store/applied/receipts"))) {
+            Path.of("src/test/resources/contracts/receipt-store", store, "receipts"))) {
       Path destination =
           source.endsWith("plans") ? site.resolve(".ae/plans") : site.resolve("receipts");
       try (var files = Files.walk(source)) {

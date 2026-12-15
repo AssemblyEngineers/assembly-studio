@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.KeyEvent;
 import java.nio.file.InvalidPathException;
@@ -92,14 +93,26 @@ final class CommandPickers {
   }
 
   private static void describeChoice(JTextField field, JComboBox<?> picker, String id) {
+    var defaults =
+        field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults d ? d : null;
+    var plan = defaults == null ? null : defaults.planDetails().labels().get(id);
     var description =
-        field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults defaults
-            ? defaults.choiceDescription(id)
-            : id;
-    picker.setToolTipText(description);
+        plan != null ? plan.description() : defaults == null ? id : defaults.choiceDescription(id);
+    picker.setToolTipText(plan == null ? description : multiline(description));
     var accessible = picker.getAccessibleContext();
-    accessible.setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + id);
+    var name = plan == null ? id : plan.summary(id);
+    accessible.setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + name);
     accessible.setAccessibleDescription(description);
+  }
+
+  private static String multiline(String text) {
+    return "<html>" + Html.escape(text).replace("\n", "<br>") + "</html>";
+  }
+
+  static PlanPickerLabel selectedPlanLabel(JTextField field) {
+    return field.getClientProperty(IDENTITY_DEFAULTS) instanceof CommandDefaults defaults
+        ? defaults.planDetails().labels().get(field.getText())
+        : null;
   }
 
   /// A handoff selects the inspected artifact before the model is rebuilt. Refreshing choices
@@ -133,23 +146,65 @@ final class CommandPickers {
     }
     var picker =
         choices(field, values, field.getClientProperty(LOST_SELECTION) == null ? preferred : null);
-    picker.setFont(StudioTheme.font("code-small"));
-    picker.setRenderer(
-        new DefaultListCellRenderer() {
-          @Override
-          public java.awt.Component getListCellRendererComponent(
-              JList<?> list, Object value, int index, boolean selected, boolean focus) {
-            super.getListCellRendererComponent(list, value, index, selected, focus);
-            if (value instanceof String id) {
-              setText(defaults.choiceLabel(id));
-              var description = defaults.choiceDescription(id);
-              setToolTipText(description);
-              getAccessibleContext().setAccessibleDescription(description);
-            }
-            return this;
-          }
-        });
+    boolean plans =
+        !values.isEmpty() && defaults.planDetails().labels().containsKey(values.getFirst());
+    picker.setFont(StudioTheme.font(plans ? "ui-small" : "code-small"));
+    picker.setRenderer(new IdentityRenderer(defaults));
     return picker;
+  }
+
+  private static final class IdentityRenderer extends DefaultListCellRenderer {
+    private final CommandDefaults defaults;
+    private PlanPickerLabel closedPlan;
+
+    IdentityRenderer(CommandDefaults defaults) {
+      this.defaults = defaults;
+    }
+
+    @Override
+    public Component getListCellRendererComponent(
+        JList<?> list, Object value, int index, boolean selected, boolean focus) {
+      super.getListCellRendererComponent(list, value, index, selected, focus);
+      var plan = value instanceof String id ? defaults.planDetails().labels().get(id) : null;
+      closedPlan = index < 0 ? plan : null;
+      if (plan != null) {
+        var summary = plan.summary(plan.id());
+        var provenance = plan.inputs().isEmpty() ? plan.date() : plan.date() + "\n" + plan.inputs();
+        setText(index < 0 ? summary : multiline(summary + "\n" + provenance));
+        setToolTipText(multiline(plan.description()));
+        getAccessibleContext().setAccessibleDescription(plan.description());
+      } else {
+        var description = value instanceof String id ? defaults.choiceDescription(id) : null;
+        if (value instanceof String id) setText(defaults.choiceLabel(id));
+        setToolTipText(description);
+        getAccessibleContext().setAccessibleDescription(description);
+      }
+      return this;
+    }
+
+    @Override
+    public void setBounds(int x, int y, int width, int height) {
+      super.setBounds(x, y, width, height);
+      // The combo UI assigns the value bounds after reserving its arrow and padding.
+      if (closedPlan == null || width <= 0) return;
+      var insets = getInsets();
+      int available = width - insets.left - insets.right;
+      var summary = closedPlan.summary(closedPlan.id());
+      if (!fits(summary, available))
+        summary = closedPlan.summary(CommandDefaults.shortId(closedPlan.id()));
+      summary = appendIfFits(summary, closedPlan.compactInputs(), available);
+      setText(appendIfFits(summary, closedPlan.date(), available));
+    }
+
+    private String appendIfFits(String base, String detail, int width) {
+      if (detail.isEmpty()) return base;
+      var combined = base + " · " + detail;
+      return fits(combined, width) ? combined : base;
+    }
+
+    private boolean fits(String text, int width) {
+      return getFontMetrics(getFont()).stringWidth(text) <= width;
+    }
   }
 
   static JComboBox<String> editableChoices(JTextField field, List<String> values) {

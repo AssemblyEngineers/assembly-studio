@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitEnabled;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,8 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.formdev.flatlaf.ui.FlatComboBoxUI;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Graphics;
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +33,8 @@ import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -37,6 +43,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -50,9 +57,12 @@ class CompactCommandConfirmationTest {
   private static final String REGISTRY =
       "48098cc59c49d36195f4988719fa7fb487378eb5559c9213c2b2874927a255de";
   private static final String PLAN = "p-1ff8f4e3e445f169";
+  private static final String RECEIPT_SERVER =
+      "north-switchyard-secondary-maintenance-and-verification-server";
+  private static final Instant SAVED = Instant.parse("2026-11-17T10:00:00Z");
   @TempDir Path temporary;
 
-  private CommandDefaults defaults() throws Exception {
+  private Path copyPlanInputs() throws Exception {
     Path site = Files.createDirectories(temporary.resolve("Gate 4 world")).toRealPath();
     try (var paths = Files.walk(FIXTURE.resolve(".ae"))) {
       for (Path source : paths.toList()) {
@@ -60,7 +70,7 @@ class CompactCommandConfirmationTest {
         if (Files.isDirectory(source)) Files.createDirectories(target);
         else {
           Files.copy(source, target);
-          Files.setLastModifiedTime(target, FileTime.from(Instant.parse("2026-11-17T10:00:00Z")));
+          Files.setLastModifiedTime(target, FileTime.from(SAVED));
         }
       }
     }
@@ -69,8 +79,12 @@ class CompactCommandConfirmationTest {
         site.resolve(".ae/plans/" + PLAN + "/registry.json"),
         site.resolve(".ae/registry/" + REGISTRY + ".json"));
     Files.setLastModifiedTime(
-        site.resolve(".ae/registry/" + REGISTRY + ".json"),
-        FileTime.from(Instant.parse("2026-11-17T10:00:00Z")));
+        site.resolve(".ae/registry/" + REGISTRY + ".json"), FileTime.from(SAVED));
+    return site;
+  }
+
+  private CommandDefaults defaults() throws Exception {
+    var site = copyPlanInputs();
     Path renders =
         Path.of("src/test/resources/contracts/render-live").resolve(PLAN).resolve("renders");
     try (var files = Files.walk(renders)) {
@@ -89,6 +103,11 @@ class CompactCommandConfirmationTest {
       Files.copy(
           Path.of("src/test/resources/contracts/receipt/live-gate4").resolve(filename),
           receipts.resolve(filename));
+    var receipt = receipts.resolve("receipt.json");
+    Files.writeString(
+        receipt,
+        Files.readString(receipt)
+            .replace("\"server\":\"sandbox\"", "\"server\":\"" + RECEIPT_SERVER + "\""));
     Files.writeString(
         site.resolve("site.ae"),
         "site gate4 {\n  dimension = \"minecraft:overworld\"\n  bounds = {\n"
@@ -132,7 +151,8 @@ class CompactCommandConfirmationTest {
     assertTrue(defaults.labels().get(SNAPSHOT).contains("Whole site"));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("17 Nov 2026"));
     assertTrue(defaults.labels().get(REGISTRY).endsWith(" · 48098cc5"));
-    assertTrue(defaults.labels().get(PLAN).endsWith("Apply recorded"));
+    assertEquals(
+        "Apply recorded locally", defaults.planDetails().labels().get(PLAN).receipts().state());
     assertEquals(List.of("r-000000000001"), defaults.receipts().all().ids());
     assertTrue(defaults.labels().get("r-000000000001").endsWith(" · r-1"));
     assertNotEquals(
@@ -169,6 +189,7 @@ class CompactCommandConfirmationTest {
   private void captureDryRunAndEvidenceCheck(CommandDefaults defaults, Theme theme) {
     var dry = prepared(new ApplyDryRunPanel(defaults.site(), null, () -> {}), defaults);
     screenshot(dry, "dry-run", theme);
+    assertSelectedPlanFits(dry, "applyDryRunPlanPicker", "Apply recorded locally");
     dry.close();
     var check = prepared(new CheckEvidencePanel(defaults.site(), () -> {}), defaults);
     assertEquals("r-000000000001", field(check, "checkEvidenceReceipt").getText());
@@ -183,6 +204,7 @@ class CompactCommandConfirmationTest {
     assertTrue(((JComboBox<?>) named(note, "receiptNoteByPicker")).isEditable());
     assertFalse(((JButton) named(note, "receiptNoteRun")).isEnabled());
     screenshot(note, "note", theme);
+    assertSelectedPlanFits(note, "receiptNotePlanPicker", "Apply recorded locally");
     var inspected = (JList<?>) named(note, "receiptNoteAvailableRenders");
     assertEquals(2, inspected.getModel().getSize());
     assertTrue(inspected.isSelectionEmpty());
@@ -221,6 +243,15 @@ class CompactCommandConfirmationTest {
       assertFalse(visible(named(mutation, "mutationHistory"), mutation));
       assertFalse(visible(named(mutation, "mutationArguments"), mutation));
       screenshot(mutation, mode == MutationReview.Mode.APPLY ? "apply" : "rollback", theme);
+      if (mode == MutationReview.Mode.APPLY) {
+        assertSelectedPlanFits(mutation, "mutationArtifactPicker", "Apply recorded locally");
+        var picker = (JComboBox<?>) named(mutation, "mutationArtifactPicker");
+        assertEquals("sandbox", field(mutation, "mutationServer").getText());
+        var description = picker.getAccessibleContext().getAccessibleDescription();
+        assertTrue(description.contains("Local receipt history across servers"), description);
+        assertTrue(description.contains(RECEIPT_SERVER), description);
+        assertTrue(picker.getToolTipText().contains(RECEIPT_SERVER));
+      }
       mutation.close();
     }
   }
@@ -233,12 +264,102 @@ class CompactCommandConfirmationTest {
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(render.getPreferredSize().height < 650);
         screenshot(render, "render", theme);
+        assertSelectedPlanFits(render, "renderAllPlanPicker", "Apply recorded locally");
+        button(render, "renderAllFullCommand").doClick(0);
+        button(render, "renderAllCommand2FullCommand").doClick(0);
+        assertSelectedPlanFits(render, "renderAllPlanPicker", "Apply recorded locally");
         field(render, "renderAllAssets").setText("");
         assertFalse(button(render, "renderAllRun").isEnabled());
         screenshot(render, "render-missing-archive", theme);
       });
     } finally {
       SwingUtilities.invokeAndWait(render::close);
+    }
+  }
+
+  @Test
+  void confirmedPlanWithoutAnApplyReceiptFitsTheRenderCommandAtBothWidths() throws Exception {
+    var site = copyPlanInputs();
+    var version = PlanInspection.inspect(site, PLAN).version();
+    var state =
+        SiteState.empty()
+            .withPlanned(
+                new SiteState.Planned(
+                    PLAN, null, SAVED.plusSeconds(60).toEpochMilli(), null, null, version));
+    var defaults = CommandDefaults.load(site, null, null, PLAN, null, state);
+    for (var theme : Theme.values()) {
+      var render =
+          onEdt(() -> {
+            StudioTheme.install(theme);
+            return prepared(new RenderAllPanel(site, () -> {}), defaults);
+          });
+      try {
+        awaitEnabled(onEdt(() -> button(render, "renderAllLoad")));
+        SwingUtilities.invokeAndWait(() -> capturePlanWithoutApply(render, theme));
+      } finally {
+        SwingUtilities.invokeAndWait(render::close);
+      }
+    }
+  }
+
+  private static void capturePlanWithoutApply(RenderAllPanel render, Theme theme) {
+    screenshot(render, "render-without-apply", theme);
+    var text = assertSelectedPlanFits(render, "renderAllPlanPicker", "No local Apply receipt");
+    assertTrue(text.contains("Confirmed "), text);
+    render.setSize(320, render.getHeight());
+    layout(render);
+    var compact = assertSelectedPlanFits(render, "renderAllPlanPicker", "No local Apply receipt");
+    assertFalse(compact.contains("Confirmed "), compact);
+    var picker = (JComboBox<?>) named(render, "renderAllPlanPicker");
+    assertTrue(picker.getToolTipText().contains("Confirmed "));
+    assertPopupShowsDate(picker);
+  }
+
+  private static <E> void assertPopupShowsDate(JComboBox<E> picker) {
+    var option =
+        (JLabel)
+            picker
+                .getRenderer()
+                .getListCellRendererComponent(new JList<E>(), picker.getItemAt(0), 0, false, false);
+    assertTrue(option.getText().contains("Confirmed "));
+    assertTrue(option.getPreferredSize().width <= picker.getWidth(), option.getText());
+  }
+
+  private static String assertSelectedPlanFits(Container form, String name, String state) {
+    var picker = (JComboBox<?>) named(form, name);
+    var probe = new PaintedPlanValue();
+    picker.setUI(probe);
+    picker.doLayout();
+    var image =
+        new BufferedImage(picker.getWidth(), picker.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      picker.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    assertEquals(PLAN, picker.getSelectedItem());
+    assertTrue(probe.text.startsWith(PLAN + " · " + state), probe.text);
+    assertTrue(probe.textWidth <= probe.availableWidth, probe.text);
+    assertTrue(picker.getToolTipText().contains(PLAN));
+    return probe.text;
+  }
+
+  /// Observe the same value rectangle Swing used to paint, including the space reserved for the
+  /// arrow and the look and feel's cell padding.
+  private static final class PaintedPlanValue extends FlatComboBoxUI {
+    private String text;
+    private int textWidth;
+    private int availableWidth;
+
+    @Override
+    public void paintCurrentValue(Graphics graphics, Rectangle bounds, boolean hasFocus) {
+      super.paintCurrentValue(graphics, bounds, hasFocus);
+      var label = (JLabel) currentValuePane.getComponent(0);
+      text = label.getText();
+      textWidth = label.getFontMetrics(label.getFont()).stringWidth(text);
+      var padding = UIManager.getInsets("ComboBox.padding");
+      availableWidth = bounds.width - padding.left - padding.right;
     }
   }
 

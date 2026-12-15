@@ -148,15 +148,18 @@ record CommandDefaults(
         plansShown || forms.contains(CommandForm.ROLLBACK)
             ? ReceiptStoreInspection.inspect(site)
             : null;
-    var completedApplies =
-        receiptStore == null
-            ? List.<ReceiptStoreInspection.Receipt>of()
-            : receiptStore.completedApplies();
     var rollbackIds = receiptStore == null ? Set.<String>of() : receiptStore.rollbackCandidates();
     var rollbackReceipts = receipts.stream().filter(rollbackIds::contains).toList();
     var planDetails =
         plansShown
-            ? PlanDetails.read(site, plans, state.planned(), forms.contains(CommandForm.NOTE))
+            ? PlanDetails.read(
+                site,
+                plans,
+                state.planned(),
+                forms.contains(CommandForm.NOTE),
+                stored,
+                used,
+                receiptStore)
             : PlanDetails.EMPTY;
     var region = state.region() == null ? siteRegion(site) : state.region();
     return new CommandDefaults(
@@ -174,7 +177,7 @@ record CommandDefaults(
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(site, preferences),
-        labels(site, stored, plans, receipts, completedApplies, planDetails.evidence(), used));
+        labels(site, stored, receipts));
   }
 
   private static String selector(LanguageContext.Input input) {
@@ -185,11 +188,11 @@ record CommandDefaults(
   record PlanDetails(
       Map<String, List<String>> views,
       Map<String, List<SavedRender>> renders,
-      Map<String, PlanLabel> evidence) {
+      Map<String, PlanPickerLabel> labels) {
     PlanDetails {
       views = copyLists(views);
       renders = copyLists(renders);
-      evidence = Map.copyOf(evidence);
+      labels = Map.copyOf(labels);
     }
 
     private static <T> Map<String, List<T>> copyLists(Map<String, List<T>> source) {
@@ -202,31 +205,48 @@ record CommandDefaults(
     static final PlanDetails EMPTY = new PlanDetails(Map.of(), Map.of(), Map.of());
 
     static PlanDetails read(
-        Path site, List<String> plans, SiteState.Planned confirmation, boolean includeRenders) {
+        Path site,
+        List<String> plans,
+        SiteState.Planned confirmation,
+        boolean includeRenders,
+        StoredInputs stored,
+        CommandFlow.Inputs used,
+        ReceiptStoreInspection.Result receiptStore) {
       var views = new LinkedHashMap<String, List<String>>();
       var renders = new LinkedHashMap<String, List<SavedRender>>();
-      var evidence = new LinkedHashMap<String, PlanLabel>();
+      var labels = new HashMap<String, PlanPickerLabel>();
+      var byPlan =
+          receiptStore.receipts().stream()
+              .collect(Collectors.groupingBy(ReceiptStoreInspection.Receipt::planId));
+      var usedSnapshot = CommandFlowFacts.acceptedSnapshot(stored.snapshots(), used.snapshot());
       for (var plan : plans) {
         var inspected = PlanInspection.inspect(site, plan);
         var manifest = inspected.manifest();
-        if (manifest != null) {
-          views.put(plan, manifest.views());
-          var modified = SiteArtifacts.planModified(site, plan);
-          var provenance = PlanProvenance.fromInspection(plan, modified, inspected);
-          var confirmed = provenance.confirmation(confirmation);
-          var date =
-              confirmed == null
-                  ? ArtifactDate.fileTime(modified)
-                  : ArtifactDate.plan(plan, modified, confirmed).label();
-          evidence.put(plan, new PlanLabel(date, provenance.lastMadeFrom(confirmation)));
-        }
+        if (manifest != null) views.put(plan, manifest.views());
         if (includeRenders) renders.put(plan, SavedRender.listed(site, plan));
+        var modified = SiteArtifacts.planModified(site, plan);
+        var provenance = PlanProvenance.fromInspection(plan, modified, inspected);
+        // A date or inputs from a saved confirmation need an inspectable plan to attach to.
+        var confirmed = manifest == null ? null : provenance.confirmation(confirmation);
+        var made =
+            manifest == null ? CommandFlow.Inputs.UNKNOWN : provenance.lastMadeFrom(confirmation);
+        var date =
+            confirmed == null
+                ? ArtifactDate.fileTime(modified)
+                : ArtifactDate.plan(plan, modified, confirmed).label();
+        var madeSnapshot = CommandFlowFacts.acceptedSnapshot(stored.snapshots(), made.snapshot());
+        labels.put(
+            plan,
+            new PlanPickerLabel(
+                plan,
+                date,
+                SnapshotAge.pickerNote(made, madeSnapshot, used, usedSnapshot),
+                SnapshotAge.rowNote(made, madeSnapshot, used, usedSnapshot),
+                PlanPickerLabel.Receipts.read(receiptStore, byPlan.getOrDefault(plan, List.of()))));
       }
-      return new PlanDetails(views, renders, evidence);
+      return new PlanDetails(views, renders, labels);
     }
   }
-
-  record PlanLabel(String date, CommandFlow.Inputs made) {}
 
   static String choose(List<String> available, String... preferred) {
     for (var value : preferred) if (value != null && available.contains(value)) return value;
@@ -247,14 +267,7 @@ record CommandDefaults(
         labels);
   }
 
-  private static Map<String, String> labels(
-      Path site,
-      StoredInputs stored,
-      List<String> plans,
-      List<String> receipts,
-      List<ReceiptStoreInspection.Receipt> completedApplies,
-      Map<String, PlanLabel> evidence,
-      CommandFlow.Inputs used) {
+  private static Map<String, String> labels(Path site, StoredInputs stored, List<String> receipts) {
     var labels = new LinkedHashMap<String, String>();
     for (var snapshot : stored.snapshots())
       labels.putIfAbsent(
@@ -269,24 +282,6 @@ record CommandDefaults(
           registry.digest(),
           ArtifactDate.fileTime(registry.modified()) + " · " + shortId(registry.digest()));
 
-    var appliedPlans =
-        completedApplies.stream()
-            .map(ReceiptStoreInspection.Receipt::planId)
-            .collect(Collectors.toSet());
-    for (var id : plans) {
-      boolean applied = appliedPlans.contains(id);
-      var label = evidence.get(id);
-      labels.put(
-          id,
-          (label == null
-                  ? modified(site.resolve(".ae/plans").resolve(id).resolve("manifest.json"))
-                  : label.date())
-              + " · "
-              + shortId(id)
-              + " · "
-              + (applied ? APPLY_RECORDED : NO_COMPLETED_APPLY)
-              + olderInputs(stored, label == null ? null : label.made(), used));
-    }
     for (var id : receipts)
       labels.put(
           id,
@@ -294,21 +289,6 @@ record CommandDefaults(
               + " · "
               + shortId(id));
     return labels;
-  }
-
-  /// What a plan's label adds when the plan was made from another world snapshot or block list than
-  /// the site uses now. The plan can still be applied, so the picker says so and leaves the choice
-  /// to the builder.
-  private static String olderInputs(
-      StoredInputs stored, CommandFlow.Inputs made, CommandFlow.Inputs used) {
-    if (made == null) return "";
-    String note =
-        SnapshotAge.pickerNote(
-            made,
-            CommandFlowFacts.acceptedSnapshot(stored.snapshots(), made.snapshot()),
-            used,
-            CommandFlowFacts.acceptedSnapshot(stored.snapshots(), used.snapshot()));
-    return note.isEmpty() ? "" : " · " + note;
   }
 
   static String modified(Path path) {

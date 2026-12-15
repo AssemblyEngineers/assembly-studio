@@ -594,7 +594,9 @@ abstract class LocalCommandPanel extends DialogScaffold {
     if (control == null) control = field.getClientProperty("commandFileDisplay");
     if (control instanceof JComponent picker) {
       picker.putClientProperty(FlatClientProperties.OUTLINE, error ? "error" : null);
-      picker.getAccessibleContext().setAccessibleDescription(text == null ? field.getText() : text);
+      var plan = CommandPickers.selectedPlanLabel(field);
+      var description = plan == null ? field.getText() : plan.description();
+      picker.getAccessibleContext().setAccessibleDescription(text == null ? description : text);
     }
   }
 
