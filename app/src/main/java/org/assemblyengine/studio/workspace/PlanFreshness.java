@@ -181,11 +181,22 @@ record PlanFreshness(
     return saved == null ? "" : SnapshotAge.reviewConfirmation(saved, confirmed, used);
   }
 
-  PlanHistory.World planWorld(String id, PlanHistory.SnapshotTicks ticks, String server) {
+  PlanHistory.World planWorld(
+      String id, String version, PlanHistory.SnapshotTicks ticks, String server) {
     var saved = plan(id);
-    return saved == null
+    if (version == null || saved == null) return PlanHistory.World.UNKNOWN;
+    var publication = PlanProvenance.fromCatalog(saved);
+    if (!version.equals(publication.manifestFingerprint())) return PlanHistory.World.UNKNOWN;
+    var recorded = publication.recorded();
+    var world = ticks.planWorld(catalog, recorded, used, server);
+    // This decision describes findings made against the manifest's original inputs, even when a
+    // later confirmation used this plan ID for different inputs.
+    return world.kind() == PlanHistory.World.Kind.CURRENT
+            && (!used.equals(recorded)
+                || CommandFlowFacts.acceptedSnapshot(facts.snapshots(), recorded.snapshot())
+                    == null)
         ? PlanHistory.World.UNKNOWN
-        : ticks.planWorld(catalog, CommandFlowFacts.lastMadeFrom(saved, confirmed), used, server);
+        : world;
   }
 
   /// The recorded date comes from the inspection on display. Freshness uses the latest confirmed

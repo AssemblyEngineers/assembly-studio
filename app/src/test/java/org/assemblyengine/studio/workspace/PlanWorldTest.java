@@ -191,20 +191,15 @@ class PlanWorldTest {
         SiteArtifacts.snapshotFacts(site, NEWER));
   }
 
-  /// What the run that made a plan said of its cells is kept with the plan's date, so after a
-  /// restart the plan reads as it did before.
   @Test
-  void theRunsWordThatTheCellsWereInPlaceOutlivesARestart() {
+  void aLegacyFlagCannotProveCompleteCoverage() {
     var saved =
-        ArtifactDate.remember(
-            site, Map.of(PLAN, new ArtifactDate(AT, "Confirmed", true)), List.of(), Map.of());
-    assertEquals(
-        new SiteState.Dated(AT.toEpochMilli(), SiteState.DateSource.CONFIRMED, "", true),
-        saved.get(PLAN));
+        Map.of(
+            PLAN, new SiteState.Dated(AT.toEpochMilli(), SiteState.DateSource.CONFIRMED, "", true));
     var after =
         ArtifactDate.recorded(
             site, null, new LocalCommandRuns(), new MutationRuns(), List.of(), saved);
-    assertEquals(new ArtifactDate(AT, "Confirmed", true), after.get(PLAN));
+    assertEquals(new ArtifactDate(AT, "Confirmed"), after.get(PLAN));
   }
 
   /// The site's own world snapshot may be one no plan was made from, as after a fetch and a Roll

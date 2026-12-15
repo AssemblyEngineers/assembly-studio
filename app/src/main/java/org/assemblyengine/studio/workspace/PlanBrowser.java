@@ -243,8 +243,7 @@ public final class PlanBrowser extends ArtifactBrowser {
       return standalone ? problem + "\n\n" + location : problem;
     }
     var text = new StringBuilder("Saved plan ").append(manifest.planId());
-    if (standalone)
-      text.append("\n\n").append(PlanEvidence.inspect(result, false, false).summary());
+    if (standalone) text.append("\n\n").append(PlanEvidence.inspect(result).summary());
     text.append("\n\n")
         .append(result.reason())
         .append("\n\nBlocking findings: ")

@@ -31,7 +31,7 @@ import org.assemblyengine.studio.workspace.PlanHistory.World;
 /** Selection belongs to the Plan tab; refreshing the catalog must not navigate the preview. */
 final class PlanList extends StudioPanel {
   /// The row of a plan whose design is already in the world, short enough for a narrow pane.
-  static final String IN_WORLD = "In the world";
+  static final String IN_WORLD = "Already in place";
 
   record Row(
       String id,
@@ -164,6 +164,8 @@ final class PlanList extends StudioPanel {
           "No cell data",
           "Cells not read",
           "Not read",
+          IN_WORLD,
+          "In place",
           ROLLED_BACK_AGAIN,
           CAN_REAPPLY);
   private Map<String, ArtifactDate> shownDates = Map.of();

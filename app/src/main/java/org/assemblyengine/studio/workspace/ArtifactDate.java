@@ -15,12 +15,16 @@ import org.assemblyengine.studio.ui.Dates;
  * Plan confirmation can repeat for an existing plan. Neither that time nor a file's modification
  * time is the time the engine first made the plan.
  *
- * @param inPlace for a plan, whether the Create plan run that made it said every cell of its
- *     elements was already in place, which is kept with the date of that run
+ * @param inPlaceManifest the manifest for which Create plan found every declared element already in
+ *     place, independently of which run supplied the date
  */
-record ArtifactDate(Instant time, String source, boolean inPlace) {
+record ArtifactDate(Instant time, String source, String inPlaceManifest) {
   ArtifactDate(Instant time, String source) {
-    this(time, source, false);
+    this(time, source, null);
+  }
+
+  boolean provesInPlace(String version) {
+    return version != null && version.equals(inPlaceManifest);
   }
 
   static Map<String, ArtifactDate> recorded(
@@ -68,15 +72,8 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
     var dates = new HashMap<String, ArtifactDate>();
     var receipts = new HashMap<String, SiteArtifacts.Receipt>();
     for (var receipt : catalog) receipts.put(receipt.id(), receipt);
-    remembered.forEach((id, date) -> {
-      var receipt = receipts.get(id);
-      if (date.receipt().isEmpty()
-          ? receipt == null && matchesPlanDate(id, date, saved, plans)
-          : receipt != null && date.receipt().equals(identity(site, receipt)))
-        dates.put(
-            id,
-            new ArtifactDate(Instant.ofEpochMilli(date.at()), date.source().label, date.inPlace()));
-    });
+    remembered.forEach(
+        (id, date) -> restoreDate(dates, id, date, receipts.get(id), site, saved, plans));
     if (saved != null) {
       recordConfirmation(dates, saved, plans);
       for (var variant : saved.alternatives())
@@ -85,11 +82,9 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
     for (var entry : local.history(site, "planGeneration")) {
       var plan = entry.planConfirmation();
       if (plan != null && holdsForPlan(plan, plans)) {
-        var date = plan(plan.planId(), null, plan);
-        dates.merge(
-            plan.planId(),
-            new ArtifactDate(date.time(), date.source(), inPlace(entry, plan.planId())),
-            ArtifactDate::later);
+        var version = plans == null ? null : entry.inPlaceManifest();
+        var date = new ArtifactDate(Instant.ofEpochMilli(plan.createdAt()), "Confirmed", version);
+        dates.merge(plan.planId(), date, ArtifactDate::later);
       }
     }
     for (var run : mutations.history(site)) {
@@ -105,6 +100,31 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
               .toList());
     }
     return Map.copyOf(dates);
+  }
+
+  private static void restoreDate(
+      Map<String, ArtifactDate> dates,
+      String id,
+      SiteState.Dated date,
+      SiteArtifacts.Receipt receipt,
+      Path site,
+      SiteState.Planned saved,
+      Map<String, SiteArtifacts.Plan> plans) {
+    var plan = plans == null ? null : plans.get(id);
+    var version = date.inPlaceManifest();
+    boolean sameManifest =
+        version != null
+            && plan != null
+            && plan.designInputs() != null
+            && version.equals(plan.designInputs().manifestFingerprint());
+    if (date.receipt().isEmpty()
+        ? receipt == null && (sameManifest || matchesPlanDate(id, date, saved, plans))
+        : receipt != null && date.receipt().equals(identity(site, receipt))) {
+      dates.put(
+          id,
+          new ArtifactDate(
+              Instant.ofEpochMilli(date.at()), date.source().label, sameManifest ? version : null));
+    }
   }
 
   private static void recordConfirmation(
@@ -162,22 +182,12 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
     }
   }
 
-  // The latest Create plan that gave a plan is what "Confirmed" says. What a run said of the
-  // plan's cells holds for every run that gives it: its id names the design it was made of.
+  // All evidence admitted here refers to the catalog's manifest. A later run can confirm the
+  // same plan ID against other inputs without supplying evidence for that manifest.
   private static ArtifactDate later(ArtifactDate a, ArtifactDate b) {
     var kept = a.time().isAfter(b.time()) ? a : b;
-    return new ArtifactDate(kept.time(), kept.source(), a.inPlace() || b.inPlace());
-  }
-
-  /// Whether a Create plan run that made `plan` said its elements' cells were all in place.
-  static boolean inPlace(LocalCommandRuns.Entry entry, String plan) {
-    var report = entry.report();
-    return report != null
-        && report.observation() instanceof org.assemblyengine.studio.cli.CommandReport.Plan made
-        && made.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished
-        && finished.planId().equals(plan)
-        && finished.findings().stream()
-            .anyMatch(org.assemblyengine.studio.contracts.EngineFinding::alreadyInPlace);
+    var version = a.inPlaceManifest() == null ? b.inPlaceManifest() : a.inPlaceManifest();
+    return new ArtifactDate(kept.time(), kept.source(), version);
   }
 
   /// What a saved receipt date belongs to: the plan, kind and server, and a digest of the receipt's
@@ -236,7 +246,8 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
                   date.time().toEpochMilli(),
                   source,
                   receipt == null ? "" : identity(site, receipt),
-                  receipt == null && date.inPlace()));
+                  false,
+                  receipt == null ? date.inPlaceManifest() : null));
     });
     return Map.copyOf(kept);
   }

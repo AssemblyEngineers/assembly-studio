@@ -10,8 +10,6 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
-import org.assemblyengine.studio.cli.CommandReport;
-import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.settings.SiteState;
 
@@ -219,31 +217,25 @@ final class SavedArtifactCatalog {
                 rollback, dates(), freshness.compare(id, dirty) == null && applicable.test(id)));
   }
 
-  boolean inPlace(String id, LocalCommandRuns runs, Path site) {
+  PlanEvidence.Findings findings(String id, String version, LocalCommandRuns runs, Path site) {
     var date = dates().get(id);
-    return date != null && date.inPlace()
-        || findings(id, runs, site).stream().anyMatch(EngineFinding::alreadyInPlace);
-  }
-
-  /// A run with an exact manifest only supplies evidence for that publication.
-  List<EngineFinding> findings(String id, LocalCommandRuns runs, Path site) {
-    var saved = plan(id);
-    for (var entry : runs.history(site, "planGeneration").reversed()) {
-      var observed = entry.planConfirmation();
-      if (observed != null
-          && observed.manifestFingerprint() != null
-          && CommandFlowFacts.confirmation(saved, observed) == null) continue;
-      var report = entry.report();
-      if (report != null
-          && report.observation() instanceof CommandReport.Plan plan
-          && plan.result() instanceof PlanEvents.Finished finished
-          && finished.planId().equals(id)) return finished.findings();
+    if (date != null && date.provesInPlace(version)) return PlanEvidence.Findings.ALL_IN_PLACE;
+    if (version != null) {
+      for (var entry : runs.historyForCanonical(site, "planGeneration").reversed()) {
+        var finished = entry.finishedPlan(id, version);
+        if (finished != null) {
+          if (version.equals(entry.inPlaceManifest())) return PlanEvidence.Findings.ALL_IN_PLACE;
+          return finished.findings().stream().anyMatch(EngineFinding::alreadyInPlace)
+              ? PlanEvidence.Findings.SOME_IN_PLACE
+              : PlanEvidence.Findings.NONE;
+        }
+      }
     }
-    return List.of();
+    return PlanEvidence.Findings.NONE;
   }
 
-  PlanHistory.World planWorld(String id, CommandFlow.Inputs used) {
-    return freshness(used).planWorld(id, current.ticks(), artifacts().server());
+  PlanHistory.World planWorld(String id, String version, CommandFlow.Inputs used) {
+    return freshness(used).planWorld(id, version, current.ticks(), artifacts().server());
   }
 
   PlanHistory.World siteWorld(CommandFlow.Inputs used) {

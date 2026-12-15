@@ -20,7 +20,7 @@ record PlanUse(String id, PlanEvidence inspection, boolean reading) {
   }
 
   boolean omitRender() {
-    return !waitingForRead() && inspection != null && inspection.drawsNothing();
+    return inspection != null && inspection.renderReason(null) != null;
   }
 
   /// Dispatch keeps the refusal from inspection or the command itself. The catalog is the fallback

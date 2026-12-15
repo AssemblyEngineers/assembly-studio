@@ -711,10 +711,8 @@ class WorkspaceFlowTest {
         + "\"}";
   }
 
-  /// The toolbar's Apply follows the Plan pane's: for a plan with no cells to apply it stays in its
-  /// place, disabled, with the reason the pane gives. It offered to apply 0 writes and 0 clears.
   @Test
-  void theToolbarsApplyIsOffForAPlanWithNothingToApplyWithThePanesReason() throws Exception {
+  void emptyPlanExplainsWhyApplyIsUnavailableWithoutPromotingIt() throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.setLastModifiedTime(
         site.resolve("site.ae"), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")));
@@ -760,21 +758,14 @@ class WorkspaceFlowTest {
             opened.set(target);
             return () -> {};
           }));
-      // Off first while the plan is read, then with the reason its files give.
-      await(() ->
-          !button(view, "workspaceApply").isEnabled()
-              && "This plan has no cells to apply."
-                  .equals(button(view, "workspaceApply").getToolTipText()));
+      await(() -> PlanEvidence.NO_CELLS.equals(find(view, "applyPlan").getToolTipText()));
       SwingUtilities.invokeAndWait(() -> {
-        var toolbar = button(view, "workspaceApply");
-        var pane = find(view, "applyPlan");
-        assertTrue(toolbar.isVisible(), "Apply keeps its place");
-        assertFalse(pane.isEnabled());
-        assertEquals("This plan has no cells to apply.", toolbar.getToolTipText());
-        assertEquals(pane.getToolTipText(), toolbar.getToolTipText());
-        // Nor does the command open the review by another way.
+        assertFalse(button(view, "workspaceApply").isVisible());
+        assertFalse(button(view, "workspaceRender").isVisible());
+        assertFalse(find(view, "applyPlan").isEnabled());
         view.run(CommandFlow.APPLY);
         assertNull(opened.get());
+        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

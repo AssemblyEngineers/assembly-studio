@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.cli.EventFields.requireLines;
 import static org.assemblyengine.studio.cli.EventFields.string;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +57,17 @@ public final class PlanEvents {
     public boolean renamed() {
       return Boolean.TRUE.equals(releases)
           && findings.stream().anyMatch(EngineFinding::alreadyInPlace);
+    }
+
+    /// The names for which this run reported only already-in-place findings. An unnamed or
+    /// different finding leaves coverage unproven. The manifest must still confirm these names.
+    public Set<String> alreadyInPlaceElements() {
+      var names = new HashSet<String>();
+      for (var finding : findings) {
+        if (!finding.alreadyInPlace() || finding.name() == null) return Set.of();
+        names.add(finding.name());
+      }
+      return Set.copyOf(names);
     }
 
     /// What the plan's findings come to, in a sentence or two: how many need a look, and how many

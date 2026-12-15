@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -129,10 +130,30 @@ public final class LocalCommandRuns {
     private java.util.function.Function<
             CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
         reconciliation;
-    private SiteState.Planned planConfirmation;
+    private ConfirmedPlan confirmedPlan;
 
     synchronized SiteState.Planned planConfirmation() {
-      return planConfirmation;
+      return confirmedPlan == null ? null : confirmedPlan.plan();
+    }
+
+    synchronized String inPlaceManifest() {
+      return confirmedPlan == null || !confirmedPlan.allInPlace()
+          ? null
+          : confirmedPlan.plan().manifestFingerprint();
+    }
+
+    /// A successful event is evidence for the exact publication observed after the command.
+    synchronized PlanEvents.Finished finishedPlan(String id, String version) {
+      var planConfirmation = planConfirmation();
+      if (version == null
+          || planConfirmation == null
+          || !version.equals(planConfirmation.manifestFingerprint())
+          || !id.equals(planConfirmation.planId())
+          || !(report.observation() instanceof CommandReport.Plan plan)
+          || !(plan.result() instanceof PlanEvents.Finished finished)
+          || !id.equals(finished.planId())
+          || !(".ae/plans/" + id).equals(finished.path())) return null;
+      return finished;
     }
 
     private Entry(
@@ -720,7 +741,7 @@ public final class LocalCommandRuns {
           summary + failure, "", "", ProcessRunner.Lifecycle.unknown(), null, detail);
     }
 
-    private SiteState.Planned confirmPlan(
+    private ConfirmedPlan confirmPlan(
         DesignFingerprint.Prepared plannedDesign, CommandReport value) {
       if (cancellationRequested()
           || deadlineReached()
@@ -729,13 +750,14 @@ public final class LocalCommandRuns {
           || !(value.observation() instanceof CommandReport.Plan plan)
           || !(plan.result() instanceof PlanEvents.Finished finished)) return null;
       var site = invocation.directory();
-      PlanDesignInputs manifest;
+      PlanDesignInputs.Observation manifest;
       try {
-        manifest = PlanDesignInputs.read(site, finished.planId());
+        manifest =
+            PlanDesignInputs.observe(site, finished.planId(), finished.alreadyInPlaceElements());
       } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
         return null;
       }
-      String fingerprint = settlePlan(site, plannedDesign, manifest);
+      String fingerprint = settlePlan(site, plannedDesign, manifest.inputs());
       var snapshot = optionValue(invocation.arguments(), "--snapshot");
       var registry = optionValue(invocation.arguments(), "--registry");
       var confirmation =
@@ -745,35 +767,54 @@ public final class LocalCommandRuns {
               System.currentTimeMillis(),
               SiteArtifacts.digest(snapshot),
               SiteArtifacts.digest(registry),
-              manifest.manifestFingerprint());
-      var staged = confirmStage(finished, confirmation, snapshot, registry);
-      return cancellationRequested() || deadlineReached() ? null : staged;
+              manifest.inputs().manifestFingerprint());
+      var confirmed = confirmInspectedPlan(finished, confirmation, manifest.coversElements());
+      return cancellationRequested() || deadlineReached() ? null : confirmed;
     }
 
-    /// The returned plan must record the stage choice the frozen command requested. An otherwise
-    /// useful observation can still be kept without stage evidence.
-    private SiteState.Planned confirmStage(
-        PlanEvents.Finished finished,
-        SiteState.Planned confirmation,
-        String snapshot,
-        String registry) {
-      var stage = SiteState.StageChoice.UNKNOWN;
-      if (confirmation.hasExactInputs()
-          && (".ae/plans/" + finished.planId()).equals(finished.path())) {
-        var inspected = PlanInspection.inspect(invocation.directory(), finished.planId());
-        if (confirmation.manifestFingerprint().equals(inspected.version())) {
-          var observed = PlanConfirmations.inspectedStage(inspected.manifest());
-          var expected =
-              PlanGeneration.invocation(
-                  invocation.executable(),
-                  invocation.directory(),
-                  snapshot,
-                  registry,
-                  PlanConfirmations.stageArgument(observed.limit()));
-          if (invocation.arguments().equals(expected.arguments())) stage = observed;
-        }
-      }
-      return confirmation.withStage(stage, List.of());
+    private record ConfirmedPlan(SiteState.Planned plan, boolean allInPlace) {}
+
+    private ConfirmedPlan confirmInspectedPlan(
+        PlanEvents.Finished finished, SiteState.Planned confirmation, boolean coversElements) {
+      var unverified = confirmation.withStage(SiteState.StageChoice.UNKNOWN, List.of());
+      if (!confirmation.hasExactInputs()
+          || !(".ae/plans/" + finished.planId()).equals(finished.path()))
+        return new ConfirmedPlan(unverified, false);
+      var inspected = PlanInspection.inspect(invocation.directory(), finished.planId());
+      if (!confirmation.manifestFingerprint().equals(inspected.version()))
+        return new ConfirmedPlan(unverified, false);
+      var stage = inspectedStage(confirmation, inspected.manifest());
+      return new ConfirmedPlan(
+          confirmation.withStage(stage, List.of()),
+          coversElements && alreadyInPlace(confirmation, inspected));
+    }
+
+    /// A reused plan ID can retain a manifest from another snapshot. Only findings for the recorded
+    /// inputs can explain the empty cells in that manifest.
+    private static boolean alreadyInPlace(
+        SiteState.Planned confirmation, PlanInspection.Result inspected) {
+      var recorded = inspected.manifest().provenance();
+      return !inspected.manifest().blocking()
+          && !inspected.manifest().releases()
+          && inspected.cells().status() == PlanCells.Status.AVAILABLE
+          && inspected.cells().cells().isEmpty()
+          && confirmation.snapshot().equals(SiteArtifacts.digest(recorded.snapshot()))
+          && confirmation.registry().equals(SiteArtifacts.digest(recorded.registry()));
+    }
+
+    private SiteState.StageChoice inspectedStage(
+        SiteState.Planned confirmation, PlanInspection.Manifest manifest) {
+      var observed = PlanConfirmations.inspectedStage(manifest);
+      var expected =
+          PlanGeneration.invocation(
+              invocation.executable(),
+              invocation.directory(),
+              optionValue(invocation.arguments(), "--snapshot"),
+              optionValue(invocation.arguments(), "--registry"),
+              PlanConfirmations.stageArgument(observed.limit()));
+      return invocation.arguments().equals(expected.arguments())
+          ? observed
+          : SiteState.StageChoice.UNKNOWN;
     }
 
     private static String settlePlan(
@@ -819,12 +860,12 @@ public final class LocalCommandRuns {
     private void publishResult(
         CommandReport value,
         RenderBatch.Result batchValue,
-        SiteState.Planned confirmed,
+        ConfirmedPlan confirmed,
         Optional<CompletableFuture<Void>> terminationConfirmation) {
       List<Runnable> callbacks;
       synchronized (this) {
         report = value;
-        planConfirmation = confirmed;
+        confirmedPlan = confirmed;
         batchReport = batchValue;
         this.terminationConfirmation = terminationConfirmation;
         reconciling = false;

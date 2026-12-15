@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.workspace.PlanEvidence.Findings;
 import org.assemblyengine.studio.workspace.PlanEvidence.Recovery;
 import org.assemblyengine.studio.workspace.PlanHistory.World;
 import org.junit.jupiter.api.Test;
@@ -27,14 +28,14 @@ class PlanEvidenceTest {
   private static PlanInspection.Result noCells(
       boolean blocking, boolean releases, Optional<PlanInspection.Staging> staging) {
     var manifest =
-        new PlanInspection.Manifest(PLAN, blocking, 0, null, List.of(), releases, staging);
+        new PlanInspection.Manifest(PLAN, blocking, 1, null, List.of(), releases, staging);
     var cells = new PlanCells.Result(PlanCells.Status.AVAILABLE, "", List.of());
     return new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "", manifest, cells);
   }
 
   @Test
   void aReleaseChangesOwnershipEvenWithoutWrites() {
-    var evidence = PlanEvidence.inspect(noCells(false, true), true, true);
+    var evidence = PlanEvidence.inspect(noCells(false, true)).withFindings(Findings.SOME_IN_PLACE);
     assertTrue(evidence.renamed());
     assertFalse(evidence.drawsNothing());
     assertEquals("0 writes, 0 clears\nThis plan releases elements.", evidence.summary());
@@ -46,7 +47,7 @@ class PlanEvidenceTest {
 
   @Test
   void noCellsAloneCannotProveThatTheWorldHoldsTheDesign() {
-    var empty = PlanEvidence.inspect(noCells(false, false), false, false);
+    var empty = PlanEvidence.inspect(noCells(false, false)).withFindings(Findings.SOME_IN_PLACE);
     assertTrue(empty.drawsNothing());
     assertEquals("0 writes, 0 clears", empty.summary());
     assertEquals(PlanEvidence.NO_ELEMENTS, empty.apply(null, CURRENT, true).reason());
@@ -57,17 +58,18 @@ class PlanEvidenceTest {
   @Test
   void zeroStagesDescribeARecordedLimitAndLeaveBlockingFindingsInControl() {
     var staging = Optional.of(new PlanInspection.Staging(0, 1));
-    var evidence = PlanEvidence.inspect(noCells(true, false, staging), false, false);
+    var evidence =
+        PlanEvidence.inspect(noCells(true, false, staging)).withFindings(Findings.ALL_IN_PLACE);
     assertEquals("0 writes, 0 clears\n0 stages, up to 1 cell per stage", evidence.summary());
     assertEquals(Recovery.FINDINGS, evidence.apply(null, CURRENT, true).recovery());
   }
 
   @Test
   void laterWorldEvidenceChangesRecoveryWithoutReadingThePlanAgain() {
-    var evidence = PlanEvidence.inspect(noCells(false, false), true, true);
+    var evidence = PlanEvidence.inspect(noCells(false, false)).withFindings(Findings.ALL_IN_PLACE);
     assertEquals(PlanEvidence.IN_WORLD, evidence.apply(null, CURRENT, false).reason());
     assertEquals(Recovery.NONE, evidence.apply(null, CURRENT, false).recovery());
-    assertNull(evidence.renderReason(null));
+    assertEquals("This plan has no cells to render.", evidence.renderReason(null));
     var rollback =
         new SiteArtifacts.Receipt(RECEIPT, PLAN, "rollback", "done", "local", Instant.EPOCH, 22L);
     var changed = new World(World.Kind.CHANGED, rollback);
@@ -76,8 +78,24 @@ class PlanEvidenceTest {
   }
 
   @Test
+  void confirmedCellsAndUnavailableCellsKeepTheirOwnStates() {
+    var plan = noCells(false, false);
+    var confirmed =
+        new PlanCells.Cell(0, 0, 0, PlanCells.Kind.CONFIRM, null, List.of(), List.of(), null, null);
+    var cells = new PlanCells.Result(PlanCells.Status.AVAILABLE, "", List.of(confirmed));
+    var withCells = new PlanInspection.Result(plan.status(), plan.reason(), plan.manifest(), cells);
+    var unavailable = new PlanInspection.Result(plan.status(), plan.reason(), plan.manifest());
+    assertEquals(
+        PlanEvidence.CellState.NO_BLOCK_CHANGES,
+        PlanEvidence.inspect(withCells).withFindings(Findings.ALL_IN_PLACE).cells());
+    assertEquals(
+        PlanEvidence.CellState.UNKNOWN,
+        PlanEvidence.inspect(unavailable).withFindings(Findings.ALL_IN_PLACE).cells());
+  }
+
+  @Test
   void receiptEvidenceAndBlockingFindingsTakePrecedenceOverCommandAvailability() {
-    var evidence = PlanEvidence.inspect(noCells(true, true), false, true);
+    var evidence = PlanEvidence.inspect(noCells(true, true)).withFindings(Findings.SOME_IN_PLACE);
     var applied = evidence.apply(RECEIPT, CURRENT, false).withCommandReason("Offline");
     assertEquals(Recovery.ROLL_BACK, applied.recovery());
     assertEquals(PlanEvidence.applied(RECEIPT), applied.reason());
@@ -91,11 +109,9 @@ class PlanEvidenceTest {
             PlanInspection.Status.UNREADABLE, "Cannot read plan: unavailable", null);
     var missing = new PlanInspection.Result(PlanInspection.Status.ABSENT, "Absent", null);
     assertEquals(
-        Recovery.RETRY_READ,
-        PlanEvidence.inspect(failed, false, false).apply(null, CURRENT, false).recovery());
+        Recovery.RETRY_READ, PlanEvidence.inspect(failed).apply(null, CURRENT, false).recovery());
     assertEquals(
-        Recovery.CREATE_PLAN,
-        PlanEvidence.inspect(missing, false, false).apply(null, CURRENT, false).recovery());
+        Recovery.CREATE_PLAN, PlanEvidence.inspect(missing).apply(null, CURRENT, false).recovery());
   }
 
   @Test
@@ -109,7 +125,7 @@ class PlanEvidenceTest {
     assertEquals(PlanUse.PLAN_NEEDS_ATTENTION, pending.applyPreflight(null, catalog));
     assertEquals("Engine unavailable", pending.applyPreflight("Engine unavailable", catalog));
 
-    var inspected = PlanEvidence.inspect(noCells(false, true), false, false);
+    var inspected = PlanEvidence.inspect(noCells(false, true));
     var rereading = new PlanUse(PLAN, inspected, true);
     assertFalse(rereading.waitingForRead());
     assertNull(rereading.applyPreflight(null, catalog));

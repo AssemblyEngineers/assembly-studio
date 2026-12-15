@@ -49,7 +49,6 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
-import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
@@ -696,19 +695,12 @@ class PlanPaneTest {
       var world =
           new AtomicReference<>(new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null));
       SwingUtilities.invokeAndWait(() -> {
-        var inPlace =
-            new EngineFinding(
-                "AE5007",
-                "nothing_written",
-                "platform wrote nothing: nothing_written.",
-                null,
-                null,
-                null,
-                "platform");
-        pane.planFindings(id -> id.equals(PLAN) ? List.of(inPlace) : List.of());
-        pane.world(id -> id.equals(PLAN), id -> world.get());
+        pane.planFindings((id, version) ->
+            id.equals(PLAN) ? PlanEvidence.Findings.ALL_IN_PLACE : PlanEvidence.Findings.NONE);
+        pane.world((id, version) -> world.get());
+        pane.refreshPlanRows();
+        refreshWorldSummary(pane);
       });
-      edt(() -> pane.showPlan(PLAN, inspectedDesign(6, false))).get(5, TimeUnit.SECONDS);
       capture(pane, 320, 360, "plan-design-in-world-" + theme.id());
       SwingUtilities.invokeAndWait(() -> assertDesignInWorld(pane));
 
@@ -738,10 +730,8 @@ class PlanPaneTest {
       });
       assertRenameIsApplicable(pane, theme);
 
-      SwingUtilities.invokeAndWait(() -> {
-        pane.planFindings(id -> List.of());
-        pane.world(id -> false, id -> world.get());
-      });
+      SwingUtilities.invokeAndWait(
+          () -> pane.planFindings((id, version) -> PlanEvidence.Findings.NONE));
       edt(() -> pane.showPlan(PLAN, inspectedDesign(0, false))).get(5, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> assertNoCellsToApply(pane));
     } finally {
@@ -789,6 +779,7 @@ class PlanPaneTest {
     assertEquals(PlanEvidence.IN_WORLD, reason.getText());
     assertTrue(reason.isVisible());
     assertFalse(((JButton) find(pane, "applyPlan")).isEnabled());
+    assertFalse(((JButton) find(pane, "renderPlan")).isEnabled());
     assertFalse(find(pane, "selectedPlanNext").getParent().isVisible(), "nothing to do next");
     assertTrue(planRecordDescription(pane).contains(PlanList.IN_WORLD));
   }

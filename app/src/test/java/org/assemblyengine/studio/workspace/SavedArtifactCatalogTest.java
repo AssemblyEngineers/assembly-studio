@@ -66,18 +66,22 @@ class SavedArtifactCatalogTest {
     assertNull(catalog.publish(sandbox, "live", null));
     assertFalse(catalog.loaded());
     catalog.publish(sandbox, "sandbox", null);
-    assertEquals(receipt, catalog.planWorld(PLAN, USED).receipt());
+    assertEquals(receipt, catalog.planWorld(PLAN, VERSION, USED).receipt());
     assertEquals(PlanHistory.World.Kind.CHANGED, catalog.siteWorld(USED).kind());
 
     var later = new CommandFlow.Inputs(LATER, REGISTRY);
-    assertEquals(PlanHistory.World.Kind.OTHER_SNAPSHOT, catalog.planWorld(PLAN, later).kind());
+    assertEquals(
+        PlanHistory.World.Kind.OTHER_SNAPSHOT, catalog.planWorld(PLAN, VERSION, later).kind());
     assertNull(catalog.siteWorld(later));
     catalog.recordTick(LATER, new SiteArtifacts.SnapshotFacts(12, DIMENSION));
     assertEquals(PlanHistory.World.Kind.CHANGED, catalog.siteWorld(later).kind());
 
     var live = read(2, new SiteArtifacts.Snapshot(List.of(saved), List.of(receipt), "live"));
     catalog.publish(live, "live", null);
-    assertEquals(PlanHistory.World.Kind.CURRENT, catalog.planWorld(PLAN, USED).kind());
+    assertEquals(PlanHistory.World.Kind.CURRENT, catalog.planWorld(PLAN, VERSION, USED).kind());
+    assertEquals(PlanHistory.World.UNKNOWN, catalog.planWorld(PLAN, REPLACEMENT, USED));
+    var otherRegistry = new CommandFlow.Inputs(SNAPSHOT, LATER);
+    assertEquals(PlanHistory.World.UNKNOWN, catalog.planWorld(PLAN, VERSION, otherRegistry));
     assertEquals(PlanHistory.World.Kind.CURRENT, catalog.siteWorld(USED).kind());
   }
 
@@ -115,7 +119,13 @@ class SavedArtifactCatalogTest {
         SNAPSHOT,
         artifacts,
         Map.of(),
-        CommandFlow.Facts.EMPTY,
+        new CommandFlow.Facts(
+            List.of(new StoredInputs.Stored(SNAPSHOT, "manifest", MODIFIED)),
+            true,
+            null,
+            false,
+            CommandFlow.Inputs.UNKNOWN,
+            Map.of()),
         PlanInputScope.EMPTY,
         DemoSite.Listing.none(),
         List.of(),

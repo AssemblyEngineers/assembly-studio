@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiFunction;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// The manifest identifies a generation of a plan and names the data that generation read. Its
@@ -29,6 +31,25 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
   /// Reads only the manifest. A successful command does not make its output immune to a disk change
   /// before Studio reads it.
   public static PlanDesignInputs read(Path site, String planId) throws IOException {
+    return readManifest(site, planId, PlanDesignInputs::fromManifest);
+  }
+
+  public record Observation(PlanDesignInputs inputs, boolean coversElements) {}
+
+  /// Checks coverage against the validated manifest in the same read that identifies its inputs.
+  public static Observation observe(Path site, String planId, Set<String> names)
+      throws IOException {
+    return readManifest(
+        site,
+        planId,
+        (text, map) ->
+            new Observation(
+                fromManifest(text, map),
+                !names.isEmpty() && names.equals(Set.copyOf((List<?>) map.get("elements")))));
+  }
+
+  private static <T> T readManifest(
+      Path site, String planId, BiFunction<String, Map<?, ?>, T> decode) throws IOException {
     if (!planId.matches("p-[0-9a-f]{16}")) throw new IOException("Invalid plan ID.");
     var path = Path.of(".ae", "plans", planId, "manifest.json");
     var file = SitePath.observe(site, path);
@@ -38,7 +59,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
       if (!(ArtifactJson.parse(text) instanceof Map<?, ?> map)
           || !planId.equals(map.get("plan_id")))
         throw new IOException("The plan manifest does not identify the saved plan.");
-      return fromManifest(text, map);
+      return decode.apply(text, map);
     });
   }
 
@@ -48,7 +69,10 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
         map.get("data_files") instanceof List<?> paths
             ? paths.stream().map(String.class::cast).toList()
             : List.of();
-    return new PlanDesignInputs(
-        ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)), data);
+    return new PlanDesignInputs(fingerprint(text), data);
+  }
+
+  private static String fingerprint(String text) {
+    return ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8));
   }
 }

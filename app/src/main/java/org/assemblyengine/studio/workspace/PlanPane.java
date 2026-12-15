@@ -5,15 +5,16 @@ import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -26,7 +27,6 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -122,30 +122,26 @@ public final class PlanPane extends StudioPanel {
   private Consumer<String> rollBackRequested;
   private String renderReason;
   private String applyReason;
-  private Function<String, List<EngineFinding>> planFindings = id -> List.of();
-  private Predicate<String> inPlace = id -> false;
-  private Function<String, PlanHistory.World> world = id -> PlanHistory.World.UNKNOWN;
+  private BiFunction<String, String, PlanEvidence.Findings> planFindings =
+      (id, version) -> PlanEvidence.Findings.NONE;
+  private BiFunction<String, String, PlanHistory.World> world =
+      (id, version) -> PlanHistory.World.UNKNOWN;
   private Function<String, String> appliedBy = id -> null;
   private Function<String, String> partway = id -> null;
 
-  // Only facts derived from plan bytes belong here. The site's current world and receipts can
-  // change without changing the plan id.
-  private record PlanContents(PlanEvidence evidence, String version) {}
+  // Only facts derived from plan bytes belong here. The catalog and inspection finish
+  // independently, so findings, world and receipts are read when a decision is made.
+  private record PlanContents(PlanEvidence evidence, String version, Instant modified) {}
 
   private final Map<String, PlanContents> contents = new HashMap<>();
 
-  /// Where the pane finds the findings of the run that made a plan, which the plan directory does
-  /// not keep: empty for a plan Studio did not make in this session.
-  void planFindings(Function<String, List<EngineFinding>> findings) {
+  void planFindings(BiFunction<String, String, PlanEvidence.Findings> findings) {
     planFindings = Objects.requireNonNull(findings);
   }
 
-  /// Where the pane learns whether the run that made a plan found every cell of its elements in
-  /// place, which Studio keeps with the plan's date, and whether the world still holds them.
-  void world(Predicate<String> inPlace, Function<String, PlanHistory.World> world) {
-    this.inPlace = Objects.requireNonNull(inPlace);
+  void world(BiFunction<String, String, PlanHistory.World> world) {
     this.world = Objects.requireNonNull(world);
-    records.world(world);
+    records.world(id -> world.apply(id, version(id)));
   }
 
   private BooleanSupplier designEmpty = () -> false;
@@ -381,7 +377,7 @@ public final class PlanPane extends StudioPanel {
   }
 
   CompletableFuture<Void> showPlan(
-      String id, PlanInspection.Result result, Metadata metadata, java.time.Instant modified) {
+      String id, PlanInspection.Result result, Metadata metadata, Instant modified) {
     if (id == null || !id.matches("p-[0-9a-f]{16}")) {
       throw new IllegalArgumentException("A full plan ID is required");
     }
@@ -399,9 +395,10 @@ public final class PlanPane extends StudioPanel {
     cards.show(detailCards, "plan");
     getAccessibleContext().setAccessibleName("Plan");
     exactText(title, CommandDefaults.shortId(id), id);
-    var evidence = inspected(id, result);
-    contents.put(id, new PlanContents(evidence, result.version()));
-    records.recordCells(id, evidence.cells(), modified, result.version());
+    var evidence = PlanEvidence.inspect(result);
+    var content = new PlanContents(evidence, result.version(), modified);
+    contents.put(id, content);
+    recordCells(id, content);
     summary.setText(evidence.summary());
     summary.getAccessibleContext().setAccessibleName(evidence.summary());
     summary.setVisible(result.manifest() != null);
@@ -414,7 +411,26 @@ public final class PlanPane extends StudioPanel {
 
   private PlanEvidence evidence(String id) {
     var content = contents.get(id);
-    return content == null ? PlanEvidence.UNREAD : content.evidence();
+    return content == null ? PlanEvidence.UNREAD : evidence(id, content);
+  }
+
+  private PlanEvidence evidence(String id, PlanContents content) {
+    return withFindings(id, content.version(), content.evidence());
+  }
+
+  private PlanEvidence withFindings(String id, String version, PlanEvidence evidence) {
+    return evidence.releases() || evidence.drawsNothing()
+        ? evidence.withFindings(planFindings.apply(id, version))
+        : evidence;
+  }
+
+  /// A new catalog can establish coverage for a plan the pane has already inspected.
+  void refreshPlanRows() {
+    contents.forEach(this::recordCells);
+  }
+
+  private void recordCells(String id, PlanContents content) {
+    records.recordCells(id, evidence(id, content).cells(), content.modified(), content.version());
   }
 
   private String version(String id) {
@@ -422,18 +438,12 @@ public final class PlanPane extends StudioPanel {
     return content == null ? null : content.version();
   }
 
-  private PlanEvidence inspected(String id, PlanInspection.Result result) {
-    return PlanEvidence.inspect(
-        result,
-        inPlace.test(id),
-        planFindings.apply(id).stream().anyMatch(EngineFinding::alreadyInPlace));
-  }
-
   String inspectedReason(
       CommandForm form, String id, PlanInspection.Result result, String commandReason) {
-    var evidence = inspected(id, result);
+    var evidence = withFindings(id, result.version(), PlanEvidence.inspect(result));
     return switch (form) {
-      case APPLY -> decision(id, evidence).withCommandReason(commandReason).reason();
+      case APPLY ->
+          decision(id, result.version(), evidence).withCommandReason(commandReason).reason();
       case RENDER -> evidence.renderReason(commandReason);
       default -> commandReason;
     };
@@ -443,28 +453,31 @@ public final class PlanPane extends StudioPanel {
   PlanUse catalogUse(String id, String version, boolean reading) {
     var content = contents.get(id);
     boolean matching = content != null && version != null && version.equals(content.version());
-    return new PlanUse(id, matching ? content.evidence() : null, reading);
+    return new PlanUse(id, matching ? evidence(id, content) : null, reading);
   }
 
   private PlanEvidence.Decision decision(String id) {
-    return decision(id, evidence(id));
+    return decision(id, version(id), evidence(id));
   }
 
-  private PlanEvidence.Decision decision(String id, PlanEvidence evidence) {
+  private PlanEvidence.Decision decision(String id, String version, PlanEvidence evidence) {
     var receipt = id == null ? null : appliedBy.apply(id);
     var snapshot =
         evidence.cells() == PlanEvidence.CellState.IN_WORLD
-            ? world.apply(id)
+            ? world.apply(id, version)
             : PlanHistory.World.UNKNOWN;
-    return evidence.apply(receipt, snapshot, evidence.drawsNothing() && designEmpty.getAsBoolean());
+    return evidence.apply(
+        receipt,
+        snapshot,
+        evidence.cells() == PlanEvidence.CellState.EMPTY && designEmpty.getAsBoolean());
   }
 
   /// What is worth knowing before applying a plan that can be applied, or null: that an earlier
   /// Apply stopped partway, or what a rename does to cells already in place.
-  private String contentNote(String id) {
+  private String contentNote(String id, PlanEvidence evidence) {
     var stopped = id == null ? null : partway.apply(id);
     if (stopped != null) return stopped;
-    return evidence(id).renamed() ? org.assemblyengine.studio.cli.PlanEvents.RENAMED : null;
+    return evidence.renamed() ? org.assemblyengine.studio.cli.PlanEvents.RENAMED : null;
   }
 
   /// Whether the pane has a readable inspection for this ID.
@@ -605,13 +618,16 @@ public final class PlanPane extends StudioPanel {
   }
 
   private void updateActions() {
-    availability(render, renderRequested, evidence(selectedPlan).renderReason(renderReason));
+    var evidence = evidence(selectedPlan);
+    availability(render, renderRequested, evidence.renderReason(renderReason));
     renders.setRetryUnavailable(render.isEnabled() ? null : render.getToolTipText());
-    var decision = decision(selectedPlan).withCommandReason(applyReason);
+    var decision =
+        decision(selectedPlan, version(selectedPlan), evidence).withCommandReason(applyReason);
     String reason = decision.reason();
     availability(apply, applyRequested, reason);
-    var said = reason != null ? reason : contentNote(selectedPlan);
+    var said = reason != null ? reason : contentNote(selectedPlan, evidence);
     applyBlock.setText(said == null ? "" : said);
+    applyBlock.getAccessibleContext().setAccessibleName(said);
     applyBlock.setVisible(said != null);
     showRecovery(decision.recovery());
     showPlanCreation();
@@ -694,7 +710,9 @@ public final class PlanPane extends StudioPanel {
   /// Use the evidence already matched to this catalog choice for the same Apply decision.
   String applyReason(PlanUse plan, String commandReason) {
     var evidence = Objects.requireNonNullElse(plan.inspection(), PlanEvidence.UNREAD);
-    return decision(plan.id(), evidence).withCommandReason(commandReason).reason();
+    return decision(plan.id(), version(plan.id()), evidence)
+        .withCommandReason(commandReason)
+        .reason();
   }
 
   private void availability(JButton button, Consumer<String> callback, String reason) {

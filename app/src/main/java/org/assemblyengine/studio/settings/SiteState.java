@@ -71,14 +71,23 @@ public record SiteState(
   /// @param receipt for a receipt, its plan and kind as `<plan> <kind>`, so a receipt number the
   ///   engine gives again, after the store was replaced, does not take the old date; empty for a
   ///   plan, whose id names its content
-  /// @param inPlace for a plan Studio confirmed, whether the engine said, in the run that made it,
-  ///   that every cell of its elements already held its block in the world snapshot. That run's
-  ///   findings last only while Studio runs, and without this a plan read "In the world" before a
-  ///   restart and "No cells" after it.
-  public record Dated(long at, DateSource source, String receipt, boolean inPlace) {
+  /// @param inPlace the flag written by earlier versions of Studio, which did not check coverage
+  /// @param inPlaceManifest the exact manifest whose elements the run found already in place, or
+  ///   null. The run used the snapshot and block list named by that manifest.
+  public record Dated(
+      long at, DateSource source, String receipt, boolean inPlace, String inPlaceManifest) {
     public Dated {
       if (at < 0 || source == null || receipt == null)
         throw new IllegalArgumentException("Invalid date");
+      if (inPlaceManifest != null
+          && (!receipt.isEmpty()
+              || source != DateSource.CONFIRMED
+              || !inPlaceManifest.matches("sha256:[0-9a-f]{64}")))
+        throw new IllegalArgumentException("Invalid manifest for plan evidence");
+    }
+
+    public Dated(long at, DateSource source, String receipt, boolean inPlace) {
+      this(at, source, receipt, inPlace, null);
     }
 
     public Dated(long at, DateSource source, String receipt) {

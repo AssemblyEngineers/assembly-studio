@@ -16,12 +16,17 @@ record PlanEvidence(
     String summary) {
   enum CellState {
     EMPTY,
-    /// A plan with no cells of a design that has elements and leaves none: every cell the design
-    /// sets already holds its block in the world snapshot.
+    /// Empty cells with complete positive evidence from the plan's own world snapshot.
     IN_WORLD,
     NO_BLOCK_CHANGES,
     UNKNOWN,
     CHANGES
+  }
+
+  enum Findings {
+    NONE,
+    SOME_IN_PLACE,
+    ALL_IN_PLACE
   }
 
   enum Recovery {
@@ -63,11 +68,10 @@ record PlanEvidence(
 
   /// What the summary says of a plan whose design is already in the world, where Apply is off.
   static final String IN_WORLD =
-      "This design is already in the world. The world snapshot holds every cell it sets, so there"
+      "Already in place. The world snapshot holds every cell set by this plan’s design, so there"
           + " is nothing to apply.";
 
-  static PlanEvidence inspect(
-      PlanInspection.Result result, boolean allInPlace, boolean anyInPlace) {
+  static PlanEvidence inspect(PlanInspection.Result result) {
     var manifest = result.manifest();
     if (manifest == null) {
       return new PlanEvidence(
@@ -76,24 +80,27 @@ record PlanEvidence(
 
     var counts = CellCounts.of(result.cells());
     var cells = counts == null ? CellState.UNKNOWN : counts.state();
-    // An empty design has no cells either. Only the run that made a plan can establish that
-    // everything it declared was already present in its snapshot.
-    if (cells == CellState.EMPTY && allInPlace && !manifest.blocking() && !manifest.releases()) {
-      cells = CellState.IN_WORLD;
-    }
     var summary = new StringBuilder(counts == null ? "Change counts not available" : counts.text());
     manifest.staging().ifPresent(staging -> summary.append('\n').append(stagingText(staging)));
     if (cells == CellState.NO_BLOCK_CHANGES)
       summary.append("\nThis plan contains no block writes or clears.");
     if (manifest.releases()) summary.append("\nThis plan releases elements.");
     return new PlanEvidence(
-        null,
-        false,
-        manifest.blocking(),
-        cells,
-        manifest.releases(),
-        manifest.releases() && anyInPlace,
-        summary.toString());
+        null, false, manifest.blocking(), cells, manifest.releases(), false, summary.toString());
+  }
+
+  /// The catalog can supply findings after the cell inspection. Keep the inspected counts and
+  /// distinguish a release from an empty plan whose elements were all found in place.
+  PlanEvidence withFindings(Findings findings) {
+    if (findings == Findings.NONE) return this;
+    if (releases) {
+      return new PlanEvidence(readProblem, retryRead, blocking, cells, true, true, summary);
+    }
+    if (!blocking && cells == CellState.EMPTY && findings == Findings.ALL_IN_PLACE) {
+      return new PlanEvidence(
+          readProblem, retryRead, false, CellState.IN_WORLD, false, false, summary);
+    }
+    return this;
   }
 
   private static String stagingText(PlanInspection.Staging staging) {
@@ -107,7 +114,9 @@ record PlanEvidence(
   }
 
   boolean drawsNothing() {
-    return readProblem == null && !releases && cells == CellState.EMPTY;
+    return readProblem == null
+        && !releases
+        && (cells == CellState.EMPTY || cells == CellState.IN_WORLD);
   }
 
   String renderReason(String commandReason) {

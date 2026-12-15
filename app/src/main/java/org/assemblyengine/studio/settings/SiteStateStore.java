@@ -226,7 +226,8 @@ public final class SiteStateStore {
                   default -> throw new IllegalArgumentException(source);
                 },
                 receipt,
-                Boolean.TRUE.equals(date.get("inPlace"))));
+                Boolean.TRUE.equals(date.get("inPlace")),
+                date.get("inPlaceManifest") instanceof String version ? version : null));
       } catch (IllegalArgumentException unknown) {
         // A date of a kind this Studio does not know says nothing it can show.
       }
@@ -595,6 +596,7 @@ public final class SiteStateStore {
       saved.put("source", date.source() == SiteState.DateSource.CONFIRMED ? "confirmed" : "seen");
       if (!date.receipt().isEmpty()) saved.put("receipt", date.receipt());
       if (date.inPlace()) saved.put("inPlace", true);
+      if (date.inPlaceManifest() != null) saved.put("inPlaceManifest", date.inPlaceManifest());
       fields.put(id, saved);
     });
     return fields;

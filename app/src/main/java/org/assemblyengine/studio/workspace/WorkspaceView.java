@@ -152,10 +152,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             dirty,
             startup == null || startup.trusted(),
             hasPendingSolve() ? planSolveStep() : null);
-    return current != null
-        ? current
-        : freshness.nextDesignPlan(
-            dirty, planPreparationReason(), toolbarCommands().stream().findFirst().orElse(null));
+    if (current == null)
+      return freshness.nextDesignPlan(
+          dirty, planPreparationReason(), toolbarCommands().stream().findFirst().orElse(null));
+    if (freshness.facts().design(current.id()) != PlanDesignMatch.CONFIRMED) return current;
+    var plan = catalogPlanUse(freshness, current.id());
+    return PlanEvidence.IN_WORLD.equals(planPane.applyReason(plan, null))
+        ? new PlanFreshness.CurrentDesignPlan(
+            current.id(), PlanEvidence.IN_WORLD + "\n" + current.text(), current.nextAction())
+        : current;
   }
 
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
@@ -703,10 +708,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void connectPlanActions() {
     planPane.attachActions(this);
-    planPane.planFindings(id -> savedArtifacts.findings(id, localCommandRuns, site.root()));
-    planPane.world(
-        id -> savedArtifacts.inPlace(id, localCommandRuns, site.root()),
-        id -> savedArtifacts.planWorld(id, usedInputs()));
+    planPane.planFindings(
+        (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
+    planPane.world((id, version) -> savedArtifacts.planWorld(id, version, usedInputs()));
     planPane.records.applicable(this::planApplicable);
     planPane.records.onSelection(
         id -> selectStoredPlan(id, PlanOpening.IN_PLACE, null), this::openReceipt);
@@ -2107,8 +2111,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!nextCommands().contains(id)) return null;
     var freshness = planFreshness();
     var plan = catalogPlanUse(freshness, freshness.facts().newestPlan());
-    // Until its files are read, Apply cannot tell whether a plan changes any cells.
-    return plan.waitingForRead() ? PlanUse.READING_PLAN : planPane.applyReason(plan, null);
+    return plan.waitingForRead() ? PlanUse.READING_PLAN : null;
   }
 
   @Override
@@ -2144,12 +2147,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private List<String> nextCommands() {
     var next = commandFlow(PlanSource.hasErrors(lsp)).next();
-    // A plan with nothing to write or clear has nothing for Render to draw.
     if (!next.contains(CommandFlow.RENDER)) return next;
     var freshness = planFreshness();
-    return catalogPlanUse(freshness, freshness.facts().newestPlan()).omitRender()
-        ? next.stream().filter(id -> !id.equals(CommandFlow.RENDER)).toList()
-        : next;
+    var plan = catalogPlanUse(freshness, freshness.facts().newestPlan());
+    return next.stream()
+        .filter(action ->
+            switch (action) {
+              case CommandFlow.APPLY ->
+                  plan.waitingForRead()
+                      || plan.applyPreflight(planPane.applyReason(plan, null), freshness.catalog())
+                          == null;
+              case CommandFlow.RENDER -> !plan.omitRender();
+              default -> true;
+            })
+        .toList();
   }
 
   /// Whether the engine has checked the design as it stands and found no element in it, which is a
@@ -2930,6 +2941,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     artifactReads.clearSnapshotTick();
+    planPane.refreshPlanRows();
     if (memory != null) {
       var keep = state.remember();
       if (!keep.equals(memory.state().dates())) memory.update(saved -> saved.withDates(keep));
@@ -3080,6 +3092,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (selector.equals(usedInputs().snapshot())) {
             savedArtifacts.recordTick(selector, facts);
             messages.refresh();
+            refreshCommandAvailability();
+            stateChanged.run();
           } else followUsedSnapshot();
         });
   }
