@@ -359,6 +359,96 @@ class ProposalWorkspaceTest {
     assertEquals(GATE, read("gate.ae"));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void checkpointKeepCoalescesOnlyTypingCoveredByTheDecision(boolean typeDuringCopy)
+      throws Exception {
+    var kept = reviewSavedGateEdit();
+    var editor = view.editorPanel();
+    var store = checkpointStore();
+    var later = "# Typed while keeping\n";
+    var edt = ui(Thread::currentThread);
+    synchronized (store) {
+      run("proposal.accept");
+      // acceptForHistory enters the store to validate the checkpoint before acceptReviewed copies.
+      awaitStoreCall(store, "current");
+      if (typeDuringCopy) {
+        var typed = new CompletableFuture<String>();
+        SwingUtilities.invokeLater(() -> {
+          editor.selectedEditor().area().append(later);
+          typed.complete(editor.currentText());
+        });
+        assertEquals(kept + later, awaitInputDuringCopy(typed, edt));
+      }
+    }
+
+    until(() -> !ui(() -> view.proposals().busy()));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(kept, read("gate.ae"));
+    if (typeDuringCopy) {
+      assertEquals(kept + later, ui(editor::currentText));
+      pressSourceHistory("edit.undo", "Undo Typing");
+      assertEquals(kept, ui(editor::currentText));
+      assertEquals(kept, read("gate.ae"));
+      assertFalse(ui(editor::currentDirty));
+    }
+    pressSourceHistory("edit.undo", "Undo Keep changes");
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(GATE, ui(editor::currentText));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void checkpointKeepRefusesAChangedEditorBeforeAdmission(boolean reopenTab) throws Exception {
+    var kept = reviewSavedGateEdit();
+    var editor = view.editorPanel();
+    var controller = view.proposals();
+    var checkpoint = ui(() -> controller.proposal().checkpoint());
+    var original = ui(editor::selectedEditor);
+    var later = "# Typed before admission\n";
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> controller.holdWorkerForTest(release));
+    try {
+      run("proposal.accept");
+      assertTrue(ui(controller::busy));
+      if (reopenTab) {
+        run("file.close-tab");
+        openGateSource();
+        assertNotSame(original, ui(editor::selectedEditor));
+      } else {
+        SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(later));
+      }
+    } finally {
+      release.complete(null);
+    }
+
+    until(() -> !ui(controller::busy));
+    assertTrue(ui(controller::isOpen));
+    assertEquals(checkpoint, ui(() -> controller.proposal().checkpoint()));
+    assertNull(ui(controller::lastAcceptanceForTest));
+    assertEquals(kept, read("gate.ae"));
+    assertEquals(kept + (reopenTab ? "" : later), ui(editor::currentText));
+    assertEquals(
+        "The editor version of gate.ae changed. Review the file again.",
+        ui(() -> view.statusBar().message()));
+  }
+
+  private String reviewSavedGateEdit() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    openGateSource();
+    step("checkpoint.save");
+    var edit = "# Saved for review\n";
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(edit));
+    saveOpenFiles();
+    step("proposal.review");
+    awaitReviewedFiles("gate.ae");
+    assertEquals(GATE + edit, ui(() -> view.proposals().review().files().getFirst().after()));
+    openGateSource();
+    assertNull(reason("proposal.accept"));
+    return GATE + edit;
+  }
+
   private CheckpointStore checkpointStore() throws Exception {
     var proposal = ui(() -> view.proposals().proposal());
     var storeField = Proposal.class.getDeclaredField("store");

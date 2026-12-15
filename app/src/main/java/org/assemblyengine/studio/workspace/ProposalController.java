@@ -2301,24 +2301,32 @@ final class ProposalController implements AutoCloseable {
   private void keepCheckpoint(Decision decision) {
     var owner = proposal;
     var published = decision.comparison();
+    var paths = published.files().stream().map(file -> Path.of(file.path())).toList();
     boolean agent = decision.view().agentReview();
     // The check can become usable between publishing Review and pressing Keep. Give history the
     // address request while the accepted files still describe that check.
     if (!agent) present(() -> loadAddressesBeforeKeep(published));
-    checkpointStep(
-        () -> checkpoints.accept(owner, published),
+    keepWithEditorApproval(
+        paths,
+        Set.copyOf(paths),
+        () ->
+            approval -> {
+              approval.reserve();
+              return checkpoints.accept(owner, published);
+            },
         kept -> {
           if (!agent) present(() -> loadAcceptedAddresses(published));
-          history.remember(owner, kept, List.of());
+          history.remember(owner, kept.value(), List.of(), kept.admission());
           closeReview();
           decided(agent, "Changes kept.");
         },
-        this::acceptFailed);
+        this::keepFailed);
   }
 
-  private void acceptFailed(Throwable problem) {
+  private void keepFailed(Throwable problem) {
     endReviewDecision();
-    if (problem instanceof CheckpointStore.StaleReview)
+    if (problem instanceof KeepEditorChanged) refreshAfterKeepRefusal(problem);
+    else if (problem instanceof CheckpointStore.StaleReview)
       reviewProblem(
           "The saved files don’t match this comparison. Refresh Review and try again.",
           problem.getMessage(),
@@ -2352,8 +2360,7 @@ final class ProposalController implements AutoCloseable {
 
   private void keepFiles(Decision decision) {
     var owner = proposal;
-    keepFileStep(
-        decision, () -> checkpoints.prepareFileKeep(owner, decision), this::keepFilesFailed);
+    keepFileStep(decision, () -> checkpoints.prepareFileKeep(owner, decision), this::keepFailed);
   }
 
   private void keepFileStep(
@@ -2373,7 +2380,7 @@ final class ProposalController implements AutoCloseable {
         });
     for (var file : decision.comparison().compared().referencedData().keySet())
       historyFiles.add(Path.of(file));
-    keepFileStep(
+    keepWithEditorApproval(
         paths,
         Set.copyOf(historyFiles),
         prepare,
@@ -2397,17 +2404,10 @@ final class ProposalController implements AutoCloseable {
     decided(decision.view().agentReview(), says);
   }
 
-  private void keepFilesFailed(Throwable failure) {
-    if (failure instanceof KeepEditorChanged) {
-      endReviewDecision();
-      refreshAfterKeepRefusal(failure);
-    } else acceptFailed(failure);
-  }
-
   private void changeKeep(boolean redo) {
     if (!(keepChange(redo) instanceof KeepDecision decision)) return;
     var owner = proposal;
-    keepFileStep(
+    keepWithEditorApproval(
         List.of(Path.of(decision.file().path())),
         Set.of(),
         () -> prepareKeepChange(owner, decision)::commit,
@@ -2415,7 +2415,7 @@ final class ProposalController implements AutoCloseable {
         failure -> keepChangeFailed(decision, failure));
   }
 
-  private <T> void keepFileStep(
+  private <T> void keepWithEditorApproval(
       List<Path> paths,
       Set<Path> historyFiles,
       ProposalWork.Operation<PreparedKeep<T>> prepare,

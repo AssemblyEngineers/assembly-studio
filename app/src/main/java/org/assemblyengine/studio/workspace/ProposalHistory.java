@@ -112,11 +112,12 @@ final class ProposalHistory {
       return;
     }
     Map<Path, DraftMark> draftBoundaries = Map.of();
-    if (!decision.solve()
+    // Only a live admission establishes where the typing covered by the draft ends.
+    if (admission != null
+        && !decision.solve()
         && draft != null
         && decision.files().before().id() == draft.checkpoint()) {
-      if (admission == null) editor.coalesceAcceptedDraft(files, draft.boundaries());
-      else draftBoundaries = draft.boundaries();
+      draftBoundaries = draft.boundaries();
       draft = null;
     }
 
