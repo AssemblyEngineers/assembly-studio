@@ -11,7 +11,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,9 +26,11 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -39,6 +43,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -57,21 +63,8 @@ class FindingRepairNavigationTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "Install the pinned Engine runtime");
     var root = makeSite();
-    var preferences = EarthworksSite.preferences(directory.resolve("state"), root, null, engine);
-    preferences.setSiteContext(
-        root,
-        EarthworksSite.digest(root.resolve(".ae/snapshots")),
-        EarthworksSite.digest(root.resolve(".ae/registry")));
     var site = DemoSite.openLocal(root);
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          var workspace =
-              new WorkspaceView(site, ignored -> {}, ignored -> {}, () -> {}, preferences);
-          workspace.setSize(1440, 900);
-          layout(workspace);
-          return workspace;
-        });
+    var view = openWorkspace(site, engine, theme, 1440, 900);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> view.editorPanel().open(WEST));
@@ -88,7 +81,7 @@ class FindingRepairNavigationTest {
       navigate(view, "F8", WEST, 3);
       navigate(view, "shift F8", MID, 6);
       checkSourceLinks(view);
-      capture(view, theme);
+      capture(view, "finding-repair-" + theme.name().toLowerCase(Locale.ROOT));
       recheckMovedToken(view, site.lsp());
       verifyCodeAction(view, site.lsp(), root);
     } finally {
@@ -96,7 +89,156 @@ class FindingRepairNavigationTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void retainedPreviewWarningFitsBesideAnOpenFindingsDrawer(Theme theme) throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(engine), "Install the pinned Engine runtime");
+    var root = makeSiteInputs();
+    writePier(root.resolve(EAST), "east", 1, "", "minecraft:stone");
+    var site = DemoSite.openLocal(root);
+    var view = openWorkspace(site, engine, theme, 960, 640);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        view.editorPanel().open(EAST);
+        view.run("view.findings");
+        View3dPaneTest.startHeadless(view.view3dPane());
+      });
+      View3dPaneTest.awaitFrame(view.view3dPane());
+      await(
+          () ->
+              EAST.equals(view.editorPanel().currentFile())
+                  && view.localScene().offeringAssets()
+                  && view.sceneLayers().designCells() == DesignCells.CURRENT
+                  && site.lsp().designCurrent(),
+          "The checked design is visible before the edit");
+      long firstCompile = site.lsp().completedDesignCheck().orElseThrow().compile();
+      var original = edt(view.editorPanel()::currentText);
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append("\n@"));
+      var bar = edt(() -> assertInstanceOf(JComponent.class, named(view, "previewOlderBar")));
+      await(
+          () ->
+              !site.lsp().checkingDesign()
+                  && bar.isVisible()
+                  && warningCaption(bar).getText().startsWith("Shapes and cells ")
+                  && view.view3dPane().blockingFindingUnavailable() == null,
+          "The retained drawing has a blocking finding");
+      assertTrue(edt(() -> checkWarningLayout(view, bar, 960, 640)));
+      capture(view, "older-preview-compact-" + theme.id());
+      assertFalse(edt(() -> checkWarningLayout(view, bar, 1440, 900)));
+      capture(view, "older-preview-wide-" + theme.id());
+      SwingUtilities.invokeAndWait(() -> checkWarningLayout(view, bar, 960, 640));
+      openWarningFindingWithKeyboard(view, bar);
+      String revised = original.replace("max = [1, 1, 1]", "max = [1, 2, 1]");
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().selectedEditor().area().setText(revised));
+      await(
+          () ->
+              site.lsp().designCurrent()
+                  && site.lsp().completedDesignCheck().orElseThrow().compile() > firstCompile,
+          "The revised design passes a new Engine check");
+      await(
+          () -> view.sceneLayers().designCells() == DesignCells.CURRENT && !bar.isVisible(),
+          "The warning clears when the current cells arrive");
+      capture(view, "older-preview-current-" + theme.id());
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private WorkspaceView openWorkspace(
+      DemoSite site, Path engine, Theme theme, int width, int height) throws Exception {
+    var root = site.root();
+    var preferences = EarthworksSite.preferences(directory.resolve("state"), root, null, engine);
+    preferences.setSiteContext(
+        root,
+        EarthworksSite.digest(root.resolve(".ae/snapshots")),
+        EarthworksSite.digest(root.resolve(".ae/registry")));
+    return edt(() -> {
+      StudioTheme.install(theme);
+      var workspace = new WorkspaceView(site, ignored -> {}, ignored -> {}, () -> {}, preferences);
+      workspace.setSize(width, height);
+      layout(workspace);
+      return workspace;
+    });
+  }
+
+  private static boolean checkWarningLayout(
+      WorkspaceView view, JComponent bar, int width, int height) {
+    view.setSize(width, height);
+    layout(view);
+    assertEquals(bar.getPreferredSize().height, bar.getHeight());
+    var caption = warningCaption(bar);
+    var action = assertInstanceOf(JButton.class, named(bar, "previewOlderSource"));
+    assertTrue(caption.getText().endsWith(" from before your last change"), caption.getText());
+    assertEquals(caption.getText(), caption.getAccessibleContext().getAccessibleName());
+    assertEquals(
+        caption.getToolTipText(), caption.getAccessibleContext().getAccessibleDescription());
+    assertTrue(caption.getToolTipText().endsWith(" update when you fix the finding."));
+    assertTrue(new Rectangle(bar.getSize()).contains(caption.getBounds()));
+    assertTrue(new Rectangle(bar.getSize()).contains(action.getBounds()));
+    assertFalse(action.getBounds().intersects(caption.getBounds()));
+    assertEquals(action.getPreferredSize(), action.getSize());
+    assertTrue(bar.isOpaque());
+    assertEquals(StudioTheme.color("warning-bg"), bar.getBackground());
+    assertEquals(StudioTheme.color("warning-text"), caption.getForeground());
+    var preview = view.view3dPane();
+    int warningBottom = SwingUtilities.convertPoint(bar, 0, bar.getHeight(), preview).y;
+    assertEquals(warningBottom, preview.editBounds().y);
+    assertTrue(preview.editBounds().height > bar.getHeight());
+    assertTrue(view.allFindings().surface().getHeight() > 0);
+    return wrapsWithoutClipping(caption);
+  }
+
+  private static JTextArea warningCaption(JComponent bar) {
+    return assertInstanceOf(JTextArea.class, named(bar, "previewOlderCaption"));
+  }
+
+  private static boolean wrapsWithoutClipping(JTextArea caption) {
+    try {
+      var last = caption.modelToView2D(caption.getDocument().getLength());
+      assertTrue(last.getX() <= caption.getWidth(), last.toString());
+      assertTrue(last.getMaxY() <= caption.getHeight(), last.toString());
+      return last.getY() > caption.modelToView2D(0).getY();
+    } catch (BadLocationException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void openWarningFindingWithKeyboard(WorkspaceView view, JComponent bar)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var button = assertInstanceOf(JButton.class, named(bar, "previewOlderSource"));
+      assertEquals("scene.open-blocking-finding", button.getClientProperty("studio.actionId"));
+      assertEquals("Show finding", button.getAccessibleContext().getAccessibleName());
+      assertTrue(button.isFocusable());
+      view.editorPanel().selectedEditor().area().setCaretPosition(0);
+      for (int phase : List.of(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)) {
+        var event = new KeyEvent(button, phase, 0, 0, KeyEvent.VK_SPACE, ' ');
+        var key = KeyStroke.getKeyStrokeForEvent(event);
+        var binding = button.getInputMap(JComponent.WHEN_FOCUSED).get(key);
+        assertTrue(
+            SwingUtilities.notifyAction(button.getActionMap().get(binding), key, event, button, 0));
+      }
+    });
+    await(
+        () ->
+            view.editorPanel().selectedEditor().area().getCaretPosition()
+                == view.editorPanel().currentText().lastIndexOf('@'),
+        "The warning's focused button goes to the blocking finding");
+  }
+
   private Path makeSite() throws Exception {
+    var root = makeSiteInputs();
+    writePier(root.resolve(EAST), "east", 1, "# 🌉\n", "minecraft:stnoe");
+    writePier(root.resolve("b-other.ae"), "other", 2, "", "minecraft:drit");
+    writePier(root.resolve(MID), "middle", 3, "# 🌉\n\n\n", "minecraft:stnoe");
+    writePier(root.resolve(WEST), "west", 4, "", "minecraft:stnoe");
+    return root;
+  }
+
+  private Path makeSiteInputs() throws Exception {
     var fixture =
         TestEngine.projectRoot().resolve("app/src/test/resources/contracts/plan-directory/one-box");
     var root = Files.createDirectory(directory.resolve("site")).toRealPath();
@@ -105,10 +247,6 @@ class FindingRepairNavigationTest {
       var input = EarthworksSite.inputFile(fixture.resolve(member));
       Files.copy(input, Files.createDirectories(root.resolve(member)).resolve(input.getFileName()));
     }
-    writePier(root.resolve(EAST), "east", 1, "# 🌉\n", "minecraft:stnoe");
-    writePier(root.resolve("b-other.ae"), "other", 2, "", "minecraft:drit");
-    writePier(root.resolve(MID), "middle", 3, "# 🌉\n\n\n", "minecraft:stnoe");
-    writePier(root.resolve(WEST), "west", 4, "", "minecraft:stnoe");
     return root;
   }
 
@@ -291,7 +429,7 @@ class FindingRepairNavigationTest {
         .orElse(null);
   }
 
-  private static void capture(WorkspaceView view, Theme theme) throws Exception {
+  private static void capture(WorkspaceView view, String name) throws Exception {
     var image =
         edt(() -> {
           layout(view);
@@ -311,12 +449,7 @@ class FindingRepairNavigationTest {
           return frame;
         });
     var output = Files.createDirectories(Path.of(System.getProperty("studio.screenshots")));
-    ImageIO.write(
-        image,
-        "png",
-        output
-            .resolve("finding-repair-" + theme.name().toLowerCase(Locale.ROOT) + ".png")
-            .toFile());
+    ImageIO.write(image, "png", output.resolve(name + ".png").toFile());
   }
 
   private static void layout(Component component) {

@@ -958,7 +958,7 @@ public class View3dPaneTest {
         pane[0].setSize(460, 480);
         layoutAll(pane[0]);
         assertEquals("3D X 16.5 Y 2.5 Z 6.5   Distance 26", pane[0].readoutText());
-        assertFalse(find(pane[0], JLabel.class, "Cells from before your last change").isVisible());
+        assertFalse(named(pane[0], "previewOlderBar").isVisible());
         String note =
             "Checking designs, world tiles and the selected plan. ".repeat(3).stripTrailing();
         pane[0].notice(note);

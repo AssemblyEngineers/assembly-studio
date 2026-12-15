@@ -175,11 +175,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final PaneContent opening =
       PaneContent.fill(new EmptyState("axes", null, openingText, openingStop));
   private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
-  private final JLabel checkedCaption = olderCellsCaption();
-  // A warning background keeps the caption readable over any scene. When a check blocks the
-  // preview from updating, the link leads to its findings.
-  private final JButton checkedSource = Buttons.link("Show finding", Buttons.Height.COMPACT);
-  private final JPanel checkedBar = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+  private final OlderPreviewNotice checkedBar =
+      new OlderPreviewNotice(this::previewContentWidth, this::showCheckedFinding);
   private final AtomicBoolean captionQueued = new AtomicBoolean();
   private final GroundPaths groundPaths = new GroundPaths();
   private final OutlineLayer outlines = new OutlineLayer();
@@ -1212,26 +1209,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
         };
     sceneCard.setOpaque(false);
-    checkedBar.setName("previewOlderBar");
-    checkedBar.setOpaque(true);
-    StudioTheme.bg(checkedBar, "warning-bg");
-    checkedBar.setBorder(
-        Ui.pad(
-            StudioTheme.px("space-4"),
-            PaneContent.inset(),
-            StudioTheme.px("space-4"),
-            PaneContent.inset()));
-    StudioTheme.fg(checkedCaption, "warning-text");
-    checkedCaption.setIcon(Icons.get("warning"));
-    checkedCaption.setIconTextGap(StudioTheme.px("space-6"));
-    checkedBar.add(checkedCaption, BorderLayout.CENTER);
-    checkedSource.setName("previewOlderSource");
-    checkedSource.addActionListener(e -> {
-      if (blockingFindingUnavailable() == null) openBlockingFinding();
-      else if (actions != null) MenuBars.dispatch(actions, "view.findings");
-    });
-    checkedBar.add(checkedSource, BorderLayout.EAST);
-    checkedBar.setVisible(false);
     StudioTheme.bg(sceneTools, "surface-header");
     outlineSetupNotice.setName("previewOutlineSetup");
     outlineSetupNotice.setBorder(Ui.pad(0, PaneContent.inset(), 0, 0));
@@ -2832,30 +2809,42 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         cells == SceneSource.DesignCells.OLDER
             || cells == SceneSource.DesignCells.CURRENT && olderBinding;
     boolean oldShapes = olderBinding && outlines.visible();
-    olderCaption(checkedCaption, oldCells, oldShapes, engineStarting, designState());
     boolean older = failure == null && !emptyState.isVisible() && (oldCells || oldShapes);
-    checkedCaption.setVisible(older);
+    var caption =
+        older
+            ? OlderPreviewNotice.Caption.describing(
+                oldCells, oldShapes, engineStarting, designState())
+            : null;
+    checkedBar.present(caption, checkedFindingLink());
+  }
+
+  private int previewContentWidth() {
+    var insets = getInsets();
+    return getWidth() - insets.left - insets.right;
+  }
+
+  private OlderPreviewNotice.FindingLink checkedFindingLink() {
     // While the engine starts there is no finding behind the drawing, only the wait.
-    checkedSource.setVisible(!engineStarting && actions != null);
-    checkedSource.setText(blockingFindingUnavailable() == null ? "Show finding" : "Show findings");
-    if (older != checkedBar.isVisible()) {
-      checkedBar.setVisible(older);
-      revalidate();
+    if (engineStarting || actions == null) return null;
+    return blockingFindingUnavailable() == null
+        ? OlderPreviewNotice.FindingLink.BLOCKING
+        : OlderPreviewNotice.FindingLink.ALL;
+  }
+
+  private void showCheckedFinding() {
+    switch (checkedFindingLink()) {
+      case BLOCKING -> openBlockingFinding();
+      case ALL -> MenuBars.dispatch(actions, "view.findings");
+      case null -> {}
     }
   }
 
-  /// While the engine starts, the drawing is from its last check, not older than a change of the
-  /// builder's: switching or restarting the engine is no edit.
+  /// Applies the shared caption to the label used by Top and Side.
   static void olderCaption(
       JLabel caption, boolean cells, boolean shapes, boolean starting, DesignState state) {
-    String subject = shapes ? cells ? "Shapes and cells" : "Shapes" : "Cells";
-    if (starting) {
-      caption.setText(subject + " from the last check while the engine starts");
-      caption.setToolTipText(subject + " update when the engine is ready.");
-      return;
-    }
-    caption.setText(subject + " from before your last change");
-    caption.setToolTipText(state.olderTooltip(subject));
+    var copy = OlderPreviewNotice.Caption.describing(cells, shapes, starting, state);
+    caption.setText(copy.text());
+    caption.setToolTipText(copy.help());
   }
 
   /// Draws a selected plan's cells in Top and Side in place of the design's.

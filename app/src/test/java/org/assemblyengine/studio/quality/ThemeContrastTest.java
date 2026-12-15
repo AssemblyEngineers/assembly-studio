@@ -38,9 +38,9 @@ class ThemeContrastTest {
       surfaces.add(severity + "-bg");
       assertReadable(severity + "-text", surfaces);
     }
-    var infoSurfaces = new java.util.ArrayList<>(INTERFACE_SURFACES);
-    infoSurfaces.add("info-bg");
-    assertReadable("accent-text", infoSurfaces);
+    var linkSurfaces = new java.util.ArrayList<>(INTERFACE_SURFACES);
+    linkSurfaces.addAll(List.of("info-bg", "warning-bg"));
+    assertReadable("accent-text", linkSurfaces);
   }
 
   @Test
