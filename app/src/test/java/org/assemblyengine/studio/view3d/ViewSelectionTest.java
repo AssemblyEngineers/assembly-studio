@@ -65,6 +65,9 @@ class ViewSelectionTest {
     var comparison = situation(ViewMode.SCENE, true, false, 500);
     assertEquals(Sight.IN, selection.sight(plan, box -> Sight.OUT, () -> true));
     assertEquals(Sight.IN, selection.sight(comparison, box -> Sight.OUT, () -> true));
+
+    selection.unseen().add("post", POST);
+    assertEquals("post", selection.visibility(slice, box -> Sight.IN, () -> true).footerName());
   }
 
   @Test

@@ -222,8 +222,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void refreshSelectionBounds() {
-    var frame = selection.sliceFrame();
-    slices.selectionBounds(frame.cells(), frame.context(), frame.footprint());
+    slices.selectionBounds(selection.sliceFrame());
     refreshEmptyState();
     refreshOutOfView();
   }
@@ -809,6 +808,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public String selectionOutOfView() {
     var sight = selection.sight(selectionSituation(), this::sceneSight, slices::selectionOutOfView);
     return sight.outOfView() ? selection.name() : null;
+  }
+
+  /// Whether the slice's only representation of the selection is turned off.
+  public boolean sliceSelectionHiddenByOutlines() {
+    return (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)
+        && slices.selectionHiddenByOutlines();
   }
 
   /// Why the overlay's Show and Dismiss commands are unavailable, or null when they can run. A

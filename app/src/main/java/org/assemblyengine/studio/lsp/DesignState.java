@@ -34,6 +34,14 @@ public final class DesignState {
     NONE
   }
 
+  /// What a slice can draw from declarations when it has no compiled cell source.
+  public enum OutlinePreview {
+    NONE,
+    HERE,
+    ELSEWHERE,
+    HIDDEN
+  }
+
   /// The solve standing, which is one thing for a design. A source that does not compile outranks
   /// every other standing, because nothing can be solved until it does.
   public enum Standing {
@@ -257,12 +265,25 @@ public final class DesignState {
   /// The sentence under the preview, or empty when there is nothing to add. Inside a Review it says
   /// nothing, because the Review speaks for what is drawn.
   public Optional<String> preview() {
+    return preview(OutlinePreview.NONE);
+  }
+
+  /// An outline can be drawn without a reading of compiled cells. Its presence cannot establish
+  /// whether the design compiled to an empty result.
+  public Optional<String> preview(OutlinePreview outlines) {
     if (facts.reviewOpen()) return Optional.empty();
     if (facts.engine() == Engine.OFF) return Optional.of("Start the engine to preview the design.");
     if (facts.engine() == Engine.CHECKING) return Optional.empty();
     if (standing == Standing.BROKEN_SOURCE)
       return hasCells() ? Optional.empty() : Optional.of(blocked(facts.blockingFile()));
-    if (!hasCells()) return Optional.of(noCells());
+    if (!hasCells())
+      return Optional.of(
+          switch (outlines) {
+            case HERE -> "Showing design outlines. No compiled cells are shown.";
+            case ELSEWHERE -> "No design outlines here. No compiled cells are shown.";
+            case HIDDEN -> "Design outlines are hidden. No compiled cells are shown.";
+            case NONE -> noCells();
+          });
     if (facts.cells() == Cells.ELSEWHERE)
       return Optional.of(
           switch (standing) {

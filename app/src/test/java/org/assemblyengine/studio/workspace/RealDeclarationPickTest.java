@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -11,6 +12,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
@@ -21,6 +23,9 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
@@ -33,6 +38,7 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -45,6 +51,9 @@ class RealDeclarationPickTest {
   private static final String PREFIX = "platform_east_leg_";
   private static final String REGISTRY =
       "0fd2c7aea8b8fe911e218e2fc73dfbda98a8421aa3bb9d315ae9e4d4804c40e0";
+  private static final Dimension WINDOW = new Dimension(1440, 900);
+  private static final String OUTLINES_ONLY =
+      "Showing design outlines. No compiled cells are shown.";
 
   @TempDir Path temporary;
 
@@ -55,16 +64,10 @@ class RealDeclarationPickTest {
     var root = materializeYard();
     var site = DemoSite.openLocal(root);
     var session = (LanguageServerSession) site.lsp();
-    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
-    preferences.setSiteTrust(root, true);
-    var view =
-        edt(() -> {
-          StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
-        });
+    var view = openWorkspace(site, engine);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      connect(session, engine, root);
+      selectBlockList(session);
       var pane = edt(() -> WorkspaceTestSupport.component(view, View3dPane.class));
       awaitState(
           () -> new SliceSource.Extent(34, 63, 99, 42, 70, 107).equals(pane.outlinesExtent()),
@@ -86,9 +89,189 @@ class RealDeclarationPickTest {
     }
   }
 
-  private static void connect(LanguageServerSession session, Path engine, Path root)
-      throws Exception {
-    session.connect(List.of(engine.toString(), "serve"), root);
+  @Test
+  void aWorldFreeRailYardDescribesTheOutlinesAndRevealsOnlyOnRequest() throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
+    var root = materializeYard();
+    var site = DemoSite.openLocal(root);
+    var session = (LanguageServerSession) site.lsp();
+    var view = openWorkspace(site, engine);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      selectBlockList(session);
+      var pane = edt(view::view3dPane);
+      awaitState(pane::hasSceneDeclarationsToPick, "current declaration addresses", 30);
+      SwingUtilities.invokeAndWait(() -> selectNorthwestInScene(view, pane));
+      awaitMembers(view, PREFIX + "nw");
+      awaitState(pane::hasSceneDeclarationsToPick, "declaration addresses in the open design", 30);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(DESIGN + ":6", view.caretPlace());
+        pickSouthwestInTop(view);
+      });
+      awaitMembers(view, PREFIX + "sw");
+      SwingUtilities.invokeAndWait(() -> assertOutlineOnly(pane));
+      ReviewScreenshotTest.shootEveryTheme("rail-yard-top-outlines", view, WINDOW);
+      checkSideReveal(view, pane);
+      SwingUtilities.invokeAndWait(() -> checkTopReveal(view));
+      assertNull(session.context().orElseThrow().snapshot());
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private WorkspaceView openWorkspace(DemoSite site, Path engine) throws Exception {
+    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
+    preferences.setSiteTrust(site.root(), true);
+    preferences.setEnginePath(engine);
+    return edt(() -> {
+      StudioTheme.install(Theme.DARK);
+      return new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
+    });
+  }
+
+  private static void selectNorthwestInScene(WorkspaceView view, View3dPane pane) {
+    view.run("view.inspector");
+    view.setSize(WINDOW);
+    layout(view);
+    var camera = new Camera(34.5, 67.5, 99.5, 0, 0.25, 20);
+    pane.moveTo(camera);
+    var pixel = project(pane, 34.5, 67.5, 99.5);
+    assertTrue(pane.editBounds().contains(pixel), pixel.toString());
+    click(pane, pixel);
+    assertEquals(camera, pane.camera());
+  }
+
+  private static void pickSouthwestInTop(WorkspaceView view) {
+    view.run("scene.mode-plan");
+    layout(view);
+    var slice = view.previewSlice();
+    slice.setLayerY(66);
+    slice.setSectionZ(103);
+    click(slice, slicePoint(slice, 34.5, 66.5, 107.5));
+    assertEquals(PREFIX + "sw", slice.selected());
+    assertEquals(66, slice.layerY());
+  }
+
+  private static void checkSideReveal(WorkspaceView view, View3dPane pane) throws Exception {
+    var deck =
+        edt(() -> {
+          view.run("scene.mode-elevation");
+          layout(view);
+          var slice = view.previewSlice();
+          assertEquals(103, slice.sectionZ());
+          var deckPixel = slicePoint(slice, 38.5, 70.5, 103.5);
+          click(slice, deckPixel);
+          assertEquals("platform_east", slice.selected());
+          assertOutlineOnly(pane);
+          view.reveal(PREFIX + "nw");
+          return deckPixel;
+        });
+    awaitMembers(view, PREFIX + "nw");
+    ReviewScreenshotTest.shootEveryTheme("rail-yard-side-selection-outside", view, WINDOW);
+    SwingUtilities.invokeAndWait(() -> {
+      var slice = view.previewSlice();
+      var camera = pane.camera();
+      assertEquals(103, slice.sectionZ());
+      assertEquals(deck, slicePoint(slice, 38.5, 70.5, 103.5));
+      assertSelectionReveal(view, "is outside Z 103. Show it at Z 99.");
+      assertEquals(99, slice.sectionZ());
+      slicePoint(slice, 34, 66, 99);
+      slicePoint(slice, 35, 70, 100);
+      assertEquals(66, slice.layerY());
+      assertEquals(camera, pane.camera());
+      assertEquals(PREFIX + "nw", slice.selected());
+      assertNull(selectionAction(pane));
+      assertOutlineOnly(pane);
+    });
+    ReviewScreenshotTest.shootEveryTheme("rail-yard-side-selection-revealed", view, WINDOW);
+  }
+
+  private static void checkTopReveal(WorkspaceView view) {
+    var pane = view.view3dPane();
+    var slice = view.previewSlice();
+    var camera = pane.camera();
+    view.run("scene.mode-plan");
+    layout(view);
+    assertEquals(66, slice.layerY());
+    slice.setLayerY(70);
+    assertTrue(slice.hasOutlineInSlice(), "The deck is still on this layer");
+
+    view.run("scene.toggle-outlines");
+    assertFalse(slice.hasOutlineInSlice());
+    assertNull(selectionAction(pane));
+    assertNotNull(visibleLabel(pane, "Design outlines are hidden. No compiled cells are shown."));
+    assertEquals("Design outlines are hidden.", view.unavailableReason("view.show-selection"));
+    view.run("view.show-selection");
+    assertEquals(70, slice.layerY());
+    assertFalse(pane.outlinesShown());
+
+    view.run("scene.toggle-outlines");
+    assertEquals(70, slice.layerY());
+    assertSelectionReveal(view, "is outside Y 70. Show it at Y 69.");
+    assertEquals(69, slice.layerY());
+    slicePoint(slice, 34, 69, 99);
+    slicePoint(slice, 35, 70, 100);
+    assertEquals(99, slice.sectionZ());
+    assertEquals(camera, pane.camera());
+    assertEquals(PREFIX + "nw", slice.selected());
+    assertNull(selectionAction(pane));
+    assertOutlineOnly(pane);
+  }
+
+  private static void awaitMembers(WorkspaceView view, String name) throws Exception {
+    awaitState(
+        () -> {
+          var members = view.elementInspector().currentMembers();
+          return members != null && name.equals(members.members().element().name());
+        },
+        "Inspector members for " + name,
+        30);
+  }
+
+  private static void assertOutlineOnly(View3dPane pane) {
+    assertTrue(pane.sliceView().hasOutlineInSlice());
+    assertTrue(pane.sliceView().visible().isEmpty());
+    assertNotNull(visibleLabel(pane, OUTLINES_ONLY), OUTLINES_ONLY);
+    assertNull(visibleLabel(pane, "The shapes make no cells."));
+  }
+
+  private static void assertSelectionReveal(WorkspaceView view, String direction) {
+    var pane = view.view3dPane();
+    layout(view);
+    var notice = (JLabel) visible(pane, c -> "previewOutOfView".equals(c.getName()));
+    assertNotNull(notice, direction);
+    assertTrue(notice.getText().endsWith(direction), notice.getText());
+    var button = selectionAction(pane);
+    assertNotNull(button);
+    assertEquals("view.show-selection", button.getClientProperty("studio.actionId"));
+    assertTrue(button.isFocusable());
+    assertTrue(button.getWidth() > 0);
+    assertEquals(button.getSize(), button.getVisibleRect().getSize());
+    assertNull(view.unavailableReason("view.show-selection"));
+    button.doClick(0);
+  }
+
+  private static JButton selectionAction(View3dPane pane) {
+    return (JButton) visible(pane, c -> "previewShowSelection".equals(c.getName()));
+  }
+
+  private static Component visibleLabel(View3dPane pane, String text) {
+    return visible(pane, c -> c instanceof JLabel label && text.equals(label.getText()));
+  }
+
+  private static Component visible(Component component, Predicate<Component> matches) {
+    if (!component.isVisible()) return null;
+    if (matches.test(component)) return component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var match = visible(child, matches);
+        if (match != null) return match;
+      }
+    return null;
+  }
+
+  private static void selectBlockList(LanguageServerSession session) throws Exception {
     EngineWaits.awaitResponsive(session, 30);
     session
         .setContext(LanguageContext.Change.KEEP, LanguageContext.Change.select(REGISTRY))

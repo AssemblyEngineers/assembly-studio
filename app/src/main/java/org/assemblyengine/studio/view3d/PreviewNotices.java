@@ -332,7 +332,10 @@ final class PreviewNotices {
 
   private Component selectionNotice(Context context) {
     if (selectionName == null) return null;
-    if (context.sliced() && slices.selectionOutsideSlice(selectionName) != null) {
+    // With only declarations to draw, the selected outline's cut is the useful destination.
+    if (context.sliced()
+        && !slices.selectionUsesOutlineOnly()
+        && slices.selectionOutsideSlice(selectionName) != null) {
       // An outline can be outside the cut even when its cells come from another element.
       if (showSolveOwner(context)) return solveBar;
       var recovery = context.hasTools() ? slices.sliceRecoveryNotice() : null;

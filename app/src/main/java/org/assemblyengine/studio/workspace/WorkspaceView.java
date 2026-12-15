@@ -3747,6 +3747,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // A visible out-of-view notice already identifies a frameable selection.
     if (view3d.selectionOutOfView() != null) return null;
     if (selection.current() == null) return "Select an element or plan to show in the preview.";
+    if (view3d.sliceSelectionHiddenByOutlines()) return "Design outlines are hidden.";
     // Framed but hidden by the cutaway or the design layer is not in view: Show in view is how
     // the builder learns what hides it.
     if (selectionHidden()) return null;

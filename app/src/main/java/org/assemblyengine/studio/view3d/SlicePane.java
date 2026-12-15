@@ -31,6 +31,7 @@ import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.DesignState.Cells;
 import org.assemblyengine.studio.lsp.DesignState.Engine;
+import org.assemblyengine.studio.lsp.DesignState.OutlinePreview;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
@@ -142,6 +143,7 @@ final class SlicePane extends StudioPanel {
   private Consumer<java.awt.Graphics2D> grips;
   private SliceSource.Extent selectedBounds;
   private SliceSource.Extent selectionFrame;
+  private boolean selectedOutline;
   // The views the builder already holds a frame in. A view is framed once, on its first arrival or
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
@@ -159,10 +161,11 @@ final class SlicePane extends StudioPanel {
     grips = painter;
   }
 
-  void selectionBounds(SliceSource.Extent bounds, SliceSource.Extent frame, boolean footprint) {
-    selectedBounds = bounds;
-    selectionFrame = frame;
-    footprintSelected = footprint;
+  void selectionBounds(ViewSelection.SliceFrame frame) {
+    selectedBounds = frame.bounds();
+    selectionFrame = frame.context();
+    footprintSelected = frame.footprint();
+    selectedOutline = frame.outline();
     refresh(true);
     view.repaint();
   }
@@ -688,7 +691,7 @@ final class SlicePane extends StudioPanel {
   /// Whether the selection is entirely outside the frame the builder holds, which the view never
   /// moves for them.
   boolean selectionOutOfView() {
-    if (closed || planShowing || showingEmpty) return false;
+    if (!canFrameSelection() || showingEmpty) return false;
     if (selectionCut() != null) return true;
     if (view.getWidth() <= 0 || view.getHeight() <= 0) return false;
     var pixels = selectionPixels();
@@ -719,11 +722,24 @@ final class SlicePane extends StudioPanel {
 
   /// Show in view: puts the selection's slice in the view and frames it, as the builder asked.
   void showSelection() {
-    if (selectedBounds == null || planShowing) return;
+    if (!canFrameSelection()) return;
     var target = selectionCut();
     if (target != null) showCut(target);
     view.fitBounds(box(selectionFrame != null ? selectionFrame : selectedBounds));
     framedModes.add(view.mode());
+  }
+
+  boolean selectionUsesOutlineOnly() {
+    return selectedOutline && source == null;
+  }
+
+  boolean selectionHiddenByOutlines() {
+    return !planShowing && selectionUsesOutlineOnly() && !outlines.shown();
+  }
+
+  private boolean canFrameSelection() {
+    // A different cut cannot reveal an outline that the builder has turned off.
+    return !closed && !planShowing && selectedBounds != null && !selectionHiddenByOutlines();
   }
 
   void fit() {
@@ -1354,7 +1370,7 @@ final class SlicePane extends StudioPanel {
       boolean findingWithoutCells,
       boolean showOlder,
       boolean showRecovery) {
-    var sentence = state.preview();
+    var sentence = state.preview(outlinePreview());
     var hiddenRole = hiddenRole(sliceRoles);
     boolean filtered = hiddenRole != null && !stopped && !drawing && !updating && !findings;
     if (filtered) {
@@ -1371,6 +1387,12 @@ final class SlicePane extends StudioPanel {
         (filtered || showEmptyLayer) && sentence.isPresent() && !showingEmpty);
     recoveryActions.setVisible(showRecovery);
     return new LayerNotice(sentence, showRecovery);
+  }
+
+  private OutlinePreview outlinePreview() {
+    if (source != null || outlines == null || !outlines.available()) return OutlinePreview.NONE;
+    if (!outlines.shown()) return OutlinePreview.HIDDEN;
+    return view.hasOutlineInSlice() ? OutlinePreview.HERE : OutlinePreview.ELSEWHERE;
   }
 
   private Optional<String> describeEmptyCut(DesignState state, Optional<String> sentence) {
@@ -1523,7 +1545,7 @@ final class SlicePane extends StudioPanel {
   private DesignState.Facts designFacts(Engine engine, Cells cells) {
     var base = designBase == null ? DesignState.Facts.empty() : designBase;
     int errors = findings ? Math.max(1, base.errors()) : 0;
-    boolean shapes = outlines != null && outlines.extent() != null;
+    boolean shapes = outlines != null && outlines.available();
     return base.withEngine(engine)
         .withErrors(errors, findingFile)
         .withShapes(shapes ? 1 : 0)

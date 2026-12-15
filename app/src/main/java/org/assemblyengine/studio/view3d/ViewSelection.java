@@ -24,7 +24,7 @@ final class ViewSelection {
     }
   }
 
-  record SliceFrame(Extent cells, Extent context, boolean footprint) {}
+  record SliceFrame(Extent bounds, Extent context, boolean footprint, boolean outline) {}
 
   record Visibility(String name, Sight sight, String hidden, boolean newElement) {
     String footerName() {
@@ -102,13 +102,14 @@ final class ViewSelection {
   }
 
   SliceFrame sliceFrame() {
-    var bounds = bounds();
+    var outline = outlines.selectedExtent();
+    var bounds = outline != null ? outline : elementBounds;
     var frame = withLevels(bounds);
     if (frame != null && shape != null) {
       var enclosing = outlines.enclosingExtent(frame);
       frame = enclosing != null && !enclosing.equals(frame) ? enclosing : withContext(frame);
     }
-    return new SliceFrame(bounds, frame, shape != null && shape.footprint());
+    return new SliceFrame(bounds, frame, shape != null && shape.footprint(), outline != null);
   }
 
   Extent withLevels(Extent bounds) {
@@ -190,7 +191,7 @@ final class ViewSelection {
         name(),
         sight(situation, sceneSight, sliceAway),
         hidden(situation),
-        unseen.contains(elementName));
+        situation.showsScene() && unseen.contains(elementName));
   }
 
   View3dPane.Shown shown(ViewMode mode, boolean comparing) {
