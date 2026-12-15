@@ -34,26 +34,28 @@ import org.assemblyengine.studio.api.Workspace;
 ///
 /// The fake has no Engine or editor and reads site content from memory. It records contributions
 /// without mounting them and skips Studio's full contribution and site path validation. Use
-/// [#outstandingRegistrations()] to inspect ownership before context cleanup.
+/// [#outstandingRegistrations()] to inspect ownership before context cleanup. Listener
+/// notifications are synchronous. A notification skips registrations closed before their turn,
+/// including during a reentrant callback.
 public final class FakeStudioContext implements StudioContext {
   private final Map<Handle, String> live = new LinkedHashMap<>();
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.ShapeTool> shapeTools = new LinkedHashMap<>();
   private final Set<String> checkpointStores = new LinkedHashSet<>();
-  private final List<Runnable> pending = new ArrayList<>();
-  private final List<Consumer<Workspace.Selected>> selections = new ArrayList<>();
-  private final Map<String, List<Consumer<Viewport.Finished>>> finished = new LinkedHashMap<>();
-  private final List<Consumer<Workspace.CameraPlace>> cameras = new ArrayList<>();
+  private final Set<BackgroundTask<?>> pending = new LinkedHashSet<>();
+  private final Listeners<Workspace.Selected> selections = new Listeners<>();
+  private final Map<String, Listeners<Viewport.Finished>> finished = new LinkedHashMap<>();
+  private final Listeners<Workspace.CameraPlace> cameras = new Listeners<>();
   private final Map<String, String> files;
   private final Map<String, byte[]> binaryFiles = new LinkedHashMap<>();
   private final Map<String, String> buffers = new ConcurrentHashMap<>();
   private final Map<String, SiteFiles.AppliedReceipt> receiptStates = new ConcurrentHashMap<>();
   private final List<String> openedReceipts = new ArrayList<>();
-  private final List<Runnable> designListeners = new ArrayList<>();
-  private final List<Runnable> findingListeners = new ArrayList<>();
+  private final Listeners<Void> designListeners = new Listeners<>();
+  private final Listeners<Void> findingListeners = new Listeners<>();
   private List<Workspace.Finding> findings = List.of();
   private final List<Controls.PickRequest> picks = new ArrayList<>();
-  private final List<Runnable> themeListeners = new ArrayList<>();
+  private final Listeners<Void> themeListeners = new Listeners<>();
   private ThemeTokens themeTokens;
   private final Tokens tokens =
       new Tokens() {
@@ -77,9 +79,8 @@ public final class FakeStudioContext implements StudioContext {
 
         @Override
         public Registration listen(Runnable changed) {
-          requireOpen();
-          themeListeners.add(changed);
-          return register("token listener", () -> themeListeners.remove(changed));
+          Objects.requireNonNull(changed);
+          return themeListeners.add("token listener", ignored -> changed.run());
         }
       };
   private final Controls controls =
@@ -115,7 +116,7 @@ public final class FakeStudioContext implements StudioContext {
   public void useTheme(String theme) {
     requireOpen();
     themeTokens = new ThemeTokens(theme, tokens::listen);
-    for (var listener : List.copyOf(themeListeners)) listener.run();
+    themeListeners.publish(null);
   }
 
   /// Replaces the receipt evidence that a background lookup will return. An unseeded element yields
@@ -166,7 +167,7 @@ public final class FakeStudioContext implements StudioContext {
   public void select(Workspace.Selected value) {
     requireOpen();
     selected = value;
-    for (var listener : List.copyOf(selections)) listener.accept(value);
+    selections.publish(value);
   }
 
   /// Adds or replaces a fixture for byte reads, such as an entry in the module's store. The fixture
@@ -189,7 +190,7 @@ public final class FakeStudioContext implements StudioContext {
     requireOpen();
     if (text == null) buffers.remove(file);
     else buffers.put(file, text);
-    for (var listener : List.copyOf(designListeners)) listener.run();
+    designListeners.publish(null);
   }
 
   /// Replaces the findings and synchronously notifies each listener with the new findings for its
@@ -199,7 +200,7 @@ public final class FakeStudioContext implements StudioContext {
   public void setFindings(List<Workspace.Finding> snapshot) {
     requireOpen();
     findings = List.copyOf(snapshot);
-    for (var listener : List.copyOf(findingListeners)) listener.run();
+    findingListeners.publish(null);
   }
 
   /// Provides element-scoped findings from the latest [#setFindings] snapshot.
@@ -215,18 +216,18 @@ public final class FakeStudioContext implements StudioContext {
       }
 
       public Registration listen(String element, Consumer<List<Workspace.Finding>> listener) {
-        requireOpen();
-        Runnable change = () -> listener.accept(current(element));
-        findingListeners.add(change);
-        return register("findings listener", () -> findingListeners.remove(change));
+        Objects.requireNonNull(listener);
+        return findingListeners.add(
+            "findings listener", ignored -> listener.accept(current(element)));
       }
     };
   }
 
   /// Runs the queued batch serially on the calling thread. Work queued during the batch waits for
   /// the next call. Closing a task skips pending work and suppresses late delivery without
-  /// interrupting work in progress. Results and [Exception] failures from work still owned by the
-  /// context are delivered synchronously on the EDT. An [Error] from work escapes to the caller.
+  /// interrupting the calling thread. Results, exceptions and errors from work still owned by the
+  /// context are delivered synchronously on the EDT. Each task retires after its callback. If a
+  /// callback throws, the batch still finishes and the first callback failure is rethrown.
   ///
   /// @throws IllegalStateException if called on the EDT
   public void runBackgroundTasks() {
@@ -238,7 +239,9 @@ public final class FakeStudioContext implements StudioContext {
           pending.clear();
           return work;
         });
-    batch.forEach(Runnable::run);
+    var failures = new Failures();
+    for (var task : batch) failures.run(task);
+    failures.finish();
   }
 
   /// Stores a pane declaration for lookup through [#contributedPane(String)].
@@ -368,16 +371,16 @@ public final class FakeStudioContext implements StudioContext {
   /// @throws IllegalArgumentException if a viewport tool with that ID is already registered
   @Override
   public Viewport.ToolRegistration tool(Viewport.Tool tool) {
-    var listeners = new ArrayList<Consumer<Viewport.Finished>>();
+    requireOpen();
+    var listeners = new Listeners<Viewport.Finished>();
     if (finished.putIfAbsent(tool.id(), listeners) != null)
       throw new IllegalArgumentException("Duplicate tool: " + tool.id());
-    var subscriptions = new ArrayList<Registration>();
     var handle =
         register(
             "tool " + tool.id(),
             () -> {
               finished.remove(tool.id());
-              List.copyOf(subscriptions).forEach(Registration::close);
+              listeners.close();
             });
     return new Viewport.ToolRegistration() {
       @Override
@@ -389,16 +392,13 @@ public final class FakeStudioContext implements StudioContext {
       @Override
       public void requestActivation() {
         requireOpen();
-        if (!live.containsKey(handle)) throw new IllegalStateException("Tool is closed");
+        if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
       }
 
       @Override
       public Registration listenFinished(Consumer<Viewport.Finished> listener) {
-        if (!live.containsKey(handle)) throw new IllegalStateException("Tool is closed");
-        listeners.add(listener);
-        var subscription = register("tool finish listener", () -> listeners.remove(listener));
-        subscriptions.add(subscription);
-        return subscription;
+        if (!handle.isLive()) throw new IllegalStateException("Tool is closed");
+        return listeners.add("tool finish listener", listener);
       }
 
       @Override
@@ -424,7 +424,7 @@ public final class FakeStudioContext implements StudioContext {
     if (listeners == null) throw new IllegalArgumentException("Unknown tool: " + id);
     selected = event.after();
     event.design().ifPresent(design -> buffers.put(design.file(), design.text()));
-    List.copyOf(listeners).forEach(listener -> listener.accept(event));
+    listeners.publish(event);
   }
 
   /// Tracks overlay ownership without requesting or painting a snapshot.
@@ -522,9 +522,7 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Registration listen(Consumer<Workspace.Selected> listener) {
-        requireOpen();
-        selections.add(listener);
-        return register("selection listener", () -> selections.remove(listener));
+        return selections.add("selection listener", listener);
       }
     };
   }
@@ -543,16 +541,14 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Registration listen(Consumer<Workspace.CameraPlace> listener) {
-        requireOpen();
-        cameras.add(listener);
-        return register("camera listener", () -> cameras.remove(listener));
+        return cameras.add("camera listener", listener);
       }
 
       @Override
       public void requestMove(Workspace.CameraPlace value) {
         requireOpen();
         place = value;
-        for (var listener : List.copyOf(cameras)) listener.accept(value);
+        cameras.publish(value);
       }
     };
   }
@@ -612,9 +608,8 @@ public final class FakeStudioContext implements StudioContext {
 
       @Override
       public Registration listenDesignChanges(Runnable listener) {
-        requireOpen();
-        designListeners.add(listener);
-        return register("design listener", () -> designListeners.remove(listener));
+        Objects.requireNonNull(listener);
+        return designListeners.add("design listener", ignored -> listener.run());
       }
 
       @Override
@@ -649,8 +644,7 @@ public final class FakeStudioContext implements StudioContext {
     return request -> {
       var handle = register("job " + request.jobId(), () -> {});
       return new Jobs.OwnedJob() {
-        private final List<Consumer<Jobs.Update>> followers = new ArrayList<>();
-        private final List<Registration> registrations = new ArrayList<>();
+        private final Listeners<Jobs.Update> followers = new Listeners<>();
         private Jobs.Update state = new Jobs.Update("running", "Test job started", 0);
 
         @Override
@@ -661,26 +655,21 @@ public final class FakeStudioContext implements StudioContext {
 
         @Override
         public Registration follow(Consumer<Jobs.Update> listener) {
-          requireOpen();
-          followers.add(listener);
-          var registration =
-              register("job listener " + request.jobId(), () -> followers.remove(listener));
-          registrations.add(registration);
-          return registration;
+          if (!handle.isLive()) throw new IllegalStateException("Job is closed");
+          return followers.add("job listener " + request.jobId(), listener);
         }
 
         @Override
         public void cancel() {
           requireOpen();
           state = new Jobs.Update("cancelled", "Test job cancelled", 0);
-          for (var listener : List.copyOf(followers)) listener.accept(state);
+          followers.publish(state);
           close();
         }
 
         @Override
         public void close() {
-          for (var registration : registrations) registration.close();
-          registrations.clear();
+          followers.close();
           handle.close();
         }
       };
@@ -726,7 +715,8 @@ public final class FakeStudioContext implements StudioContext {
     return controls;
   }
 
-  /// Queues work until the test calls [#runBackgroundTasks()].
+  /// Queues work until the test calls [#runBackgroundTasks()]. Submit on the EDT with a non-null
+  /// computation and both callbacks.
   ///
   /// @return the context-owned queue for background work
   @Override
@@ -736,49 +726,29 @@ public final class FakeStudioContext implements StudioContext {
       @Override
       public <T> Registration submit(
           Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
-        var handle = register("background task", () -> {});
-        pending.add(() -> {
-          if (!Edt.call(() -> live.containsKey(handle))) return;
-          T result;
-          try {
-            result = work.call();
-          } catch (Exception error) {
-            Edt.call(() -> {
-              if (live.containsKey(handle)) {
-                try {
-                  failure.accept(error);
-                } finally {
-                  handle.close();
-                }
-              }
-              return null;
-            });
-            return;
-          }
-          Edt.call(() -> {
-            if (live.containsKey(handle)) {
-              try {
-                success.accept(result);
-              } finally {
-                handle.close();
-              }
-            }
-            return null;
-          });
-        });
-        return handle;
+        requireUi();
+        var task =
+            new BackgroundTask<>(
+                Objects.requireNonNull(work),
+                Objects.requireNonNull(success),
+                Objects.requireNonNull(failure));
+        pending.add(task);
+        return task.handle;
       }
     };
   }
 
-  /// Closes the context's live registrations and clears queued work. Call on the EDT. A repeated
-  /// call has no effect.
+  /// Closes the context's live registrations and clears queued work. Call on the EDT. If releases
+  /// throw, cleanup continues and the first failure is rethrown with later failures suppressed. A
+  /// repeated call has no effect.
   @Override
   public void close() {
     if (closed) return;
     closed = true;
-    for (var handle : List.copyOf(live.keySet())) handle.close();
+    var cleanup = new Failures();
+    for (var handle : List.copyOf(live.keySet())) cleanup.run(handle::close);
     pending.clear();
+    cleanup.finish();
   }
 
   private Handle register(String description, Runnable release) {
@@ -812,6 +782,87 @@ public final class FakeStudioContext implements StudioContext {
         });
   }
 
+  private final class BackgroundTask<T> implements Runnable {
+    private final Handle handle;
+    // The EDT owns the queued computation and callbacks. The caller borrows the computation.
+    private Callable<T> work;
+    private Consumer<T> success;
+    private Consumer<Throwable> failure;
+
+    BackgroundTask(Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
+      this.work = work;
+      this.success = success;
+      this.failure = failure;
+      handle = register("background task", this::release);
+    }
+
+    @Override
+    public void run() {
+      var computation = Edt.call(() -> handle.isLive() ? work : null);
+      if (computation == null) return;
+      T value;
+      try {
+        value = computation.call();
+      } catch (Throwable error) {
+        deliver(null, error);
+        return;
+      }
+      deliver(value, null);
+    }
+
+    private void deliver(T value, Throwable error) {
+      Edt.call(() -> {
+        if (handle.isLive()) {
+          try {
+            if (error == null) success.accept(value);
+            else failure.accept(error);
+          } finally {
+            handle.close();
+          }
+        }
+        return null;
+      });
+    }
+
+    private void release() {
+      pending.remove(this);
+      work = null;
+      success = null;
+      failure = null;
+    }
+  }
+
+  private final class Listeners<T> {
+    private final List<Subscription> subscriptions = new ArrayList<>();
+
+    Registration add(String description, Consumer<T> callback) {
+      var subscription = new Subscription(description, Objects.requireNonNull(callback));
+      subscriptions.add(subscription);
+      return subscription.handle;
+    }
+
+    void publish(T value) {
+      // Snapshot membership, then check each handle at delivery since a callback may close it.
+      for (var subscription : List.copyOf(subscriptions)) {
+        if (subscription.handle.isLive()) subscription.callback.accept(value);
+      }
+    }
+
+    void close() {
+      for (var subscription : List.copyOf(subscriptions)) subscription.handle.close();
+    }
+
+    private final class Subscription {
+      private final Consumer<T> callback;
+      private final Handle handle;
+
+      Subscription(String description, Consumer<T> callback) {
+        this.callback = callback;
+        handle = register(description, () -> subscriptions.remove(this));
+      }
+    }
+  }
+
   private final class ProviderSlot<T> {
     private T value;
     private Handle handle;
@@ -833,15 +884,23 @@ public final class FakeStudioContext implements StudioContext {
   }
 
   private final class Handle implements Registration {
-    private final Runnable release;
+    private Runnable release;
 
     Handle(Runnable release) {
       this.release = release;
     }
 
+    boolean isLive() {
+      return !closed && release != null;
+    }
+
     @Override
     public void close() {
-      if (live.remove(this) != null) release.run();
+      var dispose = release;
+      if (dispose == null) return;
+      release = null;
+      live.remove(this);
+      dispose.run();
     }
   }
 }
