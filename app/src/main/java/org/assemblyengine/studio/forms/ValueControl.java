@@ -28,19 +28,25 @@ final class ValueControl {
 
   private ValueControl() {}
 
+  enum Mode {
+    EDIT,
+    COPY,
+    DISPLAY
+  }
+
   static JComponent create(
       String name,
       MemberPresentation p,
       MemberType type,
       MemberValue value,
       boolean optionalField,
-      boolean editable,
+      Mode mode,
       boolean staged,
       BiConsumer<JTextField, MemberValue> save,
       Consumer<String> refusal) {
     String text = value == null ? "" : value.toJson().toString();
     JComponent control;
-    if (!editable) {
+    if (mode == Mode.DISPLAY) {
       control =
           Ui.label(
               value == null ? "Not set" : Html.literal(p.display(type, value)), "text-primary");
@@ -49,20 +55,13 @@ final class ValueControl {
       field.setFont(StudioTheme.font("code-small"));
       p.defaultValue()
           .ifPresent(v -> field.putClientProperty(ValueField.PLACEHOLDER, p.display(type, v)));
-      Consumer<JTextField> validate =
-          source -> {
-            if (source.getText().isEmpty() && optionalField) {
-              save.accept(source, null);
-            } else if (type == MemberType.INTEGERS) {
-              var entries = integers(source.getText());
-              if (entries == null) {
-                refused(source);
-                refusal.accept("Enter whole numbers separated by commas, such as [3, 0, 5].");
-              } else save.accept(source, entries);
-            } else save.accept(source, new MemberValue.TextValue(source.getText()));
-          };
-      if (staged) listenText(field, () -> validate.accept(field));
-      else listen(field, validate, () -> refusal.accept(null));
+      field.setEditable(mode == Mode.EDIT);
+      if (mode == Mode.EDIT) {
+        Consumer<JTextField> validate =
+            source -> validate(source, optionalField, type, save, refusal);
+        if (staged) listenText(field, () -> validate.accept(field));
+        else listen(field, validate, () -> refusal.accept(null));
+      }
       control = field;
     }
     control.setName(name);
@@ -72,6 +71,23 @@ final class ValueControl {
     control.setToolTipText(Html.literal(help.isEmpty() ? p.label() : help));
     control.setMaximumSize(control.getPreferredSize());
     return control;
+  }
+
+  private static void validate(
+      JTextField source,
+      boolean optionalField,
+      MemberType type,
+      BiConsumer<JTextField, MemberValue> save,
+      Consumer<String> refusal) {
+    if (source.getText().isEmpty() && optionalField) {
+      save.accept(source, null);
+    } else if (type == MemberType.INTEGERS) {
+      var entries = integers(source.getText());
+      if (entries == null) {
+        refused(source);
+        refusal.accept("Enter whole numbers separated by commas, such as [3, 0, 5].");
+      } else save.accept(source, entries);
+    } else save.accept(source, new MemberValue.TextValue(source.getText()));
   }
 
   /// Reads a list of whole numbers as the design writes it, with or without its brackets. Whether
@@ -158,6 +174,7 @@ final class ValueControl {
   }
 
   private static void submit(JTextField field, Consumer<JTextField> commit) {
+    if (!field.isEnabled() || !field.isEditable()) return;
     field.putClientProperty(BEFORE_SUBMIT, field.getClientProperty(LAST_SUBMITTED));
     field.putClientProperty(LAST_SUBMITTED, field.getText());
     commit.accept(field);

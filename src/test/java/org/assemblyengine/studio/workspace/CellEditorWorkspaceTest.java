@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,19 +25,24 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JTextField;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,7 +80,9 @@ class CellEditorWorkspaceTest {
   void demoCatalogBrowsesTheSelectedBlockInTheInspector(Theme theme) throws Exception {
     var surface = open(DemoSite.open(DEMO), theme);
     try {
-      surface.inspect(Path.of("plots/east.ae"), "platform_deck");
+      var file = Path.of("plots/east.ae");
+      var source = surface.model().read(file);
+      surface.inspect(file, "platform_deck");
       edt(() -> {
         assertNull(surface.view().blockListFile());
         assertFalse(surface.view().hasPlanInputs());
@@ -81,8 +90,12 @@ class CellEditorWorkspaceTest {
         assertFalse(surface.block().isEditable());
         assertTrue(surface.notice().contains("read-only"));
         assertEquals("Browse blocks…", surface.choose().getText());
+        checkRecordedCells(surface, source);
         paint(surface.view().elementInspector(), "demo-block-inspector-" + theme.id());
-        surface.choose().doClick(0);
+        var menu = find(MenuBars.build(surface.view()), JMenuItem.class, CHOOSE);
+        assertNotNull(menu);
+        assertTrue(menu.isEnabled());
+        menu.doClick(0);
       });
       await("demo block picker", () -> surface.picker().get() != null);
       edt(() -> {
@@ -97,16 +110,74 @@ class CellEditorWorkspaceTest {
         assertEquals(List.of("minecraft:stone_bricks"), picker.rows());
         key(picker.search(), "ENTER");
         assertEquals("minecraft:smooth_stone", surface.block().getText());
-        assertTrue(
-            surface
-                .view()
-                .editorPanel()
-                .currentText()
-                .contains("block = \"minecraft:smooth_stone\""));
+        assertEquals(source, surface.view().editorPanel().currentText());
       });
     } finally {
       surface.close();
     }
+  }
+
+  private static void checkRecordedCells(Surface surface, String source) {
+    var view = surface.view();
+    var inspector = view.elementInspector();
+    var minimum = find(inspector, JTextField.class, "Box Min Y");
+    assertNotNull(minimum);
+    assertEquals("64", minimum.getText());
+    assertFalse(minimum.isEnabled());
+    key(minimum, "ENTER");
+    assertNull(find(inspector, JButton.class, "addSetting"));
+    assertNull(find(inspector, JButton.class, "remove-adopt--1"));
+    for (var action :
+        List.of(
+            "inspector.addSetting",
+            "inspector.removeSetting",
+            "inspector.redraw",
+            "inspector.changeHeight",
+            "inspector.editWithKeys",
+            "handles.right")) {
+      assertNotNull(view.unavailableReason(action), action);
+      MenuBars.dispatch(view, action);
+    }
+    assertTrue(view.unavailableReason("inspector.redraw").contains("Open a local site"));
+    assertTrue(view.unavailableReason("handles.right").contains("Open a local site"));
+    assertNull(inspector.recoveryDetails());
+    checkRecordedGrip(view);
+    assertEquals(source, view.editorPanel().currentText());
+  }
+
+  private static void checkRecordedGrip(WorkspaceView view) {
+    var preview = view.view3dPane();
+    preview.setMode(ViewMode.PLAN);
+    var shapes = view.shapesForTest();
+    var box = new ShapeId("box", -1, null);
+    shapes.select(box, view);
+    var before = shapes.currentShape().orElseThrow().value();
+    layout(view);
+    var canvas = preview.sliceView();
+    var from = canvas.shapePixel(112, 64, -32);
+    var to = canvas.shapePixel(113, 64, -32);
+    assertTrue(canvas.drawingBounds().contains(from[0], from[1]));
+    mouse(canvas, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1_DOWN_MASK, MouseEvent.BUTTON1);
+    mouse(canvas, MouseEvent.MOUSE_DRAGGED, to, MouseEvent.BUTTON1_DOWN_MASK, MouseEvent.NOBUTTON);
+    assertEquals(before, shapes.currentShape().orElseThrow().value());
+    mouse(canvas, MouseEvent.MOUSE_RELEASED, to, 0, MouseEvent.BUTTON1);
+    key(canvas, "RIGHT");
+    assertEquals(before, shapes.currentShape().orElseThrow().value());
+  }
+
+  private static void mouse(
+      JComponent canvas, int id, double[] position, int modifiers, int button) {
+    canvas.dispatchEvent(
+        new MouseEvent(
+            canvas,
+            id,
+            0,
+            modifiers,
+            (int) Math.round(position[0]),
+            (int) Math.round(position[1]),
+            1,
+            false,
+            button));
   }
 
   @Test
@@ -266,8 +337,7 @@ class CellEditorWorkspaceTest {
   }
 
   private static JButton recoveryAction(Surface surface) {
-    return StudioDeskTest.find(
-        surface.view().elementInspector(), JButton.class, "engine.change-block-list");
+    return find(surface.view().elementInspector(), JButton.class, "engine.change-block-list");
   }
 
   private static void verifyRecoveryControls(Surface surface) {
@@ -319,7 +389,7 @@ class CellEditorWorkspaceTest {
     return DemoSite.openLocal(root);
   }
 
-  private static Path storedRegistry(Path site) throws Exception {
+  static Path storedRegistry(Path site) throws Exception {
     var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
     var entry = StoredInputs.list(fixture).newestRegistry().orElseThrow();
     var file = Path.of(".ae/registry", entry.digest() + ".json");
@@ -373,15 +443,15 @@ class CellEditorWorkspaceTest {
     }
 
     JTextField block() {
-      return StudioDeskTest.find(view.elementInspector(), JTextField.class, "field-block");
+      return find(view.elementInspector(), JTextField.class, "field-block");
     }
 
     JButton choose() {
-      return StudioDeskTest.find(view.elementInspector(), JButton.class, CHOOSE);
+      return find(view.elementInspector(), JButton.class, CHOOSE);
     }
 
     String notice() {
-      var message = StudioDeskTest.find(view.elementInspector(), Prose.class, "blockListMessage");
+      var message = find(view.elementInspector(), Prose.class, "blockListMessage");
       return message == null ? "" : message.getText();
     }
 
@@ -394,7 +464,7 @@ class CellEditorWorkspaceTest {
   }
 
   private static boolean selectFromTree(WorkspaceView view, Path file, String element) {
-    var tree = StudioDeskTest.find(view, JTree.class, null);
+    var tree = find(view, JTree.class, null);
     if (tree == null) return false;
     for (int row = 0; row < tree.getRowCount(); row++) {
       var path = tree.getPathForRow(row);
@@ -411,7 +481,27 @@ class CellEditorWorkspaceTest {
     return false;
   }
 
-  private static void paint(JComponent component, String name) {
+  static <T extends Component> T find(Component component, Class<T> type, String name) {
+    if (type.isInstance(component)
+        && (name == null
+            || name.equals(component.getName())
+            || component instanceof JComponent control
+                && name.equals(control.getClientProperty("studio.actionId"))))
+      return type.cast(component);
+    if (component instanceof JMenu menu) return findIn(menu.getMenuComponents(), type, name);
+    if (component instanceof Container parent) return findIn(parent.getComponents(), type, name);
+    return null;
+  }
+
+  private static <T extends Component> T findIn(Component[] children, Class<T> type, String name) {
+    for (var child : children) {
+      var match = find(child, type, name);
+      if (match != null) return match;
+    }
+    return null;
+  }
+
+  static void paint(JComponent component, String name) {
     var size = component.getSize();
     if (size.width <= 0 || size.height <= 0) size = component.getPreferredSize();
     component.setSize(size);
@@ -433,7 +523,7 @@ class CellEditorWorkspaceTest {
     }
   }
 
-  private static void layout(Container parent) {
+  static void layout(Container parent) {
     parent.doLayout();
     for (var child : parent.getComponents())
       if (child.isVisible() && child instanceof Container panel) layout(panel);

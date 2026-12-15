@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -115,7 +116,7 @@ final class MemberInputs {
   }
 
   private final boolean staged;
-  private final String disabledReason;
+  private final Function<Member, String> unavailable;
   private final Consumer<String> actions;
   private final Observer observer;
   private final MemberNumberInputs numbers;
@@ -124,13 +125,13 @@ final class MemberInputs {
 
   MemberInputs(
       boolean staged,
-      String disabledReason,
+      Function<Member, String> unavailable,
       Consumer<String> actions,
       Observer observer,
       MemberNumberInputs numbers,
       MemberForm.References references) {
     this.staged = staged;
-    this.disabledReason = disabledReason;
+    this.unavailable = unavailable;
     this.actions = actions;
     this.observer = observer;
     this.numbers = numbers;
@@ -147,6 +148,11 @@ final class MemberInputs {
   }
 
   JComponent create(Field field, Supplier<MemberValue> written, Consumer<Edit> save) {
+    return create(field, written, save, false);
+  }
+
+  JComponent create(
+      Field field, Supplier<MemberValue> written, Consumer<Edit> save, boolean copyable) {
     var binding = new Binding(field, save);
     var control =
         switch (field.type()) {
@@ -160,7 +166,9 @@ final class MemberInputs {
                   field.type(),
                   field.written(),
                   field.optional(),
-                  binding.disabledReason() == null,
+                  binding.disabledReason() == null
+                      ? ValueControl.Mode.EDIT
+                      : copyable ? ValueControl.Mode.COPY : ValueControl.Mode.DISPLAY,
                   staged,
                   (text, next) -> binding.submit(text, null, next),
                   binding::refuse);
@@ -348,6 +356,7 @@ final class MemberInputs {
     }
 
     String disabledReason() {
+      var disabledReason = unavailable.apply(field.member());
       return field.enabled()
           ? disabledReason
           : disabledReason == null ? "This setting cannot be edited now." : disabledReason;

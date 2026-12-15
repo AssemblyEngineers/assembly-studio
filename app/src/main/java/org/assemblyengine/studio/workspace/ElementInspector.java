@@ -12,11 +12,13 @@ import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -54,11 +56,13 @@ import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceClient.PrintRequest;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
@@ -283,7 +287,46 @@ final class ElementInspector extends ToolWindow {
   }
 
   record MemberSelection(
-      WorkspaceClient.ElementTarget target, WorkspaceClient.Members members, boolean readOnly) {}
+      WorkspaceClient.ElementTarget target,
+      WorkspaceClient.Members members,
+      boolean readOnly,
+      MemberPrints prints) {
+    MemberSelection(
+        WorkspaceClient.ElementTarget target, WorkspaceClient.Members members, boolean readOnly) {
+      this(target, members, readOnly, MemberPrints.ALL);
+    }
+
+    String printUnavailable(String member, boolean remove) {
+      return prints.unavailable(member, remove);
+    }
+
+    String shapePrintUnavailable() {
+      return printUnavailable("box", false);
+    }
+  }
+
+  private static final String DEMO_CELLS_READ_ONLY =
+      "Read-only demo settings. Open a local site to edit.";
+  private static final String DEMO_VALUE_UNAVAILABLE =
+      "The demo has no recorded edit for this value. Open a local site to edit it.";
+
+  private record MemberPrints(Set<String> cannotSet, Set<String> cannotRemove) {
+    static final MemberPrints ALL = new MemberPrints(Set.of(), Set.of());
+
+    String unavailable(String member, boolean remove) {
+      return (remove ? cannotRemove : cannotSet).contains(member) ? DEMO_CELLS_READ_ONLY : null;
+    }
+
+    boolean readOnly(List<Member> members) {
+      return !members.isEmpty()
+          && members.stream()
+              .allMatch(member ->
+                  cannotSet.contains(member.name())
+                      && (member.required()
+                          || member.written().isEmpty()
+                          || cannotRemove.contains(member.name())));
+    }
+  }
 
   ElementInspector(
       LanguageServer lsp,
@@ -499,19 +542,11 @@ final class ElementInspector extends ToolWindow {
     }
     var member = address.member();
     var label = memberEditName(selected.members(), address);
+    var request = memberRequest(selected, member, Optional.of(value));
     print(
-        () ->
-            printMember(
-                workspace,
-                WorkspaceClient.PrintRequest.set(selected.target(), member, value)
-                    .at(selected.members().retained().snapshot()),
-                selected.members().members()),
+        () -> printMember(workspace, request, selected.members().members()),
         editSource(),
-        locked(selected.target().path())
-            ? lockedReason(selected.target().path())
-            : outdated(lsp, selected.members().retained())
-                ? readOnlyReason(blockingFinding(lsp, selected.members().retained()))
-                : null,
+        editUnavailable(selected, request),
         act + " " + label,
         label,
         unchanged,
@@ -573,6 +608,20 @@ final class ElementInspector extends ToolWindow {
 
   MemberSelection currentMembers() {
     return members;
+  }
+
+  /// The controls can rebuild while a check has temporarily withdrawn the latest selection.
+  MemberSelection formMembers() {
+    return formBinding == null ? null : formBinding.selected();
+  }
+
+  String shapePrintUnavailable() {
+    return members == null ? null : members.shapePrintUnavailable();
+  }
+
+  boolean canChooseBlock(MemberSelection selected, String id) {
+    return workspace.canPrint(
+        memberRequest(selected, "block", Optional.of(new MemberValue.TextValue(id))));
   }
 
   ShapeId currentAddress() {
@@ -726,6 +775,20 @@ final class ElementInspector extends ToolWindow {
   boolean canRunFormAction(String id) {
     var form = activeForm();
     return form != null && form.canRunAction(id);
+  }
+
+  String formActionUnavailable(String id) {
+    if (canRunFormAction(id)) return null;
+    if (!siteTabSelected() && members != null) {
+      var reason =
+          switch (id) {
+            case "inspector.addSetting" -> members.printUnavailable("adopt", false);
+            case "inspector.removeSetting" -> members.printUnavailable("adopt", true);
+            default -> null;
+          };
+      if (reason != null) return reason;
+    }
+    return "Select a matching setting in the Inspector first.";
   }
 
   String formActionName(String id) {
@@ -1217,7 +1280,7 @@ final class ElementInspector extends ToolWindow {
     boolean outdated = outdated(lsp, reply.retained());
     presentations =
         presentationOverride == null ? MemberPresentation.from(reply) : presentationOverride;
-    var next = new MemberSelection(target, reply, locked || outdated);
+    var next = new MemberSelection(target, reply, locked || outdated, memberPrints(target, reply));
     boolean changed = !next.equals(members);
     if (keepMemberDraft(editSource, next, changed)) {
       members = next;
@@ -1230,10 +1293,7 @@ final class ElementInspector extends ToolWindow {
     members = next;
     memberSource = editSource;
     if (changed) membersChanged.accept(members);
-    var reason =
-        locked
-            ? lockedReason(target.path())
-            : outdated ? readOnlyReason(blockingFinding(lsp, reply.retained())) : null;
+    var reason = formReadOnly(next);
     var elementNames = lsp.elements().stream().map(Element::name).toList();
     var binding = new FormBinding(next, editSource, reason, elementNames, presentationOverride);
     if (!canKeepForm(element, binding)) {
@@ -1242,6 +1302,64 @@ final class ElementInspector extends ToolWindow {
       formBinding = binding;
     }
     finishMembers(source, changed, precedingShapes);
+  }
+
+  private MemberPrints memberPrints(
+      WorkspaceClient.ElementTarget target, WorkspaceClient.Members reply) {
+    if (!"cells".equals(reply.element().kind())) return MemberPrints.ALL;
+    var cannotSet = new HashSet<String>();
+    var cannotRemove = new HashSet<String>();
+    var snapshot = reply.retained().snapshot();
+    for (var member : reply.members()) {
+      var name = member.name();
+      if (!canPrintSet(target, snapshot, member)) cannotSet.add(name);
+      if (!member.required() && !workspace.canPrint(PrintRequest.remove(target, name).at(snapshot)))
+        cannotRemove.add(name);
+    }
+    return new MemberPrints(Set.copyOf(cannotSet), Set.copyOf(cannotRemove));
+  }
+
+  private boolean canPrintSet(
+      WorkspaceClient.ElementTarget target, String snapshot, Member member) {
+    if (member.type() == MemberType.CHOICE)
+      return member.words().stream()
+          .anyMatch(word ->
+              workspace.canPrint(
+                  PrintRequest.set(target, member.name(), new MemberValue.TextValue(word))
+                      .at(snapshot)));
+    return workspace.canPrintSet(target, member.name(), snapshot);
+  }
+
+  private String retainedReadOnly(MemberSelection selected) {
+    var path = selected.target().path();
+    if (locked(path)) return lockedReason(path);
+    var retained = selected.members().retained();
+    return outdated(lsp, retained) ? readOnlyReason(blockingFinding(lsp, retained)) : null;
+  }
+
+  private String formReadOnly(MemberSelection selected) {
+    var reason = retainedReadOnly(selected);
+    if (reason != null) return reason;
+    return selected.prints().readOnly(selected.members().members()) ? DEMO_CELLS_READ_ONLY : null;
+  }
+
+  private static PrintRequest memberRequest(
+      MemberSelection selected, String member, Optional<MemberValue> value) {
+    return new PrintRequest(
+        selected.target(), member, value, Optional.of(selected.members().retained().snapshot()));
+  }
+
+  private String editUnavailable(MemberSelection selected, PrintRequest request) {
+    var reason = retainedReadOnly(selected);
+    if (reason != null) return reason;
+    var unavailable = selected.printUnavailable(request.member(), request.value().isEmpty());
+    return unavailable == null ? recordedValueUnavailable(selected, request) : unavailable;
+  }
+
+  private String recordedValueUnavailable(MemberSelection selected, PrintRequest request) {
+    return "cells".equals(selected.members().element().kind()) && !workspace.canPrint(request)
+        ? DEMO_VALUE_UNAVAILABLE
+        : null;
   }
 
   /// A refresh can preserve a draft only while it still edits the same settings and source text.
@@ -1266,6 +1384,8 @@ final class ElementInspector extends ToolWindow {
             referenceDetails(lsp.elements()),
             settingPictures(element.kind()),
             pickReference);
+    // Cell controls get their draft identity from the binding that supplied their written value.
+    formBinding = binding;
     var form =
         MemberForm.elementSettings(
             reply.members(),
@@ -1277,12 +1397,11 @@ final class ElementInspector extends ToolWindow {
             shapes,
             drawing,
             focusRequest,
-            elementControls(element.kind(), reply.retained(), repairable),
+            elementControls(binding.selected(), repairable),
             previous);
     observeForm(form);
     if (elementForm != null) elementForm.dispose();
     elementForm = form;
-    formBinding = binding;
     formElement = element.name();
     formPath = element.path();
     formKind = element.kind();
@@ -1309,16 +1428,17 @@ final class ElementInspector extends ToolWindow {
     return kind == null ? MemberForm.SettingPictures.NONE : member -> source.find(kind, member);
   }
 
-  private MemberForm.ElementControls elementControls(
-      String kind, Retained retained, boolean repairable) {
+  private MemberForm.ElementControls elementControls(MemberSelection selected, boolean repairable) {
+    var reply = selected.members();
     return new MemberForm.ElementControls(
-        "cells".equals(kind) ? cellControls : null,
-        repairable ? blockingFindingAction(retained) : null,
+        "cells".equals(reply.element().kind()) ? cellControls : null,
+        repairable ? blockingFindingAction(reply.retained()) : null,
         repairable ? choiceRepair : null,
         siteBounds,
         gripFocusReason,
         button -> replace(settingAction, button),
-        this::mountSelectionStrip);
+        this::mountSelectionStrip,
+        selected::printUnavailable);
   }
 
   private void observeForm(MemberForm form) {
@@ -1366,6 +1486,7 @@ final class ElementInspector extends ToolWindow {
         || !element.name().equals(formElement)
         || !element.path().equals(formPath)
         || !formBinding.elements().equals(next.elements())
+        || !formBinding.selected().prints().equals(next.selected().prints())
         || formBinding.override() != next.override()) return false;
     var previous = formBinding.selected().members();
     var reply = next.selected().members();
@@ -1391,9 +1512,17 @@ final class ElementInspector extends ToolWindow {
       BooleanSupplier inputCurrent,
       Consumer<MemberForm.Submission> done) {
     var binding = formBinding;
-    var reply = binding.selected().members();
+    var selected = binding.selected();
+    var reply = selected.members();
     var label = memberEditName(reply, member);
     var address = memberEditAddress(member);
+    var request = memberRequest(selected, member, value);
+    var unavailable = recordedValueUnavailable(selected, request);
+    if (unavailable != null) {
+      memberEditNotice.clear();
+      done.accept(new MemberForm.Submission(false, unavailable));
+      return;
+    }
     boolean useSiteValue =
         value.isEmpty()
             && reply.members().stream()
@@ -1402,17 +1531,11 @@ final class ElementInspector extends ToolWindow {
     var inputForm = elementForm;
     editSetting(
         memberEditNotice,
-        () ->
-            printMember(
-                workspace,
-                new WorkspaceClient.PrintRequest(
-                    binding.selected().target(),
-                    member,
-                    value,
-                    Optional.of(reply.retained().snapshot())),
-                reply.members()),
+        () -> printMember(workspace, request, reply.members()),
         binding.source(),
-        binding.readOnly(),
+        binding.readOnly() == null
+            ? binding.selected().printUnavailable(member, value.isEmpty())
+            : binding.readOnly(),
         useSiteValue ? "Use site value for " + label : "Set " + label,
         label,
         useSiteValue ? label + " uses the site value again." : label + " updated.",
@@ -1429,6 +1552,7 @@ final class ElementInspector extends ToolWindow {
   private static boolean sameMemberSettings(MemberSelection before, MemberSelection after) {
     if (before == null
         || before.readOnly() != after.readOnly()
+        || !before.prints().equals(after.prints())
         || !before.target().equals(after.target())) return false;
     var old = before.members();
     var now = after.members();

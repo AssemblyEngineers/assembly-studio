@@ -6,8 +6,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -16,6 +19,7 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 
 /// The `ae serve` namespaces `workspace`, `tool`, `job` and `scene`, answered from replies the
 /// Engine's conformance fixtures record, as the demo shows them.
@@ -34,13 +38,19 @@ import org.assemblyengine.studio.serve.ServeChannel;
 /// Futures complete, and listeners run, on the calling thread. [#replay] is how the demo sends the
 /// recorded notifications.
 public final class RecordedServe implements ServeChannel {
-  private record Exchange(
-      String method, Map<String, Object> params, Object result, ServeRefusal error) {}
+  private record Request(String method, Map<String, Object> params) {}
+
+  private record Reply(Object result, ServeRefusal error) {
+    boolean hasResult() {
+      return error == null && result != null;
+    }
+  }
 
   private record Announcement(String method, Map<String, Object> params) {}
 
   private final Path dir;
-  private final List<Exchange> exchanges = new ArrayList<>();
+  private final Map<Request, Reply> replies;
+  private final Set<Map<String, Object>> printedSettings;
   private final List<Announcement> announcements = new ArrayList<>();
   private final Map<String, CopyOnWriteArrayList<Consumer<Map<String, Object>>>> listeners =
       new ConcurrentHashMap<>();
@@ -48,16 +58,19 @@ public final class RecordedServe implements ServeChannel {
   /// Reads every recording in `dir`, which is `demo/serve`.
   public RecordedServe(Path dir) {
     this.dir = dir;
+    var exchanges = new LinkedHashMap<Request, Reply>();
     try (Stream<Path> files = Files.list(dir)) {
       for (Path file : files.filter(f -> f.toString().endsWith(".jsonl")).sorted().toList())
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8))
-          if (!line.isBlank()) record(Json.object(Json.parse(line)));
+          if (!line.isBlank()) record(Json.object(Json.parse(line)), exchanges);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+    replies = Map.copyOf(exchanges);
+    printedSettings = printedSettings(replies);
   }
 
-  private void record(Map<String, Object> line) {
+  private void record(Map<String, Object> line, Map<Request, Reply> exchanges) {
     var params =
         line.get("params") instanceof Map<?, ?>
             ? Json.object(line.get("params"))
@@ -75,7 +88,8 @@ public final class RecordedServe implements ServeChannel {
               (String) object.get("message"),
               object.get("data") instanceof Map<?, ?> ? Json.object(object.get("data")) : Map.of());
     }
-    exchanges.add(new Exchange((String) line.get("method"), params, line.get("result"), error));
+    exchanges.putIfAbsent(
+        new Request((String) line.get("method"), params), new Reply(line.get("result"), error));
   }
 
   /// The site directory the recorded scene files are under, which a tile's path is relative to.
@@ -83,16 +97,39 @@ public final class RecordedServe implements ServeChannel {
     return dir.resolve("scene");
   }
 
+  private static Set<Map<String, Object>> printedSettings(Map<Request, Reply> replies) {
+    var settings = new HashSet<Map<String, Object>>();
+    for (var entry : replies.entrySet()) {
+      var request = entry.getKey();
+      if (WorkspaceClient.PRINT_METHOD.equals(request.method())
+          && request.params().get("value") != null
+          && entry.getValue().hasResult()) settings.add(settingAddress(request.params()));
+    }
+    return Set.copyOf(settings);
+  }
+
+  private static Map<String, Object> settingAddress(Map<String, Object> params) {
+    var address = new LinkedHashMap<>(params);
+    address.remove("value");
+    return Map.copyOf(address);
+  }
+
+  /// Eligibility and replay use the same first reply. Only controls without a value yet may ask
+  /// about a whole setting instead of an exact request.
+  public boolean supportsPrint(Map<String, Object> params, boolean anySetValue) {
+    if (anySetValue) return printedSettings.contains(settingAddress(params));
+    var reply = replies.get(new Request(WorkspaceClient.PRINT_METHOD, params));
+    return reply != null && reply.hasResult();
+  }
+
   @Override
   public CompletableFuture<Object> request(String method, Map<String, Object> params) {
     var asked = params == null ? Map.<String, Object>of() : params;
-    for (var exchange : exchanges) {
-      if (!exchange.method().equals(method) || !exchange.params().equals(asked)) continue;
-      return exchange.error() == null
-          ? CompletableFuture.completedFuture(exchange.result())
-          : CompletableFuture.failedFuture(exchange.error());
-    }
-    return CompletableFuture.failedFuture(new MissingRecording(method));
+    var reply = replies.get(new Request(method, asked));
+    if (reply == null) return CompletableFuture.failedFuture(new MissingRecording(method));
+    return reply.error() == null
+        ? CompletableFuture.completedFuture(reply.result())
+        : CompletableFuture.failedFuture(reply.error());
   }
 
   public static final class MissingRecording extends IOException {

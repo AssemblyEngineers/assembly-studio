@@ -20,11 +20,25 @@ public final class WorkspaceClient {
   private static final ContractSchema MEMBERS = ContractSchema.named("serve-members");
   private static final ContractSchema SETTINGS = ContractSchema.named("serve-settings");
   private static final ContractSchema PRINT = ContractSchema.named("serve-print");
+  public static final String PRINT_METHOD = "ae/workspace/print";
 
   private final ServeChannel channel;
+  private final PrintAvailability available;
 
   public WorkspaceClient(ServeChannel channel) {
+    this(channel, (params, anySetValue) -> true);
+  }
+
+  public WorkspaceClient(ServeChannel channel, PrintAvailability available) {
     this.channel = channel;
+    this.available = available;
+  }
+
+  /// A host that can only answer specific print requests supplies its availability here. With
+  /// `anySetValue`, the value is unknown and a successful removal alone is insufficient.
+  @FunctionalInterface
+  public interface PrintAvailability {
+    boolean supports(Map<String, Object> params, boolean anySetValue);
   }
 
   /// The element a members reply is about.
@@ -472,8 +486,17 @@ public final class WorkspaceClient {
   /// Prints a value as the engine writes it and gives the edit that writes it. Nothing is changed
   /// until the caller applies the edit.
   public CompletableFuture<PrintResult> print(PrintRequest request) {
-    return Calls.request(
-        channel, "ae/workspace/print", request.toJson(), PRINT, null, PrintResult::of);
+    return Calls.request(channel, PRINT_METHOD, request.toJson(), PRINT, null, PrintResult::of);
+  }
+
+  /// Whether the host can attempt this exact print, including the value or its removal.
+  public boolean canPrint(PrintRequest request) {
+    return available.supports(request.toJson(), false);
+  }
+
+  /// Whether the host can attempt at least one non-null value for this member and snapshot.
+  public boolean canPrintSet(ElementTarget target, String member, String snapshot) {
+    return available.supports(PrintRequest.remove(target, member).at(snapshot).toJson(), true);
   }
 
   /// Prints a new settings block as one edit. No member is written by itself.
@@ -485,6 +508,6 @@ public final class WorkspaceClient {
     params.put("target", target.toJson());
     params.put("members", values);
     if (snapshot != null) params.put("snapshot", snapshot);
-    return Calls.request(channel, "ae/workspace/print", params, PRINT, null, PrintResult::of);
+    return Calls.request(channel, PRINT_METHOD, params, PRINT, null, PrintResult::of);
   }
 }

@@ -41,15 +41,26 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         handles::unavailableReason,
         "handles.next",
         "handles.previous",
+        "handles.cancel");
+    commands.delegate(
+        handles::run,
+        id -> nudgeUnavailable(handles, id),
         "handles.left",
         "handles.right",
         "handles.forward",
         "handles.back",
         "handles.up",
-        "handles.down",
-        "handles.cancel");
+        "handles.down");
     commands.bind(
         "handles.open-design-file", handles::openDesignFile, handles::openDesignFileUnavailable);
+  }
+
+  private String nudgeUnavailable(HandleLayer handles, String id) {
+    var reason = handles.unavailableReason(id);
+    var selected = tools.selection();
+    if (reason == null || selected == null || selected.readOnly()) return reason;
+    var unrecorded = selected.shapePrintUnavailable();
+    return unrecorded == null || tools.namesHistory() ? reason : unrecorded;
   }
 
   void bindInspector(CommandBindings commands, ElementInspector inspector) {
@@ -63,10 +74,7 @@ record DrawingCommands(ToolPanel tools, ElementShapes shapes, HostShapeDrawing d
         "inspector.open-settings-file");
     commands.delegate(
         inspector::runFormAction,
-        id ->
-            inspector.canRunFormAction(id)
-                ? null
-                : "Select a matching setting in the Inspector first.",
+        inspector::formActionUnavailable,
         "inspector.addSetting",
         "inspector.cancelSettingDraft",
         "inspector.removeSetting",

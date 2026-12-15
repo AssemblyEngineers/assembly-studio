@@ -91,6 +91,7 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -833,15 +834,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ElementInspector createInspector() {
     return new ElementInspector(
-        lsp,
-        view3d.sliceView(),
-        selection,
-        new org.assemblyengine.studio.serve.WorkspaceClient(
-            site.isDemo()
-                ? new RecordedServe(site.root().getParent().getParent().resolve("serve"))
-                : ServeChannel.over(lsp)),
-        this::applyDesignEdit,
-        this::run);
+        lsp, view3d.sliceView(), selection, inspectorClient(), this::applyDesignEdit, this::run);
+  }
+
+  private WorkspaceClient inspectorClient() {
+    if (!site.isDemo()) return new WorkspaceClient(ServeChannel.over(lsp));
+    var recorded = new RecordedServe(site.root().getParent().getParent().resolve("serve"));
+    return new WorkspaceClient(recorded, recorded::supportsPrint);
   }
 
   private void configureInspectorEdits() {
@@ -989,7 +988,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     inspector.onMembers(selected -> {
       if (selected == null) handles.show(null, null, true);
-      else handles.show(selected.target(), selected.members(), selected.readOnly());
+      else
+        handles.show(
+            selected.target(),
+            selected.members(),
+            selected.readOnly() || selected.shapePrintUnavailable() != null);
       restoreSiteAddress(selected);
       tools.select(selected);
       syncSolveOwners(selected);
@@ -5729,7 +5732,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     return proposals != null && proposals.isOpen()
         ? "Finish the open review before editing shapes."
-        : null;
+        : inspector.shapePrintUnavailable();
   }
 
   private String previewGripUnavailable() {

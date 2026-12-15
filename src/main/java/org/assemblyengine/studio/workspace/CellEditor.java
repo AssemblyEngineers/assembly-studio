@@ -16,6 +16,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
@@ -38,12 +40,14 @@ import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.BlockSwatches;
 
 final class CellEditor implements MemberForm.CellControls {
   private static final String CHOOSE = "studio.choose-block";
+  private static final String CHOOSE_LABEL = "Choose block…";
   private static final String BROWSE_LABEL = "Browse blocks…";
   private static final String CHANGE_LIST = "engine.change-block-list";
   private static final String CONNECTION = "engine.connection";
@@ -72,9 +76,20 @@ final class CellEditor implements MemberForm.CellControls {
 
   private record Draft(Version version, String text) {}
 
-  private record BlockField(JTextField input, JButton browse, JPanel feedback) {}
+  private record BlockField(
+      JTextField input,
+      JButton browse,
+      JPanel feedback,
+      Supplier<String> written,
+      Prose draftNote) {
+    boolean editable() {
+      return input.isEnabled() && input.isEditable();
+    }
+  }
 
-  private record CatalogRead(Path source, BackgroundRead<List<String>> read) {}
+  private record Catalog(Path file, List<String> blocks) {}
+
+  private record CatalogRead(Path source, BackgroundRead<Catalog> read) {}
 
   private enum Notice {
     READY(null),
@@ -108,7 +123,7 @@ final class CellEditor implements MemberForm.CellControls {
     this.owner = owner;
     demoCatalogDirectory =
         owner.demo() ? demoCatalogDirectory(owner.editorPanel().formatSite()) : null;
-    browseLabel = owner.demo() ? BROWSE_LABEL : "Choose block…";
+    browseLabel = owner.demo() ? BROWSE_LABEL : CHOOSE_LABEL;
     owner
         .siteActions()
         .register(
@@ -139,17 +154,14 @@ final class CellEditor implements MemberForm.CellControls {
     return false;
   }
 
-  private boolean editable(BlockField field) {
-    var selection = owner.elementInspector().currentMembers();
-    return !owner.demo()
-        && selection != null
-        && !selection.readOnly()
-        && field.input().isEnabled()
-        && field.input().isEditable();
+  @Override
+  public JComponent block(JTextField field) {
+    var written = field.getText();
+    return block(field, () -> written);
   }
 
   @Override
-  public JComponent block(JTextField field) {
+  public JComponent block(JTextField field, Supplier<String> written) {
     invalidateBrowse();
     var group = StudioKit.surface(new BorderLayout(0, px("space-6")), "surface-panel");
     int pad = px("space-8");
@@ -159,14 +171,14 @@ final class CellEditor implements MemberForm.CellControls {
     var browse = StudioKit.command(owner, CHOOSE, browseLabel, "block-pack");
     var feedback = StudioKit.surface(new BorderLayout(), "surface-panel");
     feedback.setVisible(false);
-    var block = new BlockField(field, browse, feedback);
+    var draftNote = StudioKit.copy("Unsaved block. Press Enter to apply or Escape to discard.");
+    draftNote.setName("blockDraft");
+    draftNote.setVisible(false);
+    var block = new BlockField(field, browse, feedback, written, draftNote);
     current = block;
     group.add(Ui.row(0, title, Box.createHorizontalGlue(), browse), BorderLayout.NORTH);
-    group.add(Ui.stack(px("space-6"), field, feedback, draftNote(field)));
-    if (owner.demo()) {
-      // Recorded Inspector replies can describe this setting, but cannot print a new value.
-      field.setEditable(false);
-    }
+    group.add(Ui.stack(px("space-6"), field, feedback, draftNote));
+    bindDraft(block);
     showNotice(block, Notice.READY);
     PropertyChangeListener update =
         event -> {
@@ -179,42 +191,27 @@ final class CellEditor implements MemberForm.CellControls {
 
   /// A finding can replace the form before its text field loses focus. A draft belongs to the
   /// declaration and version that supplied the value, never to the replacement field.
-  private JComponent draftNote(JTextField field) {
-    var note = StudioKit.copy("Unsaved block. Press Enter to apply or Escape to discard.");
-    note.setVisible(false);
-    var selection = owner.elementInspector().currentMembers();
-    if (owner.demo() || selection == null || selection.readOnly() || !field.isEditable())
-      return note;
-    var reply = selection.members();
-    var subject = new Subject(selection.target(), reply.element().name());
-    var file = reply.retained().versions().get(selection.target().path());
-    var version =
-        new Version(
-            file,
-            file == null ? reply.retained().snapshot() : null,
-            owner.blockListFile(),
-            owner.editorPanel().designEditGeneration(),
-            field.getText());
+  private void bindDraft(BlockField block) {
+    var selection = owner.elementInspector().formMembers();
+    if (selection == null || !block.editable()) return;
+    var subject = subject(selection);
     var previous = drafts.get(subject);
     if (previous != null) {
-      if (version.equals(previous.version())) {
-        field.setText(previous.text());
-        note.setVisible(true);
+      if (version(selection, block.written().get()).equals(previous.version())) {
+        block.input().setText(previous.text());
+        block.draftNote().setVisible(true);
       } else {
         drafts.remove(subject);
         owner.status("The design changed. Studio left the earlier block draft out.");
       }
     }
-    field
+    block
+        .input()
         .getDocument()
         .addDocumentListener(
             new DocumentListener() {
               private void update() {
-                if (disposed || field != current.input()) return;
-                if (version.written().equals(field.getText())) {
-                  drafts.remove(subject);
-                  note.setVisible(false);
-                } else drafts.put(subject, new Draft(version, field.getText()));
+                updateDraft(block, subject);
               }
 
               public void insertUpdate(DocumentEvent e) {
@@ -229,13 +226,39 @@ final class CellEditor implements MemberForm.CellControls {
                 update();
               }
             });
-    field.addActionListener(e -> {
-      if (current != null && current.input() == field) {
-        drafts.remove(subject);
-        note.setVisible(false);
-      }
-    });
-    return note;
+  }
+
+  private static Subject subject(ElementInspector.MemberSelection selected) {
+    return new Subject(selected.target(), selected.members().element().name());
+  }
+
+  private Version version(ElementInspector.MemberSelection selected, String written) {
+    var retained = selected.members().retained();
+    var file = retained.versions().get(selected.target().path());
+    return new Version(
+        file,
+        file == null ? retained.snapshot() : null,
+        owner.blockListFile(),
+        owner.editorPanel().designEditGeneration(),
+        written);
+  }
+
+  private void updateDraft(BlockField block, Subject subject) {
+    if (disposed || block != current || !block.editable()) return;
+    var selection = owner.elementInspector().formMembers();
+    if (selection == null || !subject(selection).equals(subject)) return;
+    var text = block.input().getText();
+    var written = block.written().get();
+    if (written.equals(text)) drafts.remove(subject);
+    else drafts.put(subject, new Draft(version(selection, written), text));
+    block.draftNote().setVisible(!written.equals(text));
+  }
+
+  @Override
+  public void blockSaved(JTextField field) {
+    var selected = owner.elementInspector().formMembers();
+    if (current != null && current.input() == field && selected != null)
+      updateDraft(current, subject(selected));
   }
 
   @Override
@@ -246,12 +269,23 @@ final class CellEditor implements MemberForm.CellControls {
         adopted
             ? "Remove the adoption setting from this element."
             : "Set adoption to in place for this element.");
-    var note =
-        StudioKit.copy(
-            adopted
-                ? "The design takes ownership of matching blocks without replacing them."
-                : "Keep matching blocks in place and let this design take ownership of them.");
-    return Ui.stack(px("space-4"), Ui.title("Existing blocks"), note, Ui.row(0, toggle));
+    return Ui.stack(
+        px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, true), Ui.row(0, toggle));
+  }
+
+  @Override
+  public JComponent adoptionStatus(boolean adopted) {
+    return Ui.stack(px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, false));
+  }
+
+  private static Prose adoptionNote(boolean adopted, boolean canAdopt) {
+    var description =
+        adopted
+            ? "The design takes ownership of matching blocks without replacing them."
+            : canAdopt
+                ? "Keep matching blocks in place and let this design take ownership of them."
+                : "Adoption is not set for this element.";
+    return StudioKit.copy(description);
   }
 
   static String name(String id) {
@@ -292,21 +326,25 @@ final class CellEditor implements MemberForm.CellControls {
     return owner.demo() ? demoCatalogDirectory : owner.blockListFile();
   }
 
-  private List<String> load(Path source) throws IOException {
-    if (!owner.demo()) return BlockCatalog.load(source);
+  private Catalog load(Path source) throws IOException {
+    var file = owner.demo() ? demoCatalogFile(source) : source;
+    return new Catalog(file, BlockCatalog.load(file));
+  }
+
+  private static Path demoCatalogFile(Path source) throws IOException {
     // A demo ships one block list. Ambiguity is an error, since a plan or a newer file is
     // not evidence of which blocks the demo is meant to show.
     try (var files = Files.list(source)) {
       var catalogs =
           files.filter(file -> file.getFileName().toString().endsWith(".json")).limit(2).toList();
       if (catalogs.size() != 1) throw new IOException("Expected one demo block list.");
-      return BlockCatalog.load(catalogs.getFirst());
+      return catalogs.getFirst();
     }
   }
 
   /// A form rebuild retires its request but can share the read for the same source. Keep completed
   /// data out of this slot so opening the picker later always checks the file again.
-  private CompletableFuture<List<String>> readCatalog(Path source) {
+  private CompletableFuture<Catalog> readCatalog(Path source) {
     if (loading != null) {
       if (source.equals(loading.source())) return loading.read().result();
       loading.read().cancel();
@@ -333,7 +371,7 @@ final class CellEditor implements MemberForm.CellControls {
         && Objects.equals(target.selection(), owner.elementInspector().currentMembers());
   }
 
-  private void catalogReady(BrowseRequest target, List<String> blocks, Throwable error) {
+  private void catalogReady(BrowseRequest target, Catalog catalog, Throwable error) {
     if (!checkTarget(target)) return;
     if (error != null) {
       showNotice(target.field(), Notice.INVALID);
@@ -346,15 +384,15 @@ final class CellEditor implements MemberForm.CellControls {
       swatches.clear();
       archive = assets;
     }
-    var picker = createPicker(blocks, target);
+    var picker = createPicker(catalog, target);
     dialog = showPicker.apply(picker, target.field().browse());
     if (assets != null) loadTextures(assets, picker, target);
   }
 
-  private boolean choose(BrowseRequest target, String id) {
+  private boolean choose(BrowseRequest target, Catalog catalog, String id) {
     if (!checkTarget(target)) return true;
     var field = target.field();
-    if (!editable(field)) {
+    if (!field.editable()) {
       showNotice(field, Notice.READY);
       return true;
     }
@@ -365,7 +403,7 @@ final class CellEditor implements MemberForm.CellControls {
             BackgroundRead.readers(),
             READ_LIMIT,
             () -> {
-              BlockCatalog.verifyUnchanged(target.source());
+              BlockCatalog.verifyUnchanged(catalog.file());
               return id;
             });
     verifying
@@ -385,7 +423,7 @@ final class CellEditor implements MemberForm.CellControls {
       return;
     }
     showNotice(field, Notice.READY);
-    if (editable(field)) {
+    if (field.editable()) {
       field.input().setText(id);
       field.input().postActionEvent();
     }
@@ -414,7 +452,10 @@ final class CellEditor implements MemberForm.CellControls {
   }
 
   private String noticeText(BlockField field, boolean canEdit) {
-    if (notice == Notice.READY) return canEdit ? null : readOnlyMessage(field);
+    if (notice == Notice.READY) {
+      if (!canEdit) return readOnlyMessage(field);
+      return owner.demo() ? "Only recorded block changes are available in this demo." : null;
+    }
     if (!notice.needsList()) return notice.message;
     var problem = owner.demo() ? "Studio couldn’t read the demo block list." : notice.message;
     var hint = canEdit ? "You can also type a block ID." : readOnlyMessage(field);
@@ -422,8 +463,8 @@ final class CellEditor implements MemberForm.CellControls {
   }
 
   private void renderNotice(BlockField field) {
-    boolean canEdit = editable(field);
-    var label = canEdit ? browseLabel : BROWSE_LABEL;
+    boolean canEdit = field.editable();
+    var label = canEdit ? CHOOSE_LABEL : BROWSE_LABEL;
     if (!label.equals(field.browse().getText())) {
       field.browse().setText(label);
       field.browse().getAccessibleContext().setAccessibleName(label);
@@ -451,22 +492,34 @@ final class CellEditor implements MemberForm.CellControls {
     showPicker = display;
   }
 
-  private QuickPicker<String> createPicker(List<String> blocks, BrowseRequest target) {
-    boolean readOnly = !editable(target.field());
+  private QuickPicker<String> createPicker(Catalog catalog, BrowseRequest target) {
+    boolean readOnly = !target.field().editable();
+    Predicate<String> selectable =
+        id ->
+            !readOnly
+                && (!owner.demo()
+                    || owner.elementInspector().canChooseBlock(target.selection(), id));
     var fallback = Icons.get("block-pack");
     var picker =
         new QuickPicker<String>(
             "blocks",
             owner.demo() ? "Find a demo block by name or ID" : "Find a block by name or ID",
-            () -> blocks,
+            catalog::blocks,
             CellEditor::name,
             id -> id,
             id -> id,
-            id ->
-                new ListRows.Cell(name(id), id, swatches.getOrDefault(id, fallback), readOnly, id),
+            id -> {
+              boolean allowed = selectable.test(id);
+              return new ListRows.Cell(
+                  name(id),
+                  id,
+                  swatches.getOrDefault(id, fallback),
+                  !allowed,
+                  readOnly || allowed ? id : "No recorded change for this block.");
+            },
             recent,
             empty -> "No blocks match this search.",
-            id -> !readOnly && choose(target, id));
+            id -> selectable.test(id) && choose(target, catalog, id));
     picker.displayLimit(120);
     picker.groupRecentMatches();
     if (readOnly) picker.results().setSelectedValue(target.text(), true);

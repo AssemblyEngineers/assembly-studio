@@ -108,7 +108,35 @@ public final class MemberForm extends StudioPanel {
       Span siteBounds,
       Supplier<String> gripFocusReason,
       Consumer<JButton> headerAction,
-      Consumer<JComponent> selectionStrip) {}
+      Consumer<JComponent> selectionStrip,
+      EditAvailability edits) {
+    public ElementControls(
+        CellControls cells,
+        JButton readOnlyAction,
+        ChoiceRepair choiceRepair,
+        Span siteBounds,
+        Supplier<String> gripFocusReason,
+        Consumer<JButton> headerAction,
+        Consumer<JComponent> selectionStrip) {
+      this(
+          cells,
+          readOnlyAction,
+          choiceRepair,
+          siteBounds,
+          gripFocusReason,
+          headerAction,
+          selectionStrip,
+          EditAvailability.ALL);
+    }
+  }
+
+  /// The bound declaration may support setting and removing a value independently.
+  @FunctionalInterface
+  public interface EditAvailability {
+    EditAvailability ALL = (member, remove) -> null;
+
+    String unavailable(String member, boolean remove);
+  }
 
   private static final class SiteSetup {
     final SubmitFirstSettings submit;
@@ -390,6 +418,7 @@ public final class MemberForm extends StudioPanel {
             null,
             null);
     form.cellControls = controls.cells();
+    form.editAvailability = controls.edits();
     form.readOnlyAction = controls.readOnlyAction();
     form.choiceRepair = controls.choiceRepair();
     form.siteBounds = controls.siteBounds();
@@ -571,6 +600,7 @@ public final class MemberForm extends StudioPanel {
     var target = addressTargets.get(id);
     if (target == null) target = focusTargets.get(id.member());
     // A message can refer to an unset optional setting without writing it.
+    if (target == null && member == inlineAdoption) target = addSetting;
     if (target == null && canAddSetting(member) && addSetting != null) {
       showPicker();
       picker.search.setText(p(member).label());
@@ -665,10 +695,22 @@ public final class MemberForm extends StudioPanel {
   public interface CellControls {
     JComponent block(javax.swing.JTextField field);
 
+    default JComponent block(JTextField field, Supplier<String> written) {
+      return block(field);
+    }
+
+    default void blockSaved(JTextField field) {}
+
     JComponent adoption(JButton toggle, boolean adopted);
+
+    default JComponent adoptionStatus(boolean adopted) {
+      return settingNote(
+          adopted ? "Adoption is in place." : "Adoption is not set for this element.");
+    }
   }
 
   private CellControls cellControls;
+  private EditAvailability editAvailability = EditAvailability.ALL;
   private Member inlineAdoption;
 
   public void cellControls(CellControls controls) {
@@ -725,6 +767,11 @@ public final class MemberForm extends StudioPanel {
 
   private boolean canEditValues() {
     return editable() && (!needsSetup() || (staging() && !pending));
+  }
+
+  private String setUnavailable(Member member) {
+    if (!canEditValues()) return readOnly == null ? "This setting cannot be edited now." : readOnly;
+    return editAvailability.unavailable(member.name(), false);
   }
 
   private static boolean scalar(MemberType type) {
@@ -784,7 +831,10 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean canAddSetting(Member m) {
-    return value(m) == null && !isDraft(m) && applies(m);
+    return value(m) == null
+        && !isDraft(m)
+        && applies(m)
+        && editAvailability.unavailable(m.name(), false) == null;
   }
 
   private static Optional<String> inherited(MemberPresentation p, MemberValue written) {
@@ -861,11 +911,9 @@ public final class MemberForm extends StudioPanel {
 
   private MemberInputs newInputs() {
     var numbers = new MemberNumberInputs(drawing, () -> siteBounds, staging());
-    String disabled =
-        canEditValues() ? null : readOnly == null ? "This setting cannot be edited now." : readOnly;
     return new MemberInputs(
         staging(),
-        disabled,
+        this::setUnavailable,
         actions,
         new MemberInputs.Observer() {
           @Override
@@ -932,9 +980,22 @@ public final class MemberForm extends StudioPanel {
     if (inlineAdoption != null) {
       if (headerAction != null) headerAction.accept(null);
       rows.add(cellControls.adoption(addSetting, false));
-    } else if (headerAction != null) headerAction.accept(addSetting);
+      return;
+    }
+    if (headerAction != null) headerAction.accept(addSetting);
     else if (addSetting != null && siteSettings()) rows.addFirst(line(addSetting));
     else if (addSetting != null && !set.isEmpty()) rows.add(line(addSetting));
+    if (cellControls != null)
+      members.stream()
+          .filter(MemberForm::inPlaceOnly)
+          .filter(member -> !visible(member) && setUnavailable(member) != null)
+          .findFirst()
+          .ifPresent(member -> adoptionStatus(rows, false, setUnavailable(member)));
+  }
+
+  private void adoptionStatus(List<Component> rows, boolean adopted, String unavailable) {
+    rows.add(cellControls.adoptionStatus(adopted));
+    if (readOnly == null && unavailable != null) rows.add(settingNote(unavailable));
   }
 
   private void bindSetupCancel(JComponent page) {
@@ -1288,9 +1349,24 @@ public final class MemberForm extends StudioPanel {
   }
 
   private JButton scalarReset(Member member, MemberValue value) {
-    return canEditValues() && (isDraft(member) || (value != null && !member.required()))
+    return canEditValues()
+            && (isDraft(member)
+                || (value != null
+                    && !member.required()
+                    && editAvailability.unavailable(member.name(), true) == null))
         ? remove(member, -1)
         : null;
+  }
+
+  private boolean cellBlock(Member member) {
+    return cellControls != null
+        && member.name().equals("block")
+        && member.type() == MemberType.RESOURCE_ID;
+  }
+
+  private String blockText(Member member) {
+    var current = value(member);
+    return current == null ? "" : current.toJson().toString();
   }
 
   private JComponent scalarEditor(MemberInputs.Field field, ChoiceRepair repair) {
@@ -1308,7 +1384,8 @@ public final class MemberForm extends StudioPanel {
                         && (isDraft(member)
                             || field.written() == null
                             || field.type() == MemberType.CHOICE
-                            || field.presentation().coordinate().isPresent())));
+                            || field.presentation().coordinate().isPresent())),
+            cellBlock(member));
     trackReference(field, editor);
     return editor;
   }
@@ -1322,26 +1399,22 @@ public final class MemberForm extends StudioPanel {
       JButton reset,
       ChoiceRepair repair,
       ShapeId address) {
-    if (cellControls != null
-        && m.name().equals("block")
-        && m.type() == MemberType.RESOURCE_ID
-        && editor instanceof javax.swing.JTextField field
-        && parts.size() == 2
-        && repair == null) {
-      rows.add(cellControls.block(field));
+    if (cellBlock(m) && editor instanceof JTextField field && parts.size() == 2 && repair == null) {
+      rows.add(cellControls.block(field, () -> blockText(m)));
       rows.add(refusalRow(address, false));
       return true;
     }
     if (cellControls != null
         && inPlaceOnly(m)
-        && reset != null
         && repair == null
         && value instanceof MemberValue.TextValue text
         && text.text().equals("in_place")) {
-      var adoption = cellControls.adoption(reset, true);
-      focusTargets.put(m.name(), reset);
-      addressTargets.put(address, reset);
-      rows.add(adoption);
+      if (reset == null) adoptionStatus(rows, true, editAvailability.unavailable(m.name(), true));
+      else {
+        focusTargets.put(m.name(), reset);
+        addressTargets.put(address, reset);
+        rows.add(cellControls.adoption(reset, true));
+      }
       rows.add(refusalRow(address, false));
       return true;
     }
@@ -1847,8 +1920,8 @@ public final class MemberForm extends StudioPanel {
               name,
               new BoxField.Point(lo.x(), lo.y(), lo.z()),
               new BoxField.Point(hi.x(), hi.y(), hi.z()));
-      configureCoordinates(editor.minimum(), name + " Min", footprint);
-      configureCoordinates(editor.maximum(), name + " Max", footprint);
+      configureCoordinates(editor.minimum(), name + " Min", footprint, setUnavailable(member));
+      configureCoordinates(editor.maximum(), name + " Max", footprint, setUnavailable(member));
       editor.onCommit((min, max) -> {
         var low = new org.assemblyengine.studio.serve.Point(min.x(), min.y(), min.z());
         var high = new org.assemblyengine.studio.serve.Point(max.x(), max.y(), max.z());
@@ -1872,7 +1945,7 @@ public final class MemberForm extends StudioPanel {
       var point = points.get(i);
       String title = name + " Point " + (i + 1);
       var editor = new CoordinateField(title, point.x(), point.y(), point.z());
-      configureCoordinates(editor, title, footprint);
+      configureCoordinates(editor, title, footprint, setUnavailable(member));
       editor.onCommit((axis, value) -> {
         submitShape(
             member,
@@ -1895,7 +1968,8 @@ public final class MemberForm extends StudioPanel {
     return Ui.column(StudioTheme.px("space-4"), rows.toArray(Component[]::new));
   }
 
-  private void configureCoordinates(CoordinateField coordinates, String title, boolean footprint) {
+  private void configureCoordinates(
+      CoordinateField coordinates, String title, boolean footprint, String disabled) {
     for (int axis = 0; axis < 3; axis++) {
       int index = axis;
       NumberField number = coordinates.axis(axis);
@@ -1905,8 +1979,7 @@ public final class MemberForm extends StudioPanel {
       String written = input.getText();
       ValueControl.designUndo(input, () -> written, actions);
       if (footprint && axis == 1) coordinates.setAxisVisible(axis, false);
-      if (!canEditValues())
-        number.setDisabledReason(readOnly == null ? "Finish site settings first." : readOnly);
+      if (disabled != null) number.setDisabledReason(disabled);
       Runnable bounds =
           () -> {
             if (siteBounds == null) {
@@ -2291,10 +2364,17 @@ public final class MemberForm extends StudioPanel {
     submitEdit(m, MemberInputs.Edit.setting(m, next), structural);
   }
 
+  private boolean canSubmit(Member member, MemberValue next) {
+    return !disposed
+        && !rendering
+        && canEditValues()
+        && editAvailability.unavailable(member.name(), next == null) == null;
+  }
+
   private void submitEdit(Member m, MemberInputs.Edit edit, boolean structural) {
-    if (disposed || rendering || !canEditValues()) return;
-    var address = edit.address();
     var next = edit.value();
+    if (!canSubmit(m, next)) return;
+    var address = edit.address();
     if (staging()) {
       if (edit.text() != null || edit.kit() != null)
         setup.invalid.remove(MemberInputs.fieldName(address));
@@ -2364,13 +2444,18 @@ public final class MemberForm extends StudioPanel {
     if (kit instanceof ReferenceList references
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
+    acceptValue(m, address, next, input);
+    if (structural) refreshAfterStructuralChange(m, next);
+  }
+
+  private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
     if (submittedInput == input) submittedInput = null;
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
     if (isDraft(m)) draft = null;
     clearError(address);
     ValueControl.refreshDesignUndo(focusTargets.get(m.name()));
-    if (structural) refreshAfterStructuralChange(m, next);
+    if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
   }
 
   private void refuseChange(
@@ -2380,12 +2465,13 @@ public final class MemberForm extends StudioPanel {
       JComponent kit,
       NumberField currentNumber,
       Submission result) {
+    if (input != null && (result.inlineError() != null || cellBlock(m)))
+      ValueControl.refused(input.field);
     if (result.inlineError() != null) {
       if (currentNumber != null) currentNumber.setInvalidMessage(result.inlineError());
       if (kit instanceof DescribedMenu<?> menu) menu.setInvalidMessage(result.inlineError());
       if (kit instanceof ReferenceList references)
         references.setInvalidMessage(result.inlineError());
-      if (input != null) ValueControl.refused(input.field);
       error(address, result.inlineError());
       showHelp.accept(result.inlineError());
     }
@@ -2498,6 +2584,12 @@ public final class MemberForm extends StudioPanel {
   private void choose(Member m) {
     if (!applies(m)) return;
     activate(m, -1, null);
+    if (cellControls != null && inPlaceOnly(m) && canAddSetting(m)) {
+      // Adoption has one possible value. Until the print is applied, its absence is authoritative.
+      requestedFocus = m.name();
+      change(m, new MemberValue.TextValue("in_place"), true);
+      return;
+    }
     if (!siteSettings() && value(m) == null && inherited(p(m), null).isPresent()) {
       requestedFocus = m.name();
       selectOnFocus = m.name();
@@ -2542,6 +2634,8 @@ public final class MemberForm extends StudioPanel {
     if (id.equals("inspector.cancelRequiredSiteSettings")) return staging();
     var shape = actionShape();
     if (!canEditValues()) return false;
+    if (active != null && editAvailability.unavailable(active.name(), removingValue(id)) != null)
+      return false;
     return switch (id) {
       case "inspector.addReference",
           "inspector.removeReference",
@@ -2598,6 +2692,14 @@ public final class MemberForm extends StudioPanel {
                   || active.type() == MemberType.RECORDS
                   || active.type() == MemberType.ELEMENTS
                   || active.type() == MemberType.POSITIONS);
+      default -> false;
+    };
+  }
+
+  private static boolean removingValue(String id) {
+    return switch (id) {
+      case "inspector.removeSetting", "inspector.removeSiteSetting", "inspector.resetToSite" ->
+          true;
       default -> false;
     };
   }
