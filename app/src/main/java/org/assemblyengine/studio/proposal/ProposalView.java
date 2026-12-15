@@ -9,8 +9,19 @@ import org.assemblyengine.studio.proposal.Proposal.AcceptedSolve;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 
-/// A settled proposal's presentation state. Its readers never join checkpoint disk work.
-record ProposalView(
+/// The proposal's last settled state. Reading it never waits for checkpoint disk work.
+///
+/// @param checkpoint the base of the open review, when there is one
+/// @param agentProposal whether the open review is a tentative agent turn
+/// @param held the exact acceptance reopened by Undo, or null
+/// @param manualCheckpoint whether a saved checkpoint is waiting to be compared
+/// @param canUndoAccept whether an acceptance is available to undo
+/// @param namedSource the source of a named review, when one is open
+/// @param lastAcceptedSolve the accepted solve receipt, when retained
+/// @param decidedFiles the disposition of the file decisions recorded so far
+/// @param nextNumber the number of the next checkpoint the store will take
+/// @param interruptedRestore the restore that could only be partly applied, when there is one
+public record ProposalView(
     Optional<Checkpoint> checkpoint,
     boolean agentProposal,
     Acceptance held,
@@ -21,19 +32,19 @@ record ProposalView(
     Map<String, FileDecision> decidedFiles,
     long nextNumber,
     Optional<RestoreConflict> interruptedRestore) {
-  ProposalView {
+  public ProposalView {
     decidedFiles = Map.copyOf(decidedFiles);
   }
 
-  boolean isOpen() {
+  public boolean isOpen() {
     return checkpoint.isPresent();
   }
 
-  boolean reopened() {
+  public boolean reopened() {
     return held != null;
   }
 
-  boolean agentReview() {
+  public boolean agentReview() {
     return agentProposal || reopened() && held.agent();
   }
 }

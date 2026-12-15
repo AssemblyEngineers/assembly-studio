@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.checkpoint.FileChange;
@@ -46,15 +47,30 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
       Map<String, FileDecision> decisions,
       List<Path> dirtyDesign,
       Function<Path, Optional<String>> buffer) {
+    return savedText(review, decisions, dirtyDesign, buffer, file -> true);
+  }
+
+  private static SavedText savedText(
+      Review review,
+      Map<String, FileDecision> decisions,
+      List<Path> dirtyDesign,
+      Function<Path, Optional<String>> buffer,
+      Predicate<Review.FileDiff> changedFile) {
+    // Retained files can change the check's inputs even when their edits are outside this decision.
     var reviewed = new HashSet<Path>();
+    boolean otherDiffers = false;
     for (var file : review.files()) {
       if (decisions.get(file.path()) == FileDecision.UNDONE) continue;
       var path = Path.of(file.path());
-      if (buffer.apply(path).filter(text -> !text.equals(file.after())).isPresent())
-        return SavedText.CHANGED_FILE_DIFFERS;
+      if (buffer.apply(path).filter(text -> !text.equals(file.after())).isPresent()) {
+        if (changedFile.test(file)) return SavedText.CHANGED_FILE_DIFFERS;
+        otherDiffers = true;
+      }
       reviewed.add(path);
     }
-    return reviewed.containsAll(dirtyDesign) ? SavedText.MATCHES : SavedText.OTHER_FILE_DIFFERS;
+    return !otherDiffers && reviewed.containsAll(dirtyDesign)
+        ? SavedText.MATCHES
+        : SavedText.OTHER_FILE_DIFFERS;
   }
 
   /// One observation supplies both the findings and the binding against which cells are judged.
@@ -66,7 +82,12 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
         List<Path> dirtyDesign,
         Function<Path, Optional<String>> buffer,
         List<Finding> findingsInFiles) {
-      return switch (savedText(review, decisions, dirtyDesign, buffer)) {
+      return switch (savedText(
+          review,
+          decisions,
+          dirtyDesign,
+          buffer,
+          file -> ReviewDecisions.isPending(file, decisions))) {
         case MATCHES -> assess(findingsInFiles);
         case CHANGED_FILE_DIFFERS -> openEdits();
         case OTHER_FILE_DIFFERS -> mixedInputs();

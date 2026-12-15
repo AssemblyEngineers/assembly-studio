@@ -332,6 +332,12 @@ public final class Proposal {
     }
   }
 
+  /// Reads one publication so a comparison can use the checkpoint, held review and decisions
+  /// together even while the proposal worker publishes a new state.
+  public ProposalView view() {
+    return view;
+  }
+
   /// Whether a proposal is open: started, and not accepted or rejected since.
   public boolean isOpen() {
     return view.isOpen();
@@ -675,9 +681,21 @@ public final class Proposal {
       keepReviewedFiles(currentId(), Map.of(), expected, all);
       return new Restoration(List.of(), List.of());
     }
-    var checkpoint = requireOpen();
+    return undoFiles(requireOpen(), expected, all);
+  }
+
+  /// Restores the selected files only while the checkpoint and their saved bytes still match the
+  /// comparison approved by the reviewer.
+  public synchronized Restoration undoReviewedFiles(
+      Review reviewed, List<Review.FileDiff> selected, boolean all) throws IOException {
+    requireReviewedFiles(reviewed, selected);
+    return undoFiles(requireReviewCheckpoint(reviewed.checkpoint()), selected, all);
+  }
+
+  private Restoration undoFiles(Checkpoint checkpoint, List<Review.FileDiff> expected, boolean all)
+      throws IOException {
     boolean last = checkReviewSelection(expected, all);
-    var scope = restorationFor(expected);
+    var scope = Review.restorationFor(expected);
     try {
       restoreFileDecisions(expected, scope, last);
       if (last) closeAfterFileDecisions(checkpoint);
@@ -691,9 +709,14 @@ public final class Proposal {
   /// versions already kept. An undone file still shown from the archive stays at its baseline.
   public synchronized void keepReviewedFiles(
       Review reviewed, List<Review.FileDiff> selected, boolean all) throws IOException {
+    requireReviewedFiles(reviewed, selected);
+    keepReviewedFiles(reviewed.checkpoint(), reviewed.compared().referencedData(), selected, all);
+  }
+
+  private static void requireReviewedFiles(Review reviewed, List<Review.FileDiff> selected)
+      throws StaleReview {
     if (!reviewed.files().containsAll(selected))
       throw new StaleReview("The selected files are missing from this comparison.");
-    keepReviewedFiles(reviewed.checkpoint(), reviewed.compared().referencedData(), selected, all);
   }
 
   private void keepReviewedFiles(
@@ -737,15 +760,6 @@ public final class Proposal {
     if (!live.containsAll(expected) || (all && live.size() != expected.size()))
       throw new StaleReview("The proposed files changed. Refresh the review and decide again.");
     return expected.size() == live.size();
-  }
-
-  private static Restoration restorationFor(List<Review.FileDiff> files) {
-    var writes = new ArrayList<String>();
-    var deletes = new ArrayList<String>();
-    for (var file : files) {
-      (file.kind() == FileChange.Kind.ADDED ? deletes : writes).add(file.path());
-    }
-    return new Restoration(writes, deletes);
   }
 
   private long archiveReviewedFiles(List<Review.FileDiff> expected, Restoration scope)

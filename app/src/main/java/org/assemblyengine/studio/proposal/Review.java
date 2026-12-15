@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.proposal;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -67,6 +69,16 @@ public record Review(
 
   public List<FileDiff> files() {
     return compared.changes();
+  }
+
+  /// The same paths must be presented for approval and used to restore the selected changes.
+  public static Restoration restorationFor(List<FileDiff> files) {
+    var writes = new ArrayList<String>();
+    var deletes = new ArrayList<String>();
+    for (var file : files) {
+      (file.kind() == FileChange.Kind.ADDED ? deletes : writes).add(file.path());
+    }
+    return new Restoration(writes, deletes);
   }
 
   public Review {

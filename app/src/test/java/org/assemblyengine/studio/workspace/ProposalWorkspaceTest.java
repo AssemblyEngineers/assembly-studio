@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.management.LockInfo;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -33,6 +35,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -43,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// A proposal in a window on a local site: starting a turn, the files and cells that changed since
@@ -478,6 +482,16 @@ class ProposalWorkspaceTest {
     assertNull(reason("proposal.reject"));
     assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
     assertEquals("changed before the agent failed\n", read("gate.ae"));
+
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .confirmationForTest((plan, unsaved) -> {
+              assertEquals(new CheckpointStore.Restoration(List.of("gate.ae"), List.of()), plan);
+              return true;
+            }));
+    step("proposal.reject");
+    assertEquals(GATE, read("gate.ae"));
+    assertFalse(ui(() -> view.proposals().isOpen()));
   }
 
   @Test
@@ -739,12 +753,7 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       controller.pane().selectFile("gate.ae");
       controller.confirmationForTest((plan, unsaved) -> {
-        // A confirmation dialog continues dispatching UI events while it waits for an answer.
-        var loop = java.awt.Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
-        var turn = controller.prepareAgentTurn();
-        turn.whenComplete((ready, problem) -> SwingUtilities.invokeLater(loop::exit));
-        assertTrue(loop.enter());
-        pending.set(turn.join());
+        pending.set(duringConfirmation(controller.prepareAgentTurn()));
         return true;
       });
     });
@@ -763,8 +772,16 @@ class ProposalWorkspaceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"proposal.reject-file", "proposal.reject"})
-  void undoForThePendingFileIgnoresNewTypingInAKeptFile(String command) throws Exception {
+  @CsvSource({
+    "proposal.reject-file, true",
+    "proposal.reject, true",
+    "proposal.accept-file, true",
+    "proposal.accept, true",
+    "proposal.reject-file, false",
+    "proposal.accept-file, false"
+  })
+  void decisionsForThePendingFileIgnoreTypingInADecidedFile(String command, boolean keepFirst)
+      throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     var controller = view.proposals();
     var other = "plots/east.ae";
@@ -778,30 +795,185 @@ class ProposalWorkspaceTest {
       controller.confirmationForTest((plan, dirty) -> true);
       controller.pane().selectFile("gate.ae");
     });
-    step("proposal.accept-file");
+    step(keepFirst ? "proposal.accept-file" : "proposal.reject-file");
     until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 1));
 
     var editor = openForDecision("gate.ae");
     SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# still typing\n"));
     openForDecision(other);
     SwingUtilities.invokeAndWait(() -> {
-      var files =
-          (javax.swing.JList<?>) ExtensionUiFixture.named(controller.pane(), "proposalFiles");
-      files.setSelectedIndex(1);
-      assertEquals(other, controller.pane().proposalFiles.selectedFile().path());
+      selectAgentFile(other);
       editor.selectedEditor().area().append("# conflict\n");
     });
     assertTrue(reason(command).contains("both your edits"), reason(command));
     SwingUtilities.invokeAndWait(editor::undoCurrent);
     assertNull(reason(command));
-    assertNotNull(reason("proposal.accept"), "Keep still requires saved files");
+    assertNotNull(reason("proposal.open-conflicting-file"));
+    assertNull(reason("proposal.accept-file"), "Keep file covers only the selected pending file");
+    assertNull(reason("proposal.accept"), "Keep changes covers only pending files");
 
     step(command);
-    assertEquals(original, read(other));
-    assertEquals(GATE + "# kept\n", read("gate.ae"));
+    assertEquals(
+        command.startsWith("proposal.accept") ? original + "# proposed\n" : original, read(other));
+    var firstSaved = keepFirst ? GATE + "# kept\n" : GATE;
+    assertEquals(firstSaved, read("gate.ae"));
     assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
-    assertEquals(GATE + "# kept\n# still typing\n", ui(editor::currentText));
+    assertEquals(firstSaved + "# still typing\n", ui(editor::currentText));
     assertTrue(ui(editor::dirty));
+  }
+
+  @Test
+  void undoUsesTheConfirmedFileWhenSelectionMovesToAnotherPendingFile() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var controller = view.proposals();
+    var added = "plots/west.ae";
+    var proposed = "# Another proposed file\n";
+    var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    write("gate.ae", GATE + "# Proposed gate\n");
+    write(added, proposed);
+    ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() -> ui(() -> !controller.agentOwnsDisk()));
+    SwingUtilities.invokeAndWait(() -> {
+      selectAgentFile(added);
+      controller.confirmationForTest((plan, unsaved) -> {
+        assertEquals(new CheckpointStore.Restoration(List.of(), List.of(added)), plan);
+        selectAgentFile("gate.ae");
+        return true;
+      });
+    });
+
+    step("review.reject-change");
+
+    assertFalse(Files.exists(site.resolve(added)));
+    assertEquals(GATE + "# Proposed gate\n", read("gate.ae"));
+    assertTrue(ui(controller::isOpen));
+    assertTrue(statusText().contains("Undid the agent’s changes to " + added), statusText());
+    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 1));
+    assertEquals("gate.ae", ui(() -> controller.pane().proposalFiles.pending().getFirst().path()));
+  }
+
+  @Test
+  void undoAsksAgainWhenAnAgentTurnPublishesNewFilesDuringConfirmation() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startAgentReview();
+    var controller = view.proposals();
+    var proposed = read("gate.ae");
+    var other = read("plots/east.ae") + "# Later agent turn\n";
+    until(() -> ui(() -> !controller.agentOwnsDisk()));
+    SwingUtilities.invokeAndWait(() ->
+        controller.confirmationForTest((plan, unsaved) -> {
+          var turn = duringConfirmation(controller.prepareAgentTurn());
+          writeDuringConfirmation("plots/east.ae", other);
+          duringConfirmation(controller.finishAgentTurn(turn));
+          return true;
+        }));
+
+    step("proposal.reject-file");
+
+    assertEquals(proposed, read("gate.ae"));
+    assertEquals(other, read("plots/east.ae"));
+    assertTrue(statusText().contains("The review changed."), statusText());
+    assertEquals(2, ui(() -> controller.pane().proposalFiles.pending().size()));
+    assertTrue(ui(() -> controller.proposal().decidedFiles().isEmpty()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject-file", "proposal.reject"})
+  void undoChecksTheSavedBytesAndBulkScopeAfterConfirmation(String command) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startAgentReview();
+    var controller = view.proposals();
+    var proposed = read("gate.ae");
+    var later = "# Saved after confirmation\n";
+    var file = command.equals("proposal.reject-file") ? "gate.ae" : "plots/east.ae";
+    var confirmed = new CompletableFuture<Void>();
+    var release = new CompletableFuture<Void>();
+    try {
+      until(() -> ui(() -> !controller.agentOwnsDisk()));
+      holdRestoreAfterConfirmation(confirmed, release);
+      run(command);
+      confirmed.get(5, TimeUnit.SECONDS);
+      assertTrue(ui(controller::changingFiles));
+      write(file, later);
+    } finally {
+      release.complete(null);
+    }
+
+    until(() -> !ui(controller::busy));
+    assertEquals(later, read(file));
+    if (!file.equals("gate.ae")) assertEquals(proposed, read("gate.ae"));
+    assertTrue(ui(controller::isOpen));
+    assertTrue(ui(() -> controller.proposal().decidedFiles().isEmpty()));
+    assertTrue(statusText().contains("Studio couldn’t restore these files."), statusText());
+  }
+
+  @Test
+  void checkpointUndoDoesNotRestoreNewerBytesPublishedDuringConfirmation() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startProposal();
+    var controller = view.proposals();
+    var checkpoint = ui(() -> controller.proposal().checkpoint().orElseThrow());
+    var shown = new CompletableFuture<CheckpointStore.Restoration>();
+    var answer = new CompletableFuture<Boolean>();
+    var later = GATE + "# Saved during confirmation\n";
+    try {
+      write("gate.ae", GATE + "# Originally proposed\n");
+      SwingUtilities.invokeAndWait(() ->
+          controller.confirmationForTest((plan, unsaved) -> {
+            shown.complete(plan);
+            return duringConfirmation(answer);
+          }));
+      run("proposal.reject");
+      assertEquals(
+          new CheckpointStore.Restoration(List.of("gate.ae"), List.of()),
+          shown.get(5, TimeUnit.SECONDS));
+      write("gate.ae", later);
+      run("proposal.refresh");
+      until(() ->
+          ui(() ->
+              controller.review() != null
+                  && controller.review().files().size() == 1
+                  && later.equals(controller.review().files().getFirst().after())));
+      assertEquals(checkpoint, ui(() -> controller.proposal().checkpoint().orElseThrow()));
+    } finally {
+      answer.complete(true);
+    }
+
+    until(() -> statusText().contains("Studio couldn’t restore these files."));
+    assertEquals(later, read("gate.ae"));
+    assertTrue(ui(controller::isOpen));
+    assertTrue(ui(controller::proposal).savedCheckpoints().isEmpty());
+  }
+
+  private void selectAgentFile(String path) {
+    var pane = view.proposals().pane();
+    var files = (JList<?>) ExtensionUiFixture.named(pane, "proposalFiles");
+    for (int i = 0; i < files.getModel().getSize(); i++) {
+      var file = (FileDiff) files.getModel().getElementAt(i);
+      if (file.path().equals(path)) {
+        files.setSelectedIndex(i);
+        return;
+      }
+    }
+    throw new AssertionError("File is missing from Review: " + path);
+  }
+
+  private void writeDuringConfirmation(String path, String text) {
+    try {
+      write(path, text);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
+  private static <T> T duringConfirmation(CompletableFuture<T> result) {
+    // A modal dialog continues dispatching events while it waits for the builder's answer.
+    var loop = java.awt.Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+    result
+        .orTimeout(10, TimeUnit.SECONDS)
+        .whenComplete((ready, problem) -> SwingUtilities.invokeLater(loop::exit));
+    assertTrue(loop.enter());
+    return result.join();
   }
 
   @Test
@@ -1178,6 +1350,38 @@ class ProposalWorkspaceTest {
     until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
     assertEquals(proposed, read("gate.ae"));
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
+  }
+
+  @Test
+  void keepingAHeldAgentReviewAfterReopenPreservesTypingOutsideItsFiles() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startAgentReview();
+    var proposed = read("gate.ae");
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    step("proposal.undo-accept");
+    until(() -> ui(() -> view.proposals().proposal().reopened()));
+    assertEquals(GATE, read("gate.ae"));
+
+    close();
+    openWindow();
+    step("proposal.review");
+    until(() -> ui(() -> view.proposals().pane().showingAgent()));
+    var other = "plots/east.ae";
+    var saved = read(other);
+    var editor = openForDecision(other);
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# Still typing\n"));
+    assertNotNull(reason("proposal.accept-file"));
+    assertNotNull(reason("proposal.reject-file"));
+    assertNull(reason("proposal.accept"));
+
+    step("proposal.accept");
+
+    assertEquals(proposed, read("gate.ae"));
+    assertEquals(saved, read(other));
+    assertTrue(ui(() -> editor.selectPath(Path.of(other))));
+    assertEquals(saved + "# Still typing\n", ui(editor::currentText));
+    assertFalse(ui(() -> view.proposals().isOpen()));
   }
 
   @Test

@@ -28,6 +28,7 @@ import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
 
 /// Builds review evidence from a proposal's checkpoint and the current site. Disk work and the live
 /// cells cache belong to the proposal worker. A checkpoint's second engine can be retired from the
@@ -48,6 +49,8 @@ final class CheckpointReview {
   /// Only cells read from the live engine carry its compile. A reopened review uses saved cells.
   record Read(
       Review review, Optional<ReviewCompile> compile, DecisionInvalidations invalidations) {}
+
+  record Undo(Decision decision, Restoration plan, ProposalWork.Operation<Restored> apply) {}
 
   record Restored(
       AppliedRestore applied,
@@ -202,18 +205,30 @@ final class CheckpointReview {
     return proposal.acceptForHistory(reviewed, cellsPath().path());
   }
 
-  Proposal.Acceptance keepFiles(
-      Proposal proposal, Review reviewed, List<Review.FileDiff> scope, boolean all)
-      throws IOException {
-    proposal.keepReviewedFiles(reviewed, scope, all);
+  Proposal.Acceptance keepFiles(Proposal proposal, Decision decision) throws IOException {
+    proposal.keepReviewedFiles(
+        decision.comparison(), decision.files(), !decision.command().singleFile());
     return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
   }
 
-  Restored rejectFiles(Proposal proposal, List<Review.FileDiff> scope, boolean all)
-      throws IOException {
+  Undo prepareFileUndo(Proposal proposal, Decision decision) {
+    return new Undo(
+        decision, Review.restorationFor(decision.files()), () -> rejectFiles(proposal, decision));
+  }
+
+  Undo prepareCheckpointUndo(Proposal proposal, Decision decision) throws IOException {
+    // The store checks the approved plan and saved bytes again before writing. Review can refresh
+    // its evidence while the dialog is open without replacing that approval.
+    var confirmed = proposal.pendingReject();
+    return new Undo(decision, confirmed.plan(), () -> reject(proposal, confirmed));
+  }
+
+  private Restored rejectFiles(Proposal proposal, Decision decision) throws IOException {
     var backup = proposal.nextNumber();
-    var checkpoint = proposal.checkpoint().orElseThrow();
-    var applied = new AppliedRestore(checkpoint, proposal.decide(scope, false, all));
+    var restored =
+        proposal.undoReviewedFiles(
+            decision.comparison(), decision.files(), !decision.command().singleFile());
+    var applied = new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored);
     return new Restored(applied, listFilesAfterRestore(), backup);
   }
 

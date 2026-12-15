@@ -1,0 +1,203 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
+import org.assemblyengine.studio.proposal.ProposalView;
+import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.Review.FileDiff;
+
+/// Admits Keep and Undo against the comparison and one settled proposal publication. Retained rows
+/// let the builder inspect earlier decisions and never become part of a new file decision.
+final class ReviewDecisions {
+  static final String NO_PROPOSAL =
+      "Nothing is waiting for review. Save a checkpoint to compare your own edits.";
+
+  enum Command {
+    KEEP_FILE,
+    UNDO_FILE,
+    KEEP_CHANGES,
+    UNDO_CHANGES;
+
+    boolean keeps() {
+      return this == KEEP_FILE || this == KEEP_CHANGES;
+    }
+
+    boolean singleFile() {
+      return this == KEEP_FILE || this == UNDO_FILE;
+    }
+  }
+
+  enum Target {
+    FILES,
+    CHECKPOINT,
+    HELD_REVIEW
+  }
+
+  sealed interface Admission permits Block, Decision {}
+
+  enum Block implements Admission {
+    NO_REVIEW(NO_PROPOSAL),
+    WAIT_FOR_COMPARISON("Wait for the comparison to appear in Review."),
+    NO_PENDING_FILES("Wait for the changed files to appear."),
+    NO_FILE("Select a file that needs review."),
+    CONFLICT("Resolve the file with both your edits and the agent’s changes first."),
+    CHANGED("The review changed. Review the files again before restoring.");
+
+    private final String reason;
+
+    Block(String reason) {
+      this.reason = reason;
+    }
+
+    String reason() {
+      return reason;
+    }
+  }
+
+  record Decision(
+      Command command,
+      Target target,
+      ProposalView view,
+      Review comparison,
+      List<FileDiff> files,
+      List<FileDiff> pending)
+      implements Admission {
+    Decision {
+      files = List.copyOf(files);
+      pending = List.copyOf(pending);
+    }
+
+    Rejection rejection(Restoration plan) {
+      return describe(view, plan, pending, target == Target.CHECKPOINT);
+    }
+
+    private boolean sameScope(Decision current) {
+      return target == current.target
+          && view.checkpoint().equals(current.view.checkpoint())
+          && view.held() == current.view.held()
+          && view.agentProposal() == current.view.agentProposal()
+          && view.namedSource().equals(current.view.namedSource())
+          && view.decidedFiles().equals(current.view.decidedFiles())
+          && view.nextNumber() == current.view.nextNumber()
+          && files.equals(current.files)
+          && pending.equals(current.pending);
+    }
+  }
+
+  record Rejection(
+      ProposalView view, Restoration plan, List<String> remaining, boolean includesPriorDecisions) {
+    Rejection {
+      remaining = List.copyOf(remaining);
+    }
+
+    boolean checkpointComparison() {
+      return !view.agentReview() && view.namedSource().isEmpty();
+    }
+  }
+
+  private final ProposalView view;
+  private final Review comparison;
+  private final List<FileDiff> pending;
+  private final boolean agentFiles;
+
+  ReviewDecisions(ProposalView view, Review comparison) {
+    this.view = view;
+    this.comparison =
+        comparison != null
+                && view.checkpoint()
+                    .filter(value -> value.id() == comparison.checkpoint())
+                    .isPresent()
+            ? comparison
+            : null;
+    pending = pendingFiles(this.comparison, view.decidedFiles());
+    agentFiles =
+        this.comparison != null
+            && view.agentReview()
+            && this.comparison.files().stream().noneMatch(file -> file.path().startsWith(".ae/"));
+  }
+
+  boolean showsAgentFiles() {
+    return agentFiles;
+  }
+
+  ProposalView view() {
+    return view;
+  }
+
+  static List<FileDiff> pendingFiles(Review comparison, Map<String, FileDecision> decisions) {
+    return comparison == null
+        ? List.of()
+        : comparison.files().stream().filter(file -> isPending(file, decisions)).toList();
+  }
+
+  static boolean isPending(FileDiff file, Map<String, FileDecision> decisions) {
+    return file != null && !decisions.containsKey(file.path());
+  }
+
+  Path conflict(List<Path> dirty) {
+    return agentFiles && !view.reopened() ? conflict(pending, dirty) : null;
+  }
+
+  private static Path conflict(List<FileDiff> files, List<Path> dirty) {
+    for (var path : dirty) {
+      if (files.stream().anyMatch(file -> Path.of(file.path()).equals(path))) return path;
+    }
+    return null;
+  }
+
+  Admission admit(Command command, String selectedPath, List<Path> dirty) {
+    if (!view.isOpen()) return command.singleFile() ? Block.NO_FILE : Block.NO_REVIEW;
+    if (command.singleFile() && (!agentFiles || view.reopened())) return Block.NO_FILE;
+    if (comparison == null && command.keeps()) return Block.WAIT_FOR_COMPARISON;
+    if (view.reopened()) return whole(command, Target.HELD_REVIEW);
+    // A review that could not load still has a recovery path through the checkpoint's restore plan.
+    if (!agentFiles) return whole(command, Target.CHECKPOINT);
+    return selectFiles(command, selectedPath, dirty);
+  }
+
+  private Decision whole(Command command, Target target) {
+    return new Decision(command, target, view, comparison, List.of(), List.of());
+  }
+
+  private Admission selectFiles(Command command, String selectedPath, List<Path> dirty) {
+    var files =
+        command.singleFile()
+            ? pending.stream().filter(file -> file.path().equals(selectedPath)).toList()
+            : pending;
+    if (files.isEmpty()) return command.singleFile() ? Block.NO_FILE : Block.NO_PENDING_FILES;
+    if (conflict(files, dirty) != null) return Block.CONFLICT;
+    return new Decision(command, Target.FILES, view, comparison, files, pending);
+  }
+
+  /// A modal dialog can dispatch a selection change, another decision or a complete agent turn.
+  /// Recheck the original files, including the rows the dialog said would stay open.
+  Admission recheck(Decision approved, List<Path> dirty) {
+    var selectedPath = approved.command.singleFile() ? approved.files.getFirst().path() : null;
+    var current = admit(approved.command, selectedPath, dirty);
+    if (current == Block.CONFLICT) return current;
+    return current instanceof Decision decision && approved.sameScope(decision)
+        ? approved
+        : Block.CHANGED;
+  }
+
+  Rejection describeRestoration(Restoration plan) {
+    return describe(view, plan, agentFiles ? pending : List.of(), !agentFiles && !view.reopened());
+  }
+
+  private static Rejection describe(
+      ProposalView view, Restoration plan, List<FileDiff> pending, boolean wholeCheckpoint) {
+    var remaining =
+        pending.stream()
+            .map(FileDiff::path)
+            .filter(path -> !plan.written().contains(path) && !plan.deleted().contains(path))
+            .toList();
+    return new Rejection(
+        view,
+        plan,
+        remaining,
+        wholeCheckpoint && view.agentProposal() && !view.decidedFiles().isEmpty());
+  }
+}

@@ -628,7 +628,7 @@ final class ProposalFiles extends StudioPanel {
       accept.setText("Keep " + file.path());
       reject.setText("Undo " + file.path() + "…");
     }
-    boolean undecided = file != null && !decisions.containsKey(file.path()) && !reopened;
+    boolean undecided = selectedFile() != null && !reopened;
     accept.setVisible(undecided);
     reject.setVisible(undecided);
     if (!java.util.Objects.equals(diffFile, file)) {
@@ -656,10 +656,6 @@ final class ProposalFiles extends StudioPanel {
     }
     refreshActions();
     selected.run();
-  }
-
-  java.nio.file.Path conflict() {
-    return conflict;
   }
 
   void reviewNotices(java.nio.file.Path conflict, boolean beforeUnavailable) {
@@ -707,22 +703,17 @@ final class ProposalFiles extends StudioPanel {
   }
 
   List<Review.FileDiff> pending() {
-    return review == null
-        ? List.of()
-        : review.files().stream().filter(f -> !decisions.containsKey(f.path())).toList();
+    return ReviewDecisions.pendingFiles(review, decisions);
   }
 
-  /// The approval dialog and the availability check cover the same undecided files. Rows for
-  /// decisions already made remain visible only so the builder can inspect their history.
-  List<Review.FileDiff> decisionScope(boolean all) {
-    if (all) return pending();
-    var file = selectedFile();
-    return file == null ? List.of() : List.of(file);
+  String selectedPath() {
+    var file = list.getSelectedValue();
+    return file == null ? null : file.path();
   }
 
   Review.FileDiff selectedFile() {
     var f = list.getSelectedValue();
-    return f != null && !decisions.containsKey(f.path()) ? f : null;
+    return ReviewDecisions.isPending(f, decisions) ? f : null;
   }
 
   AddressList addresses() {
