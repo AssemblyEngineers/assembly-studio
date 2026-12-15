@@ -6,9 +6,10 @@ import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 
-/** Restores the owner's prior focus after a modeless dialog closes. */
+/** Returns keyboard focus to a modeless dialog's owner when it closes. */
 public final class DialogFocus {
   private static final WeakHashMap<Window, WindowAdapter> pending = new WeakHashMap<>();
 
@@ -23,18 +24,36 @@ public final class DialogFocus {
   }
 
   static void restore(Window owner, Component target) {
-    restore(owner, target, false);
+    restore(owner, target, current -> current == null || current == target, null);
   }
 
   public static void restoreExplicitly(Window owner, Component target) {
-    restore(owner, target, true);
+    restore(owner, target, current -> true, null);
   }
 
-  private static void restore(Window owner, Component target, boolean explicit) {
+  static void restoreAfterChoice(Window owner, Window popup, Component previous, Component anchor) {
+    if (owner == null || SwingUtilities.getWindowAncestor(anchor) != owner) return;
+    var active = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
+    if (active != null && active != owner && active != popup) return;
+    // The owner's automatic return can land on the old control. Replace only that return, while
+    // the popup is closing, so subsequent navigation keeps focus even if the choice writes later.
+    restore(
+        owner,
+        anchor,
+        current -> {
+          if (SwingUtilities.getWindowAncestor(anchor) != owner) return false;
+          var returning = current == null ? owner.getMostRecentFocusOwner() : current;
+          return returning == null || returning == previous || returning == anchor;
+        },
+        popup);
+  }
+
+  private static void restore(
+      Window owner, Component target, Predicate<Component> unclaimed, Window popup) {
     if (owner != null) clear(owner);
     if (target == null || !target.isDisplayable()) return;
     if (owner == null || owner.isFocused()) {
-      requestIfUnclaimed(owner, target, explicit);
+      requestIfUnclaimed(owner, target, unclaimed);
       return;
     }
     var listener =
@@ -42,7 +61,9 @@ public final class DialogFocus {
           @Override
           public void windowGainedFocus(WindowEvent event) {
             clear(owner);
-            requestIfUnclaimed(owner, target, explicit);
+            var from = event.getOppositeWindow();
+            if (popup == null || from == null || from == popup)
+              requestIfUnclaimed(owner, target, unclaimed);
           }
 
           @Override
@@ -55,16 +76,17 @@ public final class DialogFocus {
     owner.addWindowListener(listener);
     if (owner.isFocused()) {
       clear(owner);
-      requestIfUnclaimed(owner, target, explicit);
+      requestIfUnclaimed(owner, target, unclaimed);
     }
   }
 
-  private static void requestIfUnclaimed(Window owner, Component target, boolean explicit) {
+  private static void requestIfUnclaimed(
+      Window owner, Component target, Predicate<Component> unclaimed) {
     SwingUtilities.invokeLater(() -> {
       if (!target.isShowing() || !target.isEnabled() || (owner != null && !owner.isFocused()))
         return;
       var current = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-      if (explicit || current == null || current == target) target.requestFocusInWindow();
+      if (unclaimed.test(current)) target.requestFocusInWindow();
     });
   }
 

@@ -65,7 +65,7 @@ final class CellEditor implements MemberForm.CellControls {
   private boolean disposed;
   private CatalogRead loading;
   private BackgroundRead<String> verifying;
-  private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = QuickPicker::show;
+  private BiFunction<QuickPicker<String>, JButton, JDialog> showPicker = this::showBlockPicker;
   private final Map<String, Icon> swatches = new HashMap<>();
   private Path archive;
   private BrowseRequest activeBrowse;
@@ -492,6 +492,13 @@ final class CellEditor implements MemberForm.CellControls {
   /// Lets a surface test paint and navigate the actual popup contents without opening a window.
   void pickerDisplayForTest(BiFunction<QuickPicker<String>, JButton, JDialog> display) {
     showPicker = display;
+  }
+
+  private JDialog showBlockPicker(QuickPicker<String> picker, JButton chooser) {
+    // A floating pane's button does not have the workspace's design Undo context.
+    return owner.designUndoAt(chooser)
+        ? picker.showReturningToAnchorOnChoice(chooser)
+        : picker.show(chooser);
   }
 
   private QuickPicker<String> createPicker(Catalog catalog, BrowseRequest target) {

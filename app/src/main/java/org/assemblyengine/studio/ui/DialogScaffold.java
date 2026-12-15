@@ -24,6 +24,7 @@ import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -570,7 +571,8 @@ public class DialogScaffold extends StudioPanel {
   ///
   /// The popup has no title bar and closes when the window loses focus, so a click elsewhere
   /// dismisses it. Whoever shows it closes it by disposing the returned window.
-  static JDialog popup(Component parent, JComponent content, String title) {
+  static JDialog popup(
+      Component parent, JComponent content, String title, Predicate<JDialog> returnToAnchor) {
     var owner =
         parent instanceof Window window
             ? window
@@ -591,7 +593,9 @@ public class DialogScaffold extends StudioPanel {
         new WindowAdapter() {
           @Override
           public void windowClosed(WindowEvent event) {
-            DialogFocus.restore(owner, focus);
+            if (returnToAnchor.test(window))
+              DialogFocus.restoreAfterChoice(owner, window, focus, parent);
+            else DialogFocus.restore(owner, focus);
           }
         });
     closePopupOnFocusLoss(window);

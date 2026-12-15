@@ -8,13 +8,18 @@ import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.key;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.open;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.paint;
+import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.showWorkspace;
 import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.storedRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.KeyEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,9 +31,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.json.Json;
@@ -38,6 +48,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
 @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
@@ -47,6 +58,7 @@ class CellsInspectorEditingTest {
   private static final String LEG = "platform_east_leg_nw";
   private static final String STONE = "minecraft:stone";
   private static final String GLASS = "minecraft:glass";
+  private static final String LIGHT_BLUE_GLASS = "minecraft:light_blue_stained_glass";
   private static final String SOURCE =
       """
       cells platform_east {
@@ -89,26 +101,28 @@ class CellsInspectorEditingTest {
         });
       }
       verifyDraftReturnsToItsDeclaration(surface);
-      edt(() -> surface.choose().doClick(0));
+      var choose =
+          onEdt(() -> {
+            var button = surface.choose();
+            button.doClick(0);
+            return button;
+          });
       await("live block picker", () -> surface.picker().get() != null);
       edt(() -> {
         var picker = surface.picker().get();
-        picker.search().setText("minecraft:glass");
-        assertTrue(picker.rows().contains(GLASS));
-        picker.results().setSelectedValue(GLASS, true);
+        picker.search().setText("light blue stained glass");
+        assertEquals(LIGHT_BLUE_GLASS, picker.results().getSelectedValue());
         key(picker.search(), "ENTER");
       });
-      var glass =
-          edited.replace(
-              "[34, 69, 99] }\n  block = \"minecraft:stone\"",
-              "[34, 69, 99] }\n  block = \"minecraft:glass\"");
+      var glass = withLightBlueGlass(edited);
       awaitEdit(
           surface,
           "glass applied to the northwest leg only",
           () ->
               glass.equals(surface.view().editorPanel().currentText()) && currentMembers(surface));
       edt(() -> {
-        assertEditableBlock(surface, GLASS);
+        assertEditableBlock(surface, LIGHT_BLUE_GLASS);
+        assertSame(choose, surface.choose(), "The chooser stays mounted through the block write");
         assertFalse(draftNote(surface).isVisible());
       });
     } finally {
@@ -160,6 +174,154 @@ class CellsInspectorEditingTest {
     } finally {
       surface.close();
     }
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void undoAfterChoosingABlockLeavesTheFindingsFilterAlone(@TempDir Path root) throws Exception {
+    var surface = openRailYard(root, false);
+    try {
+      var window =
+          onEdt(() -> {
+            MenuBars.installNativeAppMenu();
+            surface.view().setSize(960, 640);
+            return showWorkspace(surface.view());
+          });
+      try {
+        verifyBlockChoiceUndo(surface, window);
+      } finally {
+        edt(window::dispose);
+      }
+    } finally {
+      surface.close();
+    }
+  }
+
+  private static void verifyBlockChoiceUndo(CellEditorWorkspaceTest.Surface surface, JFrame window)
+      throws Exception {
+    var view = surface.view();
+    await("workspace focus", window::isFocused);
+    var filter =
+        onEdt(() -> {
+          find(view, JButton.class, "view.findings").doClick(0);
+          return find(view.allFindings().surface(), JTextField.class, "findingsQuery");
+        });
+    await("empty Findings filter focus", () -> filter.isFocusOwner() && filter.getText().isEmpty());
+    var search = openNativeBlockPicker(surface, window);
+    edt(() -> press(search, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)));
+    await("Findings filter focus after Escape", filter::isFocusOwner);
+
+    chooseLightBlueGlass(openNativeBlockPicker(surface, window));
+    var changed = withLightBlueGlass(SOURCE);
+    awaitEdit(
+        surface,
+        "block written with Undo available",
+        () ->
+            changed.equals(view.editorPanel().currentText())
+                && view.unavailableReason("edit.undo-workspace-edit") == null);
+    var undo = Actions.get("edit.undo").keyStroke();
+    await("Undo starts at the block chooser", () -> surface.choose().isFocusOwner());
+    edt(() -> press(surface.choose(), undo));
+    awaitEdit(
+        surface,
+        "Undo restored the block",
+        () -> SOURCE.equals(view.editorPanel().currentText()) && currentMembers(surface));
+    verifyNavigationKeepsFilterUndo(surface, window, filter, undo, changed);
+  }
+
+  private static JTextField openNativeBlockPicker(
+      CellEditorWorkspaceTest.Surface surface, JFrame window) throws Exception {
+    // Activating the button can leave focus on the filter until the picker takes it.
+    edt(() -> surface.choose().doClick(0));
+    await("block search focus", () -> focusedBlockSearch(window) != null);
+    return onEdt(() -> focusedBlockSearch(window));
+  }
+
+  private static JTextField focusedBlockSearch(JFrame window) {
+    var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    return focused instanceof JTextField field
+            && "blocksSearch".equals(field.getName())
+            && SwingUtilities.getWindowAncestor(field) instanceof JDialog picker
+            && picker.getOwner() == window
+        ? field
+        : null;
+  }
+
+  private static void chooseLightBlueGlass(JTextField search) throws Exception {
+    edt(() -> {
+      search.setText("light blue stained glass");
+      press(search, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0));
+    });
+  }
+
+  private static String withLightBlueGlass(String source) {
+    return source.replace(
+        "[34, 69, 99] }\n  block = \"minecraft:stone\"",
+        "[34, 69, 99] }\n  block = \"" + LIGHT_BLUE_GLASS + "\"");
+  }
+
+  private static void verifyNavigationKeepsFilterUndo(
+      CellEditorWorkspaceTest.Surface surface,
+      JFrame window,
+      JTextField filter,
+      KeyStroke undo,
+      String changed)
+      throws Exception {
+    var view = surface.view();
+    var inspector = view.elementInspector();
+    var write = new AtomicReference<Runnable>();
+    // Let the user leave the chooser before the printed edit reaches the source.
+    edt(() ->
+        inspector.onNamedEdit((edit, title, done) ->
+            write.set(() -> view.editorPanel().applyPrintedEdit(edit, title, done))));
+    try {
+      chooseLightBlueGlass(openNativeBlockPicker(surface, window));
+      await("printed block edit waiting to write", () -> write.get() != null);
+      await("chooser focus before navigation", () -> surface.choose().isFocusOwner());
+      finishBlockEditFromFilter(surface, filter, undo, changed, write.get());
+    } finally {
+      edt(() -> inspector.onNamedEdit(view.editorPanel()::applyPrintedEdit));
+    }
+  }
+
+  private static void finishBlockEditFromFilter(
+      CellEditorWorkspaceTest.Surface surface,
+      JTextField filter,
+      KeyStroke undo,
+      String changed,
+      Runnable write)
+      throws Exception {
+    var view = surface.view();
+    edt(() -> assertTrue(filter.requestFocusInWindow()));
+    await("Findings filter focus while the block edit is pending", filter::isFocusOwner);
+    edt(() -> {
+      filter.replaceSelection("platform");
+      write.run();
+    });
+    awaitEdit(
+        surface,
+        "block written while Filter has focus",
+        () -> changed.equals(view.editorPanel().currentText()) && currentMembers(surface));
+    edt(() -> {
+      assertEquals("platform", filter.getText());
+      press(filter, undo);
+      assertEquals("", filter.getText());
+      assertEquals(changed, view.editorPanel().currentText());
+    });
+  }
+
+  private static void press(Component target, KeyStroke stroke) {
+    assertTrue(target.isFocusOwner(), () -> "Expected focus on " + target.getName());
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    for (int id : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED})
+      keys.dispatchEvent(
+          new KeyEvent(
+              target,
+              id,
+              System.currentTimeMillis(),
+              stroke.getModifiers(),
+              stroke.getKeyCode(),
+              KeyEvent.CHAR_UNDEFINED));
   }
 
   private static void awaitEdit(
@@ -228,6 +390,11 @@ class CellsInspectorEditingTest {
   }
 
   private static CellEditorWorkspaceTest.Surface openRailYard(Path site) throws Exception {
+    return openRailYard(site, true);
+  }
+
+  private static CellEditorWorkspaceTest.Surface openRailYard(Path site, boolean capturePicker)
+      throws Exception {
     Files.writeString(
         site.resolve("site.ae"),
         """
@@ -240,7 +407,7 @@ class CellsInspectorEditingTest {
     Files.writeString(site.resolve(DESIGN), SOURCE);
     var registry = railYardRegistry(site);
     var local = DemoSite.openLocal(site);
-    var surface = open(local, Theme.DARK);
+    var surface = open(local, Theme.DARK, capturePicker);
     try {
       var session = connect(local);
       var digest = registry.getFileName().toString().replace(".json", "");
@@ -261,6 +428,7 @@ class CellsInspectorEditingTest {
     var registry = Json.object(Json.read(fixture));
     var blocks = new TreeMap<>(Json.object(registry.get("blocks")));
     blocks.put(GLASS, blocks.get(STONE));
+    blocks.put(LIGHT_BLUE_GLASS, blocks.get(STONE));
     registry.put("blocks", blocks);
     var bytes = Json.encode(registry).getBytes(StandardCharsets.UTF_8);
     var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

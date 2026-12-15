@@ -325,8 +325,8 @@ class CellEditorWorkspaceTest {
     }
   }
 
-  private static JFrame showWorkspace(WorkspaceView view) {
-    var window = new JFrame("Block finding navigation");
+  static JFrame showWorkspace(WorkspaceView view) {
+    var window = new JFrame("Cells inspector");
     window.setJMenuBar(MenuBars.build(view));
     window.setSize(view.getSize());
     window.setContentPane(view);
@@ -664,6 +664,10 @@ class CellEditorWorkspaceTest {
   }
 
   static Surface open(DemoSite model, Theme theme) throws Exception {
+    return open(model, theme, true);
+  }
+
+  static Surface open(DemoSite model, Theme theme, boolean capturePicker) throws Exception {
     return onEdt(() -> {
       StudioTheme.install(theme);
       var previous = WorkspaceView.hostFactory;
@@ -677,12 +681,13 @@ class CellEditorWorkspaceTest {
       view.setSize(1440, 900);
       layout(view);
       var picker = new AtomicReference<QuickPicker<String>>();
-      ((CellEditor) view.elementInspector().cellControls)
-          .pickerDisplayForTest((content, anchor) -> {
-            assertTrue(SwingUtilities.isDescendingFrom(anchor, view.elementInspector()));
-            picker.set(content);
-            return null;
-          });
+      if (capturePicker)
+        ((CellEditor) view.elementInspector().cellControls)
+            .pickerDisplayForTest((content, anchor) -> {
+              assertTrue(SwingUtilities.isDescendingFrom(anchor, view.elementInspector()));
+              picker.set(content);
+              return null;
+            });
       return new Surface(model, view, picker);
     });
   }

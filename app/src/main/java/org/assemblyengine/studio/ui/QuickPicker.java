@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -111,6 +112,7 @@ public final class QuickPicker<T> extends StudioPanel {
   private final java.util.function.Function<Boolean, String> emptyMessage;
   private Supplier<Runnable> start = () -> () -> {};
   private Runnable stop = () -> {};
+  private Window acceptedIn;
 
   /// @param name the prefix of the names of the field (`Search`), the list (`List`) and the message
   ///   (`Message`)
@@ -498,7 +500,7 @@ public final class QuickPicker<T> extends StudioPanel {
     }
     if (choose.test(selected)) {
       recents.touch(key.apply(selected));
-      closeWindow();
+      closeWindow(true);
     } else {
       updateSelection();
       list.repaint();
@@ -506,8 +508,13 @@ public final class QuickPicker<T> extends StudioPanel {
   }
 
   private void closeWindow() {
+    closeWindow(false);
+  }
+
+  private void closeWindow(boolean accepted) {
     var window = SwingUtilities.getWindowAncestor(this);
     if (window != null) {
+      if (accepted && window.isFocused()) acceptedIn = window;
       window.dispose();
     }
   }
@@ -515,8 +522,26 @@ public final class QuickPicker<T> extends StudioPanel {
   /// Opens the picker as an undecorated popup over the window that holds `parent`, with the focus
   /// in its field. Escape closes it.
   public JDialog show(Component parent) {
+    return show(parent, false);
+  }
+
+  /// After an accepted choice, gives the anchor priority over the owner's usual restored focus.
+  /// Closing without a choice keeps the usual focus.
+  public JDialog showReturningToAnchorOnChoice(JComponent anchor) {
+    return show(anchor, true);
+  }
+
+  private JDialog show(Component parent, boolean returnToAnchor) {
     var window =
-        DialogScaffold.popup(parent, this, search.getAccessibleContext().getAccessibleName());
+        DialogScaffold.popup(
+            parent,
+            this,
+            search.getAccessibleContext().getAccessibleName(),
+            closed -> {
+              boolean accepted = acceptedIn == closed;
+              if (accepted) acceptedIn = null;
+              return accepted && returnToAnchor;
+            });
     SwingUtilities.invokeLater(search::requestFocusInWindow);
     return window;
   }
