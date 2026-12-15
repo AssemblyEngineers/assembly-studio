@@ -520,66 +520,130 @@ final class AllFindings {
   }
 
   private void renderDetail(Row row) {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    if (focus != null && SwingUtilities.isDescendingFrom(focus, detail)) focusList();
-    detail.removeAll();
-    detailCard = row == null ? null : createDetailCard(row);
-    if (detailCard != null) detail.add(detailCard.column(), BorderLayout.NORTH);
-    if (detailScroll != null) detailScroll.getViewport().setViewPosition(new Point());
-    detail.revalidate();
-    detail.repaint();
+    if (row != null) {
+      var content = detailContent(row);
+      if (detailCard == null || !detailCard.update(content)) replaceDetail(new DetailCard(content));
+    } else if (detailCard != null) {
+      replaceDetail(null);
+    }
     refit();
   }
 
-  private DetailCard createDetailCard(Row row) {
-    var f = row.finding();
-    var message = present == null || !row.live() ? defaultMessage(row) : present.apply(f);
-    if (message.action() != null) {
-      var repair = message.action();
-      message =
-          new DesignMessage(
-              message.kind(),
-              message.text(),
-              message.details(),
-              repair.before(popover::dismiss),
-              message.secondary() == null || !f.cells().isEmpty()
-                  ? null
-                  : message.secondary().before(popover::dismiss));
-    }
-    var messagePanel = new DesignMessagePanel(message);
-    messagePanel.addActionFocusListener(revealDetailAction);
-    if (!FindingCopy.unlistedBlock(f.diagnostic()) && !message.text().contains(f.message()))
-      messagePanel.toggleDetails();
-    var column = Ui.column(StudioTheme.px("space-6"), messagePanel);
-    if (!f.cells().isEmpty()) {
-      var show = Buttons.quiet("Show in view", Buttons.Height.COMPACT);
-      show.setActionCommand("scene.show-finding");
-      show.setAlignmentX(Component.LEFT_ALIGNMENT);
-      show.addFocusListener(revealDetailAction);
-      show.addActionListener(e -> {
-        selected = f;
-        popover.dismiss();
-        showInView.accept(f);
-      });
-      column.add(show);
-    }
-    if (row.run() != null && message.action() == null) {
-      var run = Buttons.quiet("Open run", Buttons.Height.COMPACT);
-      run.setActionCommand("view.runs");
-      run.setAlignmentX(Component.LEFT_ALIGNMENT);
-      run.addFocusListener(revealDetailAction);
-      run.addActionListener(e -> {
-        popover.dismiss();
-        showRun.accept(row.run());
-      });
-      column.add(run);
-    }
-    return new DetailCard(column, messagePanel);
+  private void replaceDetail(DetailCard next) {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    if (focus != null && SwingUtilities.isDescendingFrom(focus, detail)) focusList();
+    detailCard = next;
+    detail.removeAll();
+    if (next != null) detail.add(next.column, BorderLayout.NORTH);
+    if (detailScroll != null) detailScroll.getViewport().setViewPosition(new Point());
+    detail.revalidate();
+    detail.repaint();
   }
 
-  private record DetailCard(JPanel column, DesignMessagePanel message) {
+  private DetailContent detailContent(Row row) {
+    var f = row.finding();
+    var message = present == null || !row.live() ? defaultMessage(row) : present.apply(f);
+    if (message.secondary() != null && (message.action() == null || !f.cells().isEmpty()))
+      message =
+          new DesignMessage(message.kind(), message.text(), message.details(), message.action());
+    return new DetailContent(row, message);
+  }
+
+  private record DetailContent(Row row, DesignMessage message) {
+    boolean samePresentation(DetailContent next) {
+      return row.equals(next.row)
+          && message.kind() == next.message.kind()
+          && message.text().equals(next.message.text())
+          && message.details().equals(next.message.details())
+          && sameAction(message.action(), next.message.action())
+          && sameAction(message.secondary(), next.message.secondary());
+    }
+
+    private static boolean sameAction(DesignMessage.Action current, DesignMessage.Action next) {
+      if (current == null || next == null) return current == next;
+      return current.id().equals(next.id())
+          && current.label().equals(next.label())
+          && Objects.equals(current.description(), next.description())
+          && Objects.equals(current.unavailable(), next.unavailable());
+    }
+  }
+
+  private final class DetailCard {
+    private final JPanel column;
+    private final DesignMessagePanel panel;
+    private DetailContent content;
+
+    DetailCard(DetailContent content) {
+      this.content = content;
+      var message = content.message();
+      panel =
+          new DesignMessagePanel(
+              new DesignMessage(
+                  message.kind(),
+                  message.text(),
+                  message.details(),
+                  bind(DesignMessage::action),
+                  bind(DesignMessage::secondary)));
+      panel.addActionFocusListener(revealDetailAction);
+      var finding = content.row().finding();
+      if (!FindingCopy.unlistedBlock(finding.diagnostic())
+          && !message.text().contains(finding.message())) panel.toggleDetails();
+      column = Ui.column(StudioTheme.px("space-6"), panel);
+      if (!finding.cells().isEmpty())
+        addAction("scene.show-finding", "Show in view", this::showCells);
+      if (content.row().run() != null && message.action() == null)
+        addAction("view.runs", "Open run", this::openRun);
+    }
+
+    boolean update(DetailContent next) {
+      if (!content.samePresentation(next)) return false;
+      // Equivalent controls can stay focused, but a fresh presenter can bind a different target.
+      content = next;
+      return true;
+    }
+
+    private DesignMessage.Action bind(Function<DesignMessage, DesignMessage.Action> action) {
+      var shown = action.apply(content.message());
+      if (shown == null) return null;
+      return new DesignMessage.Action(
+          shown.id(),
+          shown.label(),
+          () -> {
+            if (detailCard != this) return;
+            var current = action.apply(content.message());
+            popover.dismiss();
+            current.invoke();
+          },
+          shown.description(),
+          shown.unavailable());
+    }
+
+    private void addAction(String id, String label, Runnable run) {
+      var button = Buttons.quiet(label, Buttons.Height.COMPACT);
+      button.setActionCommand(id);
+      button.setAlignmentX(Component.LEFT_ALIGNMENT);
+      button.addFocusListener(revealDetailAction);
+      button.addActionListener(e -> {
+        if (detailCard == this) run.run();
+      });
+      column.add(button);
+    }
+
+    private void showCells() {
+      var finding = content.row().finding();
+      selected = finding;
+      popover.dismiss();
+      showInView.accept(finding);
+    }
+
+    private void openRun() {
+      var run = content.row().run();
+      popover.dismiss();
+      showRun.accept(run);
+    }
+
     void fitWidth(int width) {
-      if (message.fitScrollWidth(width)) column.invalidate();
+      if (panel.fitScrollWidth(width)) column.invalidate();
     }
   }
 
