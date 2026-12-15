@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
@@ -102,6 +105,42 @@ class ButtonsTest {
           StudioTheme.color("accent-fill").getRGB(),
           defaultPrimary.getRGB(x, defaultPrimary.getHeight() / 2));
     });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void primaryPaintsAContrastingInsetRingWhenFocused(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var primary = Buttons.primary("Create plan");
+      var root = new JRootPane();
+      root.getContentPane().add(primary);
+      assertPrimaryFocusPaint(primary);
+
+      root.setDefaultButton(primary);
+      assertTrue(primary.isDefaultButton());
+      assertPrimaryFocusPaint(primary);
+    });
+  }
+
+  private static void assertPrimaryFocusPaint(JButton button) {
+    var resting = paint(button);
+    // Give FlatLaf a focus owner without creating an AWT window.
+    button.putClientProperty(
+        FlatClientProperties.COMPONENT_FOCUS_OWNER,
+        (Predicate<JComponent>) owner -> owner == button);
+    var focused = paint(button);
+    button.putClientProperty(FlatClientProperties.COMPONENT_FOCUS_OWNER, null);
+
+    // Sample inside the outline along a straight edge, away from the label and rounded corners.
+    int focusStroke = StudioTheme.px("stroke-focus");
+    int x =
+        UIScale.scale(focusStroke + StudioTheme.px("stroke-hairline"))
+            + UIScale.scale(focusStroke) / 2;
+    int y = resting.getHeight() / 2;
+    assertEquals(StudioTheme.color("accent-fill").getRGB(), resting.getRGB(x, y));
+    assertEquals(StudioTheme.color("on-accent").getRGB(), focused.getRGB(x, y));
+    assertSameInterior(resting, focused);
   }
 
   private static BufferedImage paint(JButton button) {

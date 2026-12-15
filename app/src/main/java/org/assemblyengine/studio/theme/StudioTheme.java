@@ -445,11 +445,12 @@ public final class StudioTheme {
   private static String primaryButtonStyle(Map<String, String> hex) {
     var fill = hex.get("accent-fill");
     var hover = hex.get("accent-fill-hover");
+    var onAccent = hex.get("on-accent");
 
     return "background: "
         + fill
         + "; foreground: "
-        + hex.get("on-accent")
+        + onAccent
         + "; focusedBackground: "
         + fill
         + "; hoverBackground: "
@@ -460,6 +461,12 @@ public final class StudioTheme {
         + fill
         + "; hoverBorderColor: "
         + hover
+        // The focus-ring token matches the fill in Light. FlatLaf's inner focus stroke puts
+        // contrast inside the border while preserving the button's layout insets.
+        + "; innerFocusWidth: "
+        + size("stroke-focus")
+        + "; focusColor: "
+        + onAccent
         + "; focusedBorderColor: "
         + hex.get("focus-ring")
         // A primary button that is also the default stays filled: the default colors above are
@@ -467,7 +474,7 @@ public final class StudioTheme {
         + "; default.background: "
         + fill
         + "; default.foreground: "
-        + hex.get("on-accent")
+        + onAccent
         + "; default.focusedBackground: "
         + fill
         + "; default.hoverBackground: "
@@ -478,6 +485,8 @@ public final class StudioTheme {
         + fill
         + "; default.hoverBorderColor: "
         + hover
+        + "; default.focusColor: "
+        + onAccent
         + "; default.focusedBorderColor: "
         + hex.get("focus-ring");
   }
