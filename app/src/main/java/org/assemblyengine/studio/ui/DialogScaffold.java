@@ -613,10 +613,31 @@ public class DialogScaffold extends StudioPanel {
   public static JDialog popupWindow(
       Window owner, String title, GraphicsConfiguration configuration, JComponent content) {
     StudioTheme.refreshTree(content);
-    var window = new JDialog(owner, title, Dialog.ModalityType.MODELESS, configuration);
+    var window = new PopupWindow(owner, title, configuration);
     window.setUndecorated(true);
     window.setContentPane(content);
     return window;
+  }
+
+  private static final class PopupWindow extends JDialog {
+    private PopupWindow(Window owner, String title, GraphicsConfiguration configuration) {
+      super(owner, title, Dialog.ModalityType.MODELESS, configuration);
+    }
+
+    @Override
+    public void dispose() {
+      // Drain queued Java2D drawing while the translucent popup still owns its native layer.
+      // On macOS sync also waits for AppKit. A hierarchy callback can already hold the tree lock,
+      // so only add the barrier on the EDT outside that lock.
+      if (SystemInfo.isMacOS
+          && SwingUtilities.isEventDispatchThread()
+          && !Thread.holdsLock(getTreeLock())
+          && isDisplayable()
+          && !isOpaque()) {
+        getToolkit().sync();
+      }
+      super.dispose();
+    }
   }
 
   static void closePopupOnFocusLoss(JDialog window) {
