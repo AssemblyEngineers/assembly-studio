@@ -906,6 +906,14 @@ final class SlicePane extends StudioPanel {
     return view.showConflict(element);
   }
 
+  void clearConflict() {
+    if (findingElement == null) return;
+    findingElement = null;
+    findingRuns = List.of();
+    findingExtent = null;
+    refresh(true);
+  }
+
   private static SliceSource.Extent extentOf(List<Run> runs) {
     int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
     int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;

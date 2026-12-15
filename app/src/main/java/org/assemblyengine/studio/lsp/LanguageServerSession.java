@@ -495,6 +495,11 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public Optional<BoundElementCells> boundElementCells() {
+    return delegate.boundElementCells();
+  }
+
+  @Override
   public boolean elementsStale() {
     return delegate.elementsStale();
   }

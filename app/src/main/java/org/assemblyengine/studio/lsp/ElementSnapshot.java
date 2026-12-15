@@ -92,6 +92,11 @@ final class ElementSnapshot {
     return name == null ? null : binding.uniqueNames.get(name);
   }
 
+  boolean lowered(ElementKey key) {
+    var declaration = binding.byKey.get(key);
+    return declaration != null && declaration.lowered();
+  }
+
   ElementSnapshot asStale() {
     return stale ? this : new ElementSnapshot(binding, true);
   }

@@ -195,7 +195,7 @@ class LiveLanguageServerTest {
         script,
         """
         import sys,json,os
-        version=0; pending=[]; refreshes=[]
+        version=0; pending=[]; refreshes=[]; cancelled=[]
         mode='hold-elements' if os.path.exists('hold-elements') else 'normal'
         name='terrace'; line=2
         def send(v):
@@ -232,9 +232,11 @@ class LiveLanguageServerTest {
             if mode=='hold-elements': refreshes.append((i,result))
             else: reply(i,result)
           elif method=='ae/elementCells': pending.append((i,params['snapshot'],version))
+          elif method=='$/cancelRequest': cancelled.append(params['id'])
           elif method=='test/mode':
             mode=params['mode']; reply(i,None)
           elif method=='test/cell-reads': reply(i,len(pending))
+          elif method=='test/cancelled-reads': reply(i,len(cancelled))
           elif method=='test/declaration':
             name=params['name']; line=params['line']
             send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':2,'context':0,'checks':[]}})
@@ -257,6 +259,39 @@ class LiveLanguageServerTest {
           elif method=='exit': sys.exit()
         """);
     return servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir));
+  }
+
+  @Test
+  void backgroundCellsCancelOnTheWireAndRefuseAnOlderBinding() throws Exception {
+    try (var server = cellsServer()) {
+      var file = Path.of("test.ae");
+      server.openDocument(file, "one");
+      await(server::designCurrent);
+      var binding = server.boundElementCells().orElseThrow();
+      assertTrue(binding.read("same").get(3, TimeUnit.SECONDS).isEmpty());
+      var cancelled = binding.read("terrace");
+      assertEquals(1L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+      assertTrue(cancelled.cancel(false));
+      assertEquals(1L, server.request("test/cancelled-reads", Map.of()).get(3, TimeUnit.SECONDS));
+
+      var late = binding.read("terrace");
+      assertEquals(2L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+      server.changeDocument(file, "two");
+      await(server::designCurrent);
+      assertFalse(binding.current());
+      server.request("test/release", Map.of("index", 1)).get(3, TimeUnit.SECONDS);
+      var discarded = assertThrows(ExecutionException.class, () -> late.get(3, TimeUnit.SECONDS));
+      assertTrue(assertInstanceOf(ServeRefusal.class, discarded.getCause()).contentModified());
+      assertThrows(
+          ExecutionException.class, () -> binding.read("terrace").get(3, TimeUnit.SECONDS));
+
+      var current = server.boundElementCells().orElseThrow();
+      var read = current.read("terrace");
+      server.request("test/release", Map.of("index", 1)).get(3, TimeUnit.SECONDS);
+      var cells = read.get(3, TimeUnit.SECONDS).orElseThrow();
+      assertEquals(Map.of("test.ae", 2), cells.versions());
+      assertEquals("terrace", cells.element());
+    }
   }
 
   @Test

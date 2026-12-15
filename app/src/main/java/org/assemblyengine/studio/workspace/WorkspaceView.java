@@ -290,6 +290,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final HostShapeDrawing shapeDrawing;
   private final DesignMessages messages;
   private AddressAction pendingAddressAction;
+  private String shownConflict;
 
   private record AddressAction(DesignAddress address, String actionId) {}
 
@@ -779,6 +780,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       view3d.updating(PreviewData.updating(lsp));
       if (!site.isDemo()) view3d.refreshDesign(lsp, site.root(), site.designFiles());
       syncDesignState();
+      retireConflictPreview();
     });
 
     findings.onShown(shown -> {
@@ -786,8 +788,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       agentFindings = shown;
     });
     findings.onFindingSelected(marks::findingSelected);
-    findings.onShowInView(
-        finding -> previewCommands.move(() -> marks.showFinding(finding, status::message)));
+    findings.onShowInView(this::showFindingInPreview);
     marks.onSelect(findings::select);
   }
 
@@ -998,8 +999,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectInspectorMessagesAndSelection() {
-    messages.onShowFinding(
-        finding -> previewCommands.move(() -> marks.showFinding(finding, status::message)));
+    messages.onShowFinding(this::showFindingInPreview);
     messages.onSnapshotWorld(
         this::siteSnapshotWorld,
         () ->
@@ -3704,22 +3704,71 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void showConflict(String element) {
     status.clearProblem("engine.settings");
+    status.clearProblem("conflict-preview");
     switch (preview.conflictResult(element)) {
       case SHOWN -> {
+        shownConflict = element;
         status.message(null);
         view3d.showConflict(element, preview.conflictRuns(element));
         selection.select(element);
         dock.revealPreview();
       }
       case LIMIT_EXCEEDED -> status.message("This conflict is too large to show in the preview.");
+      case PENDING -> conflictReading();
+      case READ_FAILED -> offerConflictRetry();
       case NOT_FOUND -> status.message("Conflict is not available in the current preview.");
-      case UNAVAILABLE ->
+      case NO_OVERLAP -> status.message("Studio found no overlapping cells in the checked design.");
+      case UNAVAILABLE -> {
+        if (preview.isPlanShowing())
+          status.message("Show the live design to inspect this conflict.");
+        else
           status.problem(
               "The engine is needed to show conflicts in the preview.",
               "engine.settings",
               Actions.get("engine.settings").name(),
               () -> run("engine.settings"));
+      }
     }
+  }
+
+  private void conflictReading() {
+    status.message("Reading the cells for this conflict. Try Show in view again when ready.");
+  }
+
+  private void offerConflictRetry() {
+    var retry = preview.conflictRetry();
+    status.problem(
+        "conflict-preview",
+        "Studio couldn’t read the cells for this conflict.",
+        "status.retry",
+        "Retry",
+        () -> {
+          status.clearProblem("conflict-preview");
+          if (retry.getAsBoolean()) conflictReading();
+        });
+  }
+
+  private void retireConflictPreview() {
+    if (!preview.conflictReadFailed()) status.clearProblem("conflict-preview");
+    if (shownConflict != null
+        && preview.conflictResult(shownConflict) != PreviewData.ConflictResult.SHOWN) {
+      shownConflict = null;
+      view3d.clearConflict();
+    }
+  }
+
+  private void showFindingInPreview(Findings.Finding finding) {
+    if (finding != null
+        && finding.cells().isEmpty()
+        && PreviewData.isConflict(finding.diagnostic())) {
+      for (var element : lsp.shownElements()) {
+        if (ElementInspector.isConflictOn(finding.diagnostic(), element.name())) {
+          showConflict(element.name());
+          return;
+        }
+      }
+    }
+    previewCommands.move(() -> marks.showFinding(finding, status::message));
   }
 
   /// Runs a camera move. The camera actions are available whether or not the 3D view is showing, so
@@ -3750,11 +3799,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "scene.go-to-solving-element",
         this::goToSolvingElement,
         () -> solveOwners.isEmpty() ? "No solving element is known for the selection." : null);
-    commands.bind(
-        "scene.show-finding",
-        () ->
-            previewCommands.move(
-                () -> marks.showFinding(findings.selectedFinding(), status::message)));
+    commands.bind("scene.show-finding", () -> showFindingInPreview(findings.selectedFinding()));
     shapeNavigation.bind(commands);
     view3d.onSelectionVisibilityChange(this::selectionVisibilityChanged);
   }
@@ -5233,6 +5278,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     runPane.close();
     runLog.dispose();
     proposals.close();
+    preview.close();
     // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
     if (localScene != null) localScene.close();
     // Ends the render thread and its GL context, so neither outlives the window.

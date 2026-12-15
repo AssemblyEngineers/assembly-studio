@@ -3,16 +3,30 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.BoundElementCells;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.Overlaps;
-import org.assemblyengine.studio.schematic.SchematicView.RevealResult;
+import org.assemblyengine.studio.schematic.SchematicView;
 
 /// Bounded site and inspected-plan data shared by the preview modes.
 final class PreviewData {
+  enum ConflictResult {
+    SHOWN,
+    NOT_FOUND,
+    NO_OVERLAP,
+    LIMIT_EXCEEDED,
+    PENDING,
+    READ_FAILED,
+    UNAVAILABLE
+  }
+
   @FunctionalInterface
   interface SiteListener {
     void site(Map<String, List<Run>> cells, Overlaps.Result overlaps);
@@ -21,6 +35,8 @@ final class PreviewData {
   private final LanguageServer lsp;
   private final boolean recordedDemo;
   private SchematicSnapshot snapshot;
+  private SchematicSnapshot.Read cellRead;
+  private List<String> conflictNames = List.of();
   private Overlaps.Result overlaps = Overlaps.of(Map.of(), List.of());
   private SiteListener siteListener;
   private Consumer<List<PlanCells.Cell>> planListener = cells -> {};
@@ -53,31 +69,103 @@ final class PreviewData {
   }
 
   void refresh() {
-    if (planShowing || (updating(lsp) && snapshot != null)) {
+    if (planShowing || updating(lsp) || lsp.state() == LanguageServer.State.STOPPED) {
+      if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
+      if (snapshot == null) snapshot = SchematicSnapshot.withoutCells(List.of());
       changed.run();
       return;
     }
-    boolean unavailable = lsp.state() == LanguageServer.State.UNAVAILABLE;
-    snapshot = SchematicSnapshot.collect(lsp, unavailable ? List.of() : lsp.elements());
-    overlaps =
-        snapshot.status() == SchematicSnapshot.Status.LIMIT_EXCEEDED
-                || (!unavailable
-                    && Overlaps.selectionLimitExceeded(
-                        snapshot.elements().size(), lsp.diagnostics().size()))
+    if (lsp.state() == LanguageServer.State.UNAVAILABLE) {
+      conflictNames = List.of();
+      cancelCellRead();
+      useSite(SchematicSnapshot.withoutCells(List.of()), Overlaps.of(Map.of(), List.of()));
+      return;
+    }
+    lsp.boundElementCells().ifPresentOrElse(this::refreshLive, this::refreshRecorded);
+  }
+
+  private void refreshRecorded() {
+    conflictNames = List.of();
+    var reading = SchematicSnapshot.collect(lsp, lsp.elements());
+    var diagnostics = lsp.diagnostics();
+    useSite(
+        reading,
+        selectionLimited(reading, diagnostics)
             ? Overlaps.limited()
-            : Overlaps.of(
-                snapshot.cells(),
-                unavailable
-                    ? List.of()
-                    : lsp.diagnostics().stream()
-                        .flatMap(diagnostic ->
-                            snapshot.elements().stream()
-                                .filter(element ->
-                                    ElementInspector.isConflictOn(diagnostic, element.name())))
-                        .map(LanguageServer.Element::name)
-                        .distinct()
-                        .toList());
-    useSite(snapshot, overlaps);
+            : Overlaps.of(reading.cells(), conflicts(reading.elements(), diagnostics)));
+  }
+
+  private void refreshLive(BoundElementCells source) {
+    // Live views use region reads for drawing. Only whole-site conflict inspection needs this
+    // sweep, so a compile without a conflict never asks for every element's runs.
+    var empty = SchematicSnapshot.withoutCells(source.elements());
+    var diagnostics = lsp.diagnostics();
+    if (selectionLimited(empty, diagnostics)) {
+      conflictNames = List.of();
+      cancelCellRead();
+      useSite(empty, Overlaps.limited());
+      return;
+    }
+    conflictNames = conflicts(empty.elements(), diagnostics);
+    if (conflictNames.isEmpty() || !source.current()) {
+      cancelCellRead();
+      useSite(empty, Overlaps.of(Map.of(), List.of()));
+      return;
+    }
+    if (cellRead == null || !cellRead.current()) readCells(source);
+    var result = cellRead.result();
+    var reading =
+        result.isCompletedExceptionally()
+            ? new SchematicSnapshot(
+                SchematicSnapshot.Status.READ_FAILED, empty.elements(), Map.of())
+            : result.getNow(
+                new SchematicSnapshot(
+                    SchematicSnapshot.Status.PENDING, empty.elements(), Map.of()));
+    useSite(
+        reading,
+        reading.status() == SchematicSnapshot.Status.LIMIT_EXCEEDED
+            ? Overlaps.limited()
+            : Overlaps.of(reading.cells(), conflictNames));
+  }
+
+  private void readCells(BoundElementCells source) {
+    cancelCellRead();
+    var read = new SchematicSnapshot.Read(source);
+    cellRead = read;
+    read.result()
+        .whenComplete((result, failure) -> {
+          if (cellRead == read && read.current() && !updating(lsp)) refresh();
+        });
+  }
+
+  private static boolean selectionLimited(SchematicSnapshot reading, List<Diagnostic> diagnostics) {
+    return reading.status() == SchematicSnapshot.Status.LIMIT_EXCEEDED
+        || Overlaps.selectionLimitExceeded(reading.elements().size(), diagnostics.size());
+  }
+
+  private static List<String> conflicts(List<Element> elements, List<Diagnostic> diagnostics) {
+    return diagnostics.stream()
+        .filter(PreviewData::isConflict)
+        .flatMap(diagnostic ->
+            elements.stream()
+                .filter(element -> ElementInspector.isConflictOn(diagnostic, element.name())))
+        .map(Element::name)
+        .distinct()
+        .toList();
+  }
+
+  static boolean isConflict(Diagnostic finding) {
+    return finding != null && SchematicView.CONFLICT_CODE.equals(finding.code());
+  }
+
+  void close() {
+    cancelCellRead();
+  }
+
+  private void cancelCellRead() {
+    var retired = cellRead;
+    cellRead = null;
+    if (retired != null) retired.cancel();
   }
 
   /// Accepts a complete bounded reading, including explicit collection or overlap refusals.
@@ -90,6 +178,7 @@ final class PreviewData {
 
   void showPlan(Path site, String planId, PlanInspection.Result result) {
     planShowing = true;
+    if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
     this.planId = planId;
     planProvenance =
         "Saved plan\nPlan: "
@@ -149,17 +238,45 @@ final class PreviewData {
     refresh();
   }
 
-  RevealResult conflictResult(String element) {
+  ConflictResult conflictResult(String element) {
     if (planShowing
         || lsp.state() == LanguageServer.State.UNAVAILABLE
-        || lsp.state() == LanguageServer.State.STOPPED) return RevealResult.UNAVAILABLE;
-    if (overlaps.status() == Overlaps.Status.LIMIT_EXCEEDED) return RevealResult.LIMIT_EXCEEDED;
-    return overlaps.overlaps().stream().anyMatch(overlap -> overlap.element().equals(element))
-        ? RevealResult.SHOWN
-        : RevealResult.NOT_FOUND;
+        || lsp.state() == LanguageServer.State.STOPPED) return ConflictResult.UNAVAILABLE;
+    if (!recordedDemo && updating(lsp)) return ConflictResult.PENDING;
+    boolean inspected = conflictNames.contains(element);
+    if (inspected) {
+      if (cellRead == null) return ConflictResult.NOT_FOUND;
+      if (!cellRead.current() || snapshot.status() == SchematicSnapshot.Status.PENDING)
+        return ConflictResult.PENDING;
+      if (snapshot.status() == SchematicSnapshot.Status.READ_FAILED)
+        return ConflictResult.READ_FAILED;
+    }
+    if (overlaps.status() == Overlaps.Status.LIMIT_EXCEEDED) return ConflictResult.LIMIT_EXCEEDED;
+    if (overlaps.overlaps().stream().anyMatch(overlap -> overlap.element().equals(element)))
+      return ConflictResult.SHOWN;
+    return inspected ? ConflictResult.NO_OVERLAP : ConflictResult.NOT_FOUND;
+  }
+
+  boolean conflictReadFailed() {
+    return !planShowing
+        && snapshot.status() == SchematicSnapshot.Status.READ_FAILED
+        && cellRead != null
+        && cellRead.current();
+  }
+
+  /// A retry belongs to the refused scan. It can prepare new evidence but cannot reveal anything.
+  BooleanSupplier conflictRetry() {
+    var failed = cellRead;
+    return () -> {
+      if (cellRead != failed || !conflictReadFailed()) return false;
+      cancelCellRead();
+      refresh();
+      return true;
+    };
   }
 
   List<Run> conflictRuns(String element) {
+    if (conflictResult(element) != ConflictResult.SHOWN) return List.of();
     return overlaps.overlaps().stream()
         .filter(overlap -> overlap.element().equals(element))
         .map(Overlaps.Overlap::run)
@@ -250,6 +367,8 @@ final class PreviewData {
       return "Whole-site conflict inspection exceeded Studio limits. Open a smaller site to inspect conflicts.";
     if (overlaps.status() == Overlaps.Status.LIMIT_EXCEEDED)
       return "Conflict inspection exceeded Studio limits.";
+    if (snapshot.status() == SchematicSnapshot.Status.READ_FAILED)
+      return "Studio couldn’t read the design cells for conflict inspection.";
     if (updating(lsp)) return "The engine is checking the design.";
     return !lsp.designCurrent()
         ? "Showing the last checked design. Fix the findings to update the preview."

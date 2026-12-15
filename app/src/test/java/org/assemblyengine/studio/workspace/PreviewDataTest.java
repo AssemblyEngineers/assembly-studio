@@ -20,7 +20,6 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.schematic.Overlaps;
-import org.assemblyengine.studio.schematic.SchematicView.RevealResult;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -96,7 +95,7 @@ class PreviewDataTest {
       data.showPlan(Path.of("/site"), PLAN, plan(PlanCells.Status.AVAILABLE, List.of(low, high)));
       assertFalse(data.isPlanAvailable());
       assertTrue(data.planReason().contains("Top and Side"));
-      assertEquals(RevealResult.UNAVAILABLE, data.conflictResult("a"));
+      assertEquals(PreviewData.ConflictResult.UNAVAILABLE, data.conflictResult("a"));
       data.showLanguage();
       assertFalse(data.isPlanShowing());
       assertNull(publications.getLast());
@@ -148,7 +147,7 @@ class PreviewDataTest {
         data.refresh();
         assertEquals(SchematicSnapshot.Status.LIMIT_EXCEEDED, data.snapshot().status());
         assertTrue(publications.getLast().isEmpty());
-        assertEquals(RevealResult.LIMIT_EXCEEDED, data.conflictResult("a"));
+        assertEquals(PreviewData.ConflictResult.LIMIT_EXCEEDED, data.conflictResult("a"));
         assertTrue(data.reason().contains("Whole-site conflict inspection exceeded Studio limits"));
         mode[0] = "ready";
         data.refresh();
@@ -164,7 +163,7 @@ class PreviewDataTest {
       mode[0] = "unavailable";
       data.refresh();
       assertTrue(data.snapshot().cells().isEmpty());
-      assertEquals(RevealResult.UNAVAILABLE, data.conflictResult("a"));
+      assertEquals(PreviewData.ConflictResult.UNAVAILABLE, data.conflictResult("a"));
       assertEquals("Recorded demo cells", data.sourceLabel());
     });
   }
@@ -183,9 +182,9 @@ class PreviewDataTest {
       var result = Overlaps.of(cells, List.of("a"));
       data.useSite(
           new SchematicSnapshot(SchematicSnapshot.Status.COMPLETE, List.of(), cells), result);
-      assertEquals(RevealResult.SHOWN, data.conflictResult("a"));
+      assertEquals(PreviewData.ConflictResult.SHOWN, data.conflictResult("a"));
       assertEquals("conflict", data.conflictRuns("a").getFirst().role());
-      assertEquals(RevealResult.NOT_FOUND, data.conflictResult("b"));
+      assertEquals(PreviewData.ConflictResult.NOT_FOUND, data.conflictResult("b"));
       assertTrue(data.conflictRuns("b").isEmpty());
     });
   }
@@ -229,7 +228,7 @@ class PreviewDataTest {
       state[0] = LanguageServer.State.STOPPED;
       data.refresh();
       assertTrue(changes.getLast().contains("The engine stopped"));
-      assertEquals(RevealResult.UNAVAILABLE, data.conflictResult("old_shed"));
+      assertEquals(PreviewData.ConflictResult.UNAVAILABLE, data.conflictResult("old_shed"));
     });
   }
 }

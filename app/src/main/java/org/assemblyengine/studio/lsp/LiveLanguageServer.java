@@ -1581,17 +1581,15 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private CompletableFuture<ElementCells> readElementCells(CellRead read) {
-    var key = read.key();
-    return sendRequest(
-            "ae/elementCells",
-            Map.of(
-                "path",
-                key.path(),
-                "start",
-                Map.of("line", key.line(), "character", key.character()),
-                "snapshot",
-                key.snapshot()))
+    return sendRequest("ae/elementCells", cellArguments(read.key()))
         .thenApply(value -> receiveElementCells(read, value));
+  }
+
+  private static Map<String, Object> cellArguments(ElementKey key) {
+    return Map.of(
+        "path", key.path(),
+        "start", Map.of("line", key.line(), "character", key.character()),
+        "snapshot", key.snapshot());
   }
 
   private boolean currentCellRead(CellRead read) {
@@ -1612,6 +1610,70 @@ public final class LiveLanguageServer implements LanguageServer {
       }
     } catch (IOException failure) {
       throw new CompletionException(failure);
+    }
+  }
+
+  @Override
+  public synchronized Optional<BoundElementCells> boundElementCells() {
+    return Optional.of(new BackgroundCells(elementView, generation));
+  }
+
+  private final class BackgroundCells implements BoundElementCells {
+    private final ElementSnapshot view;
+    private final long epoch;
+
+    BackgroundCells(ElementSnapshot view, long epoch) {
+      this.view = view;
+      this.epoch = epoch;
+    }
+
+    @Override
+    public List<Element> elements() {
+      return view.elements();
+    }
+
+    @Override
+    public boolean current() {
+      synchronized (LiveLanguageServer.this) {
+        return initialized
+            && !closed
+            && epoch == generation
+            && elementGeneration == epoch
+            && view.binding() == elementView.binding()
+            && designCurrent();
+      }
+    }
+
+    @Override
+    public CompletableFuture<Optional<ElementCells>> read(String name) {
+      CompletableFuture<Object> wire;
+      ElementKey key;
+      synchronized (LiveLanguageServer.this) {
+        if (!current()) return CompletableFuture.failedFuture(ServeRefusal.superseded());
+        key = view.uniqueKey(name);
+        if (key == null || !view.lowered(key))
+          return CompletableFuture.completedFuture(Optional.empty());
+        var cached = cachedCells.get(key);
+        if (cached != null) return CompletableFuture.completedFuture(Optional.of(cached));
+        wire = sendRequest(transport, "ae/elementCells", cellArguments(key), null, true);
+      }
+      // Whole-site reads belong to their consumer. Caching every reply here would notify every
+      // language listener and refresh the entire workspace for each element.
+      var reply = wire.thenApply(value -> decode(key, value));
+      reply.whenComplete((cells, failure) -> {
+        if (reply.isCancelled()) wire.cancel(false);
+      });
+      return reply;
+    }
+
+    private Optional<ElementCells> decode(ElementKey key, Object value) {
+      try {
+        var cells = view.cells(ElementSnapshot.CellResponse.decode(key, value));
+        if (!current()) throw ServeRefusal.superseded();
+        return Optional.of(cells);
+      } catch (IOException failure) {
+        throw new CompletionException(failure);
+      }
     }
   }
 

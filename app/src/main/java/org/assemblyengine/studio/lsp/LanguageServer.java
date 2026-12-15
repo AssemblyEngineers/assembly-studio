@@ -756,6 +756,22 @@ public interface LanguageServer extends AutoCloseable {
   /// stopped.
   Optional<ElementCells> elementCells(String element);
 
+  /// A live binding from which a background reader can pull cells in engine order. Recorded
+  /// services already hold their cells and need no asynchronous reader.
+  default Optional<BoundElementCells> boundElementCells() {
+    return Optional.empty();
+  }
+
+  interface BoundElementCells {
+    List<Element> elements();
+
+    /// Whether the binding still describes the checked design on the connection that supplied it.
+    boolean current();
+
+    /// Reads a uniquely named, lowered element. Cancelling the future cancels its request.
+    CompletableFuture<Optional<ElementCells>> read(String element);
+  }
+
   /// Whether [#elements] is the last site that bound rather than the current one.
   boolean elementsStale();
 

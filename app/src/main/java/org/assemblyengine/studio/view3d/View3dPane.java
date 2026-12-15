@@ -3191,6 +3191,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return slices.showConflict(element, runs);
   }
 
+  /// Removes the cells of a previously revealed conflict without moving the view.
+  public void clearConflict() {
+    slices.clearConflict();
+  }
+
   /// The readout's text, for tests.
   public String readoutText() {
     return readoutText;

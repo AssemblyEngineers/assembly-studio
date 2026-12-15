@@ -444,11 +444,7 @@ final class DesignMessages {
             ? DesignMessage.Kind.STATE
             : finding.isError() ? DesignMessage.Kind.FINDING : DesignMessage.Kind.WARNING;
     var action = pending ? null : findingNavigation(finding, address, members);
-    DesignMessage.Action spatial =
-        pending || finding.cells().isEmpty() || showFinding == null
-            ? null
-            : new DesignMessage.Action(
-                "scene.show-finding", "Show in view", () -> showFinding.accept(finding));
+    var spatial = pending ? null : findingPreview(finding);
     var repair = spatial == null && !pending ? designFileRepair(finding) : null;
     // The way back to the source stays as the quieter link.
     if (repair != null)
@@ -458,6 +454,13 @@ final class DesignMessages {
       return new DesignMessage(kind, titled(name, finding), FindingCopy.details(finding), spatial);
     return new DesignMessage(
         kind, titled(name, finding), FindingCopy.details(finding), action, spatial);
+  }
+
+  private DesignMessage.Action findingPreview(Findings.Finding finding) {
+    if (showFinding == null
+        || finding.cells().isEmpty() && !PreviewData.isConflict(finding.diagnostic())) return null;
+    return new DesignMessage.Action(
+        "scene.show-finding", "Show in view", () -> showFinding.accept(finding));
   }
 
   /// Syntax findings lead to the text, and a stale choice falls back to the text if still stale.
