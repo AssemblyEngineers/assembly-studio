@@ -2,16 +2,20 @@ package org.assemblyengine.studio.checkpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
@@ -669,9 +673,13 @@ class CheckpointStoreTest {
     var turn = store.createTentative(Optional.empty());
     write(site.resolve("floor.ae"), "changed\n");
     assertThrows(IOException.class, store::restore);
+    var stored = tree(store.directory());
 
+    assertThrows(IOException.class, store::keepTentative);
     assertThrows(IOException.class, store::discardTentative);
 
+    assertEquals(stored, tree(store.directory()));
+    assertTrue(store.isTentative());
     assertTrue(Files.exists(turn.directory()));
     assertEquals(turn.id(), store.current().orElseThrow().id());
     assertTrue(open().recovered().isPresent());
@@ -691,6 +699,97 @@ class CheckpointStoreTest {
     try (Stream<Path> kept = Files.list(store.directory().resolve("checkpoints"))) {
       assertEquals(2, kept.count());
     }
+  }
+
+  @Test
+  void reviewedAcceptanceRefusesAnInterruptedRestoreEvenAfterItsLastWrite() throws Exception {
+    String gate = "gate.ae";
+    String rail = "rail.ae";
+    write(site.resolve(gate), "# original gate");
+    write(site.resolve(rail), "# original rail");
+    var interrupted = new IOException("interrupted after the last write");
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            afterWriting(
+                rail,
+                () -> {
+                  throw interrupted;
+                }));
+    var checkpoint = store.createTentative(Optional.empty());
+    write(site.resolve(gate), "# keep gate");
+    write(site.resolve(rail), "# undo rail");
+    var scope = new CheckpointStore.Restoration(List.of(rail), List.of());
+    long backup = store.saveProposed(scope);
+    var approved = Map.of(rail, SiteFiles.digest(site, Path.of(rail)));
+
+    assertSame(
+        interrupted,
+        assertThrows(
+            IOException.class, () -> store.restoreReviewed(scope, true, approved, backup)));
+    assertEquals("# original rail", read(rail));
+    assertTrue(store.interruptedRestore().isEmpty());
+    var journal = store.directory().resolve("restore.json");
+    assertTrue(Files.isRegularFile(journal));
+    var storeBefore = tree(store.directory());
+    var siteBefore = tree(site);
+    var review = store.compare();
+    assertEquals(List.of(gate), review.changes().stream().map(FileChange::path).toList());
+    var reviewed = new TreeMap<>(checkpoint.digests());
+    reviewed.put(gate, SiteFiles.digest(site, Path.of(gate)));
+
+    var refused =
+        assertThrows(
+            IOException.class,
+            () -> store.acceptReviewed(checkpoint.id(), reviewed, Optional.empty()));
+
+    assertTrue(refused.getMessage().contains("earlier restore is still pending"));
+    assertEquals(storeBefore, tree(store.directory()));
+    assertEquals(siteBefore, tree(site));
+    assertEquals(review, store.compare());
+    assertEquals(Optional.of(checkpoint), store.current());
+    assertTrue(store.previous().isEmpty());
+    assertTrue(store.isTentative());
+    assertEquals("# original rail", checkpoint.text(rail));
+    assertEquals("# undo rail", Files.readString(store.savedVersions(backup).resolve(rail)));
+
+    write(site.resolve(rail), "# saved after acceptance was refused");
+    var later = tree(site);
+    var reopened = CheckpointStore.open(cache, site, failingAfter(0, 0));
+
+    assertEquals(later, tree(site));
+    assertEquals(Optional.of(checkpoint), reopened.current());
+    assertTrue(reopened.isTentative());
+    assertTrue(reopened.staleRestore());
+    assertTrue(reopened.recovered().isEmpty());
+    assertFalse(Files.exists(journal));
+  }
+
+  @Test
+  void anUnfinishedHistoryRestoreOwnsTheCheckpointPointersUntilItRecovers() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(0, 0));
+    var before = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "# accepted floor");
+    var accepted = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of("floor.ae"));
+    assertThrows(IOException.class, () -> store.replayDecision(replay, false));
+    var stored = tree(store.directory());
+
+    assertThrows(IOException.class, () -> store.create(Optional.empty()));
+    assertThrows(IOException.class, () -> store.createTentative(Optional.empty()));
+    assertThrows(IOException.class, () -> store.accept(Optional.empty()));
+    assertThrows(IOException.class, store::undoAccept);
+
+    assertEquals(stored, tree(store.directory()));
+    assertEquals(Optional.of(accepted), store.current());
+    assertEquals(Optional.of(before), store.previous());
+    assertEquals("# accepted floor", read("floor.ae"));
+    var reopened = open();
+    assertTrue(reopened.recoveredHistory());
+    assertEquals(Optional.of(before), reopened.current());
+    assertTrue(reopened.previous().isEmpty());
+    assertEquals(before.text("floor.ae"), read("floor.ae"));
   }
 
   @Test
@@ -1106,6 +1205,31 @@ class CheckpointStoreTest {
   }
 
   @Test
+  void reviewedAcceptanceCanProceedAfterARecordedRestoreConflict() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, savingAfter(first, second, "# later save"));
+    var checkpoint = store.createTentative(Optional.empty());
+    write(site.resolve(first), "# undo first");
+    write(site.resolve(second), "# undo second");
+    assertThrows(RestoreConflict.class, () -> store.reject(store.pendingRestore()));
+
+    // Even when the old approval's bytes reappear, the stopped restore remains a report.
+    write(site.resolve(second), "# undo second");
+    var expected = new TreeMap<>(checkpoint.digests());
+    expected.put(second, SiteFiles.digest(site, Path.of(second)));
+    var accepted = store.acceptReviewed(checkpoint.id(), expected, Optional.empty());
+    var reopened = CheckpointStore.open(cache, site, failingAfter(0, 0));
+
+    assertEquals(checkpoint.text(first), read(first));
+    assertEquals("# undo second", read(second));
+    assertEquals(Optional.of(accepted), reopened.current());
+    assertEquals(Optional.of(checkpoint), reopened.previous());
+    assertEquals(second, reopened.interruptedRestore().orElseThrow().path());
+    assertTrue(reopened.recovered().isEmpty());
+  }
+
+  @Test
   void aRejectDoesNotDeleteAFileSavedAfterTheFirstWrite() throws Exception {
     String first = "floor.ae";
     String added = "new.ae";
@@ -1337,6 +1461,40 @@ class CheckpointStoreTest {
         FileWrites.ATOMIC.delete(target);
       }
     };
+  }
+
+  @Test
+  void aFailedBackupMoveLeavesTheReviewAndPublishedAreaIntactAndCanBeRetried() throws Exception {
+    var store = open();
+    var checkpoint = store.createTentative(Optional.empty());
+    write(site.resolve("floor.ae"), "# gold");
+    var approved = store.pendingRestore();
+    long number = store.nextNumber();
+    var destination = store.savedVersions(number).getParent();
+    var obstacle = destination.resolve("keep.txt");
+    write(obstacle, "existing file");
+    var siteBefore = tree(site);
+
+    var failure = assertThrows(CheckpointStore.BackupFailed.class, () -> store.reject(approved));
+
+    assertInstanceOf(FileSystemException.class, failure.getCause());
+    assertEquals(siteBefore, tree(site));
+    assertEquals(Optional.of(checkpoint), store.current());
+    assertTrue(store.isTentative());
+    assertEquals(approved, store.pendingRestore());
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    assertEquals("existing file", Files.readString(obstacle));
+    assertTrue(store.savedCheckpoints().isEmpty());
+    assertFalse(
+        Files.exists(store.directory().resolve("checkpoints").resolve(Long.toString(number))));
+
+    long retry = store.nextNumber();
+    assertTrue(retry > number);
+    store.reject(approved);
+
+    assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
+    assertEquals("# gold", Files.readString(store.savedVersions(retry).resolve("floor.ae")));
+    assertEquals("existing file", Files.readString(obstacle));
   }
 
   @Test

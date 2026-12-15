@@ -57,7 +57,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// crash leaves the state as it was and a folder nothing names, which the next open removes. A
 /// restore writes `restore.json` before it changes the site and removes it after, so a crash in
 /// between can be finished by [#open] the next time the site is opened, if the approved files still
-/// match. A conflict preserves the journal and stops the decision.
+/// match. The replayable journal owns the restore and any pending history transition until
+/// completion. A recorded conflict keeps the journal as a report and stops that decision.
 ///
 /// This class writes only inside the store folder and, in a restore, the checkpoint's covered site
 /// files. It never runs an `ae` command and never touches a world. Calls block on disk: make them
@@ -264,9 +265,10 @@ public final class CheckpointStore {
   /// @param designCells the path of the design cells file the Engine just wrote, relative to the
   ///   site, from an `ae/scene/designCells` reply; it is checked against the schema, and empty when
   ///   the site has no retained compile to ask
-  /// @throws IOException if a file cannot be read or copied, or the cells are not a valid design
-  ///   cells file
+  /// @throws IOException if a restore is still pending, a file cannot be read or copied, or the
+  ///   cells are not a valid design cells file
   public synchronized Checkpoint create(Optional<String> designCells) throws IOException {
+    requireNoUnfinishedRestore();
     var taken = snapshot(designCells);
     commit(taken, null);
     return taken;
@@ -277,6 +279,7 @@ public final class CheckpointStore {
   public synchronized Checkpoint createTentative(Optional<String> designCells) throws IOException {
     if (tentative) throw new IllegalStateException("A tentative checkpoint is already open.");
     if (heldReview != null) throw new IllegalStateException("Decide the held review first.");
+    requireNoUnfinishedRestore();
     var taken = snapshot(designCells);
     long following = Math.max(next, taken.id() + 1);
     replace(folder.resolve("site.txt"), site + "\n");
@@ -300,7 +303,9 @@ public final class CheckpointStore {
 
   /// Keeps a used turn checkpoint and forgets the older accept history it held for a discard.
   public synchronized void keepTentative() throws IOException {
-    if (tentative) commit(current, previous);
+    if (!tentative) return;
+    requireNoUnfinishedRestore();
+    commit(current, previous);
   }
 
   /// Drops the tentative checkpoint and restores only the store's preceding history. The state
@@ -336,6 +341,7 @@ public final class CheckpointStore {
   /// @throws IOException as for [#create]
   public synchronized Checkpoint accept(Optional<String> designCells) throws IOException {
     if (current == null) throw new IllegalStateException("There is no checkpoint to accept from.");
+    requireNoUnfinishedRestore();
     var taken = snapshot(designCells);
     commit(taken, current);
     return taken;
@@ -350,11 +356,15 @@ public final class CheckpointStore {
 
   /// Advances the checkpoint only if the copied bytes and paths match the reviewed outcome.
   /// Comparing live files before copying them would leave external saves free to enter history.
+  ///
+  /// @throws StaleReview if the checkpoint or the copied file versions differ from the review
+  /// @throws IOException as for [#create]
   public synchronized Checkpoint acceptReviewed(
       long checkpoint, Map<String, String> expectedDigests, Optional<String> designCells)
       throws IOException {
     if (current == null || current.id() != checkpoint)
       throw new StaleReview("The checkpoint for this comparison changed.");
+    requireNoUnfinishedRestore();
     var taken =
         snapshot(
             designCells, storePaths, current.dataFiles(), Optional.of(Map.copyOf(expectedDigests)));
@@ -378,9 +388,10 @@ public final class CheckpointStore {
   /// changes since the checkpoint.
   ///
   /// @throws IllegalStateException if there is no previous checkpoint
-  /// @throws IOException if the state cannot be written
+  /// @throws IOException if a restore is still pending or the state cannot be written
   public synchronized Checkpoint undoAccept() throws IOException {
     if (previous == null) throw new IllegalStateException("There is no accept to undo.");
+    requireNoUnfinishedRestore();
     var back = previous;
     commit(back, null);
     return back;
@@ -537,6 +548,13 @@ public final class CheckpointStore {
     return saveBackup(current, scope).id();
   }
 
+  /// The pre-restore copy could not be published. This restore has made no site writes.
+  public static final class BackupFailed extends IOException {
+    private BackupFailed(IOException cause) {
+      super("Studio could not save a copy before restoring.", cause);
+    }
+  }
+
   private Checkpoint saveBackup(Checkpoint from, Restoration scope) throws IOException {
     var paths = scope.filePaths();
     var directories = new TreeSet<>(storePaths);
@@ -549,8 +567,19 @@ public final class CheckpointStore {
     long following = copy.id() + 1;
     advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
-    Files.createDirectories(destination.getParent());
-    Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+    try {
+      Files.createDirectories(destination.getParent());
+      Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException failed) {
+      // Only the private staging copy is disposable. The reserved number is never reused.
+      var unpublished = new BackupFailed(failed);
+      try {
+        deleteTree(copy.directory());
+      } catch (IOException leftover) {
+        unpublished.addSuppressed(leftover);
+      }
+      throw unpublished;
+    }
     return readSaved(copy.id());
   }
 
