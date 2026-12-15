@@ -243,7 +243,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PlanConfirmations confirmations;
   private SiteServerChoice serverChoice;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
-  private final Set<Long> followedFetches = new HashSet<>();
+  private final Set<Long> seenManualFetches = new HashSet<>();
+  private final SiteOperationVerification operationVerification;
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
@@ -460,8 +461,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     initializeRememberedChoices();
     this.engines = resolveWorkspaceEngine(engines);
     startup = createLanguageStartup(startups);
-    engineIssues = new WorkspaceEngineIssues(lsp, startup, this.engines, site.isDemo());
-    this.engines.sessionState(() -> engineState().settingsState);
+    operationVerification = createOperationVerification();
+    engineIssues = connectEngineStatus();
     banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
     editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
     documents = createDocumentActions();
@@ -625,6 +626,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return preferences != null && !site.isDemo() && lsp instanceof LanguageServerSession session
         ? startups.create(site.root(), session, preferences, this.engines, this, status::message)
         : null;
+  }
+
+  private WorkspaceEngineIssues connectEngineStatus() {
+    var issues = new WorkspaceEngineIssues(lsp, startup, engines, site.isDemo());
+    engines.sessionState(() -> engineState().settingsState);
+    return issues;
   }
 
   private void configureEditorActions() {
@@ -1107,7 +1114,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void bindWindowActions() {
     if (!site.isDemo()) this.engines.bindSettings(() -> run("engine.settings"));
-    restorePendingOperation();
+    operationVerification.restorePending();
     registerComparisonCommand(PlanComparisonBrowser.SWAP, "Swap compared plans");
     registerComparisonCommand(PlanComparisonBrowser.RENDER, "Render the destination plan…");
     registerComparisonCommand(PlanComparisonBrowser.APPLY, "Review applying the destination plan…");
@@ -1228,8 +1235,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var root = site.root();
     // Earlier fetches are available to the startup selection. Reconcile after subscribing so a
     // fetch that finishes during registration still reaches the running workspace.
-    for (var entry : localCommandRuns.historyForCanonical(root, "fetchWorld"))
-      if (!entry.running()) followedFetches.add(entry.id);
+    for (var entry : localCommandRuns.manualFetchesForCanonical(root))
+      if (!entry.running()) seenManualFetches.add(entry.id);
     var stopLocal = localCommandRuns.onHistoryChange(root, this::localCommandsChanged);
     var stopMutation = mutationRuns.onCompletion(root, this::mutationCompleted);
     var stopOwnership = mutationRuns.ownership().onChange(root, this::commandOwnershipChanged);
@@ -2786,8 +2793,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void refreshLocalRunResults() {
     findings.refresh();
-    for (var entry : localCommandRuns.historyForCanonical(site.root(), "fetchWorld")) {
-      if (entry.running() || !followedFetches.add(entry.id)) continue;
+    for (var entry : localCommandRuns.manualFetchesForCanonical(site.root())) {
+      if (entry.running() || !seenManualFetches.add(entry.id)) continue;
       if (startup != null && entry.batchReport() != null) startup.fetched(entry.batchReport());
     }
     rememberFinishedPlans();
@@ -3074,7 +3081,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return localCommandRuns;
   }
 
-  private OperationFollowThrough followThrough;
   // A deferred or failed refresh reads the server again, so the reads are shown once more and
   // confirmed; a check of saved files alone runs at once. A test answers in place of the dialog.
   private Predicate<String> confirmFollowReads =
@@ -3085,8 +3091,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void verifyOperation() {
-    var state = followThrough().state();
-    if (state == null || followThrough().unavailableReason() != null) return;
+    var state = operationVerification.state();
+    if (state == null || operationVerification.unavailableReason() != null) return;
     var reads = state.outstandingReads();
     if (!reads.isEmpty()
         && !confirmFollowReads.test(
@@ -3098,89 +3104,64 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 + (state.operation().apply() ? "Apply" : "Roll back")
                 + ". They change nothing in the world.\n\n"
                 + CommandConfirmation.commands(reads))) return;
-    if (!disposed && state == followThrough().state()) followThrough().resume();
+    operationVerification.resume(state);
   }
 
-  private OperationFollowThrough followThrough() {
-    if (followThrough == null) {
-      var reader =
-          new OperationReadRunner(
-              localCommandRuns,
-              followedFetches::add,
-              (snapshot, registry) -> {
-                if (!disposed && startup != null) startup.fetched(snapshot, registry);
-              },
-              lsp);
-      followThrough = new OperationFollowThrough(reader, () -> !disposed, this::operationChanged);
-    }
-    return followThrough;
+  private SiteOperationVerification createOperationVerification() {
+    var root = site.root();
+    var progress =
+        preferences == null || site.isDemo()
+            ? null
+            : new PendingOperationStore(
+                PendingOperationStore.file(preferences.directory(), root, site.name()), root);
+    var runner =
+        new OperationReadRunner(
+            localCommandRuns,
+            (snapshot, registry) -> {
+              if (startup != null) startup.fetched(snapshot, registry);
+            },
+            lsp);
+    return new SiteOperationVerification(
+        root, runner, progress, this::operationChanged, this::operationSaveFailed);
   }
 
   /// Carries an Apply or Roll back the engine reported finished through to its check, or keeps it
   /// pending when the builder chose to read the world later.
   void operationCompleted(OperationFollowThrough.Operation operation, Boolean refresh) {
-    if (disposed || !operation.site().equals(site.root().toAbsolutePath().normalize())) return;
-    followThrough().completed(operation, refresh);
+    operationVerification.completed(operation, refresh);
   }
-
-  /// Where a pending follow-through is kept between sessions, beside the site's layout, or null
-  /// without a preferences folder.
-  private Path operationFile() {
-    if (preferences == null || site.isDemo()) return null;
-    return PendingOperationStore.file(preferences.directory(), site.root(), site.name());
-  }
-
-  /// Shows what an earlier session left to verify. Nothing runs: the reads wait for the builder to
-  /// confirm them again.
-  private void restorePendingOperation() {
-    var file = operationFile();
-    if (file == null) return;
-    PendingOperationStore.load(file, site.root())
-        .thenAccept(restored -> {
-          if (restored != null)
-            SwingUtilities.invokeLater(() -> {
-              if (!disposed && followThrough().state() == null) followThrough().restore(restored);
-            });
-        });
-  }
-
-  private void saveOperation(OperationFollowThrough.State state) {
-    var file = operationFile();
-    if (file == null) return;
-    PendingOperationStore.save(file, state)
-        .whenCompleteAsync(
-            (ignored, error) -> {
-              if (error != null && !disposed && followThrough().state() == state)
-                status.message(
-                    "Studio could not save verification progress. Keep this window open and check"
-                        + " the receipts in Plans.");
-            },
-            SwingUtilities::invokeLater);
-  }
-
-  // WorkspaceFrame includes this queue in the close barrier.
-  static final org.assemblyengine.studio.lifecycle.SaveQueue OPERATION_WRITES =
-      PendingOperationStore.WRITES;
 
   private void operationChanged(OperationFollowThrough.State state) {
-    if (disposed) return;
-    saveOperation(state);
     dock.operationChanged(state);
+    if (!operationVerification.isCurrent(state)) return;
+    showOperationStatus(state, state.text());
+    refreshCommandAvailability();
+  }
+
+  private void operationSaveFailed(OperationFollowThrough.State state) {
+    showOperationStatus(
+        state,
+        state.text()
+            + " Studio could not save verification progress. Keep this window open and check"
+            + " the receipts in Plans.");
+  }
+
+  private void showOperationStatus(OperationFollowThrough.State state, String text) {
     switch (state.phase()) {
       case READ_FAILED, CHECK_FAILED, COMPARISON_FAILED ->
           status.problem(
               "operation",
-              state.text(),
+              text,
               "operation.verify",
               state.retryLabel(),
               () -> run("operation.verify"));
       case DEFERRED, INCOMPLETE, DIFFERENCES -> {
         status.clearProblem("operation");
         if (state.phase() == OperationFollowThrough.Phase.INCOMPLETE && state.unchecked().isEmpty())
-          status.result(state.text());
+          status.result(text);
         else
           status.message(
-              state.text(),
+              text,
               state.phase() == OperationFollowThrough.Phase.DIFFERENCES
                   ? "view.runs"
                   : "operation.verify",
@@ -3195,26 +3176,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       }
       case REFRESHING, VERIFYING -> {
         status.clearProblem("operation");
-        status.message(state.text());
+        status.message(text);
       }
       case MATCH -> {
         status.clearProblem("operation");
-        status.result(state.text());
+        status.result(text);
       }
-      case ROLLED_BACK -> rollbackStatus(state);
+      case ROLLED_BACK -> rollbackStatus(state, text);
     }
-    refreshCommandAvailability();
   }
 
-  private void rollbackStatus(OperationFollowThrough.State state) {
+  private void rollbackStatus(OperationFollowThrough.State state, String text) {
     status.clearProblem("operation");
     if (state.restoration().orElse(null) instanceof Compared compared
         && OperationStatusText.fullMatch(compared)) {
-      status.result(state.text());
+      status.result(text);
     } else if (siteActions.has("studio.results")) {
-      status.message(state.text(), "studio.results", "Results", () -> run("studio.results"));
+      status.message(text, "studio.results", "Results", () -> run("studio.results"));
     } else {
-      status.message(state.text());
+      status.message(text);
     }
   }
 
@@ -4957,7 +4937,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () ->
             site.isDemo()
                 ? "Open a local site to check a completed operation."
-                : followThrough().unavailableReason());
+                : operationVerification.unavailableReason());
   }
 
   private void bindServerCommands() {
@@ -5335,6 +5315,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    operationVerification.close();
     findingFixes.close();
     engineIssues.close();
     if (startup != null) startup.close();

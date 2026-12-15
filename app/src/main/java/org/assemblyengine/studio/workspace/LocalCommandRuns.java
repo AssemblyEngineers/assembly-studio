@@ -99,6 +99,7 @@ public final class LocalCommandRuns {
     private LocalCommandPanel.Run command;
     private BatchRun batch;
     private final boolean batchCommand;
+    private final boolean followThroughFetch;
     private Supplier<? extends LocalCommandPanel.Run> single;
     private Supplier<String> preflight;
     private RenderBatch.Result batchReport;
@@ -139,19 +140,22 @@ public final class LocalCommandRuns {
       this.single = single;
       this.preflight = preflight;
       this.batchCommand = false;
+      this.followThroughFetch = false;
     }
 
     private Entry(
         String operation,
         List<Invocation> invocations,
         BatchRun batch,
-        Supplier<String> preflight) {
+        Supplier<String> preflight,
+        boolean followThroughFetch) {
       this.id = ++nextId;
       this.operation = operation;
       this.invocations = List.copyOf(invocations);
       this.invocation = this.invocations.get(0);
       this.batch = batch;
       this.batchCommand = true;
+      this.followThroughFetch = followThroughFetch;
       this.preflight = preflight;
       this.progress =
           operation.equals("renderAll") && invocations.size() > 1
@@ -897,6 +901,21 @@ public final class LocalCommandRuns {
       BatchRun batch,
       int timeoutMillis,
       Supplier<String> preflight) {
+    return submitBatch(operation, invocations, batch, timeoutMillis, preflight, false);
+  }
+
+  synchronized Entry submitFollowThroughFetch(
+      List<Invocation> invocations, BatchRun batch, int timeoutMillis) {
+    return submitBatch("fetchWorld", invocations, batch, timeoutMillis, () -> null, true);
+  }
+
+  private Entry submitBatch(
+      String operation,
+      List<Invocation> invocations,
+      BatchRun batch,
+      int timeoutMillis,
+      Supplier<String> preflight,
+      boolean followThroughFetch) {
     Objects.requireNonNull(operation);
     Objects.requireNonNull(batch);
     Objects.requireNonNull(preflight);
@@ -905,7 +924,8 @@ public final class LocalCommandRuns {
     else new RenderBatch(frozen);
     if (!frozen.equals(batch.invocations()))
       throw new IllegalArgumentException("Batch does not match previewed commands.");
-    return submitEntry(new Entry(operation, frozen, batch, preflight), timeoutMillis);
+    return submitEntry(
+        new Entry(operation, frozen, batch, preflight, followThroughFetch), timeoutMillis);
   }
 
   private Entry submitEntry(Entry entry, int timeoutMillis) {
@@ -972,6 +992,14 @@ public final class LocalCommandRuns {
 
   synchronized List<Entry> historyForCanonical(Path site, String operation) {
     return history(site, operation, false);
+  }
+
+  /// Only the verification that requested a follow-through fetch may publish its inputs. The
+  /// command can outlive that verification or its window and still appear in Run.
+  synchronized List<Entry> manualFetchesForCanonical(Path site) {
+    return historyForCanonical(site, "fetchWorld").stream()
+        .filter(entry -> !entry.followThroughFetch)
+        .toList();
   }
 
   private List<Entry> history(Path site, String operation, boolean includeSubmittedPath) {

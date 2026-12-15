@@ -283,7 +283,6 @@ final class RollbackReadbackTest {
   private OperationReadRunner runner(LanguageServerSession session) {
     return new OperationReadRunner(
         new LocalCommandRuns(),
-        id -> {},
         (snapshot, registry) -> published.add(new ReadResult(snapshot, true, registry)),
         session);
   }

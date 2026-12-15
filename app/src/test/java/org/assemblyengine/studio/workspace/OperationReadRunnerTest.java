@@ -4,6 +4,8 @@ import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,6 +35,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,18 +56,17 @@ final class OperationReadRunnerTest {
     var site = fixture.site();
     var reads = fixture.reads();
     var commands = new LocalCommandRuns();
-    var claimed = new ArrayList<Long>();
     var published = new ArrayList<List<String>>();
     var runner =
         new OperationReadRunner(
             commands,
-            claimed::add,
             (snapshot, registry) -> published.add(List.of(snapshot, registry)),
             new UnavailableLanguageServer());
 
     var partial = read(runner, reads, null);
     assertEquals(new OperationFollowThrough.ReadResult(SNAPSHOT, false), partial);
-    assertEquals(List.of(commands.history(site, "fetchWorld").getFirst().id), claimed);
+    assertEquals(1, commands.history(site, "fetchWorld").size());
+    assertTrue(commands.manualFetchesForCanonical(site).isEmpty());
     assertTrue(published.isEmpty());
 
     Files.createFile(site.resolve("ready"));
@@ -130,6 +132,61 @@ final class OperationReadRunnerTest {
           List.of(expectedQuery(), expectedQuery(), expectedQuery()), comparisonCalls(site));
     } finally {
       closeWorkspace(later);
+    }
+  }
+
+  @Test
+  void failedSaveKeepsTheActionAndItsConfirmationCannotAuthorizeAnotherPlan(@TempDir Path folder)
+      throws Exception {
+    var fixture = install(folder);
+    installComparisonServer(folder.toRealPath());
+    var site = fixture.site();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var preferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    var siteName = site.getFileName().toString();
+    var file = PendingOperationStore.file(preferences.directory(), site, siteName);
+    var obstruction = Files.writeString(Files.createDirectories(file).resolve("occupied"), "");
+    var earlier = fixture.operation();
+    var latest =
+        new Operation(
+            true,
+            earlier.server(),
+            earlier.reads(),
+            List.of(ORIGINAL),
+            earlier.executable(),
+            site,
+            "p-2222222222222222",
+            null,
+            earlier.target());
+    var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
+    try {
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false));
+      awaitState(
+          () -> view.statusBar().message().contains("could not save verification progress"),
+          "the pending save failure");
+      assertEquals("Check completed operation", onEdt(() -> view.statusBar().actionLabel(VERIFY)));
+
+      Files.delete(obstruction);
+      Files.delete(file);
+      SwingUtilities.invokeAndWait(() -> {
+        view.confirmFollowReadsForTest(text -> {
+          assertTrue(text.contains("Roll back"));
+          assertTrue(text.contains("fetch snapshot"));
+          assertTrue(text.contains("fetch registry"));
+          view.operationCompleted(latest, false);
+          return true;
+        });
+        view.statusBar().runAction(VERIFY);
+      });
+
+      var saved = PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS);
+      assertNotNull(saved);
+      assertEquals(latest, saved.operation());
+      assertEquals(Phase.DEFERRED, saved.phase());
+      assertFalse(Files.exists(site.resolve("calls")));
+    } finally {
+      closeWorkspace(view);
     }
   }
 

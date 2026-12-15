@@ -294,6 +294,7 @@ final class OperationFollowThrough {
             staged == null
                 ? "Reading the world on " + operation.server() + " again."
                 : "Reading the block list for the saved snapshot.");
+    if (!active(refreshing)) return;
     if (operation.target() == null && operation.reversals().isEmpty()) {
       read(refreshing);
       return;
@@ -473,6 +474,7 @@ final class OperationFollowThrough {
             outstanding,
             differences,
             "Checking receipt " + CommandDefaults.shortId(id) + ".");
+    if (!active(checking)) return;
     Invocation check;
     try {
       check = CheckEvidence.invocation(operation.executable(), operation.site(), id, snapshot);

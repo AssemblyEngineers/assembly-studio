@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
@@ -56,6 +57,32 @@ class PendingOperationStoreTest {
     assertEquals(OperationFollowThrough.encode(latest), Files.readString(file));
     assertNull(
         PendingOperationStore.load(file, directory.resolve("other")).get(5, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void reopeningWaitsForQueuedProgressOfItsOwnFile() throws Exception {
+    var file = file();
+    var older = state(Phase.VERIFYING, List.of(RECEIPT));
+    var latest = state(Phase.CHECK_FAILED, List.of(RECEIPT));
+    PendingOperationStore.save(file, older).get(5, TimeUnit.SECONDS);
+    var unrelated = file.resolveSibling("unrelated.json");
+    PendingOperationStore.save(unrelated, older).get(5, TimeUnit.SECONDS);
+
+    var release = new CompletableFuture<Void>();
+    try {
+      PendingOperationStore.WRITES.enqueue(file, release::join);
+      var save = PendingOperationStore.save(file, latest);
+      var opening =
+          PendingOperationStore.load(
+              file.getParent().resolve(".").resolve(file.getFileName()), site());
+      assertEquals(older, PendingOperationStore.load(unrelated, site()).get(5, TimeUnit.SECONDS));
+      assertFalse(opening.isDone());
+      release.complete(null);
+      assertEquals(latest, opening.get(5, TimeUnit.SECONDS));
+      save.get(5, TimeUnit.SECONDS);
+    } finally {
+      release.complete(null);
+    }
   }
 
   @Test
@@ -114,5 +141,39 @@ class PendingOperationStoreTest {
     try (var files = Files.list(file.getParent())) {
       assertEquals(List.of(file), files.toList());
     }
+  }
+
+  @Test
+  void rejectedStagesLeaveTheLastReadableProgressOnDisk() throws Exception {
+    var file = file();
+    var readable = state(Phase.VERIFYING, List.of(RECEIPT));
+    PendingOperationStore.save(file, readable).get(5, TimeUnit.SECONDS);
+    var operation = readable.operation();
+    var oversizedOperation =
+        new Operation(
+            true,
+            operation.server(),
+            operation.reads(),
+            operation.receipts(),
+            operation.executable(),
+            operation.site(),
+            "p-1111111111111111",
+            "é".repeat(600_000),
+            null);
+    var oversized =
+        new State(oversizedOperation, Phase.CHECK_FAILED, SNAPSHOT, List.of(RECEIPT), "");
+    assertSaveFailed(file, oversized);
+    var invalid = new State(operation, Phase.CHECK_FAILED, "partial", List.of(RECEIPT), "");
+    assertSaveFailed(file, invalid);
+
+    assertEquals(readable, PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
+  }
+
+  private static void assertSaveFailed(Path file, State state) {
+    var error =
+        assertThrows(
+            ExecutionException.class,
+            () -> PendingOperationStore.save(file, state).get(5, TimeUnit.SECONDS));
+    assertInstanceOf(IOException.class, error.getCause());
   }
 }

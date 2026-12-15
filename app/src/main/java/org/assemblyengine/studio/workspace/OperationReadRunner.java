@@ -10,7 +10,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.LongConsumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CheckEvidence;
@@ -38,17 +37,14 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
   private static final int FETCH_TIMEOUT_MS = 10 * 60_000;
   private static final int CHECK_TIMEOUT_MS = 120_000;
   private final LocalCommandRuns localCommandRuns;
-  private final LongConsumer claimFetch;
   private final BiConsumer<String, String> publishPair;
   private final LanguageServer server;
 
   OperationReadRunner(
       LocalCommandRuns localCommandRuns,
-      LongConsumer claimFetch,
       BiConsumer<String, String> publishPair,
       LanguageServer server) {
     this.localCommandRuns = localCommandRuns;
-    this.claimFetch = claimFetch;
     this.publishPair = publishPair;
     this.server = server;
   }
@@ -87,8 +83,7 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
 
   private void fetchPair(FetchWorld fetch, Consumer<ReadResult> done) {
     var entry =
-        localCommandRuns.submitBatch(
-            "fetchWorld",
+        localCommandRuns.submitFollowThroughFetch(
             fetch.invocations(),
             new LocalCommandRuns.BatchRun() {
               @Override
@@ -106,10 +101,7 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
                 fetch.cancel();
               }
             },
-            FETCH_TIMEOUT_MS,
-            () -> null);
-    // A partial operation refresh must not change the working pair.
-    claimFetch.accept(entry.id);
+            FETCH_TIMEOUT_MS);
     whenFinished(
         entry,
         () -> {
