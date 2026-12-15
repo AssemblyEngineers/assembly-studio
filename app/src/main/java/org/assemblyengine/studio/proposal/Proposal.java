@@ -774,7 +774,7 @@ public final class Proposal {
   /// Removes one partial Keep from the ledger. The caller retains the returned token only for the
   /// current agent review. The checkpoint and the reviewed files are untouched.
   public synchronized RedoKeep undoKeep(ProposalView shown, FileDiff file) throws IOException {
-    return prepareUndoKeep(shown, file).commit(() -> {});
+    return prepareUndoKeep(shown, file).replaceDecision();
   }
 
   /// Prepares to remove one Keep. The saved files are verified when the change commits.
@@ -792,7 +792,7 @@ public final class Proposal {
   /// Reinstates the saved Keep only while a separate file still needs review. Keeping the final
   /// file must go through normal acceptance, which validates and advances the checkpoint.
   public synchronized void redoKeep(RedoKeep redo) throws IOException {
-    prepareRedoKeep(redo).commit(() -> {});
+    prepareRedoKeep(redo).replaceDecision();
   }
 
   /// Prepares to reinstate a Keep from the exact ledger that issued it.
@@ -804,8 +804,8 @@ public final class Proposal {
 
   @FunctionalInterface
   public interface KeepApproval {
-    /// Reserves the reviewed editor revision through final validation and replacement, or throws if
-    /// it changed.
+    /// Reserves the reviewed editor revisions through final validation and replacement, or throws
+    /// if they changed.
     void reserve() throws IOException;
   }
 
@@ -829,6 +829,10 @@ public final class Proposal {
     /// on another thread, so the proposal monitor must be free during that handoff.
     public RedoKeep commit(KeepApproval approval) throws IOException {
       approval.reserve();
+      return replaceDecision();
+    }
+
+    private RedoKeep replaceDecision() throws IOException {
       synchronized (Proposal.this) {
         requireKeepReview(shown, file);
         // Approval can yield to the editor while either the reviewed bytes or the other changes

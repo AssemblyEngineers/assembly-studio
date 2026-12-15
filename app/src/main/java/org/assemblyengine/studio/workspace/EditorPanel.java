@@ -132,6 +132,7 @@ final class EditorPanel extends ToolWindow {
   private final SessionOperations operations;
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
+  private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
@@ -353,29 +354,37 @@ final class EditorPanel extends ToolWindow {
     operations.reserveWrite(writes(), ready);
   }
 
-  record ReviewedFile(Path path, TabRevisions revisions) {}
+  record ReviewedFiles(Set<Path> paths, TabRevisions revisions) {}
 
-  ReviewedFile captureReviewedFile(Path path) {
-    return new ReviewedFile(path, TabRevisions.capture(reviewTabs(path)));
+  ReviewedFiles captureReviewedFiles(List<Path> paths) {
+    var scope = Set.copyOf(paths);
+    return new ReviewedFiles(scope, TabRevisions.capture(reviewTabs(scope)));
   }
 
-  private List<Tab> reviewTabs(Path path) {
-    var tab = openTab(path);
-    return tab == null ? List.of() : List.of(tab);
+  private List<Tab> reviewTabs(Set<Path> paths) {
+    return openTabs.stream().filter(tab -> paths.contains(tab.editor.file())).toList();
   }
 
-  /// The editor queue orders the ledger replacement with saves and reloads. This final check
-  /// reserves only the captured file's clean revision. Typing after admission creates a later draft
-  /// and the metadata commit never writes or adopts its text.
-  boolean reserveReviewedRevision(ReviewedFile approved, BooleanSupplier active) {
-    return onEventThread(() -> {
-      var tabs = reviewTabs(approved.path());
-      return !disposed
-          && !disposeRequested
-          && active.getAsBoolean()
-          && approved.revisions().matchesOpenTabs(tabs)
-          && tabs.stream().allMatch(EditorPanel::cleanForReview);
-    });
+  /// Admit all reviewed revisions together at the front of the file queue. The commit reads saved
+  /// files while the queue excludes editor saves and reloads. Later typing stays a draft.
+  boolean reserveReviewedRevisions(ReviewedFiles approved, BooleanSupplier active) {
+    boolean admitted =
+        onEventThread(() -> {
+          if (disposed || disposeRequested || !active.getAsBoolean()) return false;
+          var tabs = reviewTabs(approved.paths());
+          return approved.revisions().matchesOpenTabs(tabs)
+              && tabs.stream().allMatch(EditorPanel::cleanForReview);
+        });
+    if (admitted) {
+      var observe = nextReviewAdmission.getAndSet(null);
+      if (observe != null) observe.run();
+    }
+    return admitted;
+  }
+
+  /// Pauses the next admitted decision on the file worker without holding up the event thread.
+  void afterReviewAdmissionForTest(Runnable task) {
+    nextReviewAdmission.set(task);
   }
 
   private static boolean cleanForReview(Tab tab) {

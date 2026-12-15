@@ -42,6 +42,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Proposal.KeepApproval;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
@@ -65,6 +66,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
+import org.assemblyengine.studio.workspace.ProposalWork.PreparedKeep;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
@@ -2203,46 +2205,69 @@ final class ProposalController implements AutoCloseable {
 
   private void keepFiles(Decision decision) {
     var owner = proposal;
-    checkpointStep(
-        () -> checkpoints.keepFiles(owner, decision),
-        acceptance -> {
-          if (isOpen()) {
-            endReviewDecision();
-            refresh();
-          } else {
-            if (acceptance != null) history.remember(owner, acceptance, List.of());
-            closeReview();
-          }
-          var says =
-              decision.command().singleFile()
-                  ? "Kept " + decision.files().getFirst().path() + "."
-                  : "Changes kept.";
-          decided(decision.view().agentReview(), says);
-        },
-        this::acceptFailed);
+    var paths = decision.files().stream().map(file -> Path.of(file.path())).toList();
+    keepFileStep(
+        paths,
+        () -> checkpoints.prepareFileKeep(owner, decision),
+        acceptance -> finishKeepingFiles(owner, decision, acceptance),
+        this::keepFilesFailed);
+  }
+
+  private void finishKeepingFiles(
+      Proposal owner, Decision decision, Proposal.Acceptance acceptance) {
+    if (isOpen()) {
+      endReviewDecision();
+      refresh();
+    } else {
+      if (acceptance != null) history.remember(owner, acceptance, List.of());
+      closeReview();
+    }
+    var says =
+        decision.command().singleFile()
+            ? "Kept " + decision.files().getFirst().path() + "."
+            : "Changes kept.";
+    decided(decision.view().agentReview(), says);
+  }
+
+  private void keepFilesFailed(Throwable failure) {
+    if (failure instanceof KeepEditorChanged) {
+      endReviewDecision();
+      refreshAfterKeepRefusal(failure);
+    } else acceptFailed(failure);
   }
 
   private void changeKeep(boolean redo) {
     if (!(keepChange(redo) instanceof KeepDecision decision)) return;
     var owner = proposal;
-    var revision = editor.captureReviewedFile(Path.of(decision.file().path()));
+    keepFileStep(
+        List.of(Path.of(decision.file().path())),
+        () -> prepareKeepChange(owner, decision)::commit,
+        token -> finishKeepChange(decision, token),
+        failure -> keepChangeFailed(decision, failure));
+  }
+
+  private <T> void keepFileStep(
+      List<Path> paths,
+      ProposalWork.Operation<PreparedKeep<T>> prepare,
+      Consumer<T> done,
+      Consumer<Throwable> failed) {
+    var revision = editor.captureReviewedFiles(paths);
+    var compared = review();
     long generation = agentReviewGeneration;
+    KeepApproval approval =
+        () -> {
+          if (!editor.reserveReviewedRevisions(
+              revision,
+              () -> !closed && generation == agentReviewGeneration && compared == review()))
+            throw new KeepEditorChanged(paths);
+        };
     status.clearProblem(REVIEW_PROBLEM);
     work.prepareEditorWrite(
-        () -> {
-          var change = prepareKeepChange(owner, decision);
-          return () ->
-              change.commit(() -> {
-                if (!editor.reserveReviewedRevision(
-                    revision, () -> !closed && generation == agentReviewGeneration))
-                  throw new KeepEditorChanged(revision.path());
-              });
-        },
+        prepare,
+        approval,
         editor::queueReviewWrite,
         this::reviewStepStarted,
-        reviewStepResult(
-            token -> finishKeepChange(decision, token),
-            failure -> keepChangeFailed(decision, failure)));
+        reviewStepResult(done, failed));
   }
 
   private static Proposal.KeepChange prepareKeepChange(Proposal owner, KeepDecision decision)
@@ -2266,8 +2291,11 @@ final class ProposalController implements AutoCloseable {
   }
 
   private static final class KeepEditorChanged extends IOException {
-    KeepEditorChanged(Path file) {
-      super("The editor version of " + file + " changed. Review the file again.");
+    KeepEditorChanged(List<Path> files) {
+      super(
+          files.size() == 1
+              ? "The editor version of " + files.getFirst() + " changed. Review the file again."
+              : "The editor version of a proposed file changed. Review the files again.");
     }
   }
 
@@ -2275,9 +2303,13 @@ final class ProposalController implements AutoCloseable {
     if (failure instanceof CheckpointStore.StaleReview || failure instanceof KeepEditorChanged) {
       if (failure instanceof CheckpointStore.StaleReview && decision instanceof ReinstateKeep)
         redoKeep = null;
-      status.message(failure.getMessage());
-      refresh();
+      refreshAfterKeepRefusal(failure);
     } else reviewFailed(failure);
+  }
+
+  private void refreshAfterKeepRefusal(Throwable failure) {
+    status.message(failure.getMessage());
+    refresh();
   }
 
   private void undo(Decision decision) {
@@ -3336,6 +3368,11 @@ final class ProposalController implements AutoCloseable {
   /// Signals a test once the worker has returned from the work already queued.
   void afterWorkerForTest(Runnable task) {
     work.enqueueForTest(task);
+  }
+
+  /// Lets the test deliver review evidence after Keep commits on disk and before it publishes.
+  void afterKeepCommitForTest(Runnable task) {
+    work.afterEditorCommitForTest(task);
   }
 
   /// The changes by address the review lists now.

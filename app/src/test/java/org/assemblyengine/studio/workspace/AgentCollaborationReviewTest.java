@@ -430,6 +430,19 @@ class AgentCollaborationReviewTest {
     assertSaved(RAIL, Version.AFTER);
   }
 
+  @Test
+  void aFailedPartialKeepLeavesTheFileAvailableForRetry() throws Exception {
+    startReview();
+    chooseFile(PLATFORM);
+    blockMetadataReplacement(proposalState(), "review.accept-change");
+    awaitBothPending();
+
+    run("review.accept-change");
+    awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
+    assertSaved(PLATFORM, Version.AFTER);
+    assertSaved(RAIL, Version.AFTER);
+  }
+
   private void blockMetadataReplacement(Path state, String action) throws Exception {
     var previous = state.resolveSibling("saved-proposal.json");
     var original = Files.readAllBytes(state);
@@ -697,6 +710,183 @@ class AgentCollaborationReviewTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void deferredKeepRefusesANewerEditorRevision(boolean undoTyping) throws Exception {
+    startReview();
+    chooseFile(PLATFORM);
+    assertDeferredKeepRefused("review.accept-change", PLATFORM, undoTyping);
+  }
+
+  @Test
+  void deferredBulkKeepChecksTheOtherPendingFile() throws Exception {
+    startReview();
+    openSource(RAIL);
+    run("proposal.review");
+    chooseFile(PLATFORM);
+    assertDeferredKeepRefused("proposal.accept", RAIL, false);
+  }
+
+  @Test
+  void queuedKeepChecksTheRevisionAtTheFrontOfTheEditorQueue() throws Exception {
+    startReview();
+    chooseFile(PLATFORM);
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().siteIo(release::join, ignored -> {}));
+    var edit = "# My queued draft\n";
+    try {
+      run("review.accept-change");
+      awaitPreparedKeep();
+      run("view.agent");
+      typeInOpenFile(PLATFORM, edit);
+    } finally {
+      release.complete(null);
+    }
+
+    awaitBothPending();
+    assertDraft(PLATFORM, edit);
+    assertSaved(PLATFORM, Version.AFTER);
+  }
+
+  @Test
+  void closingBeforeKeepAdmissionLeavesTheSavedReviewOpen() throws Exception {
+    startReview();
+    chooseFile(PLATFORM);
+    var state = proposalState();
+    var ledger = Files.readAllBytes(state);
+    var release = new CompletableFuture<Void>();
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().siteIo(release::join, ignored -> {}));
+    try {
+      run("review.accept-change");
+      awaitPreparedKeep();
+      SwingUtilities.invokeAndWait(() -> {
+        view.editorPanel().writes().whenIdle(() -> idle.complete(null));
+        view.dispose();
+      });
+    } finally {
+      release.complete(null);
+    }
+
+    idle.get(10, TimeUnit.SECONDS);
+    assertArrayEquals(ledger, Files.readAllBytes(state));
+    assertTrue(Proposal.open(preferences.checkpointsDirectory(), site).isOpen());
+    assertSaved(PLATFORM, Version.AFTER);
+    assertSaved(RAIL, Version.AFTER);
+  }
+
+  private void awaitPreparedKeep() throws Exception {
+    var queued = new CompletableFuture<Void>();
+    // The proposal worker posts the prepared write before this signal reaches the EDT.
+    SwingUtilities.invokeAndWait(() ->
+        review.afterWorkerForTest(() -> SwingUtilities.invokeLater(() -> queued.complete(null))));
+    queued.get(10, TimeUnit.SECONDS);
+    assertTrue(onEdt(review::busy));
+  }
+
+  private void assertDeferredKeepRefused(String action, DesignFile file, boolean undoTyping)
+      throws Exception {
+    var checkpoint = review.proposal().checkpoint().orElseThrow();
+    var ledger = Files.readAllBytes(proposalState());
+    var notes = onEdt(this::transcript);
+    var edit = "# My unsaved edit\n";
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> review.holdWorkerForTest(release));
+    try {
+      run(action);
+      run("view.agent");
+      typeInOpenFile(file, edit);
+      if (undoTyping)
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(view.editorPanel().undoCurrent());
+          assertFalse(view.editorPanel().dirty());
+        });
+    } finally {
+      release.complete(null);
+    }
+
+    awaitState(() -> !review.busy(), "the deferred Keep to settle");
+    assertEquals(Optional.of(checkpoint), review.proposal().checkpoint());
+    assertArrayEquals(ledger, Files.readAllBytes(proposalState()));
+    awaitBothPending();
+    assertEquals(notes, onEdt(this::transcript));
+    assertEquals(
+        file.source(Version.AFTER) + (undoTyping ? "" : edit),
+        onEdt(() -> view.editorPanel().currentText()));
+    assertSaved(PLATFORM, Version.AFTER);
+    assertSaved(RAIL, Version.AFTER);
+  }
+
+  @Test
+  void deferredFileKeepAllowsTypingInAnotherPendingFile() throws Exception {
+    startReview();
+    openSource(RAIL);
+    run("proposal.review");
+    chooseFile(PLATFORM);
+    var edit = "# My approach draft\n";
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> review.holdWorkerForTest(release));
+    try {
+      run("review.accept-change");
+      chooseFile(RAIL);
+      run("view.agent");
+      typeInOpenFile(RAIL, edit);
+    } finally {
+      release.complete(null);
+    }
+
+    awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
+    assertDraft(RAIL, edit);
+    assertSaved(PLATFORM, Version.AFTER);
+    assertSaved(RAIL, Version.AFTER);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void typingAfterKeepAdmissionRemainsAnUnsavedDraft(boolean bulk) throws Exception {
+    startReview();
+    var file = bulk ? RAIL : PLATFORM;
+    if (bulk) {
+      openSource(RAIL);
+      run("proposal.review");
+    }
+    chooseFile(PLATFORM);
+    var admitted = new CompletableFuture<Void>();
+    var release = new CompletableFuture<Void>();
+    var edit = "# My later draft\n";
+    SwingUtilities.invokeAndWait(() ->
+        view.editorPanel()
+            .afterReviewAdmissionForTest(() -> {
+              admitted.complete(null);
+              release.join();
+            }));
+    try {
+      run(bulk ? "proposal.accept" : "review.accept-change");
+      admitted.get(10, TimeUnit.SECONDS);
+      run("view.agent");
+      typeInOpenFile(file, edit);
+    } finally {
+      release.complete(null);
+    }
+
+    if (bulk) {
+      awaitClosed();
+      assertNotNull(onEdt(review::lastAcceptanceForTest));
+    } else awaitPending(PLATFORM, FileDecision.KEPT, RAIL);
+    assertDraft(file, edit);
+    assertSaved(PLATFORM, Version.AFTER);
+    assertSaved(RAIL, Version.AFTER);
+  }
+
+  private void assertDraft(DesignFile file, String edit) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      assertEquals(Path.of(file.path()), editor.currentFile());
+      assertEquals(file.source(Version.AFTER) + edit, editor.currentText());
+      assertTrue(editor.dirty());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void deferredRedoKeepRefusesANewerEditorRevision(boolean undoTyping) throws Exception {
     keepPlatform();
     run(UNDO_KEEP);
@@ -948,6 +1138,13 @@ class AgentCollaborationReviewTest {
       area.replaceSelection(text);
       assertEquals(file.source(Version.AFTER) + text, editor.currentText());
     });
+  }
+
+  private void openSource(DesignFile file) throws Exception {
+    var path = Path.of(file.path());
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(path, 3, 4));
+    awaitState(
+        () -> path.equals(view.editorPanel().currentFile()), "the editor to open " + file.path());
   }
 
   private enum Version {

@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.assemblyengine.studio.proposal.Proposal.KeepApproval;
 
 /// Serializes disk work for one proposal. The publishing executor owns admission and delivery. A
 /// refresh can propose a write, but only its current revision can reserve it. An admitted write
@@ -25,9 +26,15 @@ final class ProposalWork implements AutoCloseable {
     void acquire(Consumer<SessionOperations.Token> admitted);
   }
 
+  /// An editor approval can wait for the event thread, so commit takes it before any proposal lock.
   @FunctionalInterface
-  private interface PreparedWrite<T> {
-    void submit(Operation<T> write, BiConsumer<T, Throwable> completed);
+  interface PreparedKeep<T> {
+    T commit(KeepApproval approval) throws IOException, InterruptedException;
+  }
+
+  @FunctionalInterface
+  private interface WriteSubmission<P, T> {
+    void submit(P write, BiConsumer<T, Throwable> completed);
   }
 
   private record Refresh<T>(
@@ -40,6 +47,7 @@ final class ProposalWork implements AutoCloseable {
   private final Executor publish;
 
   private Future<?> preparation;
+  private Runnable afterNextEditorCommit;
   private boolean refreshing;
   private Runnable pendingRefresh;
   private long revision;
@@ -146,30 +154,40 @@ final class ProposalWork implements AutoCloseable {
         completed);
   }
 
-  /// A metadata decision must be ordered with the editor's disk writes. The proposal still owns the
-  /// step through delivery, so an intervening refresh cannot observe an incomplete decision.
+  /// A prepared Keep takes its editor approval at the front of the file queue. The proposal owns
+  /// the step through delivery, so an intervening refresh cannot observe an incomplete decision.
   <T> void prepareEditorWrite(
-      Operation<Operation<T>> prepare,
+      Operation<PreparedKeep<T>> prepare,
+      KeepApproval approval,
       Executor editorWrites,
       Runnable started,
       BiConsumer<T, Throwable> completed) {
+    var afterCommit = afterNextEditorCommit;
+    afterNextEditorCommit = null;
     prepareWrite(
         prepare,
         (write, done) ->
-            editorWrites.execute(
-                () -> run(write, null, (value, problem) -> finishStep(done, value, problem))),
+            editorWrites.execute(() -> {
+              Operation<T> commit =
+                  () -> {
+                    var result = write.commit(approval);
+                    if (afterCommit != null) afterCommit.run();
+                    return result;
+                  };
+              run(commit, null, (value, problem) -> finishStep(done, value, problem));
+            }),
         started,
         completed);
   }
 
-  private <T> void prepareWrite(
-      Operation<Operation<T>> prepare,
-      PreparedWrite<T> submitWrite,
+  private <P, T> void prepareWrite(
+      Operation<P> prepare,
+      WriteSubmission<P, T> submitWrite,
       Runnable started,
       BiConsumer<T, Throwable> completed) {
     if (!startStep(started)) return;
     try {
-      BiConsumer<Operation<T>, Throwable> prepared =
+      BiConsumer<P, Throwable> prepared =
           (write, failure) -> admitPreparedWrite(submitWrite, completed, write, failure);
       preparation = worker.submit(() -> run(prepare, null, prepared));
     } catch (RejectedExecutionException refused) {
@@ -177,10 +195,10 @@ final class ProposalWork implements AutoCloseable {
     }
   }
 
-  private <T> void admitPreparedWrite(
-      PreparedWrite<T> submitWrite,
+  private <P, T> void admitPreparedWrite(
+      WriteSubmission<P, T> submitWrite,
       BiConsumer<T, Throwable> completed,
-      Operation<T> write,
+      P write,
       Throwable failure) {
     preparation = null;
     if (failure != null) {
@@ -285,6 +303,11 @@ final class ProposalWork implements AutoCloseable {
 
   void enqueueForTest(Runnable task) {
     worker.execute(task);
+  }
+
+  /// Pauses the next successful editor commit before its result is posted to the event thread.
+  void afterEditorCommitForTest(Runnable task) {
+    afterNextEditorCommit = task;
   }
 
   @Override

@@ -14,6 +14,7 @@ import java.util.function.Function;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -254,10 +255,16 @@ final class CheckpointReview {
     return proposal.acceptForHistory(reviewed, cellsPath().path());
   }
 
-  Proposal.Acceptance keepFiles(Proposal proposal, Decision decision) throws IOException {
-    proposal.keepReviewedFiles(
-        decision.comparison(), decision.files(), !decision.command().singleFile());
-    return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
+  ProposalWork.PreparedKeep<Proposal.Acceptance> prepareFileKeep(
+      Proposal proposal, Decision decision) throws StaleReview {
+    if (proposal.view() != decision.view())
+      throw new StaleReview("The proposed files changed. Refresh the review and decide again.");
+    return approval -> {
+      approval.reserve();
+      proposal.keepReviewedFiles(
+          decision.comparison(), decision.files(), !decision.command().singleFile());
+      return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
+    };
   }
 
   Undo prepareFileUndo(Proposal proposal, Decision decision) {

@@ -921,21 +921,32 @@ class AgentChangesReviewTest {
     });
   }
 
-  /// Keeps the changes so that the held answer runs once Review is closed and before Keep saves
-  /// what Review listed: Keep waits behind the held worker, the answer is queued for the event
-  /// thread, and the worker then closes Review while this event thread task still runs.
+  /// Delivers the real address answer after the checkpoint advances and before Keep publishes the
+  /// review's history. The file worker waits outside the proposal lock during delivery.
   private void keepWhileTheAnswerArrives(CompletableFuture<Void> answers, Runnable meanwhile)
       throws Exception {
-    var release = new CompletableFuture<Void>();
-    SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
-    SwingUtilities.invokeAndWait(() -> {
-      view.run("proposal.accept");
-      answers.complete(null);
-      release.complete(null);
-      var proposal = view.proposals().proposal();
-      while (proposal.isOpen()) Thread.onSpinWait();
-      meanwhile.run();
-    });
+    var committed = new CompletableFuture<Void>();
+    var publish = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .afterKeepCommitForTest(() -> {
+              committed.complete(null);
+              publish.join();
+            }));
+    try {
+      run("proposal.accept");
+      committed.get(20, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(view.proposals().isOpen());
+        assertTrue(view.proposals().busy());
+        meanwhile.run();
+        answers.complete(null);
+      });
+      // Completing the engine answer above posts its address delivery ahead of this EDT check.
+      SwingUtilities.invokeAndWait(() -> assertTrue(view.proposals().busy()));
+    } finally {
+      publish.complete(null);
+    }
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());
   }
 
