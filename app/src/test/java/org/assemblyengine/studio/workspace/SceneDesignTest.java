@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,15 +25,22 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import javax.swing.JLabel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.SwitchingScene;
@@ -120,8 +128,7 @@ class SceneDesignTest {
     start();
     lookForPick(10303.0, 70.5, 5180.5);
     Files.writeString(channel.site.resolve("site.ae"), "site = {}\n");
-    var saved =
-        new AtomicReference<CompletableFuture<org.assemblyengine.studio.proposal.Annotation>>();
+    var draft = new AtomicReference<DialogScaffold>();
     var annotations = new AnnotationsPanel[1];
     try (var pins = new org.assemblyengine.studio.view3d.AnnotationLayer(() -> {})) {
       SwingUtilities.invokeAndWait(() -> {
@@ -144,18 +151,22 @@ class SceneDesignTest {
                 pane,
                 actions);
         annotations[0].picker(scene::annotationAt);
-        annotations[0].addPromptForTest(
-            at -> saved.set(annotations[0].addAt(at, "Check this floor.")));
+        annotations[0].addPromptForTest(draft::set);
         annotations[0].run("annotations.add-by-click");
       });
       try {
         click();
-        var note = saved.get().get(5, java.util.concurrent.TimeUnit.SECONDS);
-        assertEquals(
-            new org.assemblyengine.studio.proposal.Annotation.Position(10303, 70, 5180),
-            note.at().orElseThrow());
-        assertEquals(
-            List.of(note), org.assemblyengine.studio.proposal.Annotations.read(channel.site));
+        assertNotNull(draft.get());
+        SwingUtilities.invokeAndWait(() -> {
+          var form = WorkspaceTestSupport.component(draft.get(), FormLayout.Form.class);
+          var note = (JScrollPane) form.fieldAt(3, 0);
+          ((JTextArea) note.getViewport().getView()).setText("Check this floor.");
+          draft.get().primaryButton().doClick(0);
+        });
+        SwingTestSignals.awaitState(() -> draft.get().dismissed(), "saved annotation", 5);
+        var notes = Annotations.read(channel.site);
+        assertEquals(1, notes.size());
+        assertEquals(new Annotation.Position(10303, 70, 5180), notes.getFirst().at().orElseThrow());
         assertTrue(revealed.isEmpty(), "the add mode consumes the pick before element selection");
         click();
         await(() -> "floor".equals(selection.current()));

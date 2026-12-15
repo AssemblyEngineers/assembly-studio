@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -34,10 +35,12 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.SliceSource;
@@ -87,6 +90,84 @@ class RealDeclarationPickTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void anArmedAnnotationKeepsTheSelectedDeclarationOnAnOutlineClick() throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
+    var root = materializeYard();
+    var site = DemoSite.openLocal(root);
+    var view = openWorkspace(site, engine);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      selectBlockList((LanguageServerSession) site.lsp());
+      var pane = edt(view::view3dPane);
+      awaitState(pane::hasSceneDeclarationsToPick, "current declaration addresses", 30);
+      SwingUtilities.invokeAndWait(() -> selectNorthwestInScene(view, pane));
+      awaitMembers(view, PREFIX + "nw");
+      awaitState(pane::hasSceneDeclarationsToPick, "declaration addresses in the open design", 30);
+      var draft = new AtomicReference<DialogScaffold>();
+      SwingUtilities.invokeAndWait(() -> checkArmedOutlineClick(view, pane, draft));
+      ReviewScreenshotTest.shootEveryTheme("annotation-outline-fallback", view, WINDOW);
+      SwingUtilities.invokeAndWait(
+          () -> checkCoordinateFallbackAndReturnToScene(view, pane, draft));
+      assertTrue(Annotations.read(root).isEmpty());
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void checkArmedOutlineClick(
+      WorkspaceView view, View3dPane pane, AtomicReference<DialogScaffold> draft) {
+    var tree = WorkspaceTestSupport.component(view, JTree.class);
+    tree.expandPath(tree.getSelectionPath());
+    view.reveal(PREFIX + "nw");
+    view.run("view.annotations");
+    layout(view);
+    var panel = WorkspaceTestSupport.component(view, AnnotationsPanel.class);
+    panel.addPromptForTest(draft::set);
+    assertSelected(view, "nw", 6);
+    var member = view.elementInspector().currentAddress();
+    assertNotNull(member);
+    assertFalse(pane.canPickSceneCells());
+    assertNull(view.unavailableReason("annotations.add-by-click"));
+    view.run("annotations.add-by-click");
+    layout(view);
+    var otherLeg = project(pane, 42.5, 65.5, 107.5);
+    assertTrue(pane.editBounds().contains(otherLeg), otherLeg.toString());
+    click(pane, otherLeg);
+    assertSelected(view, "nw", 6);
+    assertEquals(member, view.elementInspector().currentAddress());
+    assertNull(draft.get(), "an outline has no annotation position");
+    assertTrue(pane.readoutText().contains("Add annotation at coordinates"));
+  }
+
+  private static void checkCoordinateFallbackAndReturnToScene(
+      WorkspaceView view, View3dPane pane, AtomicReference<DialogScaffold> draft) {
+    var panel = WorkspaceTestSupport.component(view, AnnotationsPanel.class);
+    var pick = (JButton) visible(panel, c -> "annotations.add-by-click".equals(c.getName()));
+    var coordinates =
+        (JButton)
+            visible(
+                panel,
+                c ->
+                    c instanceof JButton b && "Add annotation at coordinates…".equals(b.getText()));
+    assertNotNull(coordinates);
+    assertNotNull(pick);
+    assertTrue(pick.isSelected());
+    coordinates.doClick(0);
+    assertNotNull(draft.get(), "the coordinate action opens the existing form");
+    assertFalse(pick.isSelected());
+
+    view.run("annotations.add-by-click");
+    assertTrue(pick.isSelected());
+    view.run("scene.mode-plan");
+    assertFalse(pick.isSelected());
+    view.run("scene.mode-3d");
+    layout(view);
+    click(pane, project(pane, 42.5, 65.5, 107.5));
+    assertSelected(view, "se", 21);
   }
 
   @Test

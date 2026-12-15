@@ -67,6 +67,7 @@ import org.assemblyengine.studio.view3d.AnnotationLayer;
 import org.assemblyengine.studio.view3d.Coordinates;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
 
 /// The working notes beside the Inspector, with one serial background owner for file reads and
 /// merge writes. Polling also sees replacements made by an agent, not just in-place edits.
@@ -115,7 +116,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofVirtual().name("studio-annotations").factory());
   private Function<Ray, Optional<Annotation.Position>> picker = ray -> Optional.empty();
-  private Consumer<Annotation.Position> addPrompt = this::prompt;
+  private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
   // Whether the design still declares an element. A note on one it no longer declares says so and
   // is never moved to another element by its name; the builder links it again.
@@ -131,6 +132,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private boolean writing;
   private boolean refreshingList;
   private boolean addingByClick;
+  private Optional<Annotations.Target> pinTarget = Optional.empty();
   private String menuTargetId;
   private final KeyEventDispatcher cancelPickOnEscape = this::cancelPickOnEscape;
   private volatile boolean closed;
@@ -198,7 +200,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     readDetails.setVisible(false);
     body.add(Ui.column(gap, readDetails, footer), BorderLayout.SOUTH);
     add(PaneContent.fill(body), BorderLayout.CENTER);
-    scene.onPickClaim(this::claim);
+    scene.onAnnotationLocationClick(() -> !closed && addingByClick, this::pickLocation);
+    scene.onModeChange(this::cancelPickingOutsideScene);
     showListActions(false);
     refreshButtons();
     refresh();
@@ -429,7 +432,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     return writing;
   }
 
-  void addPromptForTest(Consumer<Annotation.Position> prompt) {
+  void addPromptForTest(Consumer<DialogScaffold> prompt) {
     addPrompt = prompt;
   }
 
@@ -518,17 +521,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
           layer.setThroughTerrain(!layer.isThroughTerrain());
       case "annotations.add-at" -> {
         cancelPicking();
-        addPrompt.accept(null);
+        addPrompt.accept(addForm(new JTextArea(4, 24)));
       }
       case "annotations.add-by-click" -> {
         if (addingByClick) cancelPicking();
-        else {
-          addingByClick = true;
-          scene.setMode(org.assemblyengine.studio.view3d.ViewMode.SCENE);
-          scene.notice("Click a cell to add an annotation, or press Escape to cancel.");
-          KeyboardFocusManager.getCurrentKeyboardFocusManager()
-              .addKeyEventDispatcher(cancelPickOnEscape);
-        }
+        else startPicking();
       }
       case "annotations.copy" -> copy(actionTarget());
       case "annotations.edit" -> promptEdit(actionTarget());
@@ -579,22 +576,38 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   }
 
   private boolean cancelPickOnEscape(KeyEvent event) {
-    var window = SwingUtilities.getWindowAncestor(this);
     if (!addingByClick
         || event.getID() != KeyEvent.KEY_PRESSED
-        || event.getKeyCode() != KeyEvent.VK_ESCAPE
-        || window == null
-        || window != KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow()) {
-      return false;
-    }
+        || event.getKeyCode() != KeyEvent.VK_ESCAPE) return false;
+    // The command can be armed from a menu while Annotations is closed or floating elsewhere.
+    var window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
+    if (window == null
+        || (window != SwingUtilities.getWindowAncestor(scene)
+            && window != SwingUtilities.getWindowAncestor(this))) return false;
     cancelPicking();
     refreshButtons();
     return true;
   }
 
+  private void startPicking() {
+    // Selecting a location supplies coordinates for this note. It cannot change its address.
+    pinTarget = selection.get();
+    addingByClick = true;
+    scene.setMode(ViewMode.SCENE);
+    scene.notice("Click a cell to add an annotation, or press Escape to cancel.");
+    KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(cancelPickOnEscape);
+  }
+
+  private void cancelPickingOutsideScene() {
+    if (!addingByClick || scene.mode() == ViewMode.SCENE) return;
+    cancelPicking();
+    refreshButtons();
+  }
+
   private void cancelPicking() {
     if (!addingByClick) return;
     addingByClick = false;
+    pinTarget = Optional.empty();
     pickNotice.setVisible(false);
     pickNotice.removeAll();
     KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -602,42 +615,39 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     scene.notice(null);
   }
 
-  private boolean claim(Ray ray) {
-    if (closed || !addingByClick) return false;
-    var picked = picker.apply(ray);
+  private void pickLocation(Optional<Ray> ray) {
+    var picked = ray.flatMap(picker);
     if (picked.isEmpty()) {
-      scene.notice("There's no cell here. Click another cell.");
-      if (!pickNotice.isVisible()) {
-        var coordinates =
-            Buttons.secondary("Add annotation at coordinates…", Buttons.Height.COMPACT);
-        coordinates.setActionCommand("annotations.add-at");
-        coordinates.addActionListener(event -> actions.run("annotations.add-at"));
-        pickNotice.add(
-            Ui.column(
-                StudioTheme.px("space-4"),
-                Prose.small("There's no cell here.", "text-secondary"),
-                Ui.row(0, coordinates)));
-        pickNotice.setVisible(true);
-        revalidate();
-      }
-      return true;
+      showPickFallback();
+      return;
     }
+    var place = pinTarget;
     cancelPicking();
     refreshButtons();
-    addPrompt.accept(picked.get());
-    return true;
+    var note = new JTextArea(4, 24);
+    addPrompt.accept(
+        annotationForm(coordinateFields(picked.get()), note, place, null, place.isEmpty())
+            .initialFocus(note));
   }
 
-  private void prompt(Annotation.Position picked) {
-    addForm(picked, new JTextArea(4, 24)).showModal(this, "Add annotation");
+  private void showPickFallback() {
+    scene.leadingNotice("No cell picked. Try again or use Add annotation at coordinates.");
+    if (pickNotice.isVisible()) return;
+    var coordinates = Buttons.secondary("Add annotation at coordinates…", Buttons.Height.COMPACT);
+    coordinates.setActionCommand("annotations.add-at");
+    coordinates.addActionListener(event -> actions.run("annotations.add-at"));
+    pickNotice.add(
+        Ui.column(
+            StudioTheme.px("space-4"),
+            Prose.small("No cell picked.", "text-secondary"),
+            Ui.row(0, coordinates)));
+    pickNotice.setVisible(true);
+    revalidate();
   }
 
-  DialogScaffold addForm(Annotation.Position picked, JTextArea note) {
+  DialogScaffold addForm(JTextArea note) {
     // Keep the address and the starting coordinates together for the lifetime of the draft.
     var place = selection.get();
-    if (picked != null)
-      return annotationForm(coordinateFields(picked), note, place, null, place.isEmpty())
-          .initialFocus(note);
     var part = place.flatMap(Annotations.Target::part).map(Annotation.MemberAddress::part);
     var shape = part.flatMap(addressedShape);
     if (shape.filter(ElementShapes.Shape::horizontalPath).isPresent())

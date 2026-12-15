@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
@@ -29,6 +30,8 @@ class MarkerFramePickTest {
   @Test
   void aBuiltFindingCannotClaimAClickBeforeItsFirstFrame() throws Exception {
     var picked = new ArrayList<Integer>();
+    var annotationRays = new ArrayList<Optional<Ray>>();
+    var annotating = new AtomicBoolean();
     var scene = new LayeredScene(new TestScene());
     var view = open(scene);
     try {
@@ -42,11 +45,19 @@ class MarkerFramePickTest {
         assertFalse(view.hasFrame());
         view.onPickClaim(
             ray -> scene.findings().pick(ray, view.cutLevel()).map(picked::add).orElse(false));
+        view.onAnnotationLocationClick(annotating::get, annotationRays::add);
+        annotating.set(true);
         clickCenter(view);
+        assertEquals(List.of(Optional.empty()), annotationRays);
         assertEquals(List.of(), picked);
       });
       View3dPaneTest.awaitCurrentSceneFrame(view);
       SwingUtilities.invokeAndWait(() -> {
+        clickCenter(view);
+        assertEquals(2, annotationRays.size());
+        assertTrue(annotationRays.getLast().isPresent());
+        assertEquals(List.of(), picked);
+        annotating.set(false);
         clickCenter(view);
         assertEquals(List.of(7), picked);
       });
@@ -239,9 +250,15 @@ class MarkerFramePickTest {
   private static final class Clicks {
     final List<String> events = new ArrayList<>();
     boolean annotating;
+    int unavailable;
 
     void listen(View3dPane view, ReviewLayer review) {
-      view.onPickClaim(ray -> annotating && events.add("annotation"));
+      view.onAnnotationLocationClick(
+          () -> annotating,
+          ray -> {
+            if (ray.isPresent()) events.add("annotation");
+            else unavailable++;
+          });
       view.onPickClaim(
           ray ->
               review
@@ -254,11 +271,13 @@ class MarkerFramePickTest {
 
     void assertIgnored(View3dPane view) {
       var before = List.copyOf(events);
+      int previousUnavailable = unavailable;
       clickCenter(view);
       annotating = true;
       clickCenter(view);
       annotating = false;
       assertEquals(before, events, "neither selection nor an armed annotation gets the click");
+      assertEquals(previousUnavailable + 1, unavailable, "the annotation can offer coordinates");
     }
   }
 

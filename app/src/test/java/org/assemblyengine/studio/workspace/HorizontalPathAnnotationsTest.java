@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -99,8 +100,7 @@ class HorizontalPathAnnotationsTest {
         fixture.world.use(null);
         fixture.scene.pointerSceneChanged();
         assertTrue(fixture.scene.footprintHeight(shape).isEmpty());
-        assertEquals(
-            List.of("0", "", "4"), coordinates(fixture.panel.addForm(null, new JTextArea())));
+        assertEquals(List.of("0", "", "4"), coordinates(fixture.panel.addForm(new JTextArea())));
         fixture.panel.select(note.id());
         assertEquals(note, fixture.panel.selectedNote());
         assertEquals(1, fixture.layers.annotations().count());
@@ -126,12 +126,12 @@ class HorizontalPathAnnotationsTest {
   }
 
   private static Annotation submitAfterReselecting(PathNotes fixture) throws Exception {
-    var draft = edt(() -> fixture.panel.addForm(null, new JTextArea("Check the bend.")));
+    var draft = edt(() -> fixture.panel.addForm(new JTextArea("Check the bend.")));
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(List.of("8", "-60", "8"), coordinates(draft));
       assertEquals("south › Waypoint 2", draft.introText().getText());
       fixture.shapes.select(PATH, fixture);
-      var wholePath = fixture.panel.addForm(null, new JTextArea());
+      var wholePath = fixture.panel.addForm(new JTextArea());
       assertEquals(List.of("0", "-60", "4"), coordinates(wholePath));
       draft.primaryButton().doClick(0);
     });
@@ -143,7 +143,7 @@ class HorizontalPathAnnotationsTest {
   void aMissingPlaneRequiresYWhileAnExplicitPinUsesItsPickedPosition() throws Exception {
     var fixture = open(false);
     try {
-      var draft = edt(() -> fixture.panel.addForm(null, new JTextArea("Check the bend.")));
+      var draft = edt(() -> fixture.panel.addForm(new JTextArea("Check the bend.")));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(List.of("8", "", "8"), coordinates(draft));
         assertEquals(
@@ -196,14 +196,15 @@ class HorizontalPathAnnotationsTest {
                       Math.toIntExact(cell.x()),
                       Math.toIntExact(cell.y()),
                       Math.toIntExact(cell.z()))));
-      fixture.panel.addPromptForTest(
-          at -> pin.set(fixture.panel.addForm(at, new JTextArea("Check here."))));
+      fixture.panel.addPromptForTest(pin::set);
       fixture.panel.run("annotations.add-by-click");
+      fixture.shapes.select(PATH, fixture);
       fixture.world.use(new GroundScene(List.of(), design));
       fixture.scene.moveTo(new Camera(picked.x() + 0.5, surface, picked.z() + 0.5, 0, 0.8, 12));
       View3dPaneTest.layoutAfresh(fixture.scene);
       fixture.scene.click(300, 200);
       assertNull(pin.get(), "the ray's design cell has yet to appear in a frame");
+      assertTrue(fixture.scene.readoutText().contains("Add annotation at coordinates"));
     });
     View3dPaneTest.awaitCurrentSceneFrame(fixture.scene);
     SwingUtilities.invokeAndWait(() -> {
@@ -212,6 +213,10 @@ class HorizontalPathAnnotationsTest {
       var form = pin.get();
       assertNotNull(form, "clicking the presented design cell opens the annotation form");
       assertEquals(List.of("9", "-42", "11"), coordinates(form));
+      assertEquals("south › Waypoint 2", form.introText().getText());
+      var fields = WorkspaceTestSupport.component(form, FormLayout.Form.class);
+      var note = (JScrollPane) fields.fieldAt(3, 0);
+      ((JTextArea) note.getViewport().getView()).setText("Check here.");
       form.primaryButton().doClick(0);
     });
     awaitState(() -> pin.get().dismissed(), "saved picked annotation", 5);

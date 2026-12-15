@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
@@ -282,6 +283,46 @@ class HandleLayerTest {
   }
 
   @Test
+  void anArmedAnnotationTakesMemberWireClicksBeforeTheySelectAnotherMember() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var shapes = new ElementShapes();
+        var layer =
+            new HandleLayer(
+                pane, shapes, ElementShapes::fallbackName, p -> "", (m, v, g, d) -> fail());
+        layer.show(TARGET, DesignOutlineScreenshotTest.earthwork(), false);
+        var area = shapes.shapes().getFirst();
+        var pad = shapes.shapes().getLast();
+        shapes.select(area.id(), this);
+        View3dPaneTest.layoutAfresh(pane);
+        var image =
+            new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        pane.paint(graphics);
+        graphics.dispose();
+
+        var armed = new AtomicBoolean(true);
+        var clicks = new ArrayList<Optional<Ray>>();
+        pane.onAnnotationLocationClick(armed::get, clicks::add);
+        var edge = pixel(pane, 9, pad.footprint() ? pad.footprintY() : 5, 5);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, edge[0], edge[1], 0);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, edge[0], edge[1], 0);
+        assertEquals(List.of(Optional.empty()), clicks, "the outline offers no cell");
+        assertEquals(area.id(), shapes.current().orElseThrow());
+
+        armed.set(false);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, edge[0], edge[1], 0);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, edge[0], edge[1], 0);
+        assertEquals(pad.id(), shapes.current().orElseThrow(), "the painted wire is selectable");
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
   void realKeyEventsReachFocusedHandlesBeforeTheSplitPaneAncestorBindings() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
@@ -413,6 +454,7 @@ class HandleLayerTest {
       var pane = pane();
       try {
         focus.give(pane);
+        pane.onAnnotationLocationClick(() -> true, ray -> fail("The grip owns the gesture"));
         var changes = new ArrayList<MemberValue>();
         var layer =
             new HandleLayer(

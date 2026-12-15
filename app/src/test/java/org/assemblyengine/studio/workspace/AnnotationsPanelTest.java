@@ -215,7 +215,7 @@ class AnnotationsPanelTest {
           message.getFontMetrics(message.getFont()).stringWidth(message.getText())
               <= message.getWidth(),
           "the empty hint fits at a narrow dock size");
-      panel.addPromptForTest(at -> prompted.incrementAndGet());
+      panel.addPromptForTest(form -> prompted.incrementAndGet());
       var add = findNamed(panel, "annotationsEmptyAction");
       assertEquals("Add annotation…", add.getText());
       assertTrue(add.isEnabled());
@@ -581,7 +581,7 @@ class AnnotationsPanelTest {
     var dialog =
         edt(() -> {
           var note = new JTextArea(4, 24);
-          var draft = panel.addForm(null, note);
+          var draft = panel.addForm(note);
           var form = find(draft, FormLayout.Form.class);
           var x = (JTextField) form.fieldAt(0, 0);
           var y = (JTextField) form.fieldAt(1, 0);
@@ -728,7 +728,7 @@ class AnnotationsPanelTest {
   }
 
   private Annotation addGradeAnnotation(Annotation.Position at) throws Exception {
-    var dialog = edt(() -> panel.addForm(null, new JTextArea("Check grade level.")));
+    var dialog = edt(() -> panel.addForm(new JTextArea("Check grade level.")));
     SwingUtilities.invokeAndWait(() -> {
       var form = find(dialog, FormLayout.Form.class);
       var x = (JTextField) form.fieldAt(0, 0);

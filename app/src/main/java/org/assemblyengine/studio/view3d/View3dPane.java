@@ -211,6 +211,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (comparison != null) return false;
     if (mode == ViewMode.SCENE && !openingPreview.drawsLayers(drawingActive)) return false;
     if (handles != null && handles.mouse(event)) return true;
+    // Grips keep their gesture priority. A new press on a member outline goes to the armed pick.
+    if (mode == ViewMode.SCENE
+        && event.getID() == MouseEvent.MOUSE_PRESSED
+        && annotationLocationArmed.getAsBoolean()) return false;
     boolean showsOutline =
         mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : sliceView().hasOutlineInSlice();
     return showsOutline && outlines.mouse(event);
@@ -506,6 +510,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
   private java.util.function.BiConsumer<Ray, Boolean> scenePick;
   private Consumer<DeclarationPick> declarationPick;
+  private BooleanSupplier annotationLocationArmed = () -> false;
+  private Consumer<Optional<Ray>> annotationLocationClick = ray -> {};
 
   private record ScenePickClaim(Predicate<Ray> pick, BooleanSupplier building) {}
 
@@ -2035,6 +2041,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// ready. A miss during that handoff could otherwise select a cell behind a retained marker.
   public void onPickClaim(Predicate<Ray> claim, BooleanSupplier building) {
     pickClaims.add(new ScenePickClaim(claim, building));
+  }
+
+  /// Routes completed 3D canvas clicks to the armed annotation command ahead of marker and
+  /// declaration picks. The ray is present only when the current frame and its pick layers can
+  /// answer it. Otherwise the command can offer coordinates without querying a cell.
+  public void onAnnotationLocationClick(BooleanSupplier armed, Consumer<Optional<Ray>> click) {
+    annotationLocationArmed = Objects.requireNonNull(armed);
+    annotationLocationClick = Objects.requireNonNull(click);
   }
 
   /// Offers the clicked ray to the live design, after marker claims. A near miss can retain the
@@ -3738,18 +3752,26 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
+    if (!editBounds().contains(x, y)) return;
     if (elementPicker.isActive()) {
-      if (canClickSceneMeshes() && editBounds().contains(x, y))
-        elementPicker.chooseScene(rayAt(x, y));
+      if (canClickSceneMeshes()) elementPicker.chooseScene(rayAt(x, y));
       return;
     }
+    if (claimAnnotationLocation(x, y)) return;
     if (scenePick == null && declarationPick == null && pickClaims.isEmpty()) return;
-    if (!sceneAllowsOverlayPicks() || !editBounds().contains(x, y)) return;
+    if (!sceneAllowsOverlayPicks()) return;
     var ray = rayAt(x, y);
     if (claimSceneClick(ray)) return;
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
     if (scenePick != null && canClickSceneMeshes())
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+  }
+
+  private boolean claimAnnotationLocation(int x, int y) {
+    if (!sceneAvailableForInput() || !annotationLocationArmed.getAsBoolean()) return false;
+    annotationLocationClick.accept(
+        canClickSceneMeshes() ? Optional.of(rayAt(x, y)) : Optional.empty());
+    return true;
   }
 
   private boolean claimSceneClick(Ray ray) {
