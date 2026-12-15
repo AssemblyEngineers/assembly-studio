@@ -20,11 +20,15 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
+import javax.swing.Action;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTree;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
@@ -43,6 +47,82 @@ class StudioDeskLayoutTest {
   @AfterEach
   void dispose() throws Exception {
     if (owner != null) SwingUtilities.invokeAndWait(owner::dispose);
+  }
+
+  @Test
+  void inspectorPinButtonDescribesAndPerformsItsCurrentActionFromTheKeyboard() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
+    SwingUtilities.invokeAndWait(() -> {
+      resize(owner, 1440, 900);
+      owner.run("view.inspector");
+      pressEnter(pinButton("Pin", "Pin Inspector on the right"));
+      assertTrue(owner.inspectorPinned());
+      pinButton("Unpin", "Unpin Inspector");
+
+      resize(owner, 960, 640);
+      notifyDeskResized();
+      owner.run("view.inspector");
+      pressEnter(pinButton("Pin", "Pin Inspector on the right"));
+      assertFalse(owner.inspectorPinned());
+      assertEquals("inspector", owner.dockHost().selectedTaskPane());
+      assertEquals(
+          "The Inspector goes on the right when the window is wider.",
+          find(owner, JLabel.class, "statusMessage").getText());
+
+      resize(owner, 1440, 900);
+      notifyDeskResized();
+      assertTrue(owner.inspectorPinned());
+      pressEnter(pinButton("Unpin", "Unpin Inspector"));
+      assertFalse(owner.inspectorPinned());
+    });
+  }
+
+  private AbstractButton pinButton(String label, String help) {
+    var button = find(owner, AbstractButton.class, "view.pin-inspector");
+    assertTrue(button.isFocusable());
+    assertTrue(button.isEnabled());
+    assertEquals(label, button.getText());
+    assertEquals(label, button.getAccessibleContext().getAccessibleName());
+    assertEquals(help, button.getToolTipText());
+    assertEquals(help, button.getAccessibleContext().getAccessibleDescription());
+    return button;
+  }
+
+  private static void pressEnter(AbstractButton button) {
+    for (var stroke :
+        List.of(
+            KeyStroke.getKeyStroke("pressed ENTER"), KeyStroke.getKeyStroke("released ENTER"))) {
+      Object key = button.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
+      Action action = button.getActionMap().get(key);
+      assertNotNull(action);
+      action.actionPerformed(new java.awt.event.ActionEvent(button, 0, key.toString()));
+    }
+  }
+
+  private void notifyDeskResized() {
+    var desk = owner.dockHost().component();
+    var resized =
+        new java.awt.event.ComponentEvent(desk, java.awt.event.ComponentEvent.COMPONENT_RESIZED);
+    for (var listener : desk.getComponentListeners()) listener.componentResized(resized);
+    layout(owner);
+  }
+
+  @Test
+  void selectingAnotherElementLeavesBothWorkSurfacesInPlace() throws Exception {
+    openProfile(Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      var before = workBounds(owner);
+      for (String element : new String[] {null, "platform_deck"}) {
+        owner.selectElementForTest(element);
+        layout(owner);
+        assertEquals(element, owner.selectedElementForTest());
+        assertEquals(before, workBounds(owner));
+      }
+    });
+  }
+
+  private static List<Rectangle> workBounds(WorkspaceView owner) {
+    return List.of(boundsIn(owner.editorPanel(), owner), boundsIn(owner.view3dPane(), owner));
   }
 
   @ParameterizedTest

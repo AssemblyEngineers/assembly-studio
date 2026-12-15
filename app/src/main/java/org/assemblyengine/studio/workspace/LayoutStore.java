@@ -148,13 +148,19 @@ public record LayoutStore(Path file) {
   }
 
   PaneLayout.Sizes readSizes() throws IOException {
-    if (file == null) return PaneLayout.Sizes.defaults();
+    var remembered = readRememberedSizes();
+    return remembered == null ? PaneLayout.Sizes.defaults() : remembered;
+  }
+
+  /// A missing sizes file leaves the host free to fit its first window.
+  PaneLayout.Sizes readRememberedSizes() throws IOException {
+    if (file == null) return null;
     awaitWrite(sizesFile());
     var current = readSizes(sizesFile());
     if (current != null) return current;
     var previous = previousSizesFile();
     var earlier = previous == null ? null : readSizes(previous);
-    if (earlier == null) return PaneLayout.Sizes.defaults();
+    if (earlier == null) return null;
     // The editor's share was of a pair that had the Inspector beside it, so the fresh fit decides
     // it again; the right width named the old Inspector column and is not a pin's.
     var defaults = PaneLayout.Sizes.defaults();

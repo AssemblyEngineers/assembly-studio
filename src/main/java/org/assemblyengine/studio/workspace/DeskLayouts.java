@@ -6,11 +6,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -24,18 +27,23 @@ import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Ui;
 
-/// Same per-site key and write queue as the classic workspace, separate layout documents.
+/// Owns the desktop arrangement, including its divider sizes. Shares the classic workspace's
+/// per-site key and write queue.
 final class DeskLayouts {
   private final StudioDesk desk;
-  private final WorkspaceView owner;
   private final LayoutStore base;
+  private final Consumer<String> status;
+  private final Executor readers;
   private long request;
+  private long openingRevision;
+  private boolean loadedLast;
   private boolean disposed;
 
-  DeskLayouts(StudioDesk desk, WorkspaceView owner) {
+  DeskLayouts(StudioDesk desk, LayoutStore base, Consumer<String> status, Executor readers) {
     this.desk = desk;
-    this.owner = owner;
-    base = owner.workspaceLayouts();
+    this.base = base;
+    this.status = status;
+    this.readers = readers;
   }
 
   LayoutStore file(String suffix) {
@@ -82,40 +90,64 @@ final class DeskLayouts {
         && name.codePoints().noneMatch(Character::isISOControl);
   }
 
-  private <T> void read(java.util.concurrent.Callable<T> read, Consumer<T> use) {
+  private <T> void read(Callable<T> read, Consumer<T> use) {
     long ticket = ++request;
     long version = desk.revision();
-    new BackgroundRead<>(BackgroundRead.readers(), java.time.Duration.ofSeconds(10), read)
+    new BackgroundRead<>(readers, Duration.ofSeconds(10), read)
         .result()
         .whenComplete((result, error) ->
             SwingUtilities.invokeLater(() -> {
               if (disposed || ticket != request || version != desk.revision()) return;
-              if (error != null) owner.status("Studio could not read the layout for this site.");
+              if (error != null) status.accept("Studio could not read the layout for this site.");
               else use.accept(result);
             }));
   }
 
   void reopen() {
     if (base.file() == null) return;
+    openingRevision = desk.revision();
     var last = file("last");
     read(
-        () -> last.exists() ? last.read() : null,
-        data -> {
-          if (data != null) apply(data, true);
-        });
+        () ->
+            last.exists()
+                ? new Reopening.Arrangement(decode(last.read()))
+                : new Reopening.SharedSizes(base.readRememberedSizes()),
+        this::applyReopening);
   }
 
-  private void apply(LayoutStore.Layout data, boolean reopening) {
+  private sealed interface Reopening {
+    record Arrangement(Map<String, Object> fields) implements Reopening {}
+
+    record SharedSizes(PaneLayout.Sizes sizes) implements Reopening {}
+  }
+
+  private void applyReopening(Reopening saved) {
     try {
-      desk.applySnapshot(decode(data), reopening);
+      switch (saved) {
+        case Reopening.Arrangement arrangement -> desk.applySnapshot(arrangement.fields(), true);
+        case Reopening.SharedSizes shared -> {
+          if (shared.sizes() != null) desk.sizes(shared.sizes());
+        }
+      }
+      loadedLast = true;
+    } catch (IllegalArgumentException failure) {
+      status.accept("Studio could not restore that layout. Try Reset layout.");
+    }
+  }
+
+  private void apply(LayoutStore.Layout data) {
+    try {
+      desk.applySnapshot(decode(data), false);
     } catch (IOException | IllegalArgumentException failure) {
-      owner.status("Studio could not restore that layout. Try Reset layout.");
+      status.accept("Studio could not restore that layout. Try Reset layout.");
     }
   }
 
   void close() {
     disposed = true;
-    if (base.file() != null) file("last").save(desk.captureLayout());
+    // An untouched window may close before the read returns. Keep the prior arrangement intact.
+    if (base.file() != null && (loadedLast || desk.revision() != openingRevision))
+      file("last").save(desk.captureLayout());
   }
 
   void choose(boolean saving) {
@@ -123,7 +155,7 @@ final class DeskLayouts {
         this::names,
         names -> {
           if (!saving && names.isEmpty()) {
-            owner.status("Save a named layout for this site first.");
+            status.accept("Save a named layout for this site first.");
             return;
           }
           var combo = new JComboBox<>(names.toArray(String[]::new));
@@ -147,12 +179,12 @@ final class DeskLayouts {
               Objects.toString(saving ? combo.getEditor().getItem() : combo.getSelectedItem(), "")
                   .strip();
           if (!valid(name)) {
-            owner.status("Enter a short layout name.");
+            status.accept("Enter a short layout name.");
             return;
           }
           var store = named(name);
           if (!saving) {
-            read(store::read, data -> apply(data, false));
+            read(store::read, this::apply);
             return;
           }
           if (names.contains(name)) {
@@ -169,7 +201,7 @@ final class DeskLayouts {
               .whenCompleteAsync(
                   (ignored, failure) -> {
                     if (!disposed)
-                      owner.status(
+                      status.accept(
                           failure == null
                               ? "Saved layout " + name + "."
                               : "Studio could not save this layout.");

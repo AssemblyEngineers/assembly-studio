@@ -65,7 +65,7 @@ final class StudioKit {
   static final class Command extends Buttons.WorkspaceButton {
     private final String id;
     private final ActionContext owner;
-    private final String hint;
+    private String hint;
     private java.util.function.BooleanSupplier handled = () -> false;
 
     void beforeDispatch(java.util.function.BooleanSupplier intercept) {
@@ -93,9 +93,18 @@ final class StudioKit {
     String refresh() {
       var reason = owner.unavailableReason(id);
       setEnabled(reason == null);
-      setToolTipText(reason == null ? hint : Html.literal(reason));
-      getAccessibleContext().setAccessibleDescription(getToolTipText());
+      showHelp(reason == null ? hint : Html.literal(reason));
       return reason == null ? "" : reason;
+    }
+
+    void describe(String description) {
+      hint = description;
+      showHelp(description);
+    }
+
+    private void showHelp(String description) {
+      setToolTipText(description);
+      getAccessibleContext().setAccessibleDescription(description);
     }
   }
 }

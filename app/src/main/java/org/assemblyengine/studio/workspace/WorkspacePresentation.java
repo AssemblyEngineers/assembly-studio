@@ -1,0 +1,107 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Rectangle;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
+
+/// Owns the view portion of one site's remembered state on the event thread. SiteMemory merges it
+/// with server and command choices and queues the resulting snapshots in order.
+final class WorkspacePresentation {
+  /// The frame offers live geometry once placed. Headless and unplaced views leave it absent.
+  private record WindowBounds(
+      Supplier<Rectangle> bounds, Supplier<List<WindowPlacement.Screen>> screens) {
+    SiteState.Window snapshot(SiteState.Window previous) {
+      var now = WindowPlacement.remembered(bounds.get(), screens.get());
+      // An iconified or off-screen window keeps its last usable place.
+      return now == null ? previous : now;
+    }
+  }
+
+  private final SiteMemory memory;
+  private final SiteState.Tabs tabs;
+  private final EditorPanel editor;
+  private final RememberedSelection selection;
+  private final PreviewPresentation preview;
+  private WindowBounds window;
+
+  WorkspacePresentation(
+      SiteMemory memory,
+      SiteState.Tabs tabs,
+      EditorPanel editor,
+      RememberedSelection selection,
+      PreviewPresentation preview) {
+    this.memory = memory;
+    this.tabs = tabs;
+    this.editor = editor;
+    this.selection = selection;
+    this.preview = preview;
+  }
+
+  boolean reopensTabs() {
+    return !tabs.open().isEmpty();
+  }
+
+  /// Restore the in-memory view before the window is offered to the builder. Source reads still
+  /// finish asynchronously, so captures keep the last complete tab list until they settle.
+  void restore(DockHost dock) {
+    if (memory == null) return;
+    var saved = memory.saved();
+    if (saved.view() != null) selection.prepare(saved.view().selection(), tabs);
+    else if (saved.region() != null && preview.localScene() != null) dock.focusPane("view3d");
+    preview.restore(saved);
+    preview.observe(this::changed);
+    editor.onPlaceChanged(this::changed);
+    memory.begin(this::snapshot);
+    editor.restore(
+        tabs,
+        () -> {
+          if (!memory.saving()) return;
+          selection.restoreElement();
+          changed();
+        });
+  }
+
+  private SiteState snapshot(SiteState base) {
+    var places = editor.rememberedPlaces(base.tabs());
+    var bounds = window == null ? base.window() : window.snapshot(base.window());
+    return preview.snapshot(base, selection.snapshot()).withTabs(places).withWindow(bounds);
+  }
+
+  void changed() {
+    if (memory != null) memory.changed();
+  }
+
+  Rectangle savedWindowBounds(List<WindowPlacement.Screen> screens) {
+    return memory == null ? null : WindowPlacement.restored(memory.saved().window(), screens);
+  }
+
+  void windowPlaced(Supplier<Rectangle> bounds, Supplier<List<WindowPlacement.Screen>> screens) {
+    window = new WindowBounds(bounds, screens);
+    changed();
+  }
+
+  void windowChanged() {
+    if (window != null) changed();
+  }
+
+  Map<String, Object> layoutView() {
+    return SiteStateStore.layoutView(preview.snapshot(SiteState.empty(), null));
+  }
+
+  void applyLayoutView(Map<String, Object> state) {
+    // Named layouts can carry the preview, but never the target of source or Inspector actions.
+    var saved = SiteStateStore.readLayoutView(state);
+    if (saved.view() != null) {
+      preview.restore(saved);
+      changed();
+    }
+  }
+
+  void close() {
+    if (memory != null) memory.close();
+    selection.supersede();
+  }
+}

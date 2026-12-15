@@ -38,6 +38,20 @@ interface DockHost {
 
   void sizes(PaneLayout.Sizes sizes);
 
+  /// Advances for a divider edit or an explicit layout, independently of automatic fitting.
+  default long paneSizeRevision() {
+    return 0;
+  }
+
+  /// Starts the host's own per-site restore, when its saved arrangement already includes sizes.
+  /// Hosts that return false use the shared sizes file.
+  default boolean reopenLayout() {
+    return false;
+  }
+
+  /// A keyboard resize owns the visible dividers until it is kept or canceled.
+  default void paneResizeStarted() {}
+
   default void togglePane(String id) {
     if (id.equals(focusedPane())) {
       closePane(id);

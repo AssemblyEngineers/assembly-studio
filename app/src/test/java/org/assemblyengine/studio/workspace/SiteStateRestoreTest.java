@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
@@ -103,7 +104,72 @@ class SiteStateRestoreTest {
 
   private void close(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(view::dispose);
-    SiteStateStore.flushWrites().get(5, java.util.concurrent.TimeUnit.SECONDS);
+    SiteStateStore.flushWrites().get(5, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void openingASavedFileAtANewPlaceSupersedesThePendingTabRestore() throws Exception {
+    prepare();
+    var prior =
+        new SiteState.Tabs(
+            List.of(
+                new SiteState.OpenTab("plots/yard.ae", 1, 1),
+                new SiteState.OpenTab("plots/east.ae", 2, 4)),
+            "plots/east.ae");
+    SiteStateStore.open(preferences.siteStatesDirectory(), root)
+        .queueSave(SiteState.empty().withTabs(prior))
+        .get(5, TimeUnit.SECONDS);
+
+    var current =
+        onEventThread(() -> {
+          StudioTheme.install(Theme.DARK);
+          var view =
+              new WorkspaceView(
+                  DemoSite.openLocal(root), path -> {}, theme -> {}, null, preferences);
+          assertTrue(view.editorPanel().restoring());
+          view.editorPanel().open(Path.of("plots/yard.ae"), 3, 2);
+          return view;
+        });
+    try {
+      until(() -> onEventThread(() -> !current.editorPanel().opening()));
+      assertEquals(List.of("plots/yard.ae"), files(current));
+      assertEquals(3, (int) onEventThread(() -> current.editorPanel().caretLine()));
+      assertEquals(2, (int) onEventThread(() -> current.editorPanel().caretColumn()));
+    } finally {
+      close(current);
+    }
+    var reopened = open(preferences);
+    try {
+      until(() -> !reopened.editorPanel().restoring() && files(reopened).size() == 1);
+      assertEquals(List.of("plots/yard.ae"), files(reopened));
+      assertEquals(3, (int) onEventThread(() -> reopened.editorPanel().caretLine()));
+    } finally {
+      close(reopened);
+    }
+  }
+
+  @Test
+  void closingAfterAnUnsuccessfulTabReadKeepsTheLastCompleteTabList() throws Exception {
+    prepare();
+    var external = Files.writeString(temp.resolve("outside.ae"), "outside = {}\n");
+    Files.createSymbolicLink(root.resolve("unreadable.ae"), external);
+    var prior =
+        new SiteState.Tabs(
+            List.of(
+                new SiteState.OpenTab("plots/yard.ae", 1, 1),
+                new SiteState.OpenTab("unreadable.ae", 1, 1)),
+            "unreadable.ae");
+    SiteStateStore.open(preferences.siteStatesDirectory(), root)
+        .save(SiteState.empty().withTabs(prior));
+    var view = open(preferences);
+    try {
+      until(() ->
+          onEventThread(() -> !view.editorPanel().restoring() && !view.editorPanel().opening()));
+      assertEquals(List.of("plots/yard.ae"), files(view));
+    } finally {
+      close(view);
+    }
+    assertEquals(prior, saved().tabs());
   }
 
   @Test

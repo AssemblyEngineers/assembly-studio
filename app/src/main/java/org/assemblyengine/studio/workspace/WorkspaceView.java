@@ -13,7 +13,6 @@ import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -79,7 +78,6 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
-import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -93,11 +91,9 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.settings.SiteState;
-import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
-import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -184,10 +180,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // Null for a demo site, which remembers nothing, and for a window with no preferences to keep it
   // in.
   private final SiteMemory memory;
-  // The files of the remembered window that still exist, which open in place of site.ae.
-  private final SiteState.Tabs restorable;
-  private SiteState.Selection siteSelectionToRestore;
-  private SiteState.OpenTab siteCaretToRestore;
+  private final WorkspacePresentation presentation;
+  private final RememberedSelection rememberedSelection;
+  private final LayoutStore layoutStore;
 
   private final CommandForms commandForms;
   // The engine every command of this window runs with. A demo site has none and looks for none.
@@ -250,10 +245,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private boolean inspectingPlan;
   private final PlanConfirmations confirmations;
   private SiteServerChoice serverChoice;
-  // The window's bounds and the screens, read when the site's state is saved; null until the
-  // window has been placed, so a window that never opened saves no place for its site.
-  private Supplier<Rectangle> windowBounds;
-  private Supplier<List<WindowPlacement.Screen>> screens;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> followedFetches = new HashSet<>();
   private SiteArtifacts.Snapshot siteArtifacts = new SiteArtifacts.Snapshot(List.of(), List.of());
@@ -313,6 +304,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunLog runLog = new RunLog();
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
+  private final WorkspaceLayout workspaceLayout;
   private JDialog standalonePlanDialog;
   private PlanComparisonBrowser comparison;
   private JDialog formatCheckDialog;
@@ -475,6 +467,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.changeTheme = changeTheme;
     this.appQuit = appQuit;
     this.site = site;
+    layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
     commandForms = new CommandForms(this, site, preferences, mutationRuns);
     this.files = new SiteFileMonitor(site);
     this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
@@ -483,15 +476,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     solves = createElementSolves();
     tasks = createTasksPopover();
     status.setEngine(serverStatus.control());
-    memory = openSiteMemory(siteMemory);
+    var prepared = prepareSiteMemory(siteMemory);
+    memory =
+        prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
     confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
     initializeRememberedChoices();
-    restorable = restorableTabs(siteMemory);
     this.engines = resolveWorkspaceEngine(engines);
     startup = createLanguageStartup(startups);
     this.engines.sessionState(() -> engineState().settingsState);
-    StudioTheme.bg(this, "surface-base");
-
     banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
     editor = new EditorPanel(site, status::right, banners::bannerFor, operations);
     documents = createDocumentActions();
@@ -518,6 +510,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     localScene = createLocalScene(worldScene);
     connectLocalScene();
     inspector = createInspector();
+    rememberedSelection =
+        new RememberedSelection(editor, lsp, selection, inspector, shapeNavigation);
+    presentation = createPresentation(prepared);
     configureInspectorEdits();
     handles = createDesignHandles();
     tools = createDrawingTools();
@@ -531,24 +526,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     connectSolverJobReporting();
     agent = createAgent(mode);
     dock = createDock();
+    workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
     previewCommands = new PreviewCommands(view3d, dock, memory);
     drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
     elementRename =
         new ElementRenameWorkflow(
             site, selection, editor, proposals, this::agentWriting, operations);
-    bindCommands();
-    connectDock();
-
-    toolbar = new WorkspaceToolbar(site.name(), mode, this);
-    assembleWorkspaceChrome();
-
-    unsubscribeWorkspace = observeWorkspace();
+    toolbar = createToolbar(mode);
+    unsubscribeWorkspace = mountAndObserveWorkspace();
     extensions = createLocalExtensions();
-    scheduleWorkspaceStartup();
-    watchWorkspaceInputs();
+    startWorkspace();
   }
 
-  private Runnable observeWorkspace() {
+  private WorkspacePresentation createPresentation(SiteMemory.Prepared prepared) {
+    return new WorkspacePresentation(
+        memory,
+        prepared == null ? SiteState.Tabs.NONE : prepared.restorable(),
+        editor,
+        rememberedSelection,
+        new PreviewPresentation(view3d, localScene, marks, layers));
+  }
+
+  private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
+    // The toolbar asks about command availability during construction.
+    bindCommands();
+    connectDock();
+    return new WorkspaceToolbar(site.name(), mode, this);
+  }
+
+  private Runnable mountAndObserveWorkspace() {
+    assembleWorkspaceChrome();
     openAndObserveEditorFiles();
     linkSelection();
     var stopServerUpdates = lsp.onChange(this::serverChanged);
@@ -611,16 +618,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         serverStatus.control());
   }
 
-  private SiteMemory openSiteMemory(SiteMemory.Prepared siteMemory) {
-    return preferences != null && !site.isDemo()
-        ? SiteMemory.open(
-            siteMemory == null
-                ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
-                : siteMemory,
-            REMEMBER_PAUSE_MILLIS,
-            this,
-            status)
-        : null;
+  private SiteMemory.Prepared prepareSiteMemory(SiteMemory.Prepared prepared) {
+    if (preferences == null || site.isDemo()) return null;
+    return prepared == null
+        ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
+        : prepared;
   }
 
   private void initializeRememberedChoices() {
@@ -630,12 +632,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.root(),
             task -> Thread.ofVirtual().name("studio-use-server").start(task),
             SwingUtilities::invokeLater);
-  }
-
-  private SiteState.Tabs restorableTabs(SiteMemory.Prepared siteMemory) {
-    return memory == null
-        ? SiteState.Tabs.NONE
-        : siteMemory == null ? existing(memory.saved().tabs()) : siteMemory.restorable();
   }
 
   private WorkspaceEngine resolveWorkspaceEngine(WorkspaceEngine engines) {
@@ -928,10 +924,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.elementPictures(this::elementPictures);
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
-    tools.onStateChanged(() -> {
-      syncDockShape();
-      refreshExtensionAvailability();
-    });
+    tools.onStateChanged(this::refreshExtensionAvailability);
     tools.selectedName(selection::current);
     tools.onSelectElement((element, position) -> {
       var file = Path.of(element.file().orElseThrow());
@@ -995,7 +988,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.onMemberWritten(this::memberWritten);
     inspector.onAddressChanged(() -> {
       messages.refresh();
-      if (memory != null) memory.changed();
+      presentation.changed();
     });
     findings.present(messages::finding);
 
@@ -1006,10 +999,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selected.target(),
             selected.members(),
             selected.readOnly() || selected.shapePrintUnavailable() != null);
-      restoreSiteAddress(selected);
+      rememberedSelection.restoreAddress(selected);
       tools.select(selected);
       syncSolveOwners(selected);
-      syncDockShape();
       messages.refresh();
       syncInlineFinding();
       // A newly loaded Inspector message may have selected its own setting after the rebuild.
@@ -1072,21 +1064,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectDock() {
-    bindDockEvents();
-    connectAgentStatus();
-    restoreLayoutAndBindWindowActions();
-  }
-
-  private void bindDockEvents() {
     returnFromDrawerOnEscape(panes);
-    dock.component()
-        .addComponentListener(
-            new java.awt.event.ComponentAdapter() {
-              @Override
-              public void componentResized(java.awt.event.ComponentEvent event) {
-                fitInspectorPin();
-              }
-            });
+    connectAgentStatus();
+    bindWindowActions();
   }
 
   private void connectAgentStatus() {
@@ -1101,11 +1081,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     });
   }
 
-  private void restoreLayoutAndBindWindowActions() {
+  private void bindWindowActions() {
     if (!site.isDemo()) this.engines.bindSettings(() -> run("engine.settings"));
-    restorePaneSizes();
     restorePendingOperation();
-    restoreInspectorPin();
     registerComparisonCommand(PlanComparisonBrowser.SWAP, "Swap compared plans");
     registerComparisonCommand(PlanComparisonBrowser.RENDER, "Render the destination plan…");
     registerComparisonCommand(PlanComparisonBrowser.APPLY, "Review applying the destination plan…");
@@ -1121,6 +1099,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void assembleWorkspaceChrome() {
+    StudioTheme.bg(this, "surface-base");
     dock.configureToolbar(toolbar);
     toolbar.onDrawingToolsChanged(this::syncDesignState);
     view3d.previewTools(dock.previewTools(toolbar));
@@ -1146,7 +1125,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             file.equals(STARTING_FILES.getLast()) ? STARTING_COLUMN : 1);
       }
     } else {
-      if (restorable.open().isEmpty()) editor.open(Path.of("site.ae"));
+      if (!presentation.reopensTabs()) editor.open(Path.of("site.ae"));
     }
     editor.onStateChanged(() -> {
       tree.setDirtyFiles(editor.dirtyFiles());
@@ -1172,9 +1151,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
-    // After the window is built and the 3D view exists.
-    if (memory != null) SwingUtilities.invokeLater(this::restoreSiteState);
     SwingUtilities.invokeLater(() -> proposals.begin(this::checkpointsOpened));
+  }
+
+  private void startWorkspace() {
+    presentation.restore(dock);
+    workspaceLayout.restore();
+    scheduleWorkspaceStartup();
+    watchWorkspaceInputs();
   }
 
   private ExtensionWorkspace createLocalExtensions() {
@@ -1277,102 +1261,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The remembered tabs whose files are still in the site, so a deleted file is not opened.
-  private SiteState.Tabs existing(SiteState.Tabs saved) {
-    var open =
-        saved.open().stream()
-            .filter(tab -> Files.isRegularFile(site.root().resolve(tab.file())))
-            .toList();
-    return new SiteState.Tabs(open, saved.active());
-  }
-
-  /// Puts back what the site was last showing: the camera and its options, the layers and the
-  /// files, and then starts remembering what changes.
-  private void restoreSiteState() {
-    if (disposed) return;
-    var saved = memory.saved();
-    var view = saved.view();
-    if (view != null) {
-      siteSelectionToRestore = view.selection();
-      siteCaretToRestore =
-          restorable.open().stream()
-              .filter(tab -> tab.file().equals(restorable.active()))
-              .findFirst()
-              .orElse(null);
-      restoreView(view);
-    } else if (saved.region() != null && localScene != null) {
-      // A site whose region was fetched and whose view was never saved has not been looked at yet,
-      // so it opens on its world.
-      dock.focusPane("view3d");
-    }
-    restoreLayers(saved.layers());
-
-    view3d.onCameraChange(camera -> memory.changed());
-    view3d.onModeChange(memory::changed);
-    view3d.onOptionChange(memory::changed);
-    view3d.sliceView().onViewChange(memory::changed);
-    view3d.sliceView().onPan(memory::changed);
-    editor.onPlaceChanged(memory::changed);
-    memory.begin(this::rememberedState);
-    editor.restore(
-        restorable,
-        () -> {
-          restoreSiteElement();
-          memory.changed();
-        });
-  }
-
-  private void restoreSiteElement() {
-    var saved = siteSelectionToRestore;
-    if (saved == null || editor.restoring() || !lsp.designCurrent()) return;
-    if (lsp.elements().stream()
-        .noneMatch(element ->
-            element.name().equals(saved.element()) && element.path().equals(saved.file()))) {
-      siteSelectionToRestore = null;
-      editor.refresh(selection.current() == null);
-      return;
-    }
-    selection.select(saved.element(), Path.of(saved.file()));
-    restoreSiteAddress(inspector.currentMembers());
-  }
-
-  private void restoreSiteAddress(ElementInspector.MemberSelection members) {
-    var saved = siteSelectionToRestore;
-    if (saved == null
-        || members == null
-        || !saved.element().equals(members.members().element().name())
-        || !saved.file().equals(members.target().path())) return;
-    siteSelectionToRestore = null;
-    var part =
-        saved.member() == null ? null : new ShapeId(saved.member(), saved.row(), saved.field());
-    shapeNavigation.restoreRememberedAddress(part);
-  }
-
-  private SiteState.Selection rememberedSelection() {
-    if (siteSelectionToRestore != null) return siteSelectionToRestore;
-    var name = selection.current();
-    if (name == null) return null;
-    var chosenPath = selection.file();
-    var file =
-        chosenPath == null
-            ? lsp.elements().stream()
-                .filter(element -> name.equals(element.name()))
-                .map(LanguageServer.Element::path)
-                .findFirst()
-                .orElse(null)
-            : chosenPath.toString().replace(chosenPath.getFileSystem().getSeparator(), "/");
-    var part = inspector.currentAddress();
-    try {
-      return new SiteState.Selection(
-          file,
-          name,
-          part == null ? null : part.member(),
-          part == null ? -1 : part.row(),
-          part == null ? null : part.field());
-    } catch (IllegalArgumentException outsideSite) {
-      return null;
-    }
-  }
-
   private Optional<Annotations.Target> annotationTarget() {
     var element = selection.current();
     if (element == null) return Optional.empty();
@@ -1401,76 +1289,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : Optional.empty();
   }
 
-  /// Profile data is supplied for the session, so it is not assumed to exist on reopen.
-  private static ViewMode viewMode(String name) {
-    try {
-      var mode = ViewMode.valueOf(name);
-      return mode == ViewMode.PROFILE ? null : mode;
-    } catch (IllegalArgumentException unknown) {
-      return null;
-    }
-  }
-
-  /// What the window shows now, written over what was remembered of it.
-  private SiteState withCurrentView(SiteState base) {
-    var now = view3d.camera();
-    // Do not stamp an unframed default with the new generation while terrain is still loading.
-    var eye =
-        view3d.rememberCamera()
-            ? new SiteState.Camera(
-                now.x(), now.y(), now.z(), now.yaw(), now.pitch(), now.distance())
-            : null;
-    var view =
-        new SiteState.View(
-            eye,
-            eye == null ? null : SiteState.View.FRAMING_GENERATION,
-            view3d.mode().name(),
-            view3d.isSeeThrough(),
-            view3d.cutLevel(),
-            view3d.rememberSlice(SchematicView.Mode.PLAN),
-            view3d.rememberSlice(SchematicView.Mode.ELEVATION),
-            rememberedSelection());
-    var layerState =
-        new SiteState.Layers(
-            localScene == null || localScene.worldShown(),
-            localScene == null || localScene.designShown(),
-            marks.planVisible(),
-            marks.findingsVisible(),
-            layers.review().isVisible());
-    return base.withView(view).withLayers(layerState);
-  }
-
-  private SiteState rememberedState(SiteState base) {
-    // Until every remembered file is open, the live list is shorter than the one saved.
-    var tabs = editor.restoring() || editor.opening() ? memory.saved().tabs() : editor.places();
-    return withCurrentView(base).withTabs(tabs).withWindow(rememberedWindow(base));
-  }
-
-  private SiteState.Window rememberedWindow(SiteState base) {
-    if (windowBounds == null) return base.window();
-    var now = WindowPlacement.remembered(windowBounds.get(), screens.get());
-    // A window minimized or off every screen keeps the place it last had on one.
-    return now == null ? base.window() : now;
-  }
-
-  /// Where this site's window opens on `available` screens: where it last was, kept on the screen
-  /// it was on, or null for the default placement when it has no saved place or that screen is
-  /// gone.
   Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
-    return memory == null ? null : WindowPlacement.restored(memory.saved().window(), available);
+    return presentation.savedWindowBounds(available);
   }
 
-  /// From now on the site's state saves where the window is: `bounds` reads the window's bounds, or
-  /// null while it has none to keep, such as while minimized, and `available` the screens.
   void windowPlaced(Supplier<Rectangle> bounds, Supplier<List<WindowPlacement.Screen>> available) {
-    windowBounds = bounds;
-    screens = available;
-    windowChanged();
+    presentation.windowPlaced(bounds, available);
   }
 
-  /// The window moved or changed size.
   void windowChanged() {
-    if (memory != null && windowBounds != null) memory.changed();
+    presentation.windowChanged();
   }
 
   /// Puts the demo's recorded snapshot fetch in the Run pane, so the pane shows a finished run
@@ -1514,7 +1342,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
     view3d.onElementPick(name -> {
       if (preview.isPlanShowing()) return;
-      siteSelectionToRestore = null;
+      rememberedSelection.supersede();
       selection.select(name);
       if (name != null) revealSelectedElement(name);
     });
@@ -1527,15 +1355,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void followCaret(String name) {
     if (preview.isPlanShowing()) return;
     var file = editor.currentFile();
-    if (siteSelectionToRestore != null) {
-      var saved = siteCaretToRestore;
-      if (editor.restoring()
-          || saved != null
-              && Path.of(saved.file()).equals(file)
-              && saved.line() == editor.caretLine()
-              && saved.column() == editor.caretColumn()) return;
-      siteSelectionToRestore = null;
-    }
+    if (!rememberedSelection.followsCaret(file)) return;
     if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
     // Keep the selection while editing its source if the retained element ranges cannot
     // locate the caret. A different file or a closed tab is not a source repair.
@@ -1546,11 +1366,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void showSelectedElement(String name) {
     shapeNavigation.elementSelected(name);
-    if (siteSelectionToRestore != null
-        && (!siteSelectionToRestore.element().equals(name)
-            || !Path.of(siteSelectionToRestore.file()).equals(selection.file())))
-      siteSelectionToRestore = null;
-    if (memory != null) memory.changed();
+    rememberedSelection.selected(name);
+    presentation.changed();
     clearSolveOwners();
     shapes.clear();
     var file = selection.file();
@@ -1565,7 +1382,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void selectPreviewDeclaration(View3dPane.DeclarationPick declaration) {
-    siteSelectionToRestore = null;
+    rememberedSelection.supersede();
     editor.open(declaration.file(), declaration.line() + 1, 1);
     selection.select(declaration.name(), declaration.file());
     inspector.showElementTab();
@@ -1675,19 +1492,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private void restorePaneSizes() {
-    var store = LayoutStore.forSite(preferences, site.root(), site.name());
-    if (store.file() == null) return;
-    var original = dock.sizes();
-    new BackgroundRead<>(BackgroundRead.readers(), Duration.ofSeconds(10), store::readSizes)
-        .result()
-        .whenCompleteAsync(
-            (sizes, failure) -> {
-              if (!disposed && failure == null && original.equals(dock.sizes())) dock.sizes(sizes);
-            },
-            SwingUtilities::invokeLater);
-  }
-
   private void syncInlineFinding() {
     var active = editor.selectedEditor();
     if (inlineEditor != null
@@ -1784,7 +1588,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       status.message("Studio couldn’t go to " + element.name() + " in its design file.");
       return;
     }
-    siteSelectionToRestore = null;
+    rememberedSelection.supersede();
     if (preview.isPlanShowing()) clearInspectedPlan();
     if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
       view3d.setMode(ViewMode.SCENE);
@@ -1793,6 +1597,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void selectTreeDeclaration(SiteTree.Declaration declaration) {
+    rememberedSelection.supersede();
     editor.open(declaration.file(), declaration.first() + 1, 1);
     if (preview.isPlanShowing()) clearInspectedPlan();
     selection.select(declaration.name(), declaration.file());
@@ -1941,12 +1746,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     annotations.elementsChanged();
     if (localScene != null) localScene.reconcile();
     noteNewElements();
-    editor.refresh(selection.current() == null && siteSelectionToRestore == null);
+    editor.refresh(rememberedSelection.canFollowCaretOnRefresh());
     tree.refresh();
     findings.refresh();
     syncInlineFinding();
     preview.refresh();
-    restoreSiteElement();
+    rememberedSelection.restoreElement();
     inspector.refreshFromLanguage();
     syncNeedsSolve();
     messages.refresh();
@@ -2376,7 +2181,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       status.message("Wait for the agent turn to finish.");
       return;
     }
-    siteSelectionToRestore = null;
+    rememberedSelection.supersede();
     if (preview.isPlanShowing()) clearInspectedPlan();
     solves.selectForSolve(target);
     inspector.showElementTab();
@@ -2491,13 +2296,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           + String.join(", ", solveOwners.stream().map(LanguageServer.Element::name).toList())
           + ".";
     return extensions.missingSolveReason(true);
-  }
-
-  private void syncDockShape() {
-    // The caret leaving every element keeps the split where the builder last had it.
-    if (dock == null || (selection.current() == null && tools.session().placement() == null))
-      return;
-    dock.selectedShape(!shapes.shapes().isEmpty() || tools.session().placement() != null);
   }
 
   /// Loader refusals persist above the workspace instead of disappearing with status messages.
@@ -4219,19 +4017,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("help.findings", () -> HelpDialogs.showFindingDocumentation(this));
     commands.bind("help.engine", () -> HelpDialogs.showEngineDocumentation(this));
     commands.bind("help.about", () -> HelpDialogs.showAbout(this));
-    commands.bind(
-        "window.reset-layout",
-        () -> {
-          if (paneResize != null) paneResize.finish(false);
-          dock.resetLayout();
-        });
-    commands.bind(
-        "window.resize-panes",
-        () -> {
-          if (paneResize == null || !paneResize.active()) {
-            paneResize = PaneResize.start(dock.component(), this::status, () -> paneResize = null);
-          }
-        });
+    commands.bind("window.reset-layout", workspaceLayout::reset);
+    commands.bind("window.resize-panes", workspaceLayout::resizeWithKeyboard);
     commands.bind("app.quit", appQuit == null ? this::closeWindow : appQuit);
   }
 
@@ -5201,70 +4988,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     closing.prepareQuit(() -> decideClose("Quit Assembly Studio"), done, commit);
   }
 
-  /// The builder's choice about the Inspector on the right: true to pin it, false for an explicit
-  /// unpin, null when the width decides.
-  private Boolean inspectorPin;
-
   boolean inspectorPinned() {
-    var spec = panes.find("inspector");
-    return spec != null && spec.region() == PaneRegion.RIGHT;
+    return workspaceLayout != null && workspaceLayout.inspectorPinned();
   }
 
-  private void restoreInspectorPin() {
-    var store = LayoutStore.forSite(preferences, site.root(), site.name());
-    if (store.file() == null) return;
-    new BackgroundRead<>(BackgroundRead.readers(), Duration.ofSeconds(10), store::readInspectorPin)
-        .result()
-        .whenCompleteAsync(
-            (pin, failure) -> {
-              // A choice made while the file was being read is newer than the file.
-              if (!disposed && failure == null && inspectorPin == null) {
-                inspectorPin = pin;
-                fitInspectorPin();
-              }
-            },
-            SwingUtilities::invokeLater);
-  }
-
-  /// Pins or unpins the Inspector as the builder asked, and keeps the choice for this site.
   void pinInspector(boolean pinned) {
-    inspectorPin = pinned;
-    LayoutStore.forSite(preferences, site.root(), site.name()).saveInspectorPin(pinned);
-    fitInspectorPin();
-    if (pinned && !inspectorPinned())
-      status("The Inspector goes on the right when the window is wider.");
-    else if (pinned || inspectorPinned()) dock.focusPane("inspector");
-  }
-
-  /// Puts the Inspector on the right when the window has room for it beside both work surfaces, or
-  /// when the builder pinned it and the window can still show a task pane, and moves it back to the
-  /// task slot otherwise. The pin goes before either work surface loses space.
-  private void fitInspectorPin() {
-    if (disposed) return;
-    int width = dock.component().getWidth();
-    if (width <= 0) return;
-    int threshold =
-        com.formdev.flatlaf.util.UIScale.scale(
-            Boolean.TRUE.equals(inspectorPin) ? WorkspaceFit.ROOMY : WorkspaceFit.WIDE);
-    boolean right = !Boolean.FALSE.equals(inspectorPin) && width >= threshold;
-    var spec = panes.find("inspector");
-    if (spec == null || (spec.region() == PaneRegion.RIGHT) == right) return;
-    boolean focused = "inspector".equals(dock.focusedPane());
-    boolean shown = right || dock.isOpen("inspector");
-    panes.remove("inspector");
-    panes.register(
-        new PaneSpec(
-            spec.id(),
-            spec.title(),
-            spec.icon(),
-            right ? PaneRegion.RIGHT : PaneRegion.LEFT,
-            right ? 0 : 1,
-            spec.closable(),
-            spec.floatable(),
-            spec.viewAction(),
-            spec.component()));
-    // Moving back leaves the task slot on the pane it showed; only focus brings the Inspector.
-    if (focused && shown) dock.focusPane("inspector");
+    workspaceLayout.pinInspector(pinned);
   }
 
   /// Save first. If the design changed during the save, let the builder check the inputs.
@@ -5286,9 +5015,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       });
     }
   }
-
-  /// The keyboard resize in progress, or null.
-  private PaneResize paneResize;
 
   /// The work surface, editor or preview, that last had the keys, for Escape in the drawer.
   private String lastWork = "editor";
@@ -5335,7 +5061,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     documents.close();
     KeyboardFocusManager.getCurrentKeyboardFocusManager()
         .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus);
-    if (paneResize != null) paneResize.finish(true);
+    workspaceLayout.finishResize();
     engines.cancelDiscovery();
     serverStatus.close();
     tasks.close();
@@ -5345,8 +5071,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (kitPanes != null) kitPanes.close();
     if (extensions != null) extensions.close();
     // While the editor, the layers and the camera still have what they show.
-    LayoutStore.forSite(preferences, site.root(), site.name()).saveSizes(dock.sizes());
-    if (memory != null) memory.close();
+    workspaceLayout.close();
+    presentation.close();
     tools.close();
     siteActions.close();
     annotations.close();
@@ -5807,39 +5533,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   LayoutStore workspaceLayouts() {
-    return LayoutStore.forSite(preferences, site.root(), site.name());
+    return layoutStore;
   }
 
   Map<String, Object> layoutView() {
-    return SiteStateStore.layoutView(withCurrentView(SiteState.empty()));
+    return presentation.layoutView();
   }
 
   void applyLayoutView(Map<String, Object> state) {
-    var saved = SiteStateStore.readLayoutView(state);
-    if (saved.view() != null) {
-      restoreView(saved.view());
-      restoreLayers(saved.layers());
-    }
-  }
-
-  private void restoreView(SiteState.View view) {
-    view3d.restoreSlices(view.top(), view.side());
-    var eye = view.camera();
-    if (eye != null
-        && Integer.valueOf(SiteState.View.FRAMING_GENERATION).equals(view.framingGeneration())) {
-      view3d.moveTo(new Camera(eye.x(), eye.y(), eye.z(), eye.yaw(), eye.pitch(), eye.distance()));
-    }
-    // See-through returns to the 3D mode, so the mode comes after it.
-    view3d.setSeeThrough(view.seeThrough());
-    view3d.cutAbove(view.cutHeight());
-    var mode = viewMode(view.mode());
-    if (mode != null) view3d.setMode(mode);
-  }
-
-  private void restoreLayers(SiteState.Layers shown) {
-    if (localScene != null) localScene.showLayers(shown.world(), shown.design());
-    marks.restoreLayers(shown.plan(), shown.findings());
-    layers.review().setVisible(shown.review());
+    presentation.applyLayoutView(state);
   }
 
   StudioPreferences workspacePreferences() {

@@ -120,6 +120,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   private int navigationWidth = DockOverlay.px("layout-site-width");
   private int propertiesWidth = DockOverlay.px("dock-properties-width");
   private double bottomShare = PaneLayout.BOTTOM_SHARE;
+  private long sizeRevision;
   private int previousWidth = -1;
   private boolean bottomDormant = true;
   private boolean columnChanged = true;
@@ -898,18 +899,28 @@ final class DockingHost extends StudioPanel implements DockHost {
     });
   }
 
-  private static void trackDivider(JSplitPane pane, Runnable save) {
+  private void trackDivider(JSplitPane pane, Runnable save) {
     if (pane.getClientProperty(SPLIT_TRACKER) != null) return;
     if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
     pane.putClientProperty(SPLIT_TRACKER, Boolean.TRUE);
     // Keyboard resize commits through the same operation as a mouse release.
-    pane.putClientProperty(PaneResize.SAVE, save);
+    Runnable commit =
+        () -> {
+          sizeRevision++;
+          save.run();
+        };
+    pane.putClientProperty(PaneResize.SAVE, commit);
     ui.getDivider()
         .addMouseListener(
             new java.awt.event.MouseAdapter() {
               @Override
+              public void mousePressed(java.awt.event.MouseEvent event) {
+                sizeRevision++;
+              }
+
+              @Override
               public void mouseReleased(java.awt.event.MouseEvent event) {
-                save.run();
+                commit.run();
               }
             });
   }
@@ -1177,6 +1188,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   @Override
   public void resetLayout() {
     if (window == null) return;
+    sizeRevision++;
     redockDefaults();
     stripe.setSelected(DockStripe.SHOW_SITE, true);
   }
@@ -1389,7 +1401,13 @@ final class DockingHost extends StudioPanel implements DockHost {
   }
 
   @Override
+  public long paneSizeRevision() {
+    return sizeRevision;
+  }
+
+  @Override
   public void sizes(PaneLayout.Sizes sizes) {
+    sizeRevision++;
     navigationWidth = sizes.left();
     propertiesWidth = Math.max(sizes.right(), DockOverlay.px("dock-properties-min-width"));
     editorShare = sizes.editor();
@@ -1401,6 +1419,14 @@ final class DockingHost extends StudioPanel implements DockHost {
   @Override
   public void focusPane(String id) {
     var spec = registry.find(id);
+    if (spec != null && window == null && !disposed) {
+      // Site presentation can ask for the preview before ModernDocking attaches its native root.
+      long request = ++focusRequest;
+      SwingUtilities.invokeLater(() -> {
+        if (request == focusRequest && usable()) focusPane(id);
+      });
+      return;
+    }
     if (!usable() || spec == null) return;
     supersedeFocusRestore();
     var dockable = dockable(spec);
@@ -1565,9 +1591,11 @@ final class DockingHost extends StudioPanel implements DockHost {
       var docking = Docking.getSingleInstance();
       var saved =
           docking.getLayoutPersistence().loadApplicationLayoutFromInputStream(layout.input());
+      saved = DockingKitPlacements.retainUnambiguousPlacements(saved, docking);
       overlay.dismiss();
       restoreMaximized();
       docking.getDockingState().restoreApplicationLayout(saved);
+      sizeRevision++;
       bottomDormant = false;
       compact = compactColumn();
       var pair = previewPair();

@@ -44,6 +44,7 @@ final class DockArea extends StudioPanel implements DockHost {
   private int navigationWidth = DockOverlay.px("layout-site-width");
   private boolean navigationSized;
   private int rightWidth = DockOverlay.px("dock-properties-width");
+  private long sizeRevision;
   private int lastWidth = -1;
   private int lastHeight = -1;
 
@@ -99,6 +100,17 @@ final class DockArea extends StudioPanel implements DockHost {
         ignored -> {
           if (!resizing) remember.run();
         });
+    split.putClientProperty(PaneResize.SAVE, (Runnable) () -> sizeRevision++);
+    if (split.getUI() instanceof javax.swing.plaf.basic.BasicSplitPaneUI ui) {
+      ui.getDivider()
+          .addMouseListener(
+              new java.awt.event.MouseAdapter() {
+                @Override
+                public void mousePressed(java.awt.event.MouseEvent event) {
+                  sizeRevision++;
+                }
+              });
+    }
   }
 
   private void rememberEditorShare() {
@@ -452,7 +464,13 @@ final class DockArea extends StudioPanel implements DockHost {
   }
 
   @Override
+  public long paneSizeRevision() {
+    return sizeRevision;
+  }
+
+  @Override
   public void sizes(PaneLayout.Sizes sizes) {
+    sizeRevision++;
     navigationSized = true;
     navigationWidth = sizes.left();
     rightWidth = Math.max(sizes.right(), DockOverlay.px("dock-properties-min-width"));
@@ -503,6 +521,7 @@ final class DockArea extends StudioPanel implements DockHost {
 
   @Override
   public void resetLayout() {
+    sizeRevision++;
     overlay.dismiss();
     expanded = false;
     editorShare = Double.NaN;

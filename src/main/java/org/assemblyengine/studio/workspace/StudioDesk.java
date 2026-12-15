@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.Executor;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -46,6 +47,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.settings.StudioPreferences.SidebarLabels;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -117,10 +119,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private PaneLayout.Sizes saved = PaneLayout.Sizes.defaults();
 
   StudioDesk(PaneRegistry registry, WorkspaceView owner) {
+    this(registry, owner, BackgroundRead.readers());
+  }
+
+  StudioDesk(PaneRegistry registry, WorkspaceView owner, Executor layoutReads) {
     super(new BorderLayout());
     this.owner = owner;
     this.registry = registry;
-    layouts = new DeskLayouts(this, owner);
+    layouts = new DeskLayouts(this, owner.workspaceLayouts(), owner::status, layoutReads);
     operations = new OperationStrip(owner);
     textures = new WorkspaceTextures(owner);
     var prefs = owner.workspacePreferences();
@@ -172,7 +178,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     rebuildRail();
     sync();
     keyboard.addPropertyChangeListener("permanentFocusOwner", workFocus);
-    layouts.reopen();
     scheduleRefresh();
   }
 
@@ -462,14 +467,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
               actions, dockedControls, command(owner, "studio.close-drawer", "Close", "close"));
         }
         case "site" -> actions.add(link("file.new-design", "New file", "design-file"));
-        case "inspector" ->
-            addDockedControl(
-                actions,
-                dockedControls,
-                link(
-                    "view.pin-inspector",
-                    pane.region() == PaneRegion.RIGHT ? "Unpin" : "Pin",
-                    "snap"));
+        case "inspector" -> addDockedControl(actions, dockedControls, inspectorPinButton(pane));
         case "annotations" ->
             actions.add(link("annotations.add-by-click", "Pin note", "annotation"));
         case "agent" -> actions.add(link("view.review", "Review", "proposal"));
@@ -500,6 +498,13 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private static void addDockedControl(JPanel toolbar, List<Command> docked, Command control) {
     toolbar.add(control);
     docked.add(control);
+  }
+
+  private Command inspectorPinButton(PaneSpec pane) {
+    boolean pinned = pane.region() == PaneRegion.RIGHT;
+    var control = link("view.pin-inspector", pinned ? "Unpin" : "Pin", "snap");
+    control.describe(pinned ? "Unpin Inspector" : "Pin Inspector on the right");
+    return control;
   }
 
   /// Reparent the same page to retain its controls, listeners and selection. The drawer and
@@ -1051,6 +1056,17 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   @Override
+  public boolean reopenLayout() {
+    layouts.reopen();
+    return true;
+  }
+
+  @Override
+  public void paneResizeStarted() {
+    revision++;
+  }
+
+  @Override
   public LayoutStore.Layout captureLayout() {
     return DeskLayouts.encode(snapshot(false));
   }
@@ -1112,20 +1128,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   void applySnapshot(Map<String, Object> fields, boolean reopening) {
-    revision++;
     resetLayout();
-    if (fields.get("locations") instanceof Map<?, ?> locations)
-      for (var pane : registry.panes())
-        if (pane.closable() && locations.get(pane.id()) instanceof String name) {
-          try {
-            placePage(pane, PaneRegion.valueOf(name));
-          } catch (IllegalArgumentException ignored) {
-            /* A removed region leaves this pane in its default position. */
-          }
-        }
+    restoreLocations(fields.get("locations"));
     automatic = Boolean.TRUE.equals(fields.get("automatic"));
     active = available(fields.get("active"), PaneRegion.LEFT, "site");
-    pinned = available(fields.get("pinned"), PaneRegion.RIGHT, pinned);
+    // The Inspector may have been in the task slot when a compact window saved this layout.
+    // Its pin preference is applied separately, for the width of the window opening now.
+    if (!reopening || fields.get("pinned") != null)
+      pinned = available(fields.get("pinned"), PaneRegion.RIGHT, pinned);
     output = available(fields.get("output"), PaneRegion.BOTTOM, null);
     document =
         Objects.requireNonNullElse(
@@ -1149,6 +1159,19 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         }
     sync();
     arranged.run();
+  }
+
+  private void restoreLocations(Object value) {
+    if (!(value instanceof Map<?, ?> locations)) return;
+    // A saved key only places an already registered pane. Old kit hashes cannot identify a file.
+    for (var pane : registry.panes()) {
+      if (!pane.closable() || !(locations.get(pane.id()) instanceof String name)) continue;
+      try {
+        placePage(pane, PaneRegion.valueOf(name));
+      } catch (IllegalArgumentException ignored) {
+        // A removed region leaves this pane in its default position.
+      }
+    }
   }
 
   @Override
@@ -1242,6 +1265,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       hideDrawer();
       return false;
     }
+    revision++;
     expanded = !expanded;
     sync();
     return bottomExpanded();
@@ -1307,6 +1331,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   @Override
   public void sizes(PaneLayout.Sizes sizes) {
+    revision++;
     saved = sizes;
     revalidate();
   }
