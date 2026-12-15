@@ -117,10 +117,6 @@
           "then": {"properties": {"type": {"const": "POSITIONS"}}}
         },
         {
-          "if": {"required": ["footprint"]},
-          "then": {"properties": {"type": {"const": "BOX"}}}
-        },
-        {
           "if": {"required": ["inherits"]},
           "then": {
             "required": ["presence", "inheritedValue"],
@@ -203,7 +199,10 @@
         "group": {"$ref": "#/$defs/name"},
         "appliesWhen": {"$ref": "#/$defs/condition"},
         "closedWhen": {"$ref": "#/$defs/condition"},
-        "footprint": {"const": true},
+        "footprint": {
+          "const": true,
+          "description": "Edit the box's X/Z bounds while preserving both written Y bounds."
+        },
         "minimum": {"type": ["integer", "string"]},
         "maximum": {"type": ["integer", "string"]},
         "choices": {"$ref": "#/$defs/choices"},
@@ -211,7 +210,9 @@
         "inherits": {"$ref": "#/$defs/name"},
         "inheritedValue": {"type": ["integer", "string", "null"]}
       },
-      "$ref": "#/$defs/presentationTypes"
+      "$ref": "#/$defs/presentationTypes",
+      "if": {"required": ["footprint"]},
+      "then": {"properties": {"type": {"const": "BOX"}}}
     },
     "member": {
       "type": "object",
@@ -233,7 +234,10 @@
         "group": {"$ref": "#/$defs/name"},
         "appliesWhen": {"$ref": "#/$defs/condition"},
         "closedWhen": {"$ref": "#/$defs/condition"},
-        "footprint": {"const": true},
+        "footprint": {
+          "const": true,
+          "description": "Edit a BOX in X/Z while preserving both written Y bounds, or use the X/Z coordinates of POSITIONS as a horizontal footprint while preserving each written Y. Orientation is independent of closedWhen."
+        },
         "minimum": {"type": ["integer", "string"]},
         "maximum": {"type": ["integer", "string"]},
         "choices": {"$ref": "#/$defs/choices"},
@@ -243,6 +247,10 @@
       },
       "allOf": [
         {"$ref": "#/$defs/presentationTypes"},
+        {
+          "if": {"required": ["footprint"]},
+          "then": {"properties": {"type": {"enum": ["BOX", "POSITIONS"]}}}
+        },
         {
           "if": {"properties": {"type": {"const": "INTEGERS"}}},
           "then": {"properties": {"value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/integers"}]}}}
