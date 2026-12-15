@@ -22,9 +22,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import javax.swing.JComponent;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -69,37 +72,83 @@ final class InspectorFormHelpLiveTest {
   }
 
   private static void checkLandform(WorkspaceView view, Theme theme) throws Exception {
-    var inspector = view.elementInspector();
-    var field = onEdt(() -> field(inspector, FIRST_X));
-    ReviewScreenshotTest.shoot(
-        "inspector-form-help-normal-hover",
-        theme,
-        view,
-        NORMAL,
-        () -> {
-          hover(field);
-          assertEquals(PATH, view.shapesForTest().hovered().orElseThrow());
-          assertSingleDescription(inspector, facts(inspector, "points"));
-        });
-    ReviewScreenshotTest.shoot(
-        "inspector-form-help-compact-focus",
-        theme,
-        view,
-        COMPACT,
-        () -> {
+    for (var size : List.of(NORMAL, COMPACT)) {
+      capturePointHelp(
+          view,
+          theme,
+          size,
+          "hover",
+          () -> {
+            assertTrue(view.shapesForTest().hovered().isEmpty());
+            hover(field(view.elementInspector(), FIRST_X));
+            assertEquals(PATH, view.shapesForTest().hovered().orElseThrow());
+          });
+    }
+    for (var size : List.of(NORMAL, COMPACT)) {
+      capturePointHelp(
+          view,
+          theme,
+          size,
+          "focus",
+          () -> {
+            assertEquals(PATH, view.elementInspector().currentAddress());
+            focus(field(view.elementInspector(), FIRST_X));
+            assertEquals(FIRST_POINT, view.elementInspector().currentAddress());
+          });
+    }
+  }
+
+  private static void capturePointHelp(
+      WorkspaceView view, Theme theme, Dimension size, String state, Runnable interaction)
+      throws Exception {
+    var image =
+        onEdt(() -> {
+          view.setSize(size);
+          layout(view);
           view.dockHost().showPane("inspector");
-          focus(field);
+          // Each capture starts on the whole path, before the pointer or keyboard reaches a point.
+          var shapes = view.shapesForTest();
+          shapes.hover(null, shapes);
+          shapes.select(PATH, shapes);
+          var inspector = view.elementInspector();
+          var field = field(inspector, FIRST_X);
+          var row = assertInstanceOf(JComponent.class, named(inspector, "shape-points--1-null"));
+          var note = assertSingleDescription(inspector, facts(inspector, "points"));
+          var viewport =
+              assertInstanceOf(
+                  JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, field));
+          var tracked = List.of(viewport, viewport.getView(), row, field, note, help(inspector));
+          var before = new ArrayList<Rectangle>();
+          var capture =
+              ReviewScreenshotTest.capture(
+                  view,
+                  size,
+                  () -> {
+                    assertEquals("inspector", view.dockHost().selectedTaskPane());
+                    revealHelp(field, note);
+                    before.addAll(tracked.stream().map(Component::getBounds).toList());
+                    interaction.run();
+                  });
+          assertEquals(before, tracked.stream().map(Component::getBounds).toList(), state);
+          assertPointHelp(inspector, field, note);
+          return capture;
         });
-    SwingUtilities.invokeAndWait(() -> {
-      assertEquals("inspector", view.dockHost().selectedTaskPane());
-      assertTrue(field.getVisibleRect().contains(field.getWidth() / 2, field.getHeight() / 2));
-      assertEquals(FIRST_POINT, inspector.currentAddress());
-      assertEquals(FIRST_X, field.getAccessibleContext().getAccessibleName());
-      var y = assertInstanceOf(Prose.class, named(inspector, "source-y-points-0"));
-      assertTrue(y.getToolTipText().contains("Y stays as written."));
-      assertEquals(y.getToolTipText(), y.getAccessibleContext().getAccessibleDescription());
-      assertSingleDescription(inspector, facts(inspector, "points"));
-    });
+    String mode = size.equals(COMPACT) ? "compact" : "normal";
+    ReviewScreenshotTest.writeCapture("inspector-form-help-" + mode + "-" + state, theme, image);
+  }
+
+  private static void assertPointHelp(ElementInspector inspector, JTextField field, Prose note) {
+    assertFullyVisible(field);
+    assertReadable(note);
+    assertTrue(field.isFocusable() && field.isEnabled());
+    assertEquals(FIRST_X, field.getAccessibleContext().getAccessibleName());
+    assertTrue(field.getAccessibleContext().getAccessibleDescription().startsWith(note.getText()));
+    assertTrue(field.getToolTipText().replace("<br>", " ").contains(note.getText()));
+    assertTrue(help(inspector).getText().isBlank());
+    assertNull(help(inspector).getToolTipText());
+    var y = assertInstanceOf(Prose.class, named(inspector, "source-y-points-0"));
+    assertTrue(y.getToolTipText().contains("Y stays as written."));
+    assertEquals(y.getToolTipText(), y.getAccessibleContext().getAccessibleDescription());
   }
 
   private static void editRecord(WorkspaceView view, Theme theme) throws Exception {
@@ -119,13 +168,17 @@ final class InspectorFormHelpLiveTest {
         COMPACT,
         () -> {
           view.dockHost().showPane("inspector");
+          var note =
+              assertSingleDescription(inspector, facts(inspector, "pads").fields().get("level"));
           level.scrollRectToVisible(new Rectangle(level.getSize()));
           hover(level);
           focus(level);
           assertEquals(new ShapeId("pads", 0, "level"), inspector.currentAddress());
-          var note =
-              assertSingleDescription(inspector, facts(inspector, "pads").fields().get("level"));
-          note.scrollRectToVisible(new Rectangle(note.getSize()));
+          revealHelp(level, note);
+          assertFullyVisible(level);
+          assertReadable(note);
+          assertTrue(
+              level.getAccessibleContext().getAccessibleDescription().contains(note.getText()));
           assertTrue(level.getAccessibleContext().getAccessibleDescription().contains("blocks"));
         });
     var source = onEdt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
@@ -156,10 +209,15 @@ final class InspectorFormHelpLiveTest {
         view,
         COMPACT,
         () -> {
-          slope.scrollRectToVisible(new Rectangle(slope.getSize()));
+          var note = assertInstanceOf(Prose.class, named(site, "description-cut_slope"));
+          revealHelp(slope, note);
           hover(slope);
           focus(slope);
+          assertFullyVisible(slope);
+          assertReadable(note);
           assertEquals("Cut slope", slope.getAccessibleContext().getAccessibleName());
+          assertTrue(
+              slope.getAccessibleContext().getAccessibleDescription().contains(note.getText()));
           assertFalse(help(inspector).isVisible());
           assertEquals("1/2", slope.getText());
         });
@@ -219,6 +277,39 @@ final class InspectorFormHelpLiveTest {
     if (component instanceof Prose prose && prose.getText().equals(description)) notes.add(prose);
     if (component instanceof Container parent)
       for (var child : parent.getComponents()) collectNotes(child, description, notes);
+  }
+
+  private static void revealHelp(JComponent input, Prose note) {
+    var viewport =
+        assertInstanceOf(
+            JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, input));
+    var page = assertInstanceOf(JComponent.class, viewport.getView());
+    var field = SwingUtilities.convertRectangle(input, new Rectangle(input.getSize()), page);
+    var paragraph = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
+    page.scrollRectToVisible(field.union(paragraph));
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container parent)
+      for (var child : parent.getComponents()) layout(child);
+  }
+
+  private static void assertFullyVisible(JComponent component) {
+    assertTrue(component.getWidth() > 0 && component.getHeight() > 0, component::getName);
+    assertEquals(
+        new Rectangle(component.getSize()), component.getVisibleRect(), component::getName);
+  }
+
+  private static void assertReadable(Prose note) {
+    assertFullyVisible(note);
+    try {
+      var end = note.modelToView2D(note.getText().length());
+      assertTrue(
+          end.getMaxX() <= note.getWidth() && end.getMaxY() <= note.getHeight(), note::getText);
+    } catch (BadLocationException impossible) {
+      throw new AssertionError(impossible);
+    }
   }
 
   private static void commit(JTextField field, String value) {

@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.forms;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -84,6 +86,22 @@ final class FormGuidance {
     if (help.isBlank()) return;
     if (control instanceof NumberField number) number.setGuidance(help);
     else if (control instanceof DescribedMenu<?> menu) menu.setGuidance(help);
+  }
+
+  /// A coordinate can take focus independently of its shape, so it needs the declaration too.
+  static void describeShape(JComponent row, JComponent editor, MemberPresentation presentation) {
+    String help = presentation.help();
+    if (help.isBlank()) return;
+    row.getAccessibleContext().setAccessibleDescription(help);
+    describeCoordinates(editor, help);
+  }
+
+  private static void describeCoordinates(Component component, String help) {
+    if (component instanceof NumberField number) {
+      number.setGuidance(help);
+    } else if (component instanceof Container container) {
+      for (var child : container.getComponents()) describeCoordinates(child, help);
+    }
   }
 
   /// A row with a persistent description only adds its declared default to the footer.

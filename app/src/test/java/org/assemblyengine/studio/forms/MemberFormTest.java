@@ -11,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -23,7 +25,10 @@ import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Contributions;
@@ -449,7 +454,7 @@ class MemberFormTest {
   void canvasSelectionRevealsItsRowWithoutTakingFocus() throws Exception {
     var requestedFocus = new AtomicReference<javax.swing.JComponent>();
     var formRef = new AtomicReference<MemberForm>();
-    var viewport = new AtomicReference<javax.swing.JViewport>();
+    var viewport = new AtomicReference<JViewport>();
     var pad = new ElementShapes.ShapeId("pads", 0, "box");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -467,20 +472,27 @@ class MemberFormTest {
               shapes,
               null,
               requestedFocus::set);
-      var scroll = new javax.swing.JScrollPane(form);
+      var scroll =
+          new JScrollPane(
+              form,
+              ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+              ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
       scroll.setSize(420, 120);
       layout(scroll);
-      viewport.set(scroll.getViewport());
+      var dock = scroll.getViewport();
+      // The Inspector page tracks the viewport width, including when its contents need scrolling.
+      dock.setViewSize(new Dimension(dock.getWidth(), dock.getViewSize().height));
+      layout(form);
+      viewport.set(dock);
       formRef.set(form);
       shapes.selectInCanvas(pad);
     });
     SwingUtilities.invokeAndWait(() -> {
       var form = formRef.get();
-      var row = named(form, "shape-pads-0-box", javax.swing.JComponent.class);
-      var position =
-          SwingUtilities.convertRectangle(row, new java.awt.Rectangle(row.getSize()), form);
+      var row = named(form, "shape-pads-0-box", JComponent.class);
+      var position = SwingUtilities.convertRectangle(row, new Rectangle(row.getSize()), form);
       var visible = viewport.get().getViewRect();
-      assertTrue(visible.y <= position.y && position.getMaxY() <= visible.getMaxY());
+      assertTrue(visible.contains(position), () -> position + " fits in " + visible);
       assertNull(requestedFocus.get(), "Canvas selection must not move keyboard focus");
       assertTrue(form.revealShape(pad));
     });

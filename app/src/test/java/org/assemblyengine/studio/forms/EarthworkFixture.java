@@ -45,16 +45,37 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
   }
 
   private void addLandformOutline() {
-    put(
-        "points",
-        MemberType.POSITIONS,
-        List.of(),
+    var outline =
         new MemberValue.PositionsValue(
-            List.of(new Point(4, 0, 4), new Point(8, 0, 4), new Point(7, 0, 8))),
-        POINTS_HELP,
-        "where",
-        null,
-        null);
+            List.of(new Point(4, 0, 4), new Point(8, 0, 4), new Point(7, 0, 8)));
+    members.add(
+        new Member(
+            "points",
+            MemberType.POSITIONS,
+            true,
+            List.of(),
+            List.of(),
+            empty ? Optional.empty() : Optional.of(written(outline))));
+    labels.put("points", landformPoints("Points"));
+  }
+
+  private static MemberPresentation landformPoints(String label) {
+    return new MemberPresentation(
+        label,
+        Optional.empty(),
+        Optional.of(POINTS_HELP),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.of("where"),
+        Optional.empty(),
+        Optional.empty(),
+        List.of(),
+        Map.of(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        true);
   }
 
   private void addWorkAreasAndPads() {
@@ -246,23 +267,7 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
   }
 
   public void longPointName() {
-    var p = labels.get("points");
-    labels.put(
-        "points",
-        new MemberPresentation(
-            LONG_SHAPE_NAME,
-            p.singular(),
-            p.description(),
-            p.unit(),
-            p.defaultValue(),
-            p.group(),
-            p.minimum(),
-            p.maximum(),
-            p.choices(),
-            p.fields(),
-            p.coordinate(),
-            p.inherits(),
-            p.inheritedValue()));
+    labels.put("points", landformPoints(LONG_SHAPE_NAME));
   }
 
   public void padFootprint() {
@@ -426,7 +431,7 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
       var entry = new LinkedHashMap<String, Object>();
       entry.put("name", m.name());
       entry.put("type", m.type().name());
-      entry.put("presence", "optional");
+      entry.put("presence", m.required() ? "required" : "optional");
       entry.put("value", null);
       entry.put("range", null);
       entry.put("words", m.words().isEmpty() ? null : m.words());

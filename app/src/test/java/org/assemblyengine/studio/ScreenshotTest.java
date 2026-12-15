@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
@@ -37,6 +38,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -53,6 +55,7 @@ import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
@@ -127,18 +130,49 @@ class ScreenshotTest {
       }
       case "locked" -> assertNull(named(panel, "pick-pads-0"));
       case "help" -> checkPointHelpOnHover(panel);
-      case "hover" -> hover(named(panel, "shape-pads-0-box"));
-      case "focus" -> {
-        var pad = named(panel, "shape-pads-0-box");
-        for (var listener : pad.getFocusListeners())
-          listener.focusGained(new FocusEvent(pad, FocusEvent.FOCUS_GAINED));
-      }
+      case "hover" -> checkPadActivation(panel, ScreenshotTest::hover);
+      case "focus" -> checkPadActivation(panel, ScreenshotTest::focus);
       case "summary" -> {
         assertEarthworkColumns(panel, width);
         assertSummaryControlsFit(panel);
       }
       default -> throw new AssertionError("Unknown inspector state: " + state);
     }
+  }
+
+  private static void checkPadActivation(JComponent panel, Consumer<Component> activate) {
+    var pad = assertInstanceOf(JComponent.class, named(panel, "shape-pads-0-box"));
+    var summary = assertInstanceOf(JComponent.class, named(pad, "shape-facts-pads-0"));
+    var remove = assertInstanceOf(JButton.class, named(pad, "remove-pads-0"));
+    for (int pass = 0; pass < 6; pass++) layout(panel);
+    assertFalse(remove.isVisible(), "Remove starts quiet on the inactive pad");
+    pad.scrollRectToVisible(new Rectangle(pad.getSize()));
+    var rowBounds = pad.getBounds();
+    var summaryBounds = summary.getBounds();
+    activate.accept(pad);
+    layout(panel);
+    assertTrue(remove.isVisible(), "Remove becomes available on the active pad");
+    assertEquals(rowBounds, pad.getBounds(), "Revealing Remove preserves the row layout");
+    assertEquals(
+        summaryBounds, summary.getBounds(), "Revealing Remove preserves the summary layout");
+    assertEquals(
+        new Rectangle(pad.getSize()), pad.getVisibleRect(), "The whole pad can scroll into view");
+    assertTrue(remove.isFocusable() && remove.isEnabled());
+    assertEquals("inspector.removeRow", remove.getInputMap().get(KeyStroke.getKeyStroke("DELETE")));
+    assertEquals(
+        new Rectangle(remove.getSize()), remove.getVisibleRect(), "Remove fits in the dock");
+  }
+
+  private static void focus(Component component) {
+    KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .redispatchEvent(
+            component,
+            new FocusEvent(
+                component,
+                FocusEvent.FOCUS_GAINED,
+                false,
+                null,
+                FocusEvent.Cause.TRAVERSAL_FORWARD));
   }
 
   private static void assertInlineCoordinates(JComponent panel) {
@@ -170,19 +204,75 @@ class ScreenshotTest {
   }
 
   private static void checkPointHelpOnHover(JComponent panel) {
-    var pointX = (JComponent) named(panel, "Points Point 1 X");
-    assertNotNull(pointX);
+    var row = assertInstanceOf(JComponent.class, named(panel, "shape-points--1-null"));
+    var pointX = assertInstanceOf(JTextField.class, named(row, "Points Point 3 X"));
+    var pointZ = assertInstanceOf(JTextField.class, named(row, "Points Point 3 Z"));
+    assertNull(named(row, "Points Point 3 Y"), "A landform keeps Y as written");
+    var note = assertInstanceOf(Prose.class, named(panel, "description-points"));
+    var footer = assertInstanceOf(Prose.class, named(panel, "inspectorSettingHelp"));
+    var viewport =
+        assertInstanceOf(JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, row));
+    var summary = assertInstanceOf(JComponent.class, named(row, "shape-facts-points--1"));
+    for (int pass = 0; pass < 6; pass++) layout(panel);
+    var tracked = List.of(viewport, row, summary, pointX, pointZ, note, footer);
+    var bounds = tracked.stream().map(Component::getBounds).toList();
+
+    var visible = SwingUtilities.convertRectangle(pointZ, new Rectangle(pointZ.getSize()), pointX);
+    pointX.scrollRectToVisible(new Rectangle(pointX.getSize()).union(visible));
+    assertEquals(new Rectangle(pointX.getSize()), pointX.getVisibleRect());
+    assertEquals(new Rectangle(pointZ.getSize()), pointZ.getVisibleRect());
+    assertTrue(pointX.getWidth() >= pointX.getMinimumSize().width);
+    assertTrue(pointZ.getWidth() >= pointZ.getMinimumSize().width);
+    assertEquals(0, visible.y, "Point coordinates stay inline");
+    var center =
+        SwingUtilities.convertPoint(pointX, pointX.getWidth() / 2, pointX.getHeight() / 2, panel);
+    assertEquals(pointX, SwingUtilities.getDeepestComponentAt(panel, center.x, center.y));
+    hover(pointX);
     layout(panel);
-    assertTrue(pointX.getWidth() > 0, "Point coordinates are inline");
-    var hint = (JTextArea) named(panel, "inspectorSettingHelp");
-    var row = named(panel, "shape-points--1-null");
-    layout(panel);
-    var before = hint.getBounds();
-    hover(row);
-    layout(panel);
-    assertEquals(before, hint.getBounds(), "Hover must not move the form");
-    assertEquals(EarthworkFixture.POINTS_HELP, hint.getText());
-    assertEquals(hint.getText(), hint.getToolTipText());
+    assertEquals(
+        bounds,
+        tracked.stream().map(Component::getBounds).toList(),
+        "Hover preserves the form and viewport geometry");
+
+    String help = EarthworkFixture.POINTS_HELP;
+    assertEquals(help, row.getAccessibleContext().getAccessibleDescription());
+    assertTrue(pointX.getAccessibleContext().getAccessibleDescription().startsWith(help));
+    assertTrue(pointX.getToolTipText().replace("<br>", " ").contains(help));
+    assertTrue(footer.getText().isBlank(), "The inline description is shown only once");
+    assertNull(footer.getToolTipText());
+    var page = assertInstanceOf(JComponent.class, viewport.getView());
+    var paragraph = SwingUtilities.convertRectangle(note, new Rectangle(note.getSize()), page);
+    page.scrollRectToVisible(paragraph);
+    assertTrue(
+        viewport.getViewRect().contains(paragraph),
+        () ->
+            paragraph
+                + " fits in the scrollable Inspector at "
+                + viewport.getViewRect()
+                + " (page "
+                + page.getSize()
+                + ", preferred "
+                + page.getPreferredSize()
+                + ")");
+    assertPointDescriptionFits(note);
+    assertEquals(new Rectangle(pointX.getSize()), pointX.getVisibleRect());
+    assertEquals(new Rectangle(pointZ.getSize()), pointZ.getVisibleRect());
+  }
+
+  private static void assertPointDescriptionFits(Prose note) {
+    assertEquals(EarthworkFixture.POINTS_HELP, note.getText());
+    assertEquals(note.getText(), note.getAccessibleContext().getAccessibleName());
+    assertTrue(note.getWidth() > 0 && note.getHeight() > 0);
+    assertEquals(
+        new Rectangle(note.getSize()), note.getVisibleRect(), "The note can scroll into view");
+    try {
+      var end = note.modelToView2D(note.getText().length());
+      assertTrue(
+          end.getMaxX() <= note.getWidth() && end.getMaxY() <= note.getHeight(),
+          "The final word fits inside the note");
+    } catch (BadLocationException impossible) {
+      throw new AssertionError(impossible);
+    }
   }
 
   private static void hover(Component component) {

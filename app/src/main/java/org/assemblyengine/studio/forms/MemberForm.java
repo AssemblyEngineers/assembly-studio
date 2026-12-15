@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.forms.MemberInputs.suffix;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.FocusAdapter;
@@ -1770,7 +1771,13 @@ public final class MemberForm extends StudioPanel {
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
     header.setOpaque(false);
     header.add(top, BorderLayout.CENTER);
-    if (remove != null) header.add(remove, BorderLayout.LINE_END);
+    if (remove != null) {
+      // GridLayout measures the button even while it is hidden, so showing it cannot move the row.
+      var slot = new StudioPanel(new GridLayout(1, 1));
+      slot.setOpaque(false);
+      slot.add(remove);
+      header.add(slot, BorderLayout.LINE_END);
+    }
     header.setName("shape-actions-" + id.member() + "-" + id.row());
     var row =
         new StudioPanel() {
@@ -1808,11 +1815,13 @@ public final class MemberForm extends StudioPanel {
     row.setName("shape-" + id.member() + "-" + id.row() + "-" + id.field());
     focusTargets.putIfAbsent(m.name(), row);
     var editor = shapeEditor(m, id, name, geometry, footprint, inputs);
+    var presentation = p(m);
+    FormGuidance.describeShape(row, editor, presentation);
     editor.setAlignmentX(Component.LEFT_ALIGNMENT);
     inputs.trackEdits(editor, m);
     row.add(editor);
     row.add(refusalRow(id, true));
-    trackTree(row, m, id.row(), id, besideDescription(p(m)));
+    trackTree(row, m, id.row(), id, besideDescription(presentation));
     addShapeRecordFields(row, m, id, record);
     shapeRows.put(id, row);
     addressTargets.put(id, row);
