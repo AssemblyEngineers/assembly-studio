@@ -9,12 +9,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 
 /// A stable service handle that can connect or disconnect a live server.
 public final class LanguageServerSession implements LanguageServer {
   private final java.util.function.Supplier<EngineTimer> timers;
+  // A save worker and its tab can outlive the Engine connection that was open when it started.
+  private final SavedDocumentWrites written = new SavedDocumentWrites();
   private volatile LanguageServer delegate = new UnavailableLanguageServer();
   private final Map<Path, String> documents = new LinkedHashMap<>();
   private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
@@ -95,7 +98,8 @@ public final class LanguageServerSession implements LanguageServer {
       // rather than working in the same site beside it. Closing only queues the shutdown.
       retainAndClose(old);
       var selected = List.copyOf(argv);
-      var next = new LiveLanguageServer(selected, cwd, environment, retained, timers.get());
+      var next =
+          new LiveLanguageServer(selected, cwd, environment, retained, timers.get(), written);
       documents.forEach(next::openDocument);
       unsubscribe.run();
       replaceConnection(next, selected);
@@ -252,6 +256,23 @@ public final class LanguageServerSession implements LanguageServer {
   @Override
   public synchronized void saveDocument(Path p, String savedText) {
     delegate.saveDocument(p, savedText);
+  }
+
+  @Override
+  public SavedDocumentWrites savedDocumentWrites() {
+    return written;
+  }
+
+  @Override
+  public synchronized void publishDocumentSave(Path file, String text) {
+    delegate.publishDocumentSave(file, text);
+  }
+
+  CompletableFuture<Void> watchedBatchProcessedForTest(
+      BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>> listener) {
+    if (!(delegate instanceof LiveLanguageServer live))
+      throw new IllegalStateException("No live site watcher");
+    return live.watchedBatchProcessedForTest(listener);
   }
 
   @Override

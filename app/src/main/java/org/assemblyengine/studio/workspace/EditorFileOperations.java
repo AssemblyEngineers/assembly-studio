@@ -95,10 +95,10 @@ final class EditorFileOperations {
         outcome -> finishSave(tab, snapshot.document(), outcome, done));
   }
 
-  private static SaveOutcome write(
-      Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) {
-    try {
+  private SaveOutcome write(Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) {
+    try (var recording = lsp.savedDocumentWrites().beginWrite(snapshot.document().path())) {
       var conflict = snapshot.write(approved).orElse(null);
+      if (conflict == null) recording.saved(snapshot.text());
       return new SaveOutcome(
           file,
           conflict == null ? SaveResult.SAVED : SaveResult.CONFLICT,
@@ -120,7 +120,7 @@ final class EditorFileOperations {
     tab.saving(false);
     if (outcome.result() == SaveResult.SAVED) {
       tab.buffer.saved(outcome.snapshot());
-      lsp.saveDocument(outcome.path(), outcome.snapshot());
+      lsp.publishDocumentSave(outcome.path(), outcome.snapshot());
     }
     // Save acknowledges the text that reached disk. Typing can continue during the write.
     document.setText(tab.buffer.liveText());

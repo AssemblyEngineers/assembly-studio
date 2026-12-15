@@ -32,6 +32,17 @@ public interface LanguageServer extends AutoCloseable {
   /// report of those same bytes is known as Studio's own write rather than a change on disk.
   default void saveDocument(Path file, String savedText) {}
 
+  /// The site-scoped record of disk writes shared by the editor and the Engine watcher.
+  default SavedDocumentWrites savedDocumentWrites() {
+    return SavedDocumentWrites.UNTRACKED;
+  }
+
+  /// Reports a tracked write when the editor publishes its save. The file identifies the open
+  /// buffer, which may have a different path from the disk target.
+  default void publishDocumentSave(Path file, String text) {
+    saveDocument(file, text);
+  }
+
   /// Reports disk changes to the language service.
   default void watchedFilesChanged() {}
 

@@ -18,6 +18,7 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JComponent;
@@ -33,6 +34,7 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.SiteWatchTestSupport;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -460,53 +462,60 @@ class SolveAndCheckpointReviewLiveTest {
     return (javax.swing.AbstractButton) ExtensionUiFixture.named(view, "workspaceSolve");
   }
 
-  /// Studio's own save reaches the site watcher about a second later as a change to the file. Those
-  /// are the bytes Studio wrote, so no second design check starts. A change from outside still
-  /// reloads the unmodified buffer, and so does a later outside change back to the saved text.
+  /// A disk event can reach the Engine watcher before the editor publishes that its save finished.
   @Test
   void studiosOwnSaveStartsNoSecondCheckButAnOutsideChangeStillArrives() throws Exception {
     open(Theme.DARK);
-    awaitQuiet();
-    SwingUtilities.invokeAndWait(
-        () -> ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Saved\n", 0));
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveDesignFiles(saved -> {}));
-    await(
-        () -> edt(() -> !view.editorPanel().hasUnsavedDesignFiles()),
-        () -> "The save did not finish: " + state());
-    awaitQuiet();
     var grade = site.resolve("grade.ae");
+    var watched = SiteWatchTestSupport.nextObservation(engine, grade);
+    await(engine::designCurrent, () -> "The original source was not checked: " + state());
+    long priorCompile =
+        engine.completedDesignCheck().map(LanguageServer.DesignCheck::compile).orElse(-1L);
+    var deliver = new CompletableFuture<Runnable>();
+    long edited =
+        edt(() -> {
+          view.editorPanel().saveDeliveryForTest(deliver::complete);
+          long previous = engine.designCheckRevision();
+          ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Saved\n", 0);
+          long requested = engine.designCheckRevision();
+          assertTrue(requested > previous, "The edit must request a check");
+          return requested;
+        });
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveDesignFiles(saved -> {}));
+
+    Runnable publish = deliver.get(15, TimeUnit.SECONDS);
+    try {
+      assertFalse(watched.get(15, TimeUnit.SECONDS), "The watcher forwarded Studio's own save");
+      await(
+          () ->
+              engine.designCurrent()
+                  && engine
+                      .completedDesignCheck()
+                      .filter(check -> check.compile() > priorCompile)
+                      .isPresent(),
+          () -> "The edited source was not checked before save publication: " + state());
+      assertEquals(edited, engine.designCheckRevision(), "The watcher rechecked Studio's own save");
+    } finally {
+      SwingUtilities.invokeAndWait(publish);
+    }
+    assertEquals(edited + 1, engine.designCheckRevision(), "The save must request a check");
+    assertFalse(edt(() -> view.editorPanel().hasUnsavedDesignFiles()));
     String saved = Files.readString(grade);
     assertTrue(saved.startsWith("# Saved\n"));
-    assertWatcherDoesNotRecheckOwnSave();
+    await(engine::designCurrent, () -> "The save check did not settle: " + state());
+    assertEquals(edited + 1, engine.designCheckRevision(), "The results started another check");
 
-    String outside = saved + "# Outside\n";
-    Files.writeString(grade, outside);
-    await(
-        () -> edt(() -> view.editorPanel().currentText().equals(outside)),
-        () -> "The outside change did not reach the editor: " + state());
-    Files.writeString(grade, saved);
-    await(
-        () -> edt(() -> view.editorPanel().currentText().equals(saved)),
-        () -> "The outside change back to the saved text did not reach the editor: " + state());
+    changeGradeOutsideStudio(grade, saved + "# Outside\n");
+    changeGradeOutsideStudio(grade, saved);
   }
 
-  private void assertWatcherDoesNotRecheckOwnSave() throws Exception {
-    // Keep observing for the watcher's polling window, and catch even a check that ends quickly.
-    var revision = engine.elementsRevision();
-    var checkStarted = new CountDownLatch(1);
-    Runnable unsubscribe =
-        engine.onChange(() -> {
-          if (engine.checkingDesign()) checkStarted.countDown();
-        });
-    try {
-      assertFalse(engine.checkingDesign(), "Studio's own save started a second design check");
-      assertFalse(
-          checkStarted.await(4, TimeUnit.SECONDS),
-          "Studio's own save started a second design check");
-      assertEquals(revision, engine.elementsRevision(), "the watcher must not request a check");
-    } finally {
-      unsubscribe.run();
-    }
+  private void changeGradeOutsideStudio(Path grade, String text) throws Exception {
+    var forwarded = SiteWatchTestSupport.nextForwardedChange(engine, grade);
+    Files.writeString(grade, text);
+    await(
+        () -> edt(() -> view.editorPanel().currentText().equals(text)),
+        () -> "The outside change did not reach the editor: " + state());
+    forwarded.get(15, TimeUnit.SECONDS);
   }
 
   /// Solve again replaces the outdated result still in Review. Reject clears the replacement and

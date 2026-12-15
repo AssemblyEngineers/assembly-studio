@@ -41,6 +41,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
@@ -152,6 +153,7 @@ public final class LiveLanguageServer implements LanguageServer {
     // The ids in `pending` of background requests.
     final Set<Long> background = ConcurrentHashMap.newKeySet();
     final CompletableFuture<Void> exitWritten = new CompletableFuture<>();
+    final CompletableFuture<Void> watchesRegistered = new CompletableFuture<>();
     volatile Process process;
     // Completes once the process and its descendants have ended, or at once if none started.
     final CompletableFuture<Void> ended = new CompletableFuture<>();
@@ -198,8 +200,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final AtomicLong designSourceRevision = new AtomicLong();
   private final AtomicLong ids = new AtomicLong();
   private final Map<Path, Doc> docs = new LinkedHashMap<>();
-  // The SHA-256 of what Studio last saved to each open design file, by absolute path.
-  private final Map<Path, byte[]> written = new ConcurrentHashMap<>();
+  private final SavedDocumentWrites written;
   private final Map<String, List<Diagnostic>> findings = new LinkedHashMap<>();
   // The open document each file's findings were made from, where the engine said which version.
   private final Map<String, FindingsSource> findingsSources = new HashMap<>();
@@ -244,6 +245,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private final List<String> errors = new ArrayList<>();
   private volatile Process process;
   private volatile SiteWatcher watcher;
+  private volatile BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>>
+      watchedBatchProcessed = (observed, forwarded) -> {};
   private volatile State state = State.RELOADING;
   private volatile Exit exit;
   private final ContextSelection inputs;
@@ -363,7 +366,26 @@ public final class LiveLanguageServer implements LanguageServer {
       Map<String, String> environment,
       LanguageContext inherited,
       EngineTimer timer) {
-    this(argv, cwd, environment, inherited, Clock.systemUTC(), ProcessBuilder::start, null, timer);
+    this(argv, cwd, environment, inherited, timer, new SavedDocumentWrites());
+  }
+
+  LiveLanguageServer(
+      List<String> argv,
+      Path cwd,
+      Map<String, String> environment,
+      LanguageContext inherited,
+      EngineTimer timer,
+      SavedDocumentWrites written) {
+    this(
+        argv,
+        cwd,
+        environment,
+        inherited,
+        Clock.systemUTC(),
+        ProcessBuilder::start,
+        null,
+        timer,
+        written);
   }
 
   private LiveLanguageServer(
@@ -384,7 +406,15 @@ public final class LiveLanguageServer implements LanguageServer {
       ProcessStarter starter,
       LaunchDeadline launchDeadline) {
     this(
-        argv, cwd, environment, inherited, clock, starter, launchDeadline, EngineTimer.wallClock());
+        argv,
+        cwd,
+        environment,
+        inherited,
+        clock,
+        starter,
+        launchDeadline,
+        EngineTimer.wallClock(),
+        new SavedDocumentWrites());
   }
 
   private LiveLanguageServer(
@@ -395,8 +425,10 @@ public final class LiveLanguageServer implements LanguageServer {
       Clock clock,
       ProcessStarter starter,
       LaunchDeadline launchDeadline,
-      EngineTimer timer) {
+      EngineTimer timer,
+      SavedDocumentWrites written) {
     this.timer = timer;
+    this.written = written;
     this.starter = starter;
     this.launchDeadline =
         launchDeadline != null
@@ -840,7 +872,7 @@ public final class LiveLanguageServer implements LanguageServer {
     StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
     Thread.ofVirtual().start(() -> read(p, target));
     Thread.ofVirtual().start(() -> stderr(p, epoch));
-    Thread.ofVirtual().start(() -> watchSite(p, epoch));
+    Thread.ofVirtual().start(() -> watchSite(p, target));
     Thread.ofVirtual()
         .start(() -> {
           try {
@@ -955,12 +987,16 @@ public final class LiveLanguageServer implements LanguageServer {
         });
   }
 
-  private void watchSite(Process p, long epoch) {
+  private void watchSite(Process p, Transport target) {
+    long epoch = target.epoch;
     try {
       var active =
           new SiteWatcher(
               site,
-              reported -> watchedSiteChanges(reported, epoch),
+              reported -> {
+                watchedSiteChanges(reported, epoch);
+                if (reported.isEmpty()) target.watchesRegistered.complete(null);
+              },
               () -> {
                 if (epoch == generation && p.isAlive()) kill(p);
               },
@@ -982,19 +1018,23 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
+  CompletableFuture<Void> watchedBatchProcessedForTest(
+      BiConsumer<List<Map<String, Object>>, List<Map<String, Object>>> listener) {
+    watchedBatchProcessed = listener;
+    return transport.watchesRegistered.copy();
+  }
+
   private void watchedSiteChanges(List<Map<String, Object>> reported, long epoch) {
     if (epoch != generation || !initialized || closed) return;
     if (reported.isEmpty()) {
-      watchedFilesChanged();
+      rescanSite(epoch);
       return;
     }
-    // Studio's own save arrives from the watcher later; the engine was told at save.
     var changes = reported.stream().filter(change -> !ownWrite(change)).toList();
-    if (changes.isEmpty()) return;
-    boolean sourceChanged = changes.stream().anyMatch(this::designSourceEvent);
-    if (sourceChanged) designSourceRevision.incrementAndGet();
-    reportWatchedChanges(changes);
-    if (sourceChanged) sourceListeners.forEach(Runnable::run);
+    if (!changes.isEmpty()
+        && !reportWatchedChanges(
+            changes, changes.stream().anyMatch(this::designSourceEvent), epoch)) return;
+    watchedBatchProcessed.accept(reported, changes);
   }
 
   private void stderr(Process p, long epoch) {
@@ -1809,15 +1849,22 @@ public final class LiveLanguageServer implements LanguageServer {
 
   @Override
   public void watchedFilesChanged() {
+    rescanSite(generation);
+  }
+
+  private void rescanSite(long epoch) {
     reportWatchedChanges(
         List.of(
             Map.of("uri", uri(Path.of("ae.lock")), "type", 2),
-            Map.of("uri", uri(Path.of("site.ae")), "type", 2)));
+            Map.of("uri", uri(Path.of("site.ae")), "type", 2)),
+        false,
+        epoch);
   }
 
   @Override
   public void watchedFileChanged(Path file, FileEvent event) {
-    reportWatchedChanges(List.of(Map.of("uri", uri(path(file)), "type", event.wire)));
+    reportWatchedChanges(
+        List.of(Map.of("uri", uri(path(file)), "type", event.wire)), false, generation);
   }
 
   private boolean designSourceEvent(Map<String, Object> change) {
@@ -1839,17 +1886,34 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private void reportWatchedChanges(List<Map<String, Object>> changes) {
-    if (!initialized || closed) return;
-    markStale();
-    notifyMessage("workspace/didChangeWatchedFiles", Map.of("changes", changes));
-    refreshForDesignCheck();
+  private boolean reportWatchedChanges(
+      List<Map<String, Object>> changes, boolean sourceChanged, long epoch) {
+    synchronized (this) {
+      // Disk classification can finish after the connection that observed it was replaced.
+      if (!currentConnection(epoch)) return false;
+      if (sourceChanged) designSourceRevision.incrementAndGet();
+      markStale();
+      notifyMessage("workspace/didChangeWatchedFiles", Map.of("changes", changes));
+    }
+    refreshElements(epoch, true);
+    if (sourceChanged && epoch == generation) sourceListeners.forEach(Runnable::run);
+    return true;
   }
 
   @Override
   public synchronized void saveDocument(Path file, String savedText) {
+    written.remember(site.resolve(path(file)), savedText);
+    publishDocumentSave(file, savedText);
+  }
+
+  @Override
+  public SavedDocumentWrites savedDocumentWrites() {
+    return written;
+  }
+
+  @Override
+  public synchronized void publishDocumentSave(Path file, String text) {
     Path p = path(file);
-    written.put(site.resolve(p).normalize(), sha256(savedText));
     markStale();
     if (initialized && docs.containsKey(p))
       queueDocument(
@@ -1862,34 +1926,9 @@ public final class LiveLanguageServer implements LanguageServer {
     refreshForDesignCheck();
   }
 
-  /// Whether a watcher report is only Studio's own save arriving late: the file holds exactly the
-  /// bytes Studio last wrote there. Any other content ends that record, so a later outside change,
-  /// even back to the saved text, is reported.
   private boolean ownWrite(Map<String, Object> change) {
-    if (Objects.equals(change.get("type"), FileEvent.DELETED.wire)) return false;
     var file = Path.of(URI.create((String) change.get("uri"))).toAbsolutePath().normalize();
-    var saved = written.get(file);
-    if (saved == null) return false;
-    try {
-      if (java.security.MessageDigest.isEqual(
-          saved, sha256(java.nio.file.Files.readAllBytes(file)))) return true;
-    } catch (IOException unreadable) {
-      // Whatever is there now is not what Studio wrote.
-    }
-    written.remove(file, saved);
-    return false;
-  }
-
-  private static byte[] sha256(String text) {
-    return sha256(text.getBytes(StandardCharsets.UTF_8));
-  }
-
-  private static byte[] sha256(byte[] bytes) {
-    try {
-      return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-    } catch (java.security.NoSuchAlgorithmException missing) {
-      throw new IllegalStateException(missing);
-    }
+    return written.isEcho(site, file, Objects.equals(change.get("type"), FileEvent.DELETED.wire));
   }
 
   @Override
