@@ -5,6 +5,7 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.FocusAdapter;
@@ -14,6 +15,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.AbstractAction;
@@ -105,12 +108,14 @@ final class AllFindings {
       };
   private final Popover popover;
   private List<Row> rows = List.of();
+  private Filter shownFilter;
   private List<Finding> live = List.of();
   private Finding selected;
   private Consumer<Finding> selection = f -> {};
   private Consumer<Finding> showInView = f -> {};
   private Consumer<List<Finding>> shown = f -> {};
   private Runnable reviewChanged = () -> {};
+  private BooleanSupplier comparingFixes = () -> false;
   private boolean updating;
   private JComponent shownAt;
   // The drawer tab the findings live in once a workspace docks them; null keeps the popover.
@@ -164,8 +169,9 @@ final class AllFindings {
     return new WrapRow(gap, heading, query, filter, fixActions, counts);
   }
 
-  void reviewActions(Consumer<String> run, Runnable changed) {
+  void reviewActions(Consumer<String> run, Runnable changed, BooleanSupplier comparing) {
     reviewChanged = changed;
+    comparingFixes = comparing;
     configureReviewAction(reviewFixes, FindingFixPresenter.REVIEW, run);
     configureReviewAction(closeFixes, FindingFixPresenter.CLOSE, run);
     fixActions.setVisible(!site.isDemo());
@@ -195,10 +201,12 @@ final class AllFindings {
         list,
         row -> {
           var f = row.finding();
-          String title = FindingCopy.title(f);
+          String headline = FindingCopy.headline(f);
+          String title =
+              FindingCopy.unlistedBlock(f.diagnostic()) ? headline : FindingCopy.title(f);
           String place = place(row);
           return new ListRows.Cell(
-              FindingCopy.headline(f),
+              headline,
               place,
               Icons.get(
                   SeverityStyle.iconName(f), StudioTheme.px("icon-sm"), SeverityStyle.textToken(f)),
@@ -244,10 +252,7 @@ final class AllFindings {
     list.addListSelectionListener(e -> {
       if (!updating && !e.getValueIsAdjusting()) {
         var row = list.getSelectedValue();
-        if (row != null) {
-          selected = row.finding();
-          selection.accept(selected);
-        }
+        if (row != null) choose(row.finding());
         renderDetail(row);
         reviewChanged.run();
       }
@@ -276,6 +281,8 @@ final class AllFindings {
     if (heading.getParent() != null) heading.getParent().remove(heading);
     int pad = StudioTheme.px("space-8");
     panel.setBorder(Ui.pad(pad, StudioTheme.px("space-12"), pad, StudioTheme.px("space-12")));
+    // Leave room for a second line of detail actions in a short drawer.
+    ((BorderLayout) panel.getLayout()).setVgap(StudioTheme.px("space-4"));
     body.removeAll();
     body.setLayout(new GridLayout(1, 2, StudioTheme.px("space-12"), 0));
     body.add(scroll);
@@ -384,20 +391,44 @@ final class AllFindings {
   }
 
   private void filterRows() {
-    updating = true;
-    var old = list.getSelectedValue();
     var scope = filter();
     var visible =
         rows.stream()
             .filter(r -> scope.sources() == 0 || r.live() == (scope.sources() == 1))
             .filter(r -> scope.words().isEmpty() || matches(r, scope.words()))
             .toList();
-    list.setListData(visible.toArray(Row[]::new));
-    if (docked == null) list.setVisibleRowCount(Math.clamp(visible.size(), 1, MAX_ROWS));
-    int index = visible.indexOf(old);
-    if (!visible.isEmpty()) list.setSelectedIndex(Math.max(0, index));
-    var selectedRow = list.getSelectedValue();
-    selected = selectedRow == null ? null : selectedRow.finding();
+    showRows(scope, visible);
+    showCounts(visible);
+    renderDetail(list.getSelectedValue());
+    showEmptyState(visible.isEmpty());
+    reviewChanged.run();
+  }
+
+  private void showRows(Filter scope, List<Row> visible) {
+    // A new filter starts a fresh walk. Loading the first unfiltered results may introduce a
+    // detail, but changing the filter must leave the first match for Next finding to select.
+    boolean sameFilter = scope.equals(shownFilter);
+    boolean firstResults =
+        (shownFilter == null || sameFilter)
+            && scope.sources() == 0
+            && scope.words().isEmpty()
+            && list.getModel().getSize() == 0;
+    int index = sameFilter ? visible.indexOf(list.getSelectedValue()) : -1;
+    updating = true;
+    try {
+      list.setListData(visible.toArray(Row[]::new));
+      if (docked == null) list.setVisibleRowCount(Math.clamp(visible.size(), 1, MAX_ROWS));
+      if (index >= 0) list.setSelectedIndex(index);
+      else if (firstResults && !visible.isEmpty()) list.setSelectedIndex(0);
+      var row = list.getSelectedValue();
+      selected = row == null ? null : row.finding();
+      shownFilter = scope;
+    } finally {
+      updating = false;
+    }
+  }
+
+  private void showCounts(List<Row> visible) {
     var totals = Findings.counts(visible.stream().map(Row::finding).toList());
     counts.removeAll();
     totals.forEach((severity, n) -> {
@@ -414,18 +445,16 @@ final class AllFindings {
                 }));
       }
     });
-    updating = false;
-    renderDetail(list.getSelectedValue());
-    if (docBody != null) {
-      emptyTitle.setText(rows.isEmpty() ? "No findings" : "No findings match");
-      emptyMessage.setText(
-          rows.isEmpty()
-              ? "The engine has nothing to report for this site."
-              : "Clear the filter or show live and saved findings.");
-      ((java.awt.CardLayout) docBody.getLayout())
-          .show(docBody, visible.isEmpty() ? "empty" : "rows");
-    }
-    reviewChanged.run();
+  }
+
+  private void showEmptyState(boolean empty) {
+    if (docBody == null) return;
+    emptyTitle.setText(rows.isEmpty() ? "No findings" : "No findings match");
+    emptyMessage.setText(
+        rows.isEmpty()
+            ? "The engine has nothing to report for this site."
+            : "Clear the filter or show live and saved findings.");
+    ((CardLayout) docBody.getLayout()).show(docBody, empty ? "empty" : "rows");
   }
 
   private boolean matches(Row row, String words) {
@@ -491,6 +520,8 @@ final class AllFindings {
   }
 
   private void renderDetail(Row row) {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    if (focus != null && SwingUtilities.isDescendingFrom(focus, detail)) focusList();
     detail.removeAll();
     detailCard = row == null ? null : createDetailCard(row);
     if (detailCard != null) detail.add(detailCard.column(), BorderLayout.NORTH);
@@ -517,7 +548,8 @@ final class AllFindings {
     }
     var messagePanel = new DesignMessagePanel(message);
     messagePanel.addActionFocusListener(revealDetailAction);
-    if (!message.text().contains(f.message())) messagePanel.toggleDetails();
+    if (!FindingCopy.unlistedBlock(f.diagnostic()) && !message.text().contains(f.message()))
+      messagePanel.toggleDetails();
     var column = Ui.column(StudioTheme.px("space-6"), messagePanel);
     if (!f.cells().isEmpty()) {
       var show = Buttons.quiet("Show in view", Buttons.Height.COMPACT);
@@ -621,12 +653,18 @@ final class AllFindings {
   boolean select(Finding finding) {
     for (var r : rows)
       if (r.finding().equals(finding)) {
-        selected = finding;
-        selection.accept(finding);
+        boolean alreadySelected = Objects.equals(list.getSelectedValue(), r);
         list.setSelectedValue(r, true);
+        if (alreadySelected || list.isSelectionEmpty()) choose(finding);
         return true;
       }
     return false;
+  }
+
+  private void choose(Finding finding) {
+    selected = finding;
+    // The comparison moves between proposed edits while the working preview keeps its subject.
+    if (!comparingFixes.getAsBoolean()) selection.accept(finding);
   }
 
   Finding selectedFinding() {
@@ -672,7 +710,7 @@ final class AllFindings {
   }
 
   JComponent listFocusTarget() {
-    return list.isSelectionEmpty() ? query : list;
+    return list.getModel().getSize() == 0 ? query : list;
   }
 
   static boolean dismissIfOpen(boolean open, Runnable dismiss) {
@@ -685,8 +723,7 @@ final class AllFindings {
     if (docked != null) {
       refresh();
       reveal.run();
-      SwingUtilities.invokeLater(
-          () -> (list.isSelectionEmpty() ? (JComponent) filter : list).requestFocusInWindow());
+      SwingUtilities.invokeLater(() -> listFocusTarget().requestFocusInWindow());
       return;
     }
     if (dismissIfOpen(popover.isOpen(), popover::dismiss)) return;
@@ -694,7 +731,7 @@ final class AllFindings {
     if (!status.isShowing()) return;
     var anchor = findAnchor(status);
     shownAt = anchor == null ? status : anchor;
-    popover.showAt(shownAt, list.isSelectionEmpty() ? filter : list);
+    popover.showAt(shownAt, listFocusTarget());
     refit();
   }
 

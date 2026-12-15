@@ -35,7 +35,21 @@ final class FindingFixComparison extends StudioPanel {
   private final JButton source = Buttons.secondary("Open source", Buttons.Height.COMPACT);
   private final JButton close = Buttons.quiet("Close fix review", Buttons.Height.COMPACT);
   private final Content body = new Content();
-  private final JScrollPane scroll = new JScrollPane(body);
+  private final JScrollPane scroll =
+      new JScrollPane(body) {
+        @Override
+        public void doLayout() {
+          var insets = getInsets();
+          // Measure wrapped names and paths before Swing decides whether the column scrolls.
+          int width =
+              getWidth()
+                  - insets.left
+                  - insets.right
+                  - getVerticalScrollBar().getPreferredSize().width;
+          body.fitWidth(Math.max(1, width));
+          super.doLayout();
+        }
+      };
   private Display displayed;
 
   FindingFixComparison(Consumer<String> run) {
@@ -88,16 +102,19 @@ final class FindingFixComparison extends StudioPanel {
       Finding finding,
       FindingFixReview.Row row,
       FindingFixReview.Update update,
+      String reviewedElement,
+      String previewContext,
       String applyReason,
       String sourceReason) {
     availability(applyReason, sourceReason);
-    var next = new Display(finding, row, update.message());
+    var next =
+        new Display(finding, row, update.busy(), update.message(), reviewedElement, previewContext);
     if (Objects.equals(displayed, next)) return;
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     boolean reading = focus != null && SwingUtilities.isDescendingFrom(focus, body);
     body.removeAll();
-    if (row == null) showWithoutOffer(finding, update);
-    else showOffer(row);
+    if (row == null) showWithoutOffer(finding, update, previewContext);
+    else showOffer(row, reviewedElement, previewContext);
     if (update.message() != null) body.add(note(update.message()));
     displayed = next;
     body.revalidate();
@@ -106,27 +123,45 @@ final class FindingFixComparison extends StudioPanel {
     if (reading) focusControls();
   }
 
-  private void showWithoutOffer(Finding finding, FindingFixReview.Update update) {
+  private void showWithoutOffer(
+      Finding finding, FindingFixReview.Update update, String previewContext) {
     body.add(Ui.heading("Review fixes"));
     if (finding != null) {
       body.add(path(finding.diagnostic().file()));
-      if (update.message() == null) body.add(note("This finding has no fix in this review."));
+      showPreviewContext(previewContext);
+      if (!update.busy() && update.message() == null)
+        body.add(note("This finding has no fix in this review."));
     } else if (update.message() == null) {
       body.add(note("Select a live finding in the drawer."));
     }
   }
 
-  private void showOffer(FindingFixReview.Row row) {
+  private void showOffer(FindingFixReview.Row row, String reviewedElement, String previewContext) {
     var title =
         Prose.of(
             row.applicable() ? FindingCopy.plain(row.title()) : "Fix unavailable", "text-primary");
     title.setFont(StudioTheme.font("ui-title"));
     title.setFocusable(false);
     body.add(title);
+    if (reviewedElement != null) {
+      var target = Prose.small("Edit in " + reviewedElement, "text-primary");
+      target.setName("findingFixTarget");
+      target.setFocusable(false);
+      body.add(target);
+    }
     body.add(path(row.diagnostic().file()));
+    showPreviewContext(previewContext);
     if (row.reason() != null) body.add(note(row.reason()));
     if (row.conflictReason() != null) body.add(note(row.conflictReason()));
     for (var snippet : row.snippets()) body.add(change(snippet));
+  }
+
+  private void showPreviewContext(String text) {
+    if (text == null) return;
+    var context = note(text);
+    context.setName("findingFixPreviewContext");
+    context.setFocusable(false);
+    body.add(context);
   }
 
   private static Prose path(String file) {
@@ -193,9 +228,17 @@ final class FindingFixComparison extends StudioPanel {
     pair.add(value, cell);
   }
 
-  private record Display(Finding finding, FindingFixReview.Row row, String message) {}
+  private record Display(
+      Finding finding,
+      FindingFixReview.Row row,
+      boolean checking,
+      String message,
+      String reviewedElement,
+      String previewContext) {}
 
   private static final class Content extends StudioPanel implements Scrollable {
+    private int textWidth;
+
     Content() {
       setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
       int edge = StudioTheme.px("space-12");
@@ -208,7 +251,18 @@ final class FindingFixComparison extends StudioPanel {
       if (getComponentCount() > 0)
         super.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-6")));
       if (component instanceof JComponent part) part.setAlignmentX(LEFT_ALIGNMENT);
+      if (component instanceof Prose prose) prose.setWidthHint(textWidth);
       return super.add(component);
+    }
+
+    void fitWidth(int width) {
+      var insets = getInsets();
+      int available = Math.max(1, width - insets.left - insets.right);
+      if (textWidth == available) return;
+      textWidth = available;
+      for (var child : getComponents())
+        if (child instanceof Prose prose) prose.setWidthHint(textWidth);
+      invalidate();
     }
 
     @Override

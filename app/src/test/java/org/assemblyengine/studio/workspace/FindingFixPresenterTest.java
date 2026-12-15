@@ -16,11 +16,13 @@ import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyEvent;
+import java.awt.geom.Rectangle2D;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
@@ -28,14 +30,21 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.api.AfterEach;
@@ -43,11 +52,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class FindingFixPresenterTest {
-  private static final Path FIRST = Path.of("repairs/first.ae");
-  private static final Path SECOND = Path.of("repairs/second.ae");
-  private static final Path EXCLUDED = Path.of("repairs/third.ae");
+  private static final Path FIRST = Path.of("repairs/east/piers.ae");
+  private static final Path SECOND = Path.of("repairs/west/piers.ae");
+  private static final Path EXCLUDED = Path.of("repairs/yonder/piers.ae");
   private static final Path OTHER = Path.of("spare.ae");
   private static final Path SITE_FILE = Path.of("site.ae");
+  private static final String FIRST_ELEMENT = "east_edge_" + "viaduct_".repeat(14) + "north";
   private static final Dimension COMPACT = new Dimension(960, 640);
 
   @TempDir Path temporary;
@@ -70,11 +80,21 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(review.isEnabled());
       query().setText("repairs/");
+    });
+    startReadyReview(() -> {
+      assertNull(view.allFindings().selectedLiveFinding());
+      query().setText("no matching finding");
+      assertFalse(review.isEnabled());
+      query().setText("repairs/");
+      assertTrue(review.isEnabled(), review::getToolTipText);
+
       sources().setSelectedItem("Saved");
       assertFalse(review.isEnabled());
       sources().setSelectedItem("Live and saved");
-      assertTrue(review.isEnabled());
-      review.doClick();
+      assertTrue(review.isEnabled(), review::getToolTipText);
+      assertEquals(3, view.allFindings().navigable().size());
+      assertNull(view.allFindings().selectedLiveFinding());
+      review.doClick(0);
     });
     awaitOffer();
     SwingUtilities.invokeAndWait(this::inspectFilteredRows);
@@ -106,6 +126,132 @@ class FindingFixPresenterTest {
     assertEquals("repairs/", query().getText());
   }
 
+  @Test
+  void filteringStartsAtTheFirstMatchAndReviewKeepsTheWorkingPreview() throws Exception {
+    open();
+    SwingUtilities.invokeAndWait(() -> {
+      focus.move(query());
+      query().setText("repairs/");
+      assertNull(view.allFindings().selectedLiveFinding());
+      press("go.next-finding");
+    });
+    awaitWorkingSource(FIRST, FIRST_ELEMENT);
+    SwingUtilities.invokeAndWait(() -> {
+      assertConciseBlockFinding();
+      press("go.next-finding");
+    });
+    awaitWorkingSource(SECOND, "west_edge");
+    awaitState(
+        () -> textVisible(view.view3dPane(), "Unlisted block in west_edge"),
+        "the working preview notice");
+
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    awaitOffer();
+    SwingUtilities.invokeAndWait(this::checkComparisonContext);
+    ReviewScreenshotTest.shootEveryTheme("fix-review-working-preview-960x640", view, COMPACT);
+    SwingUtilities.invokeAndWait(this::assertWrappedTarget);
+
+    SwingUtilities.invokeAndWait(() -> reviewButton(FindingFixPresenter.SOURCE).doClick(0));
+    awaitWorkingSource(FIRST, FIRST_ELEMENT);
+    SwingUtilities.invokeAndWait(() -> assertFalse(view.editorPanel().comparing()));
+  }
+
+  private void assertConciseBlockFinding() {
+    var drawer = view.allFindings().surface();
+    var title = namedText(drawer, "designMessageText");
+    assertEquals("Unlisted block in " + FIRST_ELEMENT, title.getText());
+    assertFalse(title.getText().contains("selected registry"));
+    var details = WorkspaceTestSupport.component(drawer, JToggleButton.class);
+    assertFalse(details.isSelected());
+    details.doClick(0);
+    assertEquals(
+        FindingCopy.details(view.allFindings().selectedLiveFinding()),
+        namedText(drawer, "designMessageRaw").getText());
+    assertTrue(textVisible(view.editorPanel(), "Use minecraft:stone"));
+  }
+
+  @Test
+  void aFixWithoutAKnownDeclarationShowsItsFullPathAndExactRange() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var diagnostic =
+          new Diagnostic(FIRST.toString(), 2, 4, 7, 1, "AE1001", null, null, "Unexpected text.");
+      var edit =
+          new FindingFix.Snippet(new Range(new Position(2, 4), new Position(2, 7)), "bad", "");
+      var row = new FindingFixReview.Row(diagnostic, "Remove text", List.of(edit), List.of(), null);
+      var comparison = new FindingFixComparison(id -> {});
+      comparison.show(
+          Findings.fromDiagnostic(diagnostic),
+          row,
+          new FindingFixReview.Update(List.of(row), false, null),
+          null,
+          "Preview selection stays on west_edge in " + SECOND + ".",
+          null,
+          null);
+      assertNull(namedText(comparison, "findingFixTarget"));
+      assertEquals(FIRST.toString(), namedText(comparison, "findingFixPath").getText());
+      assertTrue(textVisible(comparison, "Line 3, columns 5 to 7"));
+    });
+  }
+
+  private void checkComparisonContext() {
+    assertFixPath(SECOND);
+    assertFalse(textVisible(comparison(), "Preview selection stays on"));
+    var camera = view.view3dPane().camera();
+    var sizes = view.dockHost().sizes();
+    var drawer = view.allFindings().surface();
+    focus.move(WorkspaceTestSupport.component(drawer, JToggleButton.class));
+    press("go.prev-finding");
+    assertEquals(WorkspaceTestSupport.component(drawer, JList.class), focus.getFocusOwner());
+    assertFixPath(FIRST);
+    assertEquals("Edit in " + FIRST_ELEMENT, namedText(comparison(), "findingFixTarget").getText());
+    assertEquals(FIRST.toString(), namedText(comparison(), "findingFixPath").getText());
+    assertTrue(textVisible(comparison(), "Line 3, columns 11 to 27"));
+    assertTrue(textVisible(comparison(), "Preview selection stays on west_edge in " + SECOND));
+    assertEquals(
+        "Unlisted block in west_edge", namedText(view.view3dPane(), "designMessageText").getText());
+    assertEquals("west_edge", view.selectedElementForTest());
+    assertEquals(SECOND, view.editorPanel().currentFile());
+    assertEquals(camera, view.view3dPane().camera());
+    assertEquals(sizes, view.dockHost().sizes());
+    press("go.next-finding");
+    assertFixPath(SECOND);
+    assertEquals("Edit in west_edge", namedText(comparison(), "findingFixTarget").getText());
+    assertFalse(textVisible(comparison(), "Preview selection stays on"));
+    press("go.prev-finding");
+    assertFixPath(FIRST);
+  }
+
+  private void assertWrappedTarget() {
+    var target = namedText(comparison(), "findingFixTarget");
+    var path = namedText(comparison(), "findingFixPath");
+    assertTrue(target.getHeight() > target.getFontMetrics(target.getFont()).getHeight());
+    assertTrue(target.getY() + target.getHeight() <= path.getY());
+    var end = lastCharacter(target);
+    assertTrue(target.getVisibleRect().contains(end.getBounds()), () -> "Clipped target: " + end);
+  }
+
+  private static Rectangle2D lastCharacter(JTextComponent text) {
+    try {
+      return text.modelToView2D(text.getDocument().getLength() - 1);
+    } catch (BadLocationException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private void awaitWorkingSource(Path file, String element) throws Exception {
+    awaitState(
+        () ->
+            file.equals(view.editorPanel().currentFile())
+                && element.equals(view.selectedElementForTest()),
+        "working source for " + element,
+        20);
+  }
+
+  private static JTextComponent namedText(Component surface, String name) {
+    return (JTextComponent) ExtensionUiFixture.named(surface, name);
+  }
+
   private void openExcludedSourceAndReturnToReview() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       press("go.next-finding");
@@ -117,14 +263,12 @@ class FindingFixPresenterTest {
     SwingUtilities.invokeAndWait(() -> finishHandoff(SITE_FILE));
     awaitState(
         () -> EXCLUDED.equals(view.editorPanel().currentFile()), "the excluded finding source");
-    awaitState(
-        () -> view.unavailableReason(FindingFixPresenter.REVIEW) == null, "the source check");
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(view.editorPanel().comparing());
       assertEquals("repairs/", query().getText());
-      press(FindingFixPresenter.REVIEW);
-      press("go.prev-finding");
     });
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    SwingUtilities.invokeAndWait(() -> press("go.prev-finding"));
     awaitOffer();
     SwingUtilities.invokeAndWait(() -> assertFixPath(SECOND));
   }
@@ -279,17 +423,22 @@ class FindingFixPresenterTest {
     open();
     showFirstOffer();
     SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(
-          view.editorPanel().comparing(), "Keep the focused card until Findings gains focus");
-      focus.move(previewControl());
-      assertFalse(view.editorPanel().comparing());
-      focus.deliver();
-    });
+    var grant =
+        onEdt(() -> {
+          assertTrue(
+              view.editorPanel().comparing(), "Keep the focused card until Findings gains focus");
+          focus.move(previewControl());
+          assertFalse(view.editorPanel().comparing());
+          return focus.release();
+        });
     assertNull(onEdt(() -> view.editorPanel().openDesignText(FIRST).orElse(null)));
 
     showFirstOffer();
-    SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
+    SwingUtilities.invokeAndWait(() -> {
+      grant.run();
+      assertFirstFixStillPending();
+      beginHandoff(FindingFixPresenter.APPLY);
+    });
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.editorPanel().comparing());
       view.dispose();
@@ -302,9 +451,23 @@ class FindingFixPresenterTest {
   private void showFirstOffer() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       if (query().getText().isEmpty()) query().setText("repairs/");
-      view.run(FindingFixPresenter.REVIEW);
     });
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
     awaitOffer();
+  }
+
+  private void startReadyReview(Runnable start) throws Exception {
+    // Diagnostics and the initial tab can arrive before the check becomes eligible for fixes.
+    // Ask once, in the event thread turn which observes the same readiness as the real command.
+    awaitState(
+        () -> {
+          if (view.unavailableReason(FindingFixPresenter.REVIEW) != null) return false;
+          start.run();
+          assertTrue(view.editorPanel().comparing(), view.statusBar()::message);
+          return true;
+        },
+        "the design check to allow fix review",
+        20);
   }
 
   private void beginHandoff(String action) {
@@ -340,7 +503,7 @@ class FindingFixPresenterTest {
     open();
     SwingUtilities.invokeAndWait(() -> query().setText("repairs/"));
     checkComparisonOwnership();
-    SwingUtilities.invokeAndWait(() -> press(FindingFixPresenter.REVIEW));
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().selectedEditor().area().append("\n// Unsaved note\n"));
@@ -356,34 +519,38 @@ class FindingFixPresenterTest {
   }
 
   private void checkComparisonOwnership() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var editor = view.editorPanel();
-      var other = new DiffView("other.ae", "before", "after");
-      editor.reviewDiff(other);
-      assertEquals(
-          "Pause the open comparison to review fixes.",
-          view.unavailableReason(FindingFixPresenter.REVIEW));
-      view.run(FindingFixPresenter.REVIEW);
-      assertEquals(1, other.changeCount());
-      assertTrue(SwingUtilities.isDescendingFrom(other, editor));
-      editor.reviewDiff(null);
-      view.run(FindingFixPresenter.REVIEW);
-      assertTrue(editor.comparing());
-      editor.reviewDiff(null);
-      assertTrue(editor.comparing());
-      editor.reviewDiff(other);
-      assertTrue(SwingUtilities.isDescendingFrom(other, editor));
-      assertNotNull(view.unavailableReason(FindingFixPresenter.APPLY));
-      assertNotNull(view.unavailableReason(FindingFixPresenter.CLOSE));
-      editor.reviewDiff(null);
-    });
+    awaitState(
+        () -> {
+          if (view.unavailableReason(FindingFixPresenter.REVIEW) != null) return false;
+          var editor = view.editorPanel();
+          var other = new DiffView("other.ae", "before", "after");
+          editor.reviewDiff(other);
+          assertEquals(
+              "Pause the open comparison to review fixes.",
+              view.unavailableReason(FindingFixPresenter.REVIEW));
+          view.run(FindingFixPresenter.REVIEW);
+          assertEquals(1, other.changeCount());
+          assertTrue(SwingUtilities.isDescendingFrom(other, editor));
+          editor.reviewDiff(null);
+          view.run(FindingFixPresenter.REVIEW);
+          assertTrue(editor.comparing());
+          editor.reviewDiff(null);
+          assertTrue(editor.comparing());
+          editor.reviewDiff(other);
+          assertTrue(SwingUtilities.isDescendingFrom(other, editor));
+          assertNotNull(view.unavailableReason(FindingFixPresenter.APPLY));
+          assertNotNull(view.unavailableReason(FindingFixPresenter.CLOSE));
+          editor.reviewDiff(null);
+          return true;
+        },
+        "the initial design check to allow fix review",
+        20);
     assertTrue(onEdt(() -> view.editorPanel().openDesignText(FIRST).isEmpty()));
   }
 
   private void open() throws Exception {
     fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.createDirectories(fixture.site().resolve(FIRST).getParent());
-    design(FIRST, "east_edge", 2, "minecraft:stnoe");
+    design(FIRST, FIRST_ELEMENT, 2, "minecraft:stnoe");
     design(SECOND, "west_edge", 3, "minecraft:stnoe");
     design(EXCLUDED, "north_edge", 4, "missing_namespace:unknown_material");
     design(OTHER, "south_edge", 5, "minecraft:stnoe");
@@ -410,6 +577,7 @@ class FindingFixPresenterTest {
   }
 
   private void design(Path file, String name, int x, String block) throws Exception {
+    Files.createDirectories(fixture.site().resolve(file).getParent());
     Files.writeString(
         fixture.site().resolve(file),
         """
@@ -502,10 +670,15 @@ class FindingFixPresenterTest {
     }
 
     void deliver() {
+      release().run();
+    }
+
+    Runnable release() {
       var target = pending;
+      assertNotNull(target, "The captured focus request is still pending");
       pending = null;
       held = false;
-      if (target != null) move(target);
+      return () -> move(target);
     }
 
     @Override

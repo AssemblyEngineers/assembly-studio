@@ -1065,7 +1065,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private FindingFixPresenter createFindingFixes() {
-    return new FindingFixPresenter(site, findings, editor, dock, this, this::goToFindingSource);
+    return new FindingFixPresenter(
+        site, findings, editor, selection, dock, this, this::goToFindingSource);
   }
 
   private DockHost createDock() {
@@ -1616,7 +1617,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             },
             "Apply the engine’s fix to the working file.");
     return new DesignMessage(
-        message.kind(), message.text(), message.details(), fix, message.secondary());
+        message.kind(),
+        FindingCopy.unlistedBlock(finding.diagnostic())
+            ? FindingCopy.plain(finding.diagnostic().fixTitle())
+            : message.text(),
+        message.details(),
+        fix,
+        message.secondary());
   }
 
   private void openFinding(Findings.Finding f) {

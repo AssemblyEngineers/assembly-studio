@@ -323,7 +323,8 @@ final class DesignMessages {
     return address != null && inspector.messageInSelectionStrip(address.part());
   }
 
-  private static boolean belongsTo(LanguageServer.Element element, Diagnostic diagnostic) {
+  /// The engine can anchor a finding on the declaration line, outside the element's text range.
+  static boolean belongsTo(LanguageServer.Element element, Diagnostic diagnostic) {
     if (!element.path().equals(diagnostic.file())) return false;
     if (diagnostic.positioned())
       return element.contains(diagnostic) || element.first() == diagnostic.line();
@@ -375,11 +376,25 @@ final class DesignMessages {
     shown = key;
     primary = action;
     secondary = message == null ? null : message.secondary();
-    inspectorPanel = message == null ? null : new DesignMessagePanel(message);
+    inspectorPanel = message == null ? null : inspectorNotice(message, address, source);
     inspector.choiceRepair(choiceRepair(source, address));
     inspector.showDesignMessage(inspectorPanel, inStrip);
     var notice = viewportNotice(message, address, source);
     viewport.accept(inView ? notice : null);
+  }
+
+  private static DesignMessagePanel inspectorNotice(
+      DesignMessage message, DesignAddress address, Object source) {
+    if (address == null
+        || !(source instanceof Diagnostic diagnostic)
+        || !FindingCopy.unlistedBlock(diagnostic)) return new DesignMessagePanel(message);
+    return new DesignMessagePanel(
+        new DesignMessage(
+            message.kind(),
+            FindingCopy.MISSING_BLOCK,
+            message.details(),
+            message.action(),
+            message.secondary()));
   }
 
   /// A builder-facing stop reason gets a separate hint naming the affected setting.
@@ -418,9 +433,14 @@ final class DesignMessages {
     return titled(name(address == null ? null : members(address.element()), address), finding);
   }
 
-  /// "Unexpected @ in Area 1" for a stray character; other syntax titles already say where; every
-  /// other finding is "Area 1: title".
+  /// Names the element or setting when the problem needs it for context.
   private static String titled(String name, Findings.Finding finding) {
+    if (FindingCopy.unlistedBlock(finding.diagnostic())) {
+      var element = finding.diagnostic().namedPart();
+      return element == null || element.isBlank()
+          ? "Unlisted block"
+          : "Unlisted block in " + element;
+    }
     var title = FindingCopy.title(finding);
     if (FindingCopy.syntax(finding))
       return FindingCopy.namesCharacter(finding) && !name.isEmpty() ? title + " in " + name : title;

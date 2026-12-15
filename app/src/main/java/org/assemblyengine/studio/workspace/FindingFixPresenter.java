@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.ui.FocusReturn;
 
 /// Findings owns selection and filtering. This presenter holds the editor comparison and the
@@ -28,6 +30,7 @@ final class FindingFixPresenter implements AutoCloseable {
 
   private final AllFindings findings;
   private final EditorPanel editor;
+  private final ElementSelection selection;
   private final DockHost dock;
   private final ActionContext actions;
   private final Consumer<Finding> openSource;
@@ -36,6 +39,7 @@ final class FindingFixPresenter implements AutoCloseable {
   private final FindingFixComparison comparison;
   private final boolean demo;
   private final Runnable unsubscribe;
+  private final Runnable unsubscribeSelection;
   private final Timer focusWait = new Timer(FOCUS_WAIT_MILLIS, event -> focusTimedOut());
   private Session session;
 
@@ -43,11 +47,13 @@ final class FindingFixPresenter implements AutoCloseable {
       DemoSite site,
       AllFindings findings,
       EditorPanel editor,
+      ElementSelection selection,
       DockHost dock,
       ActionContext actions,
       Consumer<Finding> openSource) {
     this.findings = findings;
     this.editor = editor;
+    this.selection = selection;
     this.dock = dock;
     this.actions = actions;
     this.openSource = openSource;
@@ -56,8 +62,12 @@ final class FindingFixPresenter implements AutoCloseable {
     comparison = new FindingFixComparison(actions::run);
     focusWait.setRepeats(false);
     review = new FindingFixReview(server, editor, site.root(), this::eligible, this::updated);
-    findings.reviewActions(actions::run, this::findingsChanged);
+    findings.reviewActions(actions::run, this::findingsChanged, this::comparingFixes);
     unsubscribe = actions.onAvailabilityChanged(this::placementChanged);
+    unsubscribeSelection =
+        selection.onChange(unused -> {
+          if (comparingFixes()) showSelection();
+        });
   }
 
   void bind(CommandBindings commands) {
@@ -107,6 +117,7 @@ final class FindingFixPresenter implements AutoCloseable {
       end("Pause the open comparison to review fixes.");
       return;
     }
+    if (findings.selectedLiveFinding() == null) findings.step(1, null);
     review.refresh();
     comparison.focusControls();
   }
@@ -190,7 +201,57 @@ final class FindingFixPresenter implements AutoCloseable {
 
   private void showSelection() {
     var finding = findings.selectedLiveFinding();
-    comparison.show(finding, selectedRow(), session.update, applyReason(), sourceReason());
+    var row = selectedRow();
+    comparison.show(
+        finding,
+        row,
+        session.update,
+        reviewedElement(row),
+        previewContext(finding),
+        applyReason(),
+        sourceReason());
+  }
+
+  /// A name describes the proposed edit only if every replacement is within that declaration.
+  private String reviewedElement(FindingFixReview.Row row) {
+    if (row == null || !row.applicable() || row.snippets().isEmpty()) return null;
+    var finding = row.diagnostic();
+    var name = finding.namedPart();
+    if (name == null || name.isBlank()) return null;
+    var declaration = RetainedDeclaration.find(server, name, Path.of(finding.file()));
+    if (declaration == null) return null;
+    return row.snippets().stream().allMatch(edit -> contains(declaration.element(), edit.range()))
+        ? name
+        : null;
+  }
+
+  private static boolean contains(LanguageServer.Element element, Range range) {
+    var start = range.start();
+    var end = range.end();
+    return start.line() >= element.first()
+        && (start.line() != element.first() || start.character() >= element.firstCharacter())
+        && (start.line() != element.last() || start.character() < element.endCharacter())
+        && end.line() <= element.last()
+        && (end.line() != element.last() || end.character() <= element.endCharacter());
+  }
+
+  /// The comparison reviews a source edit without taking over the preview's working selection.
+  private String previewContext(Finding finding) {
+    var name = selection.current();
+    if (name == null || finding == null) return null;
+    var selectedFile = selection.file();
+    var elements =
+        server.elements().stream()
+            .filter(e ->
+                name.equals(e.name())
+                    && (selectedFile == null || selectedFile.equals(Path.of(e.path()))))
+            .toList();
+    var element = elements.size() == 1 ? elements.getFirst() : null;
+    if (element != null && DesignMessages.belongsTo(element, finding.diagnostic())) return null;
+    var file = selectedFile;
+    if (file == null && element != null) file = Path.of(element.path());
+    var subject = file == null ? name : name + " in " + file;
+    return "Preview selection stays on " + subject + ".";
   }
 
   private FindingFixReview.Row selectedRow() {
@@ -349,13 +410,17 @@ final class FindingFixPresenter implements AutoCloseable {
   }
 
   void navigate(int direction, Finding current) {
-    if (session != null && !session.deciding) {
+    if (comparingFixes()) {
       findings.step(direction, findings.selectedLiveFinding());
       return;
     }
     if (session != null) end(null);
     var origin = "findings".equals(dock.focusedPane()) ? findings.selectedLiveFinding() : current;
     findings.navigate(direction, origin);
+  }
+
+  private boolean comparingFixes() {
+    return session != null && !session.deciding;
   }
 
   private void end(String message) {
@@ -377,6 +442,7 @@ final class FindingFixPresenter implements AutoCloseable {
   @Override
   public void close() {
     unsubscribe.run();
+    unsubscribeSelection.run();
     retireHandoff();
     session = null;
     review.close();

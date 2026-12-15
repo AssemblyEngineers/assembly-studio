@@ -30,6 +30,7 @@ import javax.swing.JTree;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -224,14 +225,18 @@ class StudioDeskLayoutTest {
 
   private static void assertFindingActions(Container pane) {
     var source = find(pane, AbstractButton.class, "designMessageAction");
+    var show = find(pane, AbstractButton.class, "designMessageSecondary");
     var details = find(pane, AbstractButton.class, "designMessageDetails");
     assertEquals("Go to source", source.getText());
+    assertEquals("Show in view", show.getText());
     var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, source);
     assertNotNull(viewport);
     var scroll = (JScrollPane) viewport.getParent();
     var controls =
-        boundsIn(source, viewport.getView()).union(boundsIn(details, viewport.getView()));
-    assertTrue(source.isFocusable() && details.isFocusable());
+        boundsIn(source, viewport.getView())
+            .union(boundsIn(show, viewport.getView()))
+            .union(boundsIn(details, viewport.getView()));
+    assertTrue(source.isFocusable() && show.isFocusable() && details.isFocusable());
     assertTrue(viewport.getHeight() >= controls.height);
     assertEquals(0, viewport.getViewPosition().y);
     assertTrue(
@@ -239,7 +244,12 @@ class StudioDeskLayoutTest {
     scroll.getVerticalScrollBar().setValue(scroll.getVerticalScrollBar().getMaximum());
     assertTrue(viewport.getViewPosition().y > 0);
     var copy = find(pane, AbstractButton.class, "designMessageCopy");
+    assertTrue(copy.isFocusable());
+    assertEquals("Copy details", copy.getAccessibleContext().getAccessibleName());
     assertTrue(viewport.getViewRect().contains(boundsIn(copy, viewport.getView())));
+    var row = (AllFindings.Row) find(pane, JList.class, null).getSelectedValue();
+    var raw = find(pane, JTextComponent.class, "designMessageRaw");
+    assertEquals(FindingCopy.details(row.finding()), raw.getText());
     for (var listener : details.getFocusListeners())
       listener.focusGained(new FocusEvent(details, FocusEvent.FOCUS_GAINED));
     assertTrue(viewport.getViewRect().contains(boundsIn(details, viewport.getView())));

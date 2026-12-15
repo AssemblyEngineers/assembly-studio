@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
 
 final class FindingCopy {
+  static final String MISSING_BLOCK = "Block is missing from the block list";
   private static final String SYNTAX = "AE1001";
   private static final Pattern UNEXPECTED_CHARACTER =
       Pattern.compile("^`([^`]+)` cannot appear here");
@@ -17,6 +19,10 @@ final class FindingCopy {
   /// and leave the engine's full explanation to Details. Where Studio has no title of its own, it
   /// is the first clause of the engine's message.
   static String headline(Finding f) {
+    if (unlistedBlock(f.diagnostic())) {
+      var name = f.diagnostic().namedPart();
+      return name == null || name.isBlank() ? "Unlisted block" : name + " · Unlisted block";
+    }
     String title = title(f);
     if (!title.equals(f.message())) return title;
     int end = title.length();
@@ -29,6 +35,7 @@ final class FindingCopy {
   }
 
   static String title(Finding f) {
+    if (unlistedBlock(f.diagnostic())) return MISSING_BLOCK;
     var solve = solveStanding(f);
     if (solve == SolveStanding.STALE) return "Changed since the last solve";
     if (solve == SolveStanding.ABSENT) return "Needs solve";
@@ -51,6 +58,14 @@ final class FindingCopy {
           "no_cells".equals(f.cause()) ? "No cells to render" : "Studio couldn't render the plan";
       default -> f.message();
     };
+  }
+
+  /// This source finding already has the offending value in the editor and the Inspector. Keep its
+  /// full explanation available while those surfaces name the problem briefly.
+  static boolean unlistedBlock(Diagnostic diagnostic) {
+    return diagnostic != null
+        && "AE5001".equals(diagnostic.code())
+        && "unlisted_block".equals(diagnostic.cause());
   }
 
   /// Whether the finding says the source text itself cannot be read, so the only place to fix it is
@@ -122,6 +137,7 @@ final class FindingCopy {
   /// The title drawn beside a finding's line in the editor, which is plain text: the catalog's
   /// backticks around names such as `site.ae` showed there as they are.
   static String inlineTitle(Finding finding, String fullTitle) {
+    if (unlistedBlock(finding.diagnostic())) return "Unlisted block";
     return solveStanding(finding) == SolveStanding.STALE ? "Needs solve" : plain(fullTitle);
   }
 
