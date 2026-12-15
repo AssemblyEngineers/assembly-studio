@@ -521,9 +521,37 @@ public final class Proposal {
   /// Closes an unused agent proposal and deletes only its checkpoint storage. It never restores
   /// files, and refuses a changed proposal so a completed turn cannot silently lose its review.
   public synchronized void discardUnchanged() throws IOException {
+    if (!discardIfUnchanged())
+      throw new IllegalStateException("The proposal has changes to review.");
+  }
+
+  /// Closes the exact agent review offered for an explicit close. Rechecks the saved files even if
+  /// the publication did not change while the worker was waiting. Leaves the site's files
+  /// untouched.
+  ///
+  /// @throws StaleReview if the review or its saved files changed
+  /// @throws IOException if the files cannot be checked or the checkpoint cannot be discarded
+  public synchronized void discardUnchanged(ProposalView shown) throws IOException {
+    requireActiveAgentReview(shown);
+    if (decisions.values().stream().anyMatch(Decision::kept))
+      throw new StaleReview("This review still has kept changes. Review the saved files again.");
+    if (!discardIfUnchanged())
+      throw new StaleReview("The saved files changed. Review the changes before closing.");
+  }
+
+  private boolean discardIfUnchanged() throws IOException {
     var checkpoint = requireOpen();
-    if (hasChanges()) throw new IllegalStateException("The proposal has changes to review.");
+    if (hasChanges()) return false;
     discardTentative(checkpoint);
+    return true;
+  }
+
+  private void requireActiveAgentReview(ProposalView shown) throws StaleReview {
+    if (view != shown
+        || !isTentativeAgentReview()
+        || reopenedAcceptance != null
+        || view.interruptedRestore().isPresent())
+      throw new StaleReview("This agent review changed. Open Review again.");
   }
 
   /// Once any draft bytes remain on disk, the checkpoint is the active review. An old callback can
@@ -1061,6 +1089,34 @@ public final class Proposal {
     var source = namedSource;
     acceptReviewed(checkpoint, expected, designCells);
     return new Acceptance(store.retainAcceptance(List.of()), List.of(), source, acceptedAgent);
+  }
+
+  /// Finishes a review whose only saved changes have already been kept. The ledger must still match
+  /// every row, and the accepted snapshot must contain exactly the approved file versions. Reserve
+  /// all kept editor revisions before taking the proposal lock so approval can consult the editor.
+  ///
+  /// @throws StaleReview if the review, its decisions or the saved files changed
+  /// @throws IOException if the accepted checkpoint cannot be saved
+  public Acceptance finishKeptReview(ProposalView shown, Review reviewed, KeepApproval approval)
+      throws IOException {
+    approval.reserve();
+    synchronized (this) {
+      requireActiveAgentReview(shown);
+      var files = reviewed.files();
+      if (files.size() != decisions.size()
+          || files.stream().map(FileDiff::path).distinct().count() != decisions.size()
+          || decisions.values().stream().noneMatch(Decision::kept)
+          || !files.stream().allMatch(this::matchesFileDecision))
+        throw new StaleReview("The saved file decisions changed. Review the files again.");
+      return acceptForHistory(reviewed, Optional.empty());
+    }
+  }
+
+  private boolean matchesFileDecision(FileDiff file) {
+    var decision = decisions.get(file.path());
+    return decision != null
+        && decision.digest().equals(file.digest())
+        && decision.kind() == file.kind();
   }
 
   private Checkpoint requireReviewCheckpoint(long reviewed) throws StaleReview {

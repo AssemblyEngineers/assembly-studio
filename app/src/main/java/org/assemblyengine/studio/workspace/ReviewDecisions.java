@@ -10,8 +10,9 @@ import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
 
-/// Admits Keep and Undo against the comparison and one settled proposal publication. Retained rows
-/// let the builder inspect earlier decisions and never become part of a new file decision.
+/// Admits decisions against the comparison and one settled proposal publication. Retained rows
+/// preserve earlier decisions. Finishing a review with kept files revalidates those versions
+/// together.
 final class ReviewDecisions {
   static final String NO_PROPOSAL =
       "Nothing is waiting for review. Save a checkpoint to compare your own edits.";
@@ -33,8 +34,14 @@ final class ReviewDecisions {
 
   enum Target {
     FILES,
+    KEPT_FILES,
     CHECKPOINT,
     HELD_REVIEW
+  }
+
+  enum Finish {
+    UNCHANGED,
+    KEPT
   }
 
   sealed interface Admission permits Block, Decision {}
@@ -53,12 +60,14 @@ final class ReviewDecisions {
     NO_REVIEW(NO_PROPOSAL),
     WAIT_FOR_COMPARISON("Wait for the comparison to appear in Review."),
     REFRESHING_COMPARISON("Wait for Review to finish refreshing the comparison."),
-    NO_PENDING_FILES("Wait for the changed files to appear."),
+    NO_PENDING_FILES("There are no changed files left to decide."),
+    SAVED_CHANGES("Close unchanged review is available when the saved files match the checkpoint."),
     NO_FILE("Select a file that needs review."),
     NO_KEPT_FILE("Select a file you kept in this review."),
     NO_KEEP_TO_REDO("Select the file where you used Undo keep."),
     LAST_FILE("Use Keep on the remaining file to finish Review."),
     CONFLICT("Resolve the file with both your edits and the agent’s changes first."),
+    KEPT_CONFLICT("Save or undo your open edits to the kept files before finishing Review."),
     CHANGED("The review changed. Review the files again before restoring.");
 
     private final String reason;
@@ -165,6 +174,29 @@ final class ReviewDecisions {
     return file != null && !decisions.containsKey(file.path());
   }
 
+  /// An Undo row describes archived bytes. A Keep row still describes a difference on disk.
+  static Finish finish(List<FileDiff> pending, Map<String, FileDecision> decisions) {
+    if (!pending.isEmpty()) return null;
+    return decisions.containsValue(FileDecision.KEPT) ? Finish.KEPT : Finish.UNCHANGED;
+  }
+
+  Block closeUnchangedBlock() {
+    if (awaitingPublication) return Block.REFRESHING_COMPARISON;
+    if (comparison == null) return Block.WAIT_FOR_COMPARISON;
+    return agentFinish() == Finish.UNCHANGED ? null : Block.SAVED_CHANGES;
+  }
+
+  Finish agentFinish() {
+    return activeAgentFiles() ? finish(pending, view.decidedFiles()) : null;
+  }
+
+  private boolean activeAgentFiles() {
+    return agentFiles
+        && view.agentProposal()
+        && !view.reopened()
+        && view.interruptedRestore().isEmpty();
+  }
+
   Path conflict(List<Path> dirty) {
     return agentFiles && !view.reopened() ? conflict(pending, dirty) : null;
   }
@@ -192,6 +224,15 @@ final class ReviewDecisions {
   }
 
   private Admission selectFiles(Command command, String selectedPath, List<Path> dirty) {
+    if (command == Command.KEEP_CHANGES && agentFinish() == Finish.KEPT) {
+      var kept =
+          comparison.files().stream()
+              .filter(file -> view.decidedFiles().get(file.path()) == FileDecision.KEPT)
+              .toList();
+      return conflict(kept, dirty) == null
+          ? new Decision(command, Target.KEPT_FILES, view, comparison, kept, pending)
+          : Block.KEPT_CONFLICT;
+    }
     var files =
         command.singleFile()
             ? pending.stream().filter(file -> file.path().equals(selectedPath)).toList()

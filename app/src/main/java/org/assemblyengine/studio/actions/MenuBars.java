@@ -250,7 +250,8 @@ public final class MenuBars {
             SEPARATOR,
             "proposal.accept",
             "proposal.cancel-accept",
-            "proposal.reject");
+            "proposal.reject",
+            "review.close-unchanged");
     if (agent.getItemCount() > 0) bar.add(agent);
     // Before Help, which macOS keeps last. Only demo windows offer commands for recorded data.
     if (context.demo() || surface.pathsOnly()) {

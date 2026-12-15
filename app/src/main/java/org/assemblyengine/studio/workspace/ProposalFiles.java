@@ -44,6 +44,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.Standing;
+import org.assemblyengine.studio.workspace.ReviewDecisions.Finish;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
 final class ProposalFiles extends StudioPanel {
@@ -97,6 +98,7 @@ final class ProposalFiles extends StudioPanel {
 
   private final Map<String, Counts> counts = new java.util.HashMap<>();
   private final JButton accept, reject, acceptAll, rejectAll;
+  private final JButton closeUnchanged;
   private final JButton undoKeep, redoKeep;
   private final JPanel fileActions, keptFileActions;
   private final JPanel comments = new StudioPanel(new BorderLayout());
@@ -127,6 +129,11 @@ final class ProposalFiles extends StudioPanel {
     keptFileActions = Ui.row(0, undoKeep);
     acceptAll = action("proposal.accept", Buttons.primary("Keep changes", Buttons.Height.COMPACT));
     rejectAll = action("proposal.reject", Buttons.quiet("Undo changes…", Buttons.Height.COMPACT));
+    closeUnchanged =
+        action(
+            ProposalController.CLOSE_UNCHANGED,
+            Buttons.primary(
+                Actions.get(ProposalController.CLOSE_UNCHANGED).name(), Buttons.Height.COMPACT));
     addresses.onSelect(change -> addressSelected.accept(change));
     changesTitle.setName("agentChangesTitle");
     setupFileList();
@@ -136,7 +143,9 @@ final class ProposalFiles extends StudioPanel {
     blocking.setName("agentKeepMeaning");
     blocking.setVisible(false);
     decisionHelp.setName("agentDecisionHelp");
-    decision = Ui.stack(gap, blocking, decisionHelp, new WrapRow(gap, acceptAll, rejectAll));
+    decision =
+        Ui.stack(
+            gap, blocking, decisionHelp, new WrapRow(gap, acceptAll, rejectAll, closeUnchanged));
     setupCheckAction();
 
     conflictNote.setName("agentEditConflict");
@@ -460,7 +469,8 @@ final class ProposalFiles extends StudioPanel {
       forgetFindings();
     }
     showDecisionScope();
-    showCheck(check, checkAction);
+    if (closeUnchanged.isVisible()) showCheck("", null);
+    else showCheck(check, checkAction);
     selection();
   }
 
@@ -498,10 +508,9 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private static String agentTurnSummary(Review review) {
+    String summary = "Checkpoint " + review.checkpoint() + " keeps the files from before the turn.";
     return ReviewPane.withReferences(
-        "The agent made these changes on disk. Checkpoint "
-            + review.checkpoint()
-            + " keeps the files from before the turn.",
+        review.files().isEmpty() ? summary : "The agent made these changes on disk. " + summary,
         review);
   }
 
@@ -515,10 +524,15 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private void showDecisionScope() {
-    int undecided = pending().size();
+    var pending = pending();
+    int undecided = pending.size();
+    var finish = reopened ? null : ReviewDecisions.finish(pending, decisions);
     remaining.setText(files(undecided) + " to decide");
-    remaining.setVisible(!reopened);
+    remaining.setVisible(!reopened && finish == null);
     rejectAll.setText(reopened ? "Undo changes" : "Undo changes…");
+    acceptAll.setVisible(finish != Finish.UNCHANGED);
+    rejectAll.setVisible(finish == null);
+    closeUnchanged.setVisible(finish == Finish.UNCHANGED);
     // A reopened review has no Send back command. Keep the draft in the shared comment editor.
     comments.setVisible(!reopened);
     String help = "";
@@ -527,6 +541,12 @@ final class ProposalFiles extends StudioPanel {
           "Keep changes puts back all the saved changes in this review. It can also bring back"
               + " unsaved edits undone at the same time. Undo changes closes this review and"
               + " leaves your files and open edits as they are.";
+    else if (finish == Finish.UNCHANGED)
+      help = "The saved files match the checkpoint. You can close this review and keep working.";
+    else if (finish == Finish.KEPT)
+      help =
+          "Keep changes records the kept versions shown here. Save or undo any open edits to those"
+              + " files first.";
     else if (undecided < rows.size())
       help = "Keep changes and Undo changes apply only to files still to decide.";
     decisionHelp.setText(help);
@@ -610,7 +630,7 @@ final class ProposalFiles extends StudioPanel {
     // plan. Before the first check is in, nothing is known, and nothing is recommended.
     Buttons.main(acceptAll, known && stopping + stoppingElsewhere == 0);
     blocking.setText(keepMeaning(stopping, stoppingElsewhere));
-    blocking.setVisible(stopping + stoppingElsewhere > 0);
+    blocking.setVisible(acceptAll.isVisible() && stopping + stoppingElsewhere > 0);
     revalidate();
     repaint();
   }
@@ -844,7 +864,7 @@ final class ProposalFiles extends StudioPanel {
       button.setEnabled(why == null);
       describeFileAction(button, row, why);
     }
-    for (var b : List.of(acceptAll, rejectAll, openConflict)) {
+    for (var b : List.of(acceptAll, rejectAll, openConflict, closeUnchanged)) {
       var why = unavailableReason(b);
       b.setEnabled(why == null);
       b.setToolTipText(why);
