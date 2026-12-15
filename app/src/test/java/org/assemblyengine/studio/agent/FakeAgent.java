@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.agent;
 
+import static java.nio.file.StandardWatchEventKinds.ENTRY_CREATE;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -30,7 +32,7 @@ public final class FakeAgent {
   }
 
   private static boolean replay(Map<String, Object> entry, BufferedReader input)
-      throws IOException {
+      throws IOException, InterruptedException {
     if (entry.containsKey("exit")) {
       System.err.println("Fixture exit");
       System.exit(((Long) entry.get("exit")).intValue());
@@ -50,12 +52,26 @@ public final class FakeAgent {
       // A frame can arrive in pieces, with other transcript steps between writes to the pipe.
       System.out.print(fragment);
       System.out.flush();
+    } else if (entry.get("awaitFile") instanceof String gate) {
+      awaitFile(Path.of(gate));
+    } else if (entry.get("closeStdoutUntil") instanceof String gate) {
+      System.out.close();
+      awaitFile(Path.of(gate));
     } else if (entry.containsKey("send")) {
       send(entry.get("send"));
     } else {
       return expectMessage(entry.get("expect"), input);
     }
     return true;
+  }
+
+  private static void awaitFile(Path gate) throws IOException, InterruptedException {
+    try (var watch = gate.getFileSystem().newWatchService()) {
+      gate.getParent().register(watch, ENTRY_CREATE);
+      while (Files.notExists(gate)) {
+        if (!watch.take().reset()) throw new IOException("Fixture gate directory was removed");
+      }
+    }
   }
 
   private static void floodStderr(Map<?, ?> flood) {

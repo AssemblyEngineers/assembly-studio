@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -552,6 +555,94 @@ class AgentTurnTest {
       assertTrue(view.proposals().isOpen());
       assertEquals(AFTER, view.proposals().review().files().getFirst().after());
     });
+  }
+
+  @Test
+  void stdoutLossLeavesReviewAndTheNextTurnWaitingForExit() throws Exception {
+    var closeOutput = temporary.resolve("close-output");
+    var finishWriting = temporary.resolve("finish-writing");
+    var secondFile = site.resolve("second.ae");
+    fixture(
+        List.of(
+            prompt(4, "Change two files"),
+            checkpoint(BEFORE),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            requestPermission(),
+            Map.of("awaitFile", closeOutput.toString()),
+            Map.of("closeStdoutUntil", finishWriting.toString()),
+            Map.of("write", Map.of("second.ae", "# Second edit\n")),
+            Map.of("exit", 0)));
+    openSession();
+    send("Change two files");
+    await(() -> pane.waitingPermissions() == 1);
+
+    var reviewStarted = new CompletableFuture<Boolean>();
+    var releaseReview = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              reviewStarted.complete(Files.exists(secondFile));
+              releaseReview.await();
+              throw new IOException("No compiled cells");
+            }));
+    try {
+      Files.createFile(closeOutput);
+      await(
+          () -> pane.waitingPermissions() == 0 && named(pane, "agentProblemDetailsOutput") != null);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(view.unavailableReason("agent.stop"));
+        assertEquals("No agent turn is running.", view.unavailableReason("agent.cancel"));
+        assertNotNull(view.unavailableReason("agent.allow"));
+        assertTrue(view.proposals().agentOwnsDisk());
+        assertNull(view.proposals().review());
+      });
+      assertThrows(
+          TimeoutException.class,
+          () -> reviewStarted.get(500, TimeUnit.MILLISECONDS),
+          "Review must wait while the process can still write");
+
+      Files.createFile(finishWriting);
+      assertTrue(reviewStarted.get(5, TimeUnit.SECONDS), "The second write must precede Review");
+      fixture(List.of(prompt(4, "Inspect"), text("Replacement inspected"), reply(4, "end_turn")));
+      openSession();
+      SwingUtilities.invokeAndWait(() -> {
+        area("agentComposer").setText("Inspect");
+        assertEquals("Wait for this turn to finish.", pane.unavailableReason("agent.send"));
+      });
+    } finally {
+      releaseReview.countDown();
+    }
+
+    await(() -> pane.unavailableReason("agent.send") == null);
+    SwingUtilities.invokeAndWait(() ->
+        assertEquals(
+            List.of("second.ae", "site.ae"),
+            view.proposals().review().files().stream().map(file -> file.path()).sorted().toList()));
+    send("Inspect");
+    await(() -> transcript().contains("Replacement inspected"));
+    settled();
+  }
+
+  private static Map<String, Object> requestPermission() {
+    return Map.of(
+        "send",
+        Map.of(
+            "jsonrpc",
+            "2.0",
+            "id",
+            11,
+            "method",
+            "session/request_permission",
+            "params",
+            Map.of(
+                "sessionId",
+                "s",
+                "toolCall",
+                Map.of("toolCallId", "tool-11", "title", "Read site files"),
+                "options",
+                List.of(
+                    Map.of("optionId", "allow", "name", "Allow", "kind", "allow_once"),
+                    Map.of("optionId", "reject", "name", "Reject", "kind", "reject_once")))));
   }
 
   @Test

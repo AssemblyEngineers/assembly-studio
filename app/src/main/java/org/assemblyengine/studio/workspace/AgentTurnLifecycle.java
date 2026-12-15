@@ -102,6 +102,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
     INVENTORY,
     PROMPT,
     CANCELLING,
+    WAITING_FOR_EXIT,
     FINISHING
   }
 
@@ -204,7 +205,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
     if (active == null || !isCurrent(active.conversation())) return false;
     return switch (active.phase) {
       case SAVING, CHECKING_SERVERS, CHECKPOINT, INVENTORY -> true;
-      case PROMPT, CANCELLING, FINISHING -> false;
+      case PROMPT, CANCELLING, WAITING_FOR_EXIT, FINISHING -> false;
     };
   }
 
@@ -217,7 +218,9 @@ final class AgentTurnLifecycle implements AutoCloseable {
   }
 
   Session permissionSession() {
-    return isCurrent(active, Phase.PROMPT) ? active.conversation().session : null;
+    if (!isCurrent(active, Phase.PROMPT)) return null;
+    var origin = active.conversation();
+    return origin.client.isOpen() ? origin.session : null;
   }
 
   void send(String text, Attachment attachment) {
@@ -390,7 +393,15 @@ final class AgentTurnLifecycle implements AutoCloseable {
     boolean cancelling = isCurrent(turn, Phase.CANCELLING);
     if (!cancelling && !isCurrent(turn, Phase.PROMPT)) return;
     boolean stopped = cancelling && problem == null && "cancelled".equals(result.stopReason());
-    finish(turn, new PromptEnded(problem, stopped));
+    var outcome = new PromptEnded(problem, stopped);
+    if (problem != null && !turn.conversation().client.isOpen()) {
+      // Losing the connection expires permissions. Keep the checkpoint reserved through
+      // confirmed exit and the review of the process's final writes.
+      turn.phase = Phase.WAITING_FOR_EXIT;
+      announceFinishing(outcome);
+    } else {
+      finish(turn, outcome);
+    }
   }
 
   void cancel() {
@@ -491,10 +502,9 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   private void finish(Turn turn, Event outcome) {
     if (active != turn || turn.phase == Phase.FINISHING) return;
+    boolean wasWaitingForExit = turn.phase == Phase.WAITING_FOR_EXIT;
     turn.phase = Phase.FINISHING;
-    receiptTimer.stop();
-    if (outcome != null) publish(outcome);
-    publish(Progress.FINISHING);
+    if (!wasWaitingForExit) announceFinishing(outcome);
     if (closed || turn.receipts == null) finishCheckpoint(turn);
     else
       scan(turn.receipts)
@@ -503,6 +513,13 @@ final class AgentTurnLifecycle implements AutoCloseable {
                 receiptsChecked(turn.receipts, ids, problem);
                 finishCheckpoint(turn);
               }));
+  }
+
+  private void announceFinishing(Event outcome) {
+    // Retire the prompt in the pane even if the final scan is still waiting for exit.
+    receiptTimer.stop();
+    if (outcome != null) publish(outcome);
+    publish(Progress.FINISHING);
   }
 
   private void finishCheckpoint(Turn turn) {

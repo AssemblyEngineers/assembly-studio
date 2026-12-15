@@ -254,6 +254,13 @@ public final class AgentClient implements AutoCloseable {
     return () -> listeners.remove(listener);
   }
 
+  /// Whether the connection still accepts requests and permission decisions. The process may
+  /// outlive its connection.
+  public synchronized boolean isOpen() {
+    return !closed;
+  }
+
+  /// Confirms process exit independently of request completion or connection loss.
   public CompletableFuture<Exit> exit() {
     return exit.copy();
   }
