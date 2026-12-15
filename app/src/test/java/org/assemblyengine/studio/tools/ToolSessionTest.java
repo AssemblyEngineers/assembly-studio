@@ -45,6 +45,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolSessionTest {
@@ -740,26 +741,169 @@ class ToolSessionTest {
   }
 
   @Test
-  void aLateApplyCallbackCannotFinishOrEndAReplacementTool() throws Exception {
+  void aConnectionChangeBeforeTheEditorHandoffKeepsTheUnappliedDraft() throws Exception {
+    var point = new Point(1000, 5000, 1000);
+    edt(() -> {
+      session.onChange(() -> {
+        if ("Saving the edit to ends.ae…".equals(session.message())) channel.generation++;
+      });
+
+      handoffDrawing(point);
+
+      assertTrue(host.applied.isEmpty());
+      assertFalse(session.busy());
+      assertEquals(List.of(point), session.drawing());
+      assertTrue(session.canRetry());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void reconnectingAfterTheBufferChangesStillFinishesTheDrawing(boolean reportsGeneration)
+      throws Exception {
+    var point = new Point(1000, 5000, 1000);
+    edt(() -> {
+      var finishes = new ArrayList<List<Point>>();
+      session.onFinished((points, edited) -> {
+        assertTrue(edited);
+        finishes.add(points);
+      });
+      handoffDrawing(point);
+      long owner = session.ownership();
+      host.text = "applied drawing";
+
+      if (reportsGeneration) channel.generation++;
+      session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+
+      assertTrue(session.busy());
+      assertNull(session.session(), "the engine has already finished");
+      assertEquals(owner, session.ownership(), "the drawing still owns its finish context");
+      assertFalse(session.canRetry());
+      for (String action : List.of("begin", "scratch", "switch", "cancel", "commit", "job")) {
+        assertNotNull(session.unavailableReason(action), action);
+      }
+      host.completion.accept(null);
+
+      assertEquals(List.of(List.of(point)), finishes);
+      assertFalse(session.canRetry());
+      assertFalse(session.busy());
+      assertNull(session.tool());
+      assertTrue(session.drawing().isEmpty());
+      assertEquals(1, host.applied.size());
+      assertEquals(0, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void aRepeatedEditorCallbackCannotFinishTwiceOrEndAReplacementTool() throws Exception {
     edt(() -> {
       var finishes = new ArrayList<Boolean>();
-      session.onFinished((points, edited) -> finishes.add(edited));
       begin();
+      long original = session.ownership();
+      session.onFinished((points, edited) -> {
+        assertEquals(original, session.ownership());
+        finishes.add(edited);
+        if (finishes.size() == 1) host.completion.accept(null);
+      });
       host.hold = true;
       session.commit();
       channel.reply("ae/tool/commit", COMMITTED);
       var completeOldEdit = host.completion;
+      host.text = "applied";
 
       channel.generation++;
       session.connectionChanged("Engine restarted.");
+      completeOldEdit.accept(null);
       begin();
       long replacement = session.ownership();
-      host.text = "applied";
       completeOldEdit.accept(null);
 
-      assertTrue(finishes.isEmpty());
+      assertEquals(List.of(true), finishes);
       assertEquals(replacement, session.ownership());
       assertSame(TOOL, session.tool());
+      assertFalse(session.busy());
+    });
+  }
+
+  @ParameterizedTest(name = "Generation changes: {0}, host reports it before refusal: {1}")
+  @CsvSource({"true, true", "true, false", "false, true"})
+  void aRefusedEditorApplyKeepsTheDrawingForRetryOnTheReplacement(
+      boolean generationChanges, boolean hostReports) throws Exception {
+    var point = new Point(1000, 5000, 1000);
+    edt(() -> {
+      var finishes = new ArrayList<Boolean>();
+      session.onFinished((points, edited) -> finishes.add(edited));
+      handoffDrawing(point);
+      host.text = "changed while waiting";
+      if (generationChanges) channel.generation++;
+      if (hostReports) session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      String refusal = "The design changed before the editor could apply the edit.";
+
+      host.completion.accept(refusal);
+      if (!hostReports) session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+
+      assertFalse(session.busy());
+      assertNull(session.session());
+      assertTrue(finishes.isEmpty());
+      assertEquals(List.of(point), session.drawing());
+      assertTrue(session.canRetry());
+      assertEquals(refusal, session.notice().details());
+      assertEquals(1, channel.count("ae/tool/begin"));
+      session.retry();
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(List.of(point), session.drawing());
+      assertEquals(2, channel.count("ae/tool/begin"));
+      assertEquals(1, channel.count("ae/tool/commit"));
+      assertEquals(0, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void aDrawingFinishListenerCanStartOnTheReplacementWithTheOldContextStillAvailable()
+      throws Exception {
+    var point = new Point(1000, 5000, 1000);
+    edt(() -> {
+      handoffDrawing(point);
+      long owner = session.ownership();
+      session.onFinished((points, edited) -> {
+        assertTrue(edited);
+        assertEquals(List.of(point), points);
+        assertEquals(owner, session.ownership());
+        channel.generation++;
+        session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+        assertFalse(session.canRetry());
+        begin();
+      });
+      host.text = "applied drawing";
+
+      host.completion.accept(null);
+
+      assertSame(TOOL, session.tool());
+      assertNotEquals(owner, session.ownership());
+      assertTrue(session.drawing().isEmpty());
+      assertFalse(session.busy());
+      assertEquals(2, channel.count("ae/tool/begin"));
+    });
+  }
+
+  @Test
+  void closingWhileTheEditorOwnsTheApplyIgnoresItsDeferredCompletion() throws Exception {
+    var finishes = new ArrayList<Boolean>();
+    edt(() -> {
+      session.onFinished((points, edited) -> finishes.add(edited));
+      handoffDrawing(new Point(1000, 5000, 1000));
+      host.text = "applied drawing";
+      session.close();
+    });
+    int beforeCompletion = changes;
+    host.completion.accept(null);
+    edt(() -> {
+      assertEquals(beforeCompletion, changes);
+      assertTrue(finishes.isEmpty());
+      assertFalse(session.busy());
+      assertFalse(session.canRetry());
+      assertNull(session.tool());
+      assertEquals(0, channel.count("ae/tool/cancel"));
     });
   }
 
@@ -1839,6 +1983,25 @@ class ToolSessionTest {
   private void begin() {
     session.begin(TOOL, TARGET);
     channel.reply("ae/tool/begin", BEGUN);
+  }
+
+  private void handoffDrawing(Point point) {
+    var drawing =
+        new ToolClient.ToolInfo(
+            TOOL.component(),
+            TOOL.name(),
+            TOOL.kinds(),
+            TOOL.handles(),
+            List.of(),
+            List.of(),
+            Optional.of(new ToolClient.Sequence(1, 10, false)));
+    session.begin(drawing, TARGET);
+    channel.reply("ae/tool/begin", BEGUN);
+    session.addCell(point);
+    host.hold = true;
+    session.commit();
+    channel.reply("ae/tool/gesture", preview(session.session(), point));
+    channel.reply("ae/tool/commit", COMMITTED);
   }
 
   private void startJob() {

@@ -68,8 +68,11 @@ public final class ToolSession implements AutoCloseable {
     CHANGING,
     COMMITTING,
     CANCELLING,
-    APPLYING
+    APPLYING,
+    FINISHING
   }
+
+  private record LocalApply(List<Point> points, long connectionLifetime) {}
 
   private static final Set<String> STOP_REASONS =
       Set.of("overflow", "exited", "unresponsive", "cancel_timeout", "tool_failure");
@@ -1015,6 +1018,8 @@ public final class ToolSession implements AutoCloseable {
   private String message = "";
   private boolean closed;
   private long ownership;
+  // The editor owns the result and the drawing stays reserved until the callback claims it.
+  private LocalApply localApply;
   private final List<Runnable> listeners = new ArrayList<>();
   private volatile long notificationLifetime;
 
@@ -1147,7 +1152,7 @@ public final class ToolSession implements AutoCloseable {
           switch (phase) {
             case IDLE -> hasRedrawHeightOffer() ? null : "No tool session is open.";
             case CANCELLING -> "Cancelling the edit.";
-            case APPLYING -> "Saving the edit to the design file.";
+            case APPLYING, FINISHING -> "Saving the edit to the design file.";
             default -> null;
           };
       case "commit" -> commitUnavailable();
@@ -1350,7 +1355,8 @@ public final class ToolSession implements AutoCloseable {
       case STARTING -> drawing.isEmpty() ? "Starting " + title + "…" : "Reopening the drawing…";
       case COMMITTING ->
           host.editsDesign() ? "Preparing the edit to " + path + "…" : "Finishing " + title + "…";
-      case APPLYING -> path == null ? "Saving the drawing…" : "Saving the edit to " + path + "…";
+      case APPLYING, FINISHING ->
+          path == null ? "Saving the drawing…" : "Saving the edit to " + path + "…";
       default -> null;
     };
   }
@@ -1598,48 +1604,71 @@ public final class ToolSession implements AutoCloseable {
   private void applyWorkerEdit(WorkspaceEdit edit, List<Point> points) {
     phase = Phase.APPLYING;
     long owner = ownership;
-    String originalText = baseline;
     say(drawingProgress("the tool"));
     if (!owns(owner)) return;
+    boolean writes = !edit.changes().isEmpty() && host.editsDesign();
+    if (!ownsWorker(owner)) return;
+    if (!writes) {
+      publishWorkerFinish(points, false);
+      return;
+    }
+    var apply = new LocalApply(points, toolConnectionLifetime);
+    localApply = apply;
     try {
-      if (edit.changes().isEmpty() || !host.editsDesign()) {
-        finished.accept(points, false);
-        if (!owns(owner)) return;
-        endTool();
-        say("");
-        return;
-      }
-      host.apply(
-          edit, refusal -> onEdt(() -> finishWorkerApply(owner, points, originalText, refusal)));
+      host.apply(edit, refusal -> onEdt(() -> finishWorkerApply(apply, refusal)));
     } catch (RuntimeException failed) {
-      if (!owns(owner)) return;
+      if (localApply != apply) return;
       endTool();
       fail("Studio couldn’t save the edit to the design file.", failed, null);
     }
   }
 
-  private void finishWorkerApply(
-      long owner, List<Point> points, String originalText, String refusal) {
-    // A connection replacement can retire the tool while the host is applying its edit.
-    if (!owns(owner)) return;
-    if (refusal != null && !points.isEmpty()) {
-      if (!Objects.equals(baseline, host.text(path))) rebase(true);
-      else {
-        phase = Phase.ACTIVE;
-        drawingError(refusal);
-      }
+  private void finishWorkerApply(LocalApply apply, String refusal) {
+    if (localApply != apply) return;
+    localApply = null;
+    if (refusal != null) {
+      refuseWorkerApply(apply, refusal);
       return;
     }
-    if (refusal == null) {
-      String appliedText = host.text(path);
-      boolean edited = appliedText != null && !Objects.equals(originalText, appliedText);
-      // Deliver before ending the tool so listeners can join the host's open undo step.
-      if (edited || !points.isEmpty()) finished.accept(points, edited);
-      if (!owns(owner)) return;
+    publishWorkerFinish(apply.points(), true);
+  }
+
+  private void refuseWorkerApply(LocalApply apply, String refusal) {
+    if (apply.points().isEmpty()) {
+      endTool();
+      problem(refusal, null, null);
+      return;
     }
-    endTool();
-    if (refusal == null) say("");
-    else problem(refusal, null, null);
+    long owner = ownership;
+    String currentText = host.text(path);
+    if (!owns(owner)) return;
+    if (apply.connectionLifetime() != toolConnectionLifetime
+        || toolGeneration != channel.generation()) {
+      keepDisconnectedDraft(refusal);
+    } else if (!Objects.equals(baseline, currentText)) {
+      rebase(true);
+    } else {
+      phase = Phase.ACTIVE;
+      drawingError(refusal);
+    }
+  }
+
+  private void publishWorkerFinish(List<Point> points, boolean applied) {
+    // A listener can replace the tool after completion without turning its drawing into a draft.
+    phase = Phase.FINISHING;
+    long owner = ownership;
+    try {
+      String appliedText = applied ? host.text(path) : null;
+      if (!owns(owner)) return;
+      boolean edited = appliedText != null && !Objects.equals(baseline, appliedText);
+      // The listener runs inside the editor callback so it can join the open undo step.
+      if (!applied || edited || !points.isEmpty()) finished.accept(points, edited);
+    } finally {
+      if (owns(owner)) {
+        endTool();
+        say("");
+      }
+    }
   }
 
   private boolean workerCommitReady(
@@ -1837,6 +1866,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void endTool() {
     ownership++;
+    localApply = null;
     retireWorker();
     levelCheck.clear();
     pendingLevelPick = null;
@@ -1905,8 +1935,8 @@ public final class ToolSession implements AutoCloseable {
   ///
   /// With a channel that reports its connection, this ends what was opened on an earlier one. A
   /// tool or job begun on the current connection stays, as one can be when the session found the
-  /// change itself before the host told it. A channel that never reports a change cannot tell the
-  /// two apart, so everything ends.
+  /// change itself before the host told it. Without connection generations, all worker operations
+  /// end. An edit handed to the editor keeps its tool context until the editor reports the outcome.
   public void connectionChanged(String reason) {
     requireEdt();
     if (closed) return;
@@ -1921,7 +1951,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void end(String reason, boolean endsTool, boolean endsJob) {
     if (!endsTool && !endsJob) return;
-    boolean tool = endsTool && toolActive();
+    boolean tool = endsTool && localApply == null && toolActive();
     boolean job = endsJob && solverJob.pending();
     boolean refresh = (endsTool && hasNotice()) || (endsJob && solverJob.result() != null);
     notificationLifetime++;
@@ -1934,14 +1964,19 @@ public final class ToolSession implements AutoCloseable {
   /// Returns whether draft recovery already published the disconnect.
   private boolean disconnectTool() {
     toolConnectionLifetime++;
-    if (toolActive() && hasWorkerDraft()) {
-      // A retry reopens the drawing on the connection there is now.
-      toolGeneration = channel.generation();
-      keepDraft(DRAFT_KEPT, null);
+    if (localApply != null) return false;
+    if (phase != Phase.FINISHING && toolActive() && hasWorkerDraft()) {
+      keepDisconnectedDraft(null);
       return true;
     }
     endTool();
     return false;
+  }
+
+  private void keepDisconnectedDraft(String refusal) {
+    // A retry reopens the drawing on the connection there is now.
+    toolGeneration = channel.generation();
+    keepDraft(DRAFT_KEPT, refusal);
   }
 
   private boolean hasNotice() {
