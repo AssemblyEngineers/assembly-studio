@@ -274,15 +274,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ToolPanel tools;
   private long solveOwnerRequest;
   private List<LanguageServer.Element> solveOwners = List.of();
-  // Whether the Inspector found that the selected element declares no solve of its own.
-  private boolean selectedHasNoSolve;
-  // The run widget's standing for the selected element, whose Solve a Review out of date offers.
-  private Contributions.SolveStatus shownSolve;
-  // What Solve targets while no element is selected: the last element selected in this window that
-  // has a solve, as a run configuration stays after the editor moves on.
-  private SolveTarget solveTarget;
-  // The target the run widget selected to solve, which runs once its own standing offers Solve.
-  private SolveTarget pendingSolve;
+  private final ElementSolveWorkflow solves;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
   // The demo's scene, or null. Closed with the window, since its meshes are direct memory.
@@ -476,6 +468,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
     elementDiscovery = new ElementDiscovery(site.root());
     this.lsp = site.lsp();
+    solves = createElementSolves();
     tasks = createTasksPopover();
     status.setEngine(serverStatus.control());
     memory = openSiteMemory(siteMemory);
@@ -1095,6 +1088,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (!disposed) {
         inspector.refreshDrawingAvailability();
         fillAgentStatus();
+        if (agentWriting() && solves.cancelPending()) syncNeedsSolve();
         refreshCommandAvailability();
       }
       stateChanged.run();
@@ -1209,6 +1203,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
     var started = jobs.start(request);
+    solves.cancelPending();
     proposals.solveStarted();
     return started;
   }
@@ -1955,7 +1950,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public String solveAction() {
-      return disposed || shownSolve == null ? null : shownSolve.solveAction().orElse(null);
+      return solves.selectedAction();
     }
 
     @Override
@@ -2334,29 +2329,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showPlanSolveStep() {
-    var names =
-        lsp.diagnostics().stream()
-            .filter(d -> SolveStanding.of(d).direct())
-            .map(LanguageServer.Diagnostic::namedPart)
-            .filter(Objects::nonNull)
-            .distinct()
-            .toList();
+    var names = solves.elementsBlockingPlan();
     String step = PlanEvents.solveNextStep(names);
     if (names.isEmpty()) status.message(step);
     else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
   }
 
   private void solveForPlan(List<String> names) {
-    for (String name : names) {
-      for (var element : lsp.elements()) {
-        if (!element.name().equals(name)) continue;
-        if (lsp.diagnostics().stream()
-            .noneMatch(d -> name.equals(d.namedPart()) && SolveStanding.of(d).direct())) continue;
-        startSolveTarget(new SolveTarget(name, Path.of(element.path())));
-        return;
-      }
-    }
-    status.message("The listed elements no longer need a solve.");
+    var target = solves.planTarget(names);
+    if (target == null) status.message("The listed elements no longer need a solve.");
+    else startSolveTarget(target);
   }
 
   /// The component that owns the selected element, or empty when none is selected.
@@ -2382,7 +2364,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void clearSolveOwners() {
     solveOwnerRequest++;
     solveOwners = List.of();
-    selectedHasNoSolve = false;
     view3d.solvingElements(false, List.of());
   }
 
@@ -2392,7 +2373,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       syncNeedsSolve();
       return;
     }
-    selectedHasNoSolve = true;
     view3d.solvingElements(true, List.of());
     syncNeedsSolve();
     var reply = selected.members();
@@ -2436,9 +2416,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void syncNeedsSolve() {
     syncDesignState();
     if (toolbar == null) return;
-    var solve = extensions == null ? null : extensions.solveStatus().orElse(null);
-    if (solve != null && !solve.element().equals(selection.current())) solve = null;
-    if (solve != null) rememberSolveTarget(solve.element());
+    var solve = solves.refresh();
     var target = solve == null ? idleSolveTarget() : null;
     String blocked;
     if (target != null) blocked = null;
@@ -2448,43 +2426,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()
               ? new DesignState(DesignState.site(lsp, false)).runReason().orElse(null)
               : null;
-    shownSolve = solve;
     toolbar.solveStatus(
         solve, blocked, solveWaitsForCheck(), target == null ? null : target.name());
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(
         extensions == null ? Map.of() : extensions.cellRoleNames(selectedComponent()));
-    runPendingSolve(solve);
   }
 
-  /// An element the run widget solves, with the design file that declares it, so a second element
-  /// of the same name in another file is not mistaken for it.
-  private record SolveTarget(String name, Path file) {}
-
-  private void rememberSolveTarget(String name) {
-    var chosen = selection.file();
-    for (var element : lsp.elements()) {
-      var file = Path.of(element.path());
-      if (!element.name().equals(name) || chosen != null && !chosen.equals(file)) continue;
-      solveTarget = new SolveTarget(name, file);
-      return;
-    }
+  private ElementSolveWorkflow createElementSolves() {
+    return new ElementSolveWorkflow(
+        lsp,
+        selection,
+        siteActions,
+        () -> extensions == null ? null : extensions.solveStatus().orElse(null),
+        this::agentWriting);
   }
 
-  /// What Solve targets while no element is selected, or null when it has nothing to target: no
-  /// element with a solve was selected in this window, the design no longer declares it, or the
-  /// engine is starting.
-  private SolveTarget idleSolveTarget() {
-    var target = solveTarget;
-    if (target == null
-        || selection.current() != null
-        || extensions == null
-        || !extensions.solvesAnyElement()
-        || lsp.state() == LanguageServer.State.RELOADING) return null;
-    for (var element : lsp.elements())
-      if (element.name().equals(target.name()) && target.file().equals(Path.of(element.path())))
-        return target;
-    return null;
+  private ElementSolveWorkflow.Target idleSolveTarget() {
+    if (extensions == null || !extensions.solvesAnyElement()) return null;
+    return solves.rememberedTarget();
   }
 
   /// Solve with nothing selected selects its target, which shows it in the Inspector and the
@@ -2494,11 +2454,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (target != null) startSolveTarget(target);
   }
 
-  private void startSolveTarget(SolveTarget target) {
-    pendingSolve = target;
+  private void startSolveTarget(ElementSolveWorkflow.Target target) {
+    if (agentWriting()) {
+      status.message("Wait for the agent turn to finish.");
+      return;
+    }
     siteSelectionToRestore = null;
     if (preview.isPlanShowing()) clearInspectedPlan();
-    selection.select(target.name(), target.file());
+    solves.selectForSolve(target);
     inspector.showElementTab();
     syncNeedsSolve();
   }
@@ -2572,34 +2535,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String lastSolveUnavailable() {
-    if (idleSolveTarget() != null) return null;
+    if (idleSolveTarget() != null)
+      return agentWriting() ? "Wait for the agent turn to finish." : null;
     var selected = selection.current();
     if (selected != null)
-      return shownSolve == null
+      return !solves.hasStanding()
           ? extensions == null ? "The engine is not ready." : extensions.missingSolveReason(true)
           : "Solve runs for the selected element, " + selected + ".";
     var reason = idleSolveReason();
     return reason != null ? reason : "No loaded extension solves this site.";
-  }
-
-  /// Starts the solve the run widget asked for once its target's own standing offers Solve. A
-  /// different selection drops it, so it never solves an element the builder moved away from.
-  private void runPendingSolve(Contributions.SolveStatus solve) {
-    var target = pendingSolve;
-    if (target == null) return;
-    if (!target.name().equals(selection.current())) {
-      pendingSolve = null;
-      return;
-    }
-    var id = solve == null ? null : solve.solveAction().orElse(null);
-    if (id == null || unavailableReason(id) != null) return;
-    pendingSolve = null;
-    // After the selection's other listeners have heard of the change.
-    SwingUtilities.invokeLater(() -> {
-      if (disposed || !target.name().equals(selection.current())) return;
-      if (unavailableReason(id) == null) MenuBars.dispatch(this, id);
-      else pendingSolve = target;
-    });
   }
 
   boolean solveElementLoading() {
@@ -4338,7 +4282,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "solve.cancel",
         () -> {
           if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
-          else if (extensions != null) extensions.cancelSolveWait();
+          else if (extensions != null && extensions.solveWaitingForCheck())
+            extensions.cancelSolveWait();
+          else {
+            solves.cancelPending();
+            refreshExtensionAvailability();
+          }
         },
         () ->
             proposals.staleSolveRunning() || solveWaitsForCheck()
@@ -5315,6 +5264,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    solves.close();
     elementRename.close();
     designFileWorkflow.close();
     closing.close();
@@ -5833,9 +5783,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return preferences;
   }
 
-  /// Whether a module's solve is held until the design check in flight settles.
+  /// Whether a solve is held until the design check in flight settles.
   private boolean solveWaitsForCheck() {
-    return extensions != null && extensions.solveWaitingForCheck();
+    return solves.waitingForCheck() || extensions != null && extensions.solveWaitingForCheck();
   }
 
   boolean hasExtensionJobs() {

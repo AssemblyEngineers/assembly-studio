@@ -516,7 +516,12 @@ class R11ReachLiveTest {
       var source = live.source();
       SwingUtilities.invokeAndWait(() -> {
         String before = source.getText();
-        String after = before.replace("min = [4, -64, 4]", "min = [4, -61, 4]");
+        // The centered pad above the ground requires a write below the new floor.
+        String after =
+            before
+                .replace("min = [4, -64, 6]", "min = [6, -64, 6]")
+                .replace("level = -61", "level = -60")
+                .replace("min = [4, -64, 4]", "min = [4, -61, 4]");
         assertNotEquals(before, after);
         source.setText(after);
       });

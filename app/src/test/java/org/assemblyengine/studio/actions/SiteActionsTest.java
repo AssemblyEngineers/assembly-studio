@@ -2,6 +2,7 @@ package org.assemblyengine.studio.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SiteActionsTest {
   private static final Runnable NOTHING = () -> {};
@@ -234,6 +237,35 @@ class SiteActionsTest {
 
       assertEquals("This extension action is unavailable.", layer.unavailableReason("run.start"));
       assertEquals("no run profile", layer.availabilityFailure("run.start").getMessage());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anAvailabilityCheckAppliesOnlyToTheRegistrationItCalled(boolean throwsAfterReplacing)
+      throws Exception {
+    onEventThread(() -> {
+      var layer = new SiteActions();
+      var id = "run.start";
+      var replacementFailure = new IllegalStateException("replacement profile missing");
+      var replacement =
+          SiteAction.of(id, "Replacement", NOTHING)
+              .availableWhen(() -> {
+                throw replacementFailure;
+              });
+      layer.register(
+          SiteAction.of(id, "Start", NOTHING)
+              .availableWhen(() -> {
+                layer.remove(id);
+                layer.register(replacement);
+                layer.unavailableReason(id);
+                if (throwsAfterReplacing)
+                  throw new IllegalStateException("original profile missing");
+                return null;
+              }));
+
+      assertEquals("This action is no longer available.", layer.unavailableReason(id));
+      assertSame(replacementFailure, layer.availabilityFailure(id));
     });
   }
 

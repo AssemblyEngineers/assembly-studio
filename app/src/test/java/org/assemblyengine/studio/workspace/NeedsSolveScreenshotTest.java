@@ -1000,18 +1000,23 @@ class NeedsSolveScreenshotTest {
                 && !LiveSelectionTest.drawingPrompt(view.view3dPane()).isVisible()));
   }
 
-  /// With the pad at the ground the new solution writes nothing, so raising Area 1's floor stops
-  /// the solve while it restores the cells the saved solution wrote at Y -63. That stop must name
-  /// Area 1 and offer its box, as it does when the new solution writes below the floor.
+  /// The centered, raised pad needs a write at Y -63 on this snapshot, which still holds the
+  /// original ground. Raising Area 1's floor makes that write stop at the area's box.
   private static void captureAreaFloorStop(WorkspaceView view, Theme theme) throws Exception {
     var box = new ShapeId("areas", 0, "box");
     var headline = "The terrain change at Y -63 is below Area 1, which starts at Y -61.";
+    changeText(view, "[4, -64, 6]", "[6, -64, 6]");
+    changeText(view, "level = -61", "level = -60");
     changeText(view, "[4, -64, 4]", "[4, -61, 4]");
     String solveAction = "extension.earthworks.action.solve";
     await(
-        () -> edt(() -> view.unavailableReason(solveAction) == null),
+        () ->
+            edt(() -> {
+              if (view.unavailableReason(solveAction) != null) return false;
+              view.run(solveAction);
+              return true;
+            }),
         () -> edt(() -> view.unavailableReason(solveAction)));
-    SwingUtilities.invokeAndWait(() -> view.run(solveAction));
     await(
         () -> edt(() -> readyMessages(view, "Go to setting")),
         () ->
@@ -1040,6 +1045,7 @@ class NeedsSolveScreenshotTest {
       assertEquals("Solve stopped", text(inspector, "earthworks-solve-state"));
       assertEquals(box, inspector.currentAddress());
       assertEquals(headline, text(inspector, "designMessageText"));
+      assertTrue(text(inspector, "designMessageRaw").endsWith("(cells 5, -63, 5 to 5, -63, 5)"));
       var notice =
           assertInstanceOf(JTextComponent.class, named(view.view3dPane(), "designMessageText"));
       assertEquals(headline, notice.getText());
@@ -1053,11 +1059,15 @@ class NeedsSolveScreenshotTest {
       assertNotNull(named(view.elementInspector(), "shape-areas-0-box"));
     });
     changeText(view, "[4, -61, 4]", "[4, -64, 4]");
+    changeText(view, "[6, -64, 6]", "[4, -64, 6]");
+    changeText(view, "level = -60", "level = -61");
     await(() ->
-        edt(() ->
-            ExtensionUiFixture.currentEditor(view.editorPanel())
-                .getText()
-                .contains("[4, -64, 4]")));
+        edt(() -> {
+          var design = ExtensionUiFixture.currentEditor(view.editorPanel()).getText();
+          return design.contains("[4, -64, 4]")
+              && design.contains("[4, -64, 6]")
+              && text(view.elementInspector(), "field-pads-0-level").endsWith("-61");
+        }));
   }
 
   private static void assertStopCleared(WorkspaceView view, String oldMessage) throws Exception {

@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -214,18 +215,35 @@ public final class SiteActions {
   /// @throws IllegalArgumentException if the layer has no action with the id
   public String unavailableReason(String id) {
     var action = require(id);
+    String reason;
+    RuntimeException failed = null;
     try {
-      String reason = action.unavailableReason().get();
-      availabilityFailures.remove(id);
-      return reason;
+      reason = action.unavailableReason().get();
     } catch (RuntimeException failure) {
-      availabilityFailures.put(id, failure);
-      return "This extension action is unavailable.";
+      failed = failure;
+      reason = "This extension action is unavailable.";
     }
+    // The callback can publish new actions, including a replacement under this id.
+    if (actions.get(id) != action) return "This action is no longer available.";
+    if (failed == null) availabilityFailures.remove(id);
+    else availabilityFailures.put(id, failed);
+    return reason;
   }
 
   RuntimeException availabilityFailure(String id) {
     return availabilityFailures.get(id);
+  }
+
+  /// Checks availability and captures that registration while the caller checks its target. Both
+  /// calls belong on the event thread. The invocation does nothing if its action has left.
+  public Optional<Runnable> availableInvocation(String id) {
+    requireEventThread();
+    var action = actions.get(id);
+    if (action == null || unavailableReason(id) != null) return Optional.empty();
+    return Optional.of(() -> {
+      requireEventThread();
+      runNow(action);
+    });
   }
 
   /// Runs the layer's action with this id on the event dispatch thread, queuing it when called from
