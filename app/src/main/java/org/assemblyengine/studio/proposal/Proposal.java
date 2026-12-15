@@ -1095,8 +1095,11 @@ public final class Proposal {
   /// every row, and the accepted snapshot must contain exactly the approved file versions. Reserve
   /// all kept editor revisions before taking the proposal lock so approval can consult the editor.
   ///
+  /// @param shown the settled proposal publication containing the displayed decisions
+  /// @param reviewed the file comparison displayed with those decisions
+  /// @param approval reserves the kept editor revisions through acceptance
   /// @throws StaleReview if the review, its decisions or the saved files changed
-  /// @throws IOException if the accepted checkpoint cannot be saved
+  /// @throws IOException if the editor approval fails or the accepted checkpoint cannot be saved
   public Acceptance finishKeptReview(ProposalView shown, Review reviewed, KeepApproval approval)
       throws IOException {
     approval.reserve();

@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Dimension;
+import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +25,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
@@ -31,6 +34,7 @@ import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -151,17 +155,17 @@ class EmptyAgentReviewTest {
   @Test
   void closingAnUnchangedReviewPreservesAnOpenDraft() throws Exception {
     openEmptyReviewAfterUndoKeep();
-    var design = site.resolve("site.ae");
+    var design = site.resolve(GATE);
     Files.setLastModifiedTime(design, FileTime.from(Instant.parse("2020-01-01T00:00:00Z")));
     var modified = Files.getLastModifiedTime(design);
-    openEditor("site.ae", FINISH);
+    openEditor(GATE, FINISH);
     var saved = Files.readString(design);
     typeDraft();
 
     run(FINISH);
     awaitClosed();
     assertEquals(saved + DRAFT, onEdt(() -> view.editorPanel().currentText()));
-    assertEquals(List.of(Path.of("site.ae")), onEdt(() -> view.editorPanel().dirtyFiles()));
+    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
     assertEquals(saved, Files.readString(design));
     assertEquals(modified, Files.getLastModifiedTime(design));
     assertFalse(Proposal.open(preferences.checkpointsDirectory(), site).isOpen());
@@ -208,7 +212,7 @@ class EmptyAgentReviewTest {
   }
 
   @Test
-  void aDisplayedAcceptCannotFinishKeptFiles() throws Exception {
+  void aDisplayedAcceptCannotFinishKeptFilesButTheShortcutUsesTheCurrentReview() throws Exception {
     keepGate();
     var accept = onEdt(() -> openAgentItem(KEEP));
     keepOnlyGateOnDisk();
@@ -217,9 +221,16 @@ class EmptyAgentReviewTest {
       assertTrue(accept.isEnabled());
       accept.doClick(0);
       assertRefused("The review changed. Reopen the Agent menu.");
-      var finish = openAgentItem(KEEP);
-      assertNotSame(accept, finish);
-      finish.doClick(0);
+      MenuSelectionManager.defaultManager().clearSelectedPath();
+      var shortcut = Actions.get(KEEP).keyStroke();
+      var binding = view.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(shortcut);
+      assertEquals(KEEP, binding);
+      var press =
+          new KeyEvent(
+              view, KeyEvent.KEY_PRESSED, 0, shortcut.getModifiers(), shortcut.getKeyCode(), '\n');
+      assertTrue(
+          SwingUtilities.notifyAction(
+              view.getActionMap().get(binding), shortcut, press, view, press.getModifiersEx()));
     });
     awaitClosed();
     assertSaved(GATE, 2);
@@ -271,6 +282,28 @@ class EmptyAgentReviewTest {
     SwingUtilities.invokeAndWait(() -> openAgentItem(KEEP).doClick(0));
     awaitClosed();
     assertSaved(GATE, 2);
+  }
+
+  @Test
+  void anOrdinaryAcceptStillRequiresTheDisplayedSavedVersions() throws Exception {
+    openReview();
+    var publication = review.proposal().view();
+    var accept = onEdt(() -> openAgentItem(KEEP));
+    write(GATE, 3);
+    run(REFRESH);
+    awaitState(
+        () ->
+            review.pane().proposalFiles.pending().stream()
+                .anyMatch(row -> GATE.equals(row.path()) && source(GATE, 3).equals(row.after())),
+        "the new saved version of the gate");
+
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(publication, review.proposal().view());
+      assertTrue(accept.isEnabled());
+      accept.doClick(0);
+      assertRefused("The review changed. Reopen the Agent menu.");
+    });
+    assertSaved(GATE, 3);
   }
 
   @Test
