@@ -2309,10 +2309,11 @@ final class EditorPanel extends ToolWindow {
             }
             var source = redo ? decision.files().after() : decision.files().before();
             var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, result));
+            var approval = problem == null ? approved : interruptedReplayApproval(files, approved);
             files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
             syncAfterRestore(
                 files,
-                approved,
+                approval,
                 true,
                 failures -> {
                   finishCheckpointReplay();
@@ -2325,6 +2326,16 @@ final class EditorPanel extends ToolWindow {
                 });
           });
     });
+  }
+
+  private TabRevisions interruptedReplayApproval(RestoredFiles files, TabRevisions approved) {
+    var keepOpen = designHistory.checkpointReplayStopped(files);
+    if (keepOpen.isEmpty()) return approved;
+    return TabRevisions.capture(
+        orderedTabs.stream()
+            .filter(approved::includes)
+            .filter(tab -> !keepOpen.contains(tab.editor.file()))
+            .toList());
   }
 
   private record ReplayDocument(Tab tab, StudioDocument document) {}

@@ -51,6 +51,7 @@ import org.assemblyengine.studio.review.DesignChanges.CellChange;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.TestScene;
@@ -1884,6 +1885,169 @@ class ProposalWorkspaceTest {
     pressSourceHistory("edit.undo", "Undo Typing");
     assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
     assertEquals(baseline, read("gate.ae"), "native undo of typing stays in the editor");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {8, 100})
+  void partialUndoKeepPreservesTypingInsideTheRestoredFile(int offset) throws Exception {
+    String second = "plots/east.ae";
+    String secondBefore = read(second);
+    String accepted = "# " + "Agent added this line. ".repeat(6) + "\n" + GATE;
+    String outside = secondBefore + "# Saved by another editor\n";
+    keepAgentFiles(Map.of("gate.ae", accepted, second, secondBefore + "# Accepted companion\n"));
+    var editor = openForDecision("gate.ae");
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().insert("typed", offset));
+    String draft = ui(editor::currentText);
+    stopCheckpointAt(second, outside);
+    openForDecision(second);
+
+    confirmUndoKeep(() -> pressSourceHistory("edit.undo", "Undo Keep agent changes"));
+    assertStoppedUndo();
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(outside, read(second));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(draft, ui(editor::currentText));
+    assertTrue(ui(editor::currentDirty));
+    assertTrue(ui(() -> editor.selectedEditor().area().isEditable()));
+    pressSourceHistory("edit.undo", "Undo Keep agent changes");
+    assertStoppedUndo();
+    assertEquals(draft, ui(editor::currentText));
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void partialUndoKeepPreservesDraftsOnBothBaselines(boolean bundled) throws Exception {
+    String second = "plots/east.ae";
+    String secondAccepted = read(second) + "# Accepted companion\n";
+    String firstAccepted = GATE + "# Accepted change\n";
+    String outside = secondAccepted + "# Saved by another editor\n";
+    keepAgentFiles(Map.of("gate.ae", firstAccepted, second, secondAccepted));
+    String firstDraft = appendDraft("gate.ae", "# Draft café\n");
+    String secondDraft = appendDraft(second, "# Draft shed  \n");
+    if (bundled) {
+      confirmUndoKeep(() -> run("edit.undo-workspace-edit"));
+      until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+      until(() -> reason("edit.redo-workspace-edit") == null);
+      run("edit.redo-workspace-edit");
+      until(() -> ui(() -> !view.proposals().isOpen() && !view.editorPanel().writes().pending()));
+      assertEquals(firstDraft, ui(openForDecision("gate.ae")::currentText));
+      assertEquals(secondDraft, ui(openForDecision(second)::currentText));
+    }
+
+    stopCheckpointAt(second, outside);
+    if (bundled) {
+      pressSourceHistory("edit.undo", "Undo Keep agent changes");
+      until(() -> ui(() -> !view.editorPanel().writes().pending()));
+    } else confirmUndoKeep(() -> run("edit.undo-workspace-edit"));
+
+    assertStoppedUndo();
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(outside, read(second));
+    assertEquals(firstDraft, ui(openForDecision("gate.ae")::currentText));
+    var editor = openForDecision(second);
+    assertEquals(secondDraft, ui(editor::currentText));
+    assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
+    if (!bundled) {
+      pressSourceHistory("edit.undo", "Undo Typing");
+      assertEquals(secondAccepted, ui(editor::currentText));
+      pressSourceHistory("edit.redo", "Redo Typing");
+      assertEquals(secondDraft, ui(editor::currentText));
+    }
+  }
+
+  @Test
+  void partialUndoKeepRetainsTheDraftTabOfADeletedFile() throws Exception {
+    String first = "plots/first.ae";
+    String second = "plots/second.ae";
+    String secondAccepted = "# Second file\n";
+    String outside = secondAccepted + "# Saved by another editor\n";
+    keepAgentFiles(Map.of(first, "# First file\n", second, secondAccepted));
+    String draft = appendDraft(first, "# Draft for the deleted file\n");
+    stopCheckpointAt(second, outside);
+    var editor = openForDecision(second);
+
+    confirmUndoKeep(() -> pressSourceHistory("edit.undo", "Undo Keep agent changes"));
+
+    assertStoppedUndo();
+    assertFalse(Files.exists(site.resolve(first)));
+    assertEquals(outside, read(second));
+    assertTrue(ui(() -> editor.selectPath(Path.of(first))));
+    assertEquals(draft, ui(editor::currentText));
+    assertTrue(ui(editor::currentDirty));
+  }
+
+  private void keepAgentFiles(Map<String, String> files) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    for (var file : files.entrySet()) write(file.getKey(), file.getValue());
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+  }
+
+  private String appendDraft(String file, String addition) throws Exception {
+    var editor = openForDecision(file);
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(addition));
+    return ui(editor::currentText);
+  }
+
+  private void assertStoppedUndo() throws Exception {
+    var problem = ui(() -> view.statusBar().message());
+    assertTrue(problem.contains("Studio changed 1 file before stopping."), problem);
+    assertEquals(problem, reason("edit.undo-workspace-edit"));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+  }
+
+  @FunctionalInterface
+  private interface UndoKeep {
+    void run() throws Exception;
+  }
+
+  private void confirmUndoKeep(UndoKeep undo) throws Exception {
+    var editor = view.editorPanel();
+    var confirmation = new CompletableFuture<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> editor.onHistoryConfirmation(confirmation::complete));
+    until(() -> ui(() -> editor.designHistoryReason(false) == null));
+    undo.run();
+    var sheet = confirmation.get(10, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Undo both", sheet.primaryButton().getText());
+      sheet.primaryButton().doClick(0);
+    });
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+  }
+
+  private void stopCheckpointAt(String file, String outside) throws Exception {
+    var writes = CheckpointStore.class.getDeclaredField("writes");
+    writes.setAccessible(true);
+    writes.set(
+        checkpointStore(),
+        new FileWrites() {
+          @Override
+          public void put(SitePath.Observation source, Path target, MutationCheck check)
+              throws IOException {
+            if (site.resolve(file).equals(target)) write(file, outside);
+            FileWrites.ATOMIC.put(source, target, check);
+          }
+
+          @Override
+          public void put(SitePath.Observation source, Path target) throws IOException {
+            FileWrites.ATOMIC.put(source, target);
+          }
+
+          @Override
+          public void delete(Path target) throws IOException {
+            FileWrites.ATOMIC.delete(target);
+          }
+
+          @Override
+          public void delete(Path target, MutationCheck check) throws IOException {
+            if (site.resolve(file).equals(target)) write(file, outside);
+            FileWrites.ATOMIC.delete(target, check);
+          }
+        });
   }
 
   @Test

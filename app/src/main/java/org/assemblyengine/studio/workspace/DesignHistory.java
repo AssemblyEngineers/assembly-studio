@@ -2,13 +2,14 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -52,6 +53,7 @@ final class DesignHistory {
     boolean retainedInverse;
     Map<Path, String> expectedSaved = Map.of();
     Map<Path, Typing> bundledTyping = Map.of();
+    private String stoppedReplay;
     private String undone;
     private String redone;
 
@@ -117,6 +119,13 @@ final class DesignHistory {
     }
   }
 
+  private static final class ActiveReplay {
+    // A null revision means the replay deleted the file.
+    final Map<Path, String> revisions = new HashMap<>();
+    final Map<Path, Typing> drafts = new HashMap<>();
+    final Set<Path> restoredBeforeRefusal = new LinkedHashSet<>();
+  }
+
   private final Function<Path, AeEditor> open;
   private final Function<Path, String> savedText;
   private final ConfirmUndo confirmUndo;
@@ -128,8 +137,8 @@ final class DesignHistory {
   private final LinkedHashSet<Step> order = new LinkedHashSet<>();
   private final LinkedHashSet<Step> applied = new LinkedHashSet<>();
   private final LinkedHashSet<Step> undone = new LinkedHashSet<>();
-  // Present for one replay on the event thread. A null entry means that replay deleted the file.
-  private Map<Path, String> replayedRevisions;
+  // Confined to the event thread until the replay's file and editor results have been published.
+  private ActiveReplay activeReplay;
   private boolean confirming;
 
   DesignHistory(
@@ -150,13 +159,23 @@ final class DesignHistory {
   }
 
   boolean replaying() {
-    return replayedRevisions != null;
+    return activeReplay != null;
   }
 
   /// Receives the exact text a replay wrote, or null for a deletion, before it reports success.
   /// Reading the live file here could mistake a later writer's revision for our own.
   void replayedRevision(Path file, String text) {
-    replayedRevisions.put(file, text);
+    activeReplay.revisions.put(file, text);
+  }
+
+  /// Records the files that reached disk even though the checkpoint did not advance. A deleted file
+  /// with a rewound draft must keep its tab until that draft can be put back.
+  Set<Path> checkpointReplayStopped(RestoredFiles files) {
+    activeReplay.restoredBeforeRefusal.addAll(files.written().keySet());
+    activeReplay.restoredBeforeRefusal.addAll(files.deleted());
+    var keepOpen = new LinkedHashSet<>(files.deleted());
+    keepOpen.retainAll(activeReplay.drafts.keySet());
+    return keepOpen;
   }
 
   void remember(Step step) {
@@ -328,6 +347,7 @@ final class DesignHistory {
     if (replaying() || confirming) return "Wait for the current edit to finish.";
     var unavailable = busy.get();
     if (unavailable != null) return unavailable;
+    if (step.stoppedReplay != null) return step.stoppedReplay;
     if (step.textOnly) return null;
     for (var file : step.files) {
       var blocker = fileBlocker(step, redo, file, discard);
@@ -368,14 +388,14 @@ final class DesignHistory {
     return (redo ? "Redo " : "Undo ") + step.name;
   }
 
-  private List<Tail> laterTyping(Step step, boolean redo) {
-    if (redo || step.textOnly) return List.of();
-    var tails = new ArrayList<Tail>();
+  private Map<Path, Tail> laterTyping(Step step, boolean redo) {
+    if (redo || step.textOnly) return Map.of();
+    var tails = new LinkedHashMap<Path, Tail>();
     for (Path file : step.files) {
       var editor = open.apply(file);
       if (editor == null) continue;
       int count = editor.typingAboveHistoryStep(step);
-      if (count > 0) tails.add(new Tail(editor, count, editor.area().getText()));
+      if (count > 0) tails.put(file, new Tail(editor, count, editor.area().getText()));
     }
     return tails;
   }
@@ -410,8 +430,7 @@ final class DesignHistory {
             performReplay(step, redo, discard, tails, result);
           };
       if (discard == null)
-        confirmUndo.ask(
-            step.name, tails.stream().map(Tail::file).toList(), step.checkDiscard, decision);
+        confirmUndo.ask(step.name, List.copyOf(tails.keySet()), step.checkDiscard, decision);
       else confirmDiscard.ask(step.name, discard, step.checkDiscard, decision);
     }
     return result;
@@ -421,47 +440,86 @@ final class DesignHistory {
       Step step,
       boolean redo,
       Discard discard,
-      List<Tail> tails,
+      Map<Path, Tail> tails,
       CompletableFuture<Optional<String>> result) {
-    replayedRevisions = new HashMap<>();
-    var typing = step.bundledTyping;
-    var pendingBundle = redo ? typing : rewindTyping(typing, tails);
+    activeReplay = new ActiveReplay();
+    if (!redo) rewindTyping(step.bundledTyping, tails.values(), activeReplay.drafts);
     step.replay.run(
         redo,
         discard,
         problem -> {
-          if (problem == null) {
-            finishReplay(step, redo, discard, tails, pendingBundle);
-          } else if (!redo) {
-            applyTyping(typing, true);
-            tails.forEach(tail -> tail.roll(true));
+          try {
+            if (problem == null) finishReplay(step, redo, discard, tails.values());
+            else recoverRefusedReplay(step, tails, problem);
+          } finally {
+            activeReplay = null;
+            changed.run();
           }
-          replayedRevisions = null;
-          changed.run();
           result.complete(Optional.ofNullable(problem));
         });
   }
 
-  private void finishReplay(
-      Step step, boolean redo, Discard discard, List<Tail> tails, Map<Path, Typing> bundle) {
+  private void finishReplay(Step step, boolean redo, Discard discard, Collection<Tail> tails) {
     recordReplay(step, redo, discard);
     if (redo) {
-      applyTyping(bundle, true);
+      applyTyping(step.bundledTyping, true);
     } else if (!tails.isEmpty()) {
       // Only a successful undo can move the typing out of the native redo stacks.
       for (var tail : tails) tail.editor().discardRedoAfterHistoryStep(step);
-      step.bundledTyping = bundle;
+      step.bundledTyping = Map.copyOf(activeReplay.drafts);
     }
   }
 
-  private Map<Path, Typing> rewindTyping(Map<Path, Typing> typing, List<Tail> tails) {
+  private void rewindTyping(
+      Map<Path, Typing> typing, Collection<Tail> tails, Map<Path, Typing> drafts) {
     tails.forEach(tail -> tail.roll(false));
     applyTyping(typing, false);
-    if (tails.isEmpty()) return typing;
-    var bundle = new HashMap<>(typing);
+    drafts.putAll(typing);
     for (var tail : tails)
-      bundle.put(tail.file(), new Typing(tail.editor().area().getText(), tail.originalText()));
-    return bundle;
+      drafts.put(tail.file(), new Typing(tail.editor().area().getText(), tail.originalText()));
+  }
+
+  private void recoverRefusedReplay(Step step, Map<Path, Tail> tails, String problem) {
+    var restored = activeReplay.restoredBeforeRefusal;
+    if (!restored.isEmpty()) {
+      // The link still separates native edits made on either side of the acceptance in tabs
+      // that kept their baseline. The shared step can no longer move all those cursors together.
+      step.stoppedReplay = problem;
+      restored.forEach(closedSaved::remove);
+    }
+    for (var file : restored) {
+      var editor = open.apply(file);
+      if (editor != null) restoreDraft(editor, activeReplay.drafts.get(file));
+    }
+    activeReplay.drafts.forEach((file, draft) -> {
+      if (!restored.contains(file)
+          && !recoverTyping(file, draft, step.bundledTyping, tails.get(file)))
+        step.stoppedReplay = problem;
+    });
+  }
+
+  private boolean recoverTyping(Path file, Typing draft, Map<Path, Typing> bundle, Tail tail) {
+    var editor = open.apply(file);
+    if (editor == null) return false;
+    if (!draft.before().equals(editor.area().getText())
+        || tail != null && tail.editor() != editor) {
+      restoreDraft(editor, draft);
+      return false;
+    }
+    var bundled = bundle.get(file);
+    if (bundled != null) bundled.apply(editor, true);
+    if (tail != null) tail.roll(true);
+    return true;
+  }
+
+  private void restoreDraft(AeEditor editor, Typing draft) {
+    // Native offsets belong to the previous baseline. Keep the exact draft and the shared
+    // links, while retiring native edits that could now target different text.
+    editor.area().discardAllEdits();
+    attach(editor);
+    if (draft != null && !draft.after().equals(editor.area().getText()))
+      editor.withoutHistory(() ->
+          editor.area().replaceRange(draft.after(), 0, editor.area().getDocument().getLength()));
   }
 
   private void applyTyping(Map<Path, Typing> typing, boolean redo) {
@@ -472,11 +530,11 @@ final class DesignHistory {
     if (discard != null) closedSaved.remove(discard.file());
     // Older steps still expect their own revisions. Keep the shared observation current so they
     // can distinguish the preceding replay from typing saved after the step.
-    replayedRevisions.forEach((file, text) -> {
+    activeReplay.revisions.forEach((file, text) -> {
       if (text == null) closedSaved.remove(file);
       else closedSaved.put(file, text);
     });
-    captureSaved(step, replayedRevisions);
+    captureSaved(step, activeReplay.revisions);
     (redo ? undone : applied).remove(step);
     (redo ? applied : undone).add(step);
     for (var file : step.files) {
