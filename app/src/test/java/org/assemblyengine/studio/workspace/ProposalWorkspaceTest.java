@@ -2342,6 +2342,34 @@ class ProposalWorkspaceTest {
     assertEquals(outside, read(file));
   }
 
+  @Test
+  void redoKeepsAnExternalSaveThatFollowsRecreationOfTheDraftFile() throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    String outside = "# Saved outside Studio after recreation\n";
+    keepAgentFiles(Map.of(file, accepted));
+    String draft = appendDraft(file, "# My draft\n");
+    undoKeepWithTyping();
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() ->
+        editor.onSiteDiskChange(change -> {
+          if (!(change instanceof SiteDiskChange.Written written)
+              || !written.paths().contains(Path.of(file))) return;
+          try {
+            assertEquals(accepted, read(file));
+            write(file, outside);
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+        }));
+
+    step("proposal.accept");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(outside, read(file));
+    assertOpenDraft(file, accepted, draft);
+    assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void retiringRedoRecoversTheMissingDraft(boolean discardReview) throws Exception {
