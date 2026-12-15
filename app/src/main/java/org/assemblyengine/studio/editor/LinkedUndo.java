@@ -171,16 +171,26 @@ final class LinkedUndo extends RUndoManager {
   }
 
   void append(Object key, String name, Consumer<Boolean> replay) {
-    var next = linkAt(true);
-    if (composing() && next != null && next.key().equals(key)) {
-      // Text-only workspace replay can publish a link that was hidden from the Redo check.
-      // Advance that link in place so publication keeps the following redo history intact.
-      complete(true);
-      return;
-    }
+    if (advanceHiddenRedo(key)) return;
     sealTyping();
     super.addEdit(new Step(key, name, replay));
     updateActions();
+  }
+
+  void insertReplay(Object key, String name, Consumer<Boolean> replay, boolean applied) {
+    if (applied && advanceHiddenRedo(key)) return;
+    sealTyping();
+    int position = insertAtCursor(new Step(key, name, replay), applied);
+    finishInsertion(position);
+    updateActions();
+  }
+
+  private boolean advanceHiddenRedo(Object key) {
+    var next = linkAt(true);
+    if (!composing() || next == null || !next.key().equals(key)) return false;
+    // Workspace replay can finish while composition hides the existing Redo link.
+    complete(true);
+    return true;
   }
 
   void sealTyping() {
@@ -357,7 +367,10 @@ final class LinkedUndo extends RUndoManager {
 
   private int cursor() {
     var next = editToBeRedone();
-    return next == null ? edits.size() : edits.indexOf(next);
+    int position = next == null ? edits.size() : edits.indexOf(next);
+    // Swing's next target skips insignificant edits, which can still be on the Redo side.
+    while (position > 0 && edits.get(position - 1).canRedo()) position--;
+    return position;
   }
 
   private int firstNativeEdit() {
@@ -368,13 +381,22 @@ final class LinkedUndo extends RUndoManager {
   }
 
   private void insertApplied(int position, Step step) {
-    // Redo the text-free link at Swing's cursor to advance it without replaying typing or
-    // dropping redo. Then move the link below the applied typing in the same history.
+    int cursor = insertAtCursor(step, true);
+    Collections.rotate(edits.subList(position, cursor + 1), 1);
+    finishInsertion(position);
+  }
+
+  private int insertAtCursor(Step step, boolean applied) {
+    // The new link starts on the Redo side, so Swing's cursor stays in place. Normal addEdit
+    // would retire that branch, including the typing the link will make replayable again.
     int cursor = cursor();
     step.undo();
     edits.add(cursor, step);
-    redoTo(step);
-    Collections.rotate(edits.subList(position, cursor + 1), 1);
+    if (applied) redoTo(step);
+    return cursor;
+  }
+
+  private void finishInsertion(int position) {
     // A new link at the gap itself belongs after the checkpoint.
     for (var boundary : draftBoundaries) if (position < boundary.position) boundary.position++;
     trimForLimit();

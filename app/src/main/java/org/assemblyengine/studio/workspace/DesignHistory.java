@@ -825,8 +825,13 @@ final class DesignHistory {
       editor.completeLinkedEdit(redo != (link instanceof Inverse));
       return link;
     }
-    // A selective undo may be surrounded by later native edits. Its inverse records the
-    // replay without moving past or discarding those edits.
+    if (step.retry != null) {
+      // Typing during an interruption can leave the old link below the cursor or clear it.
+      // Record the replay at the current position, ahead of the editor's queued Redo.
+      editor.insertReplayedHistoryStep(step, step.name, replayLink(step, false), redo);
+      return step;
+    }
+    // A selective undo across later edits is itself a new applied source step.
     if (!redo) step.retainedInverse = true;
     link = redo ? step : new Inverse(step);
     append(editor, link);

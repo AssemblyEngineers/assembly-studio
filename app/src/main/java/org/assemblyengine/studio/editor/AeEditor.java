@@ -151,6 +151,13 @@ public final class AeEditor {
     area.linkedUndo().append(step, name, replay);
   }
 
+  /// Records a completed workspace replay at the source cursor. An applied step becomes the next
+  /// Undo, and an undone step becomes the next Redo before the existing source Redo entries.
+  public void insertReplayedHistoryStep(
+      Object step, String name, Consumer<Boolean> replay, boolean applied) {
+    area.linkedUndo().insertReplay(step, name, replay, applied);
+  }
+
   public void forgetHistoryStep(Object step) {
     area.linkedUndo().forget(step);
   }

@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckpointReplayIoTest {
@@ -47,6 +48,7 @@ class CheckpointReplayIoTest {
   private static final String SECOND_KEPT = SECOND_BEFORE + "# Accepted shed\n";
   private static final String FIRST_DRAFT = FIRST_KEPT + "# Draft café\n";
   private static final String SECOND_DRAFT = SECOND_KEPT + "# Draft shed  \n";
+  private static final String SECOND_CONTINUED = SECOND_DRAFT + "# Continued café ✨\t \n";
   private static final String FAILURE = "Could not move the staged file.";
 
   @TempDir Path temp;
@@ -124,10 +126,10 @@ class CheckpointReplayIoTest {
     WorkspaceFrame.closeWrites(preferences.flushWrites()).completion().get(5, TimeUnit.SECONDS);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void redoInterruptedOnTheSecondWriteCanRetryWithBothVisibleDrafts(boolean fromReview)
-      throws Exception {
+  @ParameterizedTest(name = "Keep from Review = {0}, undone typing = {1}")
+  @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+  void redoInterruptedOnTheSecondWriteCanRetryWithBothVisibleDrafts(
+      boolean fromReview, boolean withUndoneTyping) throws Exception {
     undoKeepWithTwoDrafts();
     failOneCheckedPut(SECOND);
 
@@ -142,6 +144,19 @@ class CheckpointReplayIoTest {
     assertPendingJournal();
     assertEquals(before, store.current().orElseThrow().id());
 
+    if (withUndoneTyping) {
+      var panel = view.editorPanel();
+      SwingUtilities.invokeAndWait(() -> panel.open(SECOND));
+      awaitState(
+          () ->
+              !panel.comparing()
+                  && !panel.isBusy()
+                  && SECOND.equals(panel.currentFile())
+                  && panel.selectedEditor().area().isEditable(),
+          "the editable source for " + SECOND);
+      leaveSecondDraftTypingOnRedo(SECOND_BEFORE);
+    }
+
     assertNull(onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
     awaitState(() -> view.unavailableReason("proposal.accept") == null, "Keep changes from Review");
     if (fromReview) {
@@ -155,6 +170,8 @@ class CheckpointReplayIoTest {
     assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
     assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
     assertReplayFinished(kept);
+
+    if (withUndoneTyping) redoSecondDraftTyping();
   }
 
   @Test
@@ -247,19 +264,32 @@ class CheckpointReplayIoTest {
     assertReplayFinished(kept);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void undoBothInterruptedBeforeWritingCanRetryWithBothVisibleDrafts(boolean fromReview)
-      throws Exception {
-    failOneCheckedPut(FIRST);
+  @ParameterizedTest(name = "Partial write = {0}, Keep from Review = {1}, undone typing = {2}")
+  @CsvSource({
+    "false, false, false",
+    "false, false, true",
+    "false, true, false",
+    "false, true, true",
+    "true, false, false",
+    "true, false, true",
+    "true, true, false",
+    "true, true, true"
+  })
+  void undoBothRetryKeepsVisibleDraftsAndSourceRedo(
+      boolean partial, boolean fromReview, boolean withUndoneTyping) throws Exception {
+    failOneCheckedPut(partial ? SECOND : FIRST);
 
     assertEquals(Optional.of(FAILURE), undoBoth().get(5, TimeUnit.SECONDS));
-    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    var firstSaved = partial ? FIRST_BEFORE : FIRST_KEPT;
+    assertEquals(firstSaved, Files.readString(site.resolve(FIRST)));
     assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
-    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(FIRST, firstSaved, FIRST_DRAFT);
     assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
     assertPendingJournal();
     assertEquals(kept, store.current().orElseThrow().id());
+
+    var panel = view.editorPanel();
+    if (withUndoneTyping) leaveSecondDraftTypingOnRedo(SECOND_KEPT);
 
     assertNull(onEdt(() -> view.unavailableReason("edit.undo-workspace-edit")));
     assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(5, TimeUnit.SECONDS));
@@ -267,6 +297,7 @@ class CheckpointReplayIoTest {
     assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
     assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
     assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+    assertEquals("Redo Keep agent changes", onEdt(() -> panel.historyName(true, false)));
     assertReplayFinished(before);
 
     if (fromReview) {
@@ -284,6 +315,33 @@ class CheckpointReplayIoTest {
     assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
     assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
     assertReplayFinished(kept);
+
+    assertEquals("Undo Keep agent changes", onEdt(() -> panel.historyName(false, false)));
+    if (withUndoneTyping) {
+      redoSecondDraftTyping();
+      assertTrue(onEdt(panel::undoCurrent));
+      assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
+      SwingUtilities.invokeAndWait(() -> panel.selectedEditor().area().append("# A new branch\n"));
+      assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT + "# A new branch\n");
+    }
+    assertFalse(onEdt(panel::canRedoCurrent));
+  }
+
+  private void leaveSecondDraftTypingOnRedo(String saved) throws Exception {
+    typeAfterFailure(SECOND, saved, SECOND_DRAFT, SECOND_CONTINUED);
+    var panel = view.editorPanel();
+    assertTrue(onEdt(panel::undoCurrent));
+    assertTab(SECOND, saved, SECOND_DRAFT);
+    assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
+  }
+
+  private void redoSecondDraftTyping() throws Exception {
+    var panel = view.editorPanel();
+    assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
+    assertTrue(onEdt(panel::redoCurrent));
+    assertTab(SECOND, SECOND_KEPT, SECOND_CONTINUED);
+    assertArrayEquals(
+        SECOND_KEPT.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(site.resolve(SECOND)));
   }
 
   @Test
