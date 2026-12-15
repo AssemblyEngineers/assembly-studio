@@ -87,10 +87,7 @@ final class ExtensionPresentation implements AutoCloseable {
         var commands = new ArrayList<WorkspaceToolbar.ExtensionCommand>();
         for (String localId : group.actionIds()) {
           String id = actionId(module.componentId, localId);
-          var action =
-              owner.siteActions().actions().stream()
-                  .filter(value -> value.id().equals(id))
-                  .findFirst();
+          var action = owner.siteActions().find(id);
           if (action.isEmpty()) continue;
           var contribution = module.actions.get(localId);
           var tool = owner.toolCommand(id);

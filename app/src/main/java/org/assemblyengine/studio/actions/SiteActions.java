@@ -194,6 +194,13 @@ public final class SiteActions {
     return actions.values().stream().map(SiteAction::studioAction).toList();
   }
 
+  /// Returns command metadata for the current layer registration, if present. Availability is
+  /// evaluated separately by [#unavailableReason(String)].
+  public Optional<StudioAction> find(String id) {
+    var action = actions.get(id);
+    return action == null ? Optional.empty() : Optional.of(action.studioAction());
+  }
+
   /// The layer's actions that ask for the menu with this title, in registration order.
   List<StudioAction> inMenu(String menu) {
     return actions.values().stream()

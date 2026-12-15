@@ -35,6 +35,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
@@ -55,6 +56,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 
 /// Owns one module's contributions, subscriptions and background work for one site.
 public final class ModuleContext implements StudioContext {
+  private static final Pattern CONTRIBUTION_ID =
+      Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
+
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
   private final Map<String, Contributions.InspectorSection> inspectorSections =
@@ -1037,7 +1041,7 @@ public final class ModuleContext implements StudioContext {
 
   private static String validId(String id) {
     Objects.requireNonNull(id);
-    if (!id.matches("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*")) {
+    if (!CONTRIBUTION_ID.matcher(id).matches()) {
       throw new IllegalArgumentException("Contribution IDs use lower-case dotted words: " + id);
     }
     return id;

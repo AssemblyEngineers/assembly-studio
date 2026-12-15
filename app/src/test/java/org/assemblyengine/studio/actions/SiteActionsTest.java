@@ -50,6 +50,32 @@ class SiteActionsTest {
   }
 
   @Test
+  void lookupFollowsTheCurrentRegistrationWithoutCheckingAvailability() throws Exception {
+    onEventThread(() -> {
+      var layer = new SiteActions();
+      String id = "run.start";
+      var original =
+          SiteAction.of(id, "Start", NOTHING)
+              .withKeys("meta alt shift K", "ctrl alt shift K")
+              .availableWhen(() -> {
+                throw new AssertionError("Lookup should only read command metadata");
+              });
+      var replacement = SiteAction.of(id, "Restart", NOTHING);
+
+      assertTrue(layer.find(id).isEmpty());
+      assertTrue(layer.find("file.save").isEmpty());
+      layer.register(original);
+      assertEquals(original.studioAction(), layer.find(id).orElseThrow());
+      assertTrue(layer.remove(id));
+      assertTrue(layer.find(id).isEmpty());
+      layer.register(replacement);
+      assertEquals(replacement.studioAction(), layer.find(id).orElseThrow());
+      layer.close();
+      assertTrue(layer.find(id).isEmpty());
+    });
+  }
+
+  @Test
   void rejectsAKeystrokeThatABuiltInHasOnEitherPlatform() throws Exception {
     onEventThread(() -> {
       var layer = new SiteActions();
