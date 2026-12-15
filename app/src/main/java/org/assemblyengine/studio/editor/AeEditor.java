@@ -53,7 +53,7 @@ public final class AeEditor {
   private final Path file;
   private final LanguageServer lsp;
   private final InlineSourceArea area;
-  private final RTextScrollPane scroll;
+  private final EditorScrollPane scroll;
   private final DocumentationHover documentation;
   private final java.util.BitSet errorLines = new java.util.BitSet();
   private final String diskText;
@@ -86,7 +86,7 @@ public final class AeEditor {
     area.getAccessibleContext()
         .setAccessibleName((designFile ? "Design file " : "Text file ") + file);
     configureArea(designFile);
-    scroll = new RTextScrollPane(area);
+    scroll = new EditorScrollPane(area);
     // Keep the gutter lane in place so a new finding cannot shift the source sideways.
     scroll.setIconRowHeaderEnabled(designFile);
     scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -282,6 +282,7 @@ public final class AeEditor {
   }
 
   public void dispose() {
+    scroll.dispose();
     removeThemeListener.run();
     if (isDesignFile()) {
       documentation.dispose();
