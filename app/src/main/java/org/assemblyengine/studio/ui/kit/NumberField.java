@@ -10,6 +10,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigInteger;
 import java.util.function.LongConsumer;
+import java.util.function.LongFunction;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.JFormattedTextField;
@@ -39,6 +40,7 @@ public final class NumberField extends StudioPanel {
   private Ratio scrubRatio;
   private Long minimum;
   private Long maximum;
+  private LongFunction<String> rangeRefusal;
   private boolean mixed;
   private boolean unset;
   private boolean pending;
@@ -280,6 +282,12 @@ public final class NumberField extends StudioPanel {
   }
 
   public void setRange(long min, long max) {
+    setRange(min, max, null);
+  }
+
+  /// Binds an explanation to the limits that actually reject an integer. An asynchronous provider
+  /// may already be working on a different answer by the time the user submits.
+  public void setRange(long min, long max, LongFunction<String> refusal) {
     if (acceptedRatio != null) {
       setRatioRange(min + "/1", max + "/1");
       return;
@@ -288,6 +296,7 @@ public final class NumberField extends StudioPanel {
     String previous = rangeText();
     minimum = min;
     maximum = max;
+    rangeRefusal = refusal;
     updateDescription();
     firePropertyChange("kit.rangeText", previous, rangeText());
     repaint();
@@ -298,6 +307,7 @@ public final class NumberField extends StudioPanel {
   }
 
   public void clearRange() {
+    rangeRefusal = null;
     String previous = rangeText();
     minimum = null;
     ratioMinimum = null;
@@ -558,7 +568,11 @@ public final class NumberField extends StudioPanel {
       return;
     }
     if (minimum != null && (next < minimum || next > maximum)) {
-      setInvalidMessage("Enter a value from " + minimum + " to " + maximum + ".");
+      var explanation = rangeRefusal == null ? null : rangeRefusal.apply(next);
+      setInvalidMessage(
+          explanation != null
+              ? explanation
+              : "Enter a value from " + minimum + " to " + maximum + ".");
       return;
     }
     markSubmitted();

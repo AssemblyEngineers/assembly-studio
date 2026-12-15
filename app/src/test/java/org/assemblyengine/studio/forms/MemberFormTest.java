@@ -632,6 +632,45 @@ class MemberFormTest {
   }
 
   @Test
+  void aRejectedPadLevelExplainsTheRangeDisplayedWhileTheNextSurveyIsPending() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var answer =
+          new AtomicReference<Contributions.ReachableLevels>(
+              new Contributions.LevelRange(-61, -61));
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              levelDrawing(answer::get));
+      try {
+        var level = named(form, "field-pads-0-level", JTextField.class);
+        var refusal = named(form, "refusal-pads-0-level", JTextComponent.class);
+        assertNotNull(level);
+        assertNotNull(refusal);
+        answer.set(null);
+        level.setText("-59");
+        level.postActionEvent();
+        assertEquals("Level -59 can't be reached. Reachable levels: -61 only.", refusal.getText());
+        answer.set(new Contributions.LevelRange(-62, -60));
+        form.refreshDrawingAvailability();
+        level.setText("-58");
+        level.postActionEvent();
+        assertEquals(
+            "Level -58 can't be reached. Reachable levels: -62 to -60.", refusal.getText());
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  @Test
   void padLevelRangeUsesOnlyMetaAndKeepsUncheckedReasons() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.LIGHT);
@@ -1069,6 +1108,11 @@ class MemberFormTest {
   }
 
   private static ShapeDrawing levelDrawing(Contributions.ReachableLevels reach) {
+    return levelDrawing(() -> reach);
+  }
+
+  private static ShapeDrawing levelDrawing(
+      java.util.function.Supplier<Contributions.ReachableLevels> answer) {
     return new ShapeDrawing() {
       @Override
       public void redraw(ElementShapes.ShapeId id) {}
@@ -1096,7 +1140,7 @@ class MemberFormTest {
 
       @Override
       public LevelCheck reachableLevels(ElementShapes.LevelId id) {
-        return new ShapeDrawing.LevelCheck(true, reach);
+        return new ShapeDrawing.LevelCheck(true, answer.get());
       }
 
       @Override

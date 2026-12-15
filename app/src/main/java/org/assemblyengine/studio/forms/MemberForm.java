@@ -1782,9 +1782,14 @@ public final class MemberForm extends StudioPanel {
                     ? drawing.reachableLevels(
                         new LevelId(address.member(), address.row(), address.field()))
                     : null;
-            var range = LevelConstraints.range(siteBounds, presentation, check);
-            if (range != null) number.setRange(range.low(), range.high());
-            else number.clearRange();
+            var bounds = siteBounds;
+            var range = LevelConstraints.range(bounds, presentation, check);
+            if (range == null) number.clearRange();
+            else
+              number.setRange(
+                  range.low(),
+                  range.high(),
+                  level -> LevelConstraints.outsideRange(level, bounds, check));
           };
       reach.run();
       drawGates.add(reach);
@@ -2022,10 +2027,12 @@ public final class MemberForm extends StudioPanel {
         number,
         reason -> {
           if (stamp != revision) return;
-          // An extension can explain why a particular level is unreachable. Prefer that explanation
-          // to the numeric control's range message while keeping its invalid state and outline.
+          // Integer fields already report the bounds they displayed. Ratios keep the exact
+          // spelling required for an extension's explanation.
           String detail = null;
-          if (reason != null && presentation.coordinate().filter("y"::equals).isPresent()) {
+          if (reason != null
+              && type == MemberType.NUMBER
+              && presentation.coordinate().filter("y"::equals).isPresent()) {
             var value = LevelConstraints.parseInput(type, number.input().getText());
             if (value != null) detail = levelError(address, value);
           }

@@ -328,8 +328,9 @@ class R10EditorLiveTest {
       var slice = view.view3dPane().sliceView();
       var pixel = slice.placementPixel(9, -56, 9);
       clickAt(slice, (int) pixel[0], (int) pixel[1]);
-      view.run("tools.commit");
     });
+    awaitState(() -> view.unavailableReason("tools.commit") == null, "checked pad level", 60);
+    SwingUtilities.invokeAndWait(() -> view.run("tools.commit"));
     awaitPublished(
         () -> source.getText().contains("level = -61"), source::getText, "the written pad");
   }

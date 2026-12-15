@@ -41,6 +41,13 @@ final class LevelConstraints {
             && (check.reach() == null || check.reach() instanceof Contributions.UncheckedLevel));
   }
 
+  static String outsideRange(long level, Span bounds, ShapeDrawing.LevelCheck check) {
+    var outside = ShapeNumbers.outsideY(new MemberValue.IntegerValue(level), bounds);
+    return outside != null || check == null
+        ? outside
+        : LevelValidation.refusal(level, check.reach());
+  }
+
   /// An absent or empty intersection cannot be represented as a NumberField range.
   static Range range(Span bounds, MemberPresentation presentation, ShapeDrawing.LevelCheck check) {
     long low = Long.MIN_VALUE;
