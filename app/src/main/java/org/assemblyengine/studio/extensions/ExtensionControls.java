@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.extensions;
 
+import java.awt.event.HierarchyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -10,6 +11,7 @@ import java.util.function.Function;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 import javax.swing.JComponent;
+import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Registration;
 
@@ -639,12 +641,14 @@ final class ExtensionControls implements Controls {
     private Predicate<Controls.Reference> accepts = ignored -> true;
     private String prompt = DEFAULT_PICK_PROMPT;
     private boolean customPrompt;
+    private boolean wasMountedInInspector;
     private ViewPick viewPick;
 
     ReferenceControl(String name) {
       field = new org.assemblyengine.studio.ui.kit.ReferenceList(name);
       field.onCommit(this::commit);
       field.onPick(this::pickChanged);
+      field.addHierarchyListener(this::inspectorMountChanged);
     }
 
     @Override
@@ -757,6 +761,26 @@ final class ExtensionControls implements Controls {
       else closePick();
     }
 
+    private void inspectorMountChanged(HierarchyEvent event) {
+      if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) == 0) return;
+      if (mountedInInspector()) wasMountedInInspector = true;
+      else if (wasMountedInInspector) field.setPicking(false);
+    }
+
+    private boolean mountedInInspector() {
+      for (var parent = field.getParent(); parent != null; parent = parent.getParent())
+        if (parent instanceof JComponent component
+            && Boolean.TRUE.equals(component.getClientProperty(InspectorSection.class))) {
+          return true;
+        }
+      return false;
+    }
+
+    private boolean canPickInView() {
+      // A contributed field may outlive its mount. It can pick again once Studio remounts it.
+      return isActive() && (!wasMountedInInspector || mountedInInspector());
+    }
+
     private String pickPrompt() {
       if (customPrompt) return prompt;
       var references = candidates.isEmpty() ? value : candidates;
@@ -775,7 +799,7 @@ final class ExtensionControls implements Controls {
     }
 
     private void startPick() {
-      if (!isActive()) {
+      if (!canPickInView()) {
         field.setPicking(false);
         return;
       }
@@ -814,7 +838,7 @@ final class ExtensionControls implements Controls {
       private boolean announced;
 
       boolean current() {
-        return viewPick == this && isActive();
+        return viewPick == this && canPickInView();
       }
 
       private boolean canDeliver() {

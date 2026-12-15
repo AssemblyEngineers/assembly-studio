@@ -333,9 +333,12 @@ final class ToolPanel {
     bindDrawingReturn(view.sliceView());
   }
 
-  /// Pick and placement editors own their keys before the general drawing commands see them.
+  /// The viewport pick binds its own keys, which Swing checks after these listeners.
   private void drawingKeyPressed(KeyEvent event) {
-    if (hasCommandModifier(event) || dispatchPickKey(event) || dispatchPlacementKey(event)) return;
+    if (view.isPickingElement()
+        || hasCommandModifier(event)
+        || dispatchPickKey(event)
+        || dispatchPlacementKey(event)) return;
 
     int key = event.getKeyCode();
     String id = drawingAction(key, event.isShiftDown());
@@ -480,7 +483,8 @@ final class ToolPanel {
 
   /// Workspace shortcuts stay with the focused window and leave open menus in control.
   private boolean dispatchWorkspaceDrawingKey(KeyEvent event, JComponent workspace) {
-    if (event.getID() != KeyEvent.KEY_PRESSED
+    if (view.isPickingElement()
+        || event.getID() != KeyEvent.KEY_PRESSED
         || event.getModifiersEx() != 0
         || session.placement() == null
         || !inWorkspaceWindow(event.getComponent(), workspace)

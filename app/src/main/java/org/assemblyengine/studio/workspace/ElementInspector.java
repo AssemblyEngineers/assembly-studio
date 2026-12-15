@@ -43,6 +43,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
@@ -1061,13 +1062,14 @@ final class ElementInspector extends ToolWindow {
     wrapper.getAccessibleContext().setAccessibleName(title);
     wrapper.getAccessibleContext().setAccessibleDescription(attribution);
     contributedSections.put(id, wrapper);
+    // A section loses this ancestor on removal, while moving the host between cards keeps it.
+    target.putClientProperty(InspectorSection.class, Boolean.TRUE);
     target.add(wrapper);
     target.setVisible(target != repairMessage || findingMessage.getComponentCount() == 0);
     target.revalidate();
     return () -> {
-      var removed = contributedSections.remove(id);
-      if (removed == null) return;
-      target.remove(removed);
+      if (!contributedSections.remove(id, wrapper)) return;
+      target.remove(wrapper);
       target.setVisible(target.getComponentCount() != 0);
       target.revalidate();
       target.repaint();

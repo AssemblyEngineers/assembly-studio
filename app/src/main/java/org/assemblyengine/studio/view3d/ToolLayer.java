@@ -129,7 +129,8 @@ public final class ToolLayer {
     bindMeasurementKeys(top);
     top.placement(
         e ->
-            (pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION)
+            !pane.elementPickOwnsPointer(e)
+                && (pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION)
                 && placementMouse(e, true),
         g -> paintDrawing(g, top::placementPixel));
     pane.onModeChange(() -> {

@@ -519,6 +519,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private Supplier<List<String>> sceneElementNames = List::of;
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
   private final ElementPicker elementPicker;
+  private Component elementPickGesture;
 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
@@ -3091,6 +3092,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return elementPicker.start(prompt, accepts, picked, cancelled);
   }
 
+  /// Whether a temporary viewport element pick is active.
+  public boolean isPickingElement() {
+    return elementPicker.isActive();
+  }
+
+  /// The release can finish a pick before Swing sends the click that would place a drawing point.
+  boolean elementPickOwnsPointer(MouseEvent event) {
+    boolean picking = isPickingElement();
+    if (!SwingUtilities.isLeftMouseButton(event)) return picking;
+    int type = event.getID();
+    var source = event.getComponent();
+    if (type == MouseEvent.MOUSE_PRESSED || (type == MouseEvent.MOUSE_RELEASED && picking))
+      elementPickGesture = picking ? source : null;
+    boolean owned = picking || elementPickGesture == source;
+    if (type == MouseEvent.MOUSE_CLICKED) elementPickGesture = null;
+    return owned;
+  }
+
   private static void requirePickEdt() {
     if (!SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Viewport pick mode belongs to the event thread.");
@@ -3556,7 +3575,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void processMouseEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPicker.isActive()) {
+    if (elementPickOwnsPointer(event)) {
       if (event.getID() == MouseEvent.MOUSE_EXITED && mode == ViewMode.SCENE)
         elementPicker.clearTarget();
       super.processMouseEvent(event);
@@ -3568,7 +3587,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void processMouseMotionEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPicker.isActive()) {
+    if (elementPickOwnsPointer(event)) {
       if (mode == ViewMode.SCENE && event.getID() == MouseEvent.MOUSE_MOVED) {
         if (canPickSceneElementAt(event.getX(), event.getY()))
           elementPicker.hoverScene(rayAt(event.getX(), event.getY()));
