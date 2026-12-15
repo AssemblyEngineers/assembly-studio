@@ -271,6 +271,120 @@ class NewDesignFileDialogTest {
   }
 
   @Test
+  void anExampleReadsBoundsAndWritesOnTheWorkerWithTerrainSampledBetweenThem() throws Exception {
+    var worker = new Stepped();
+    var dialog = openExample(worker);
+    SwingUtilities.invokeAndWait(worker.work());
+
+    SwingUtilities.invokeAndWait(() -> {
+      dialog.primaryButton().doClick();
+      assertFalse(dialog.primaryButton().isEnabled());
+      assertTrue(dialog.closeButton().isEnabled());
+    });
+    var manifest = root.resolve("site.ae");
+    Files.writeString(manifest, "site demo { bounds = { min = [3, 4, 5] max = [3, 9, 5] } }\n");
+    var boundsRead = worker.work();
+    Files.writeString(manifest, "site demo {}\n");
+    SwingUtilities.invokeAndWait(boundsRead);
+    assertFalse(Files.exists(root.resolve("example.ae")), "rendering does not take the name");
+
+    var written = worker.work();
+    assertTrue(read("example.ae").contains("box = { min = [3, 7, 5] max = [3, 7, 5] }"));
+    assertTrue(created.isEmpty(), "publication waits for the event thread");
+    SwingUtilities.invokeAndWait(written);
+    assertEquals(List.of(Path.of("example.ae")), created);
+    SwingUtilities.invokeAndWait(() -> assertTrue(dialog.dismissed()));
+  }
+
+  @Test
+  void aNameTakenWhileTheExampleIsPreparedStaysWithItsWriter() throws Exception {
+    var worker = new Stepped();
+    var dialog = openExample(worker);
+    SwingUtilities.invokeAndWait(worker.work());
+    SwingUtilities.invokeAndWait(() -> dialog.primaryButton().doClick());
+    SwingUtilities.invokeAndWait(worker.work());
+
+    Files.writeString(root.resolve("example.ae"), "cells mine {}\n");
+    SwingUtilities.invokeAndWait(worker.work());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("example.ae already exists. Choose another name.", hint(dialog).getText());
+      assertTrue(dialog.primaryButton().isEnabled());
+      assertFalse(dialog.dismissed());
+    });
+    assertEquals("cells mine {}\n", read("example.ae"));
+    assertTrue(created.isEmpty());
+  }
+
+  @Test
+  void cancellingWhileExampleBoundsAreReadStartsNoWrite() throws Exception {
+    var worker = new Stepped();
+    var dialog = openExample(worker);
+    SwingUtilities.invokeAndWait(worker.work());
+    SwingUtilities.invokeAndWait(() -> dialog.primaryButton().doClick());
+    var boundsRead = worker.work();
+    SwingUtilities.invokeAndWait(() -> {
+      dialog.closeButton().doClick();
+      boundsRead.run();
+    });
+    assertTrue(worker.waiting.isEmpty());
+    assertEquals(List.of("site.ae"), siteFiles());
+  }
+
+  @Test
+  void anExampleWrittenBeforeCancelIsListedWithoutBeingOpened() throws Exception {
+    var worker = new Stepped();
+    var dialog = openExample(worker);
+    SwingUtilities.invokeAndWait(worker.work());
+    SwingUtilities.invokeAndWait(() -> dialog.primaryButton().doClick());
+    SwingUtilities.invokeAndWait(worker.work());
+    var written = worker.work();
+    SwingUtilities.invokeAndWait(() -> {
+      dialog.closeButton().doClick();
+      written.run();
+    });
+    SwingUtilities.invokeAndWait(worker.work());
+    assertTrue(created.isEmpty());
+    assertEquals(List.of(Path.of("example.ae")), left);
+    assertTrue(read("example.ae").contains("cells example_floor"));
+  }
+
+  @Test
+  void anExampleRechecksAdmissionAfterReadingBounds() throws Exception {
+    var worker = new Stepped();
+    var dialog = openExample(worker);
+    SwingUtilities.invokeAndWait(worker.work());
+    SwingUtilities.invokeAndWait(() -> dialog.primaryButton().doClick());
+    var boundsRead = worker.work();
+    SwingUtilities.invokeAndWait(() -> {
+      blocked = "Wait for the agent to finish before creating a design file.";
+      boundsRead.run();
+      assertEquals(blocked, hint(dialog).getText());
+      assertTrue(dialog.primaryButton().isEnabled());
+    });
+    assertTrue(worker.waiting.isEmpty());
+    assertEquals(List.of("site.ae"), siteFiles());
+  }
+
+  private DialogScaffold openExample(Stepped worker) throws Exception {
+    return ExtensionUiFixture.edt(() -> {
+      StudioTheme.install(Theme.DARK);
+      return NewDesignFileDialog.exampleScaffold(
+          root,
+          () -> blocked,
+          worker,
+          bounds ->
+              ExampleDesign.text(
+                  bounds,
+                  (x, z) -> {
+                    assertTrue(SwingUtilities.isEventDispatchThread());
+                    return 6;
+                  }),
+          created::add,
+          left::add);
+    });
+  }
+
+  @Test
   void aNameRefusedByTheWorkerGivesTheFieldBack() throws Exception {
     Files.writeString(root.resolve("platform.ae"), "");
     SwingUtilities.invokeAndWait(() -> {
@@ -476,6 +590,10 @@ class NewDesignFileDialogTest {
   private String notSaved;
 
   private DialogScaffold move(Path existing, String unsaved) {
+    return move(existing, unsaved, INLINE);
+  }
+
+  private DialogScaffold move(Path existing, String unsaved, NewDesignFileDialog.Io io) {
     return NewDesignFileDialog.moveScaffold(
         root,
         "platform.ae",
@@ -483,7 +601,7 @@ class NewDesignFileDialogTest {
         unsaved,
         null,
         () -> blocked,
-        INLINE,
+        io,
         (file, refused, moved) -> {
           moves.add(file);
           if (refusal != null) refused.accept(refusal);
@@ -562,6 +680,22 @@ class NewDesignFileDialogTest {
       assertFalse(dialog.dismissed());
       assertTrue(moves.isEmpty());
       assertFalse(hint(dialog).getText().isEmpty());
+    });
+  }
+
+  @Test
+  void aMoveToANewFileRechecksAdmissionAfterCheckingItsName() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var worker = new Stepped();
+      var dialog = move(null, null, worker);
+      dialog.primaryButton().doClick();
+      var checked = worker.work();
+      blocked = "Finish the open review before creating a design file.";
+      checked.run();
+      assertEquals(blocked, hint(dialog).getText());
+      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(moves.isEmpty());
     });
   }
 

@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
@@ -225,16 +227,27 @@ public final class NewDesignFile {
     }
 
     /// Removes the file and the folders made for it. The file is removed only while it is still
-    /// empty, and a folder only while nothing else is in it, so nothing written since is lost.
+    /// empty, and a folder only while nothing else is in it.
     public void remove() {
-      for (var path : added) {
+      if (added.isEmpty() || !removeEmptyFile(added.getFirst())) return;
+      for (var folder : added.subList(1, added.size())) {
         try {
-          if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) != 0) return;
-          Files.delete(path);
+          Files.delete(folder);
         } catch (IOException kept) {
-          // Whatever cannot be removed stays in the site, where the builder can see it.
           return;
         }
+      }
+    }
+
+    private static boolean removeEmptyFile(Path path) {
+      try {
+        var attributes =
+            Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile() || attributes.size() != 0) return false;
+        Files.delete(path);
+        return true;
+      } catch (IOException kept) {
+        return false;
       }
     }
   }
@@ -250,6 +263,16 @@ public final class NewDesignFile {
   /// @throws FileAlreadyExistsException if a file took the name after the check
   /// @throws IOException if a folder or the file cannot be created
   public static Created create(Path root, Path file) throws IOException {
+    return create(root, file, "");
+  }
+
+  /// Creates a design file with its initial text, without opening any file that took the name. If
+  /// writing fails after the name is taken, the partial file stays for the builder to inspect.
+  public static Created create(Path root, Path file, String text) throws IOException {
+    var spelling = spelled(file.toString().replace(file.getFileSystem().getSeparator(), "/"));
+    if (!(spelling instanceof Accepted accepted) || !accepted.file().equals(file))
+      throw new IOException("Expected a checked site-relative design file.");
+    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     var made = new ArrayList<Path>();
     try {
       var folder = root;
@@ -260,9 +283,11 @@ public final class NewDesignFile {
         made.add(folder);
       }
       var target = root.resolve(file);
-      Files.createFile(target);
+      writeNew(target, bytes);
       made.add(target);
       return new Created(file, made.reversed());
+    } catch (Incomplete incomplete) {
+      throw incomplete;
     } catch (IOException | RuntimeException failure) {
       for (var folder : made.reversed()) {
         try {
@@ -272,6 +297,27 @@ public final class NewDesignFile {
         }
       }
       throw failure;
+    }
+  }
+
+  private static void writeNew(Path target, byte[] contents) throws IOException {
+    // CREATE_NEW claims the name and opens the file in one operation. Even an empty file placed
+    // here since the check belongs to its creator.
+    var output =
+        Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+    try (output) {
+      output.write(contents);
+    } catch (IOException failure) {
+      throw new Incomplete(failure);
+    }
+  }
+
+  /// The file was opened for creation, but writing or closing it failed.
+  public static final class Incomplete extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    private Incomplete(IOException cause) {
+      super(cause);
     }
   }
 }

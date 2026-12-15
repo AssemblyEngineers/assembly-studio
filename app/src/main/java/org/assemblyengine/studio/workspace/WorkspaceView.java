@@ -36,7 +36,6 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
@@ -76,7 +75,6 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
-import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
@@ -222,6 +220,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ServerStatus serverStatus = new ServerStatus(this);
   private final TasksPopover tasks;
   private final EditorPanel editor;
+  private final DesignFileWorkflow designFileWorkflow;
   private final ServerBanners banners;
   private final SiteTree tree;
   private final AllFindings findings;
@@ -497,6 +496,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     configureEditorActions();
     var mode = site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
     tree = createSiteTree(mode);
+    designFileWorkflow = new DesignFileWorkflow(this, site, tree, elementDiscovery);
     findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
     preview = new PreviewData(lsp, site.isDemo());
     var worldScene = new SwitchingScene(null);
@@ -530,7 +530,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site, preferences, lsp, editor, status, selection, reviewScene, new ProposalLinks());
     connectSolverJobReporting();
     agent = createAgent(mode);
-    connectAgentAndSiteEdits();
     registerWorkspacePanes();
     if (site.isDemo()) replayRecordedFetch();
     dock = hostFactory.apply(panes, this);
@@ -696,7 +695,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::selectTreeElement,
             this::selectTreeDeclaration,
             editor::withoutFocus,
-            site.isDemo() ? null : folder -> newDesignFile(newDesignFileFolder(folder))),
+            site.isDemo() ? null : folder -> designFileWorkflow.createInFolder(folder)),
         this::run);
   }
 
@@ -1007,9 +1006,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> run("server.fetch-world"));
     if (!site.isDemo())
       messages.onNewDesignFile(
-          (suggested, finding) -> askMoveBlock(finding, suggested, null, seen(finding), null),
+          designFileWorkflow::moveToNew,
           file -> site.designFiles().contains(file),
-          this::moveBlockTo);
+          designFileWorkflow::moveToExisting);
     inspector.onMemberWritten(this::memberWritten);
     inspector.onAddressChanged(() -> {
       messages.refresh();
@@ -1045,24 +1044,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private AgentPanel createAgent(WorkspaceToolbar.Mode mode) {
-    return new AgentPanel(
-        mode,
-        this,
-        preferences,
-        site.root(),
-        documents::saveForAgent,
-        this::agentContext,
-        () -> this.engines.current().map(engine -> engine.executable()),
-        proposals);
-  }
-
-  private void connectAgentAndSiteEdits() {
+    var panel =
+        new AgentPanel(
+            mode,
+            this,
+            preferences,
+            site.root(),
+            documents::saveForAgent,
+            this::agentContext,
+            () -> this.engines.current().map(engine -> engine.executable()),
+            proposals);
     editor.diskOwnedElsewhere(this::agentWriting);
     // What the editor writes for an accepted proposal, a restored checkpoint, an undo or a fix
     // is said to an open Apply form by the editor, without waiting for the watcher.
     editor.onSiteWritten(() -> reviewedSiteChanged(true));
     editor.onSiteFilesChanged(this::refreshSiteFiles);
-    agent.annotations(annotations);
+    panel.annotations(annotations);
+    return panel;
   }
 
   private void registerWorkspacePanes() {
@@ -1783,329 +1781,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.showElementTab();
   }
 
-  private String newDesignFileUnavailableReason() {
-    if (site.isDemo()) return "Creating a design file requires a local site.";
-    if (editor.isBusy()) return "Wait for the current file operation.";
-    // A file that appears during a turn or an open review would be counted as the agent's change.
-    if (agentWriting()) return "Wait for the agent to finish before creating a design file.";
-    if (proposals != null && proposals.isOpen())
-      return "Finish the open review before creating a design file.";
-    return null;
+  void moveBlockAskForTest(DesignFileWorkflow.MoveAsk ask) {
+    designFileWorkflow.moveAskForTest(ask);
   }
 
-  /// The start of a name for a new design file made from a Site tree row in `folder`, or empty when
-  /// the row is in the site folder or in a folder that holds no design files, such as `data`.
-  private static String newDesignFileFolder(Path folder) {
-    if (folder == null) return "";
-    var prefix = folder.toString().replace('\\', '/') + "/";
-    return NewDesignFile.spelled(prefix + "name") instanceof NewDesignFile.Accepted ? prefix : "";
+  void newDesignFileAskForTest(DesignFileWorkflow.CreateAsk ask) {
+    designFileWorkflow.createAskForTest(ask);
   }
 
-  /// Asks for the name of a new design file, creates it empty and opens it.
-  ///
-  /// @param suggested the name the dialog starts from: empty, a folder ending in `/`, or a name
-  private void newDesignFile(String suggested) {
-    newDesignFile(suggested, editor::open);
+  void newDesignFileShowForTest(Consumer<DialogScaffold> display) {
+    designFileWorkflow.creationDisplayForTest(display);
   }
-
-  /// A06: a design file the builder names, holding one small element inside the site, so a first
-  /// plan has cells to show. The builder sees and saves it as any other design file.
-  private void addExampleDesign() {
-    newDesignFile(
-        "example.ae",
-        file -> {
-          var path = site.root().resolve(file);
-          try {
-            // Only the empty file just made is filled; one that gained text meanwhile is kept.
-            if (Files.size(path) == 0)
-              Files.writeString(
-                  path,
-                  exampleDesign(
-                      SnapshotExtent.readSiteBounds(site.root()).orElse(null), view3d::surface),
-                  java.nio.file.StandardOpenOption.WRITE);
-          } catch (IOException unwritten) {
-            status.message(
-                "Studio made " + file + " but couldn't add the example. Write a design there.");
-          }
-          editor.open(file);
-        });
-  }
-
-  /// A five by five stone floor in the site's lowest corner, kept inside the site's bounds. A 5 by
-  /// 5 floor in the middle of the site, resting on the ground where the 3D view has the world: the
-  /// bottom of the site bounds is usually far below where anyone builds.
-  static String exampleDesign(
-      SnapshotExtent.SiteBounds bounds, BiFunction<Long, Long, Integer> surface) {
-    long x = 0, y = 0, z = 0, maxX = 4, maxZ = 4;
-    if (bounds != null) {
-      x = Math.max(bounds.min().x(), Math.floorDiv(bounds.min().x() + bounds.max().x(), 2) - 2);
-      z = Math.max(bounds.min().z(), Math.floorDiv(bounds.min().z() + bounds.max().z(), 2) - 2);
-      maxX = Math.min(x + 4, bounds.max().x());
-      maxZ = Math.min(z + 4, bounds.max().z());
-      // Above the highest ground under the whole floor, so every cell it writes was air and no
-      // block standing on the terrain loses its support.
-      Integer ground = null;
-      for (long cx = x; cx <= maxX; cx++)
-        for (long cz = z; cz <= maxZ; cz++) {
-          Integer top = surface.apply(cx, cz);
-          if (top != null && (ground == null || top > ground)) ground = top;
-        }
-      y =
-          ground == null
-              ? bounds.min().y()
-              : Math.max(bounds.min().y(), Math.min(bounds.max().y(), ground + 1L));
-    }
-    return "# An example to start from. Change it, or delete this file when you have your own.\n"
-        + "cells example_floor {\n"
-        + "  box = { min = ["
-        + x
-        + ", "
-        + y
-        + ", "
-        + z
-        + "] max = ["
-        + maxX
-        + ", "
-        + y
-        + ", "
-        + maxZ
-        + "] }\n"
-        + "  block = \"minecraft:stone\"\n"
-        + "}\n";
-  }
-
-  /// Moves the block a finding is about to a design file, then opens that file. The finding's file
-  /// keeps the change in its tab, where it can be undone or saved like any edit. How the builder
-  /// saw a finding when they asked to move its block: whether a check was in flight, and the
-  /// version of its file. Making the design file can start a check of its own, so the move compares
-  /// with this and not with whether the engine is checking when it runs.
-  private record Seen(boolean checking, Integer version) {}
-
-  private Seen seen(LanguageServer.Diagnostic finding) {
-    return new Seen(lsp.checkingDesign(), lsp.fileVersions().get(finding.file()));
-  }
-
-  /// Moves a block to a design file the site has. With nothing unsaved in either file the move
-  /// simply runs; otherwise, or when it is refused, the dialog says why and offers it again.
-  private void moveBlockTo(Path file, LanguageServer.Diagnostic finding) {
-    if (disposed) return;
-    var seen = seen(finding);
-    var unsaved = editor.unsavedBeforeMove(List.of(Path.of(finding.file()), file));
-    if (unsaved != null) {
-      askMoveBlock(finding, "", file, seen, null);
-      return;
-    }
-    moveBlock(
-        finding,
-        file,
-        false,
-        false,
-        seen,
-        reason -> askMoveBlock(finding, "", file, seen, reason),
-        notSaved -> {});
-  }
-
-  /// Opens the Move block dialog: for a new design file when `existing` is null.
-  ///
-  /// @param problem why an earlier try did not move the block, or null
-  private void askMoveBlock(
-      LanguageServer.Diagnostic finding,
-      String suggested,
-      Path existing,
-      Seen seen,
-      String problem) {
-    if (disposed) return;
-    var open = newDesignFileOpen;
-    var window = open == null ? null : open.dialog();
-    if (open != null && !open.dismissed() && (window == null || window.isDisplayable())) {
-      if (window != null) window.toFront();
-      return;
-    }
-    var from = Path.of(finding.file());
-    var unsaved =
-        editor.unsavedBeforeMove(existing == null ? List.of(from) : List.of(from, existing));
-    moveBlockAsk.ask(
-        new MoveBlockRequest(suggested, existing, unsaved, problem),
-        existing == null ? this::newDesignFileUnavailableReason : () -> null,
-        editor::siteIo,
-        (file, refused, moved) ->
-            moveBlock(finding, file, existing == null, true, seen, refused, moved));
-  }
-
-  /// What the Move block dialog is opened with.
-  ///
-  /// @param existing the design file the block goes to, or null when a new one is named
-  /// @param unsaved the sentence that says which files have unsaved edits, or null
-  /// @param problem why an earlier try did not move the block, or null
-  record MoveBlockRequest(String suggested, Path existing, String unsaved, String problem) {}
-
-  /// How the Move block dialog is shown, which a test replaces to answer without a window.
-  interface MoveBlockAsk {
-    void ask(
-        MoveBlockRequest request,
-        Supplier<String> blocked,
-        NewDesignFileDialog.Io io,
-        NewDesignFileDialog.Mover mover);
-  }
-
-  private MoveBlockAsk moveBlockAsk = this::showMoveBlock;
-
-  private void showMoveBlock(
-      MoveBlockRequest request,
-      Supplier<String> blocked,
-      NewDesignFileDialog.Io io,
-      NewDesignFileDialog.Mover mover) {
-    var dialog =
-        NewDesignFileDialog.moveScaffold(
-            site.root(),
-            request.suggested(),
-            request.existing(),
-            request.unsaved(),
-            request.problem(),
-            blocked,
-            io,
-            mover);
-    newDesignFileOpen = dialog;
-    // Showing returns when the dialog closes. Until then it is found through the field.
-    dialog.showModal(this, "Move block");
-    if (dialog.dismissed() && newDesignFileOpen == dialog) newDesignFileOpen = null;
-  }
-
-  void moveBlockAskForTest(MoveBlockAsk ask) {
-    moveBlockAsk = ask;
-  }
-
-  /// Runs the move and opens the file the block went to.
-  ///
-  /// @param create whether the move makes the file
-  /// @param saveUnsaved whether the builder agreed that unsaved edits are saved with the move
-  /// @param refused hears why nothing was moved
-  /// @param moved hears once the block is in the file: null, or why the files aren't all saved
-  private void moveBlock(
-      LanguageServer.Diagnostic finding,
-      Path file,
-      boolean create,
-      boolean saveUnsaved,
-      Seen seen,
-      Consumer<String> refused,
-      Consumer<String> moved) {
-    if (disposed) return;
-    var notSaved = new String[1];
-    var moving = blockName(finding);
-    editor.moveBlock(
-        finding,
-        file,
-        create,
-        saveUnsaved,
-        () ->
-            seen.checking()
-                || !Objects.equals(seen.version(), lsp.fileVersions().get(finding.file())),
-        reason -> refused.accept("Studio didn't move the block. " + reason),
-        reason -> notSaved[0] = reason,
-        outcome -> {
-          if (outcome instanceof WorkspaceEditApplier.Refused no) {
-            refused.accept("Studio couldn't move the block. " + no.message());
-            return;
-          }
-          if (create) listDesignFile(file);
-          if (moving != null) {
-            elementDiscovery.moved(moving, file);
-            // The engine may report the block where it went already, as it keeps the elements of
-            // its last good check while site.ae has the block it refuses.
-            noteNewElements();
-          }
-          lsp.watchedFilesChanged();
-          if (notSaved[0] != null) status.message(notSaved[0]);
-          moved.accept(notSaved[0]);
-          editor.open(file);
-          if (create) refreshArtifacts();
-        });
-  }
-
-  /// As above, and then hands the new file to `created` in place of opening it.
-  private void newDesignFile(String suggested, Consumer<Path> created) {
-    // The dialog blocks this window's input and not every way the command is run: a finding's
-    // repair, an extension or the agent can ask again. Two dialogs could each make a file, so
-    // the one that is open is brought forward.
-    var open = newDesignFileOpen;
-    var window = open == null ? null : open.dialog();
-    if (open != null && !open.dismissed() && (window == null || window.isDisplayable())) {
-      if (window != null) window.toFront();
-      return;
-    }
-    var reason = newDesignFileUnavailableReason();
-    if (reason != null) {
-      status.message(reason);
-      return;
-    }
-    newDesignFileAsk.ask(
-        suggested,
-        this::newDesignFileUnavailableReason,
-        editor::siteIo,
-        file -> designFileCreated(file, created));
-  }
-
-  /// How the name of a new design file is asked for, which a test replaces to answer without a
-  /// window.
-  interface NewDesignFileAsk {
-    void ask(
-        String suggested,
-        Supplier<String> blocked,
-        NewDesignFileDialog.Io io,
-        Consumer<Path> created);
-  }
-
-  private NewDesignFileAsk newDesignFileAsk = this::askNewDesignFile;
-  // The New design file dialog from when it is made until it closes.
-  private DialogScaffold newDesignFileOpen;
-  private Consumer<DialogScaffold> newDesignFileShow =
-      dialog -> dialog.showModal(this, "New design file");
 
   void askNewDesignFile(
       String suggested,
       Supplier<String> blocked,
       NewDesignFileDialog.Io io,
       Consumer<Path> created) {
-    var dialog =
-        NewDesignFileDialog.createScaffold(
-            site.root(), suggested, blocked, io, created, this::designFileLeft);
-    newDesignFileOpen = dialog;
-    // Showing returns when the dialog closes. Until then it is found through the field.
-    newDesignFileShow.accept(dialog);
-    if (dialog.dismissed() && newDesignFileOpen == dialog) newDesignFileOpen = null;
-  }
-
-  void newDesignFileAskForTest(NewDesignFileAsk ask) {
-    newDesignFileAsk = ask;
-  }
-
-  /// Replaces the showing of the dialog, which needs a window, and leaves the rest as it is.
-  void newDesignFileShowForTest(Consumer<DialogScaffold> show) {
-    newDesignFileShow = show;
-  }
-
-  private void designFileCreated(Path file, Consumer<Path> then) {
-    if (disposed) return;
-    listDesignFile(file);
-    then.accept(file);
-    refreshArtifacts();
-  }
-
-  /// A file made as Cancel was pressed that Studio could not take back. It is listed like any other
-  /// and not opened: nobody asked for it.
-  private void designFileLeft(Path file) {
-    if (disposed) return;
-    listDesignFile(file);
-    refreshArtifacts();
-  }
-
-  private void listDesignFile(Path file) {
-    reviewedSiteChanged(true);
-    // Listed before the next scan of the folder, so the tree has the row the editor selects.
-    site.addDesignFile(file);
-    tree.refresh();
-    // The engine learns of the file from Studio, since its own watcher may not be running.
-    lsp.watchedFileChanged(file, LanguageServer.FileEvent.CREATED);
+    designFileWorkflow.askForName(suggested, blocked, io, created);
   }
 
   private void copySitePath(Path path) {
@@ -2155,7 +1848,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Whether an agent may be writing the site's files: from the checkpoint its turn reserves, which
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
-  private boolean agentWriting() {
+  boolean agentWriting() {
     return proposals != null && proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
   }
 
@@ -2375,23 +2068,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  private void noteNewElements() {
+  void noteNewElements() {
     elementDiscovery.checked(lsp).ifPresent(view3d::elementsChecked);
   }
-
-  /// The name the block a finding is in declares, read from its first line as the editor holds it,
-  /// or null. The engine may give no element for a block it refused, as one in site.ae is.
-  private String blockName(LanguageServer.Diagnostic finding) {
-    var text = editor.openDesignText(Path.of(finding.file())).orElse(null);
-    if (text == null || finding.line() < 0) return null;
-    var lines = text.split("\n", -1);
-    if (finding.line() >= lines.length) return null;
-    var declared = BLOCK_HEAD.matcher(lines[finding.line()]);
-    return declared.find() ? declared.group(1) : null;
-  }
-
-  private static final Pattern BLOCK_HEAD =
-      Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
 
   /// Refreshes every part that shows what the language server reports.
   private void serverChanged() {
@@ -3530,7 +3209,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// running at all.
   ///
   /// @param known whether a file is known to have changed, or only may have
-  private void reviewedSiteChanged(boolean known) {
+  void reviewedSiteChanged(boolean known) {
     var form = commandForms.mutation();
     if (form == null) return;
     if (known) form.siteFileChanged();
@@ -3542,7 +3221,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commandForms.mutationForTest(form);
   }
 
-  private void refreshArtifacts() {
+  void refreshArtifacts() {
     if (!SwingUtilities.isEventDispatchThread()) {
       SwingUtilities.invokeLater(this::refreshArtifacts);
       return;
@@ -4875,9 +4554,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "file.remove-missing-sites");
     commands.bind("file.refresh-site", this::refreshSiteFiles);
     commands.bind(
-        NewDesignFileDialog.ACTION, () -> newDesignFile(""), this::newDesignFileUnavailableReason);
+        NewDesignFileDialog.ACTION,
+        designFileWorkflow::create,
+        designFileWorkflow::creationUnavailableReason);
     commands.bind(
-        "file.add-example-design", this::addExampleDesign, this::newDesignFileUnavailableReason);
+        "file.add-example-design",
+        designFileWorkflow::addExample,
+        designFileWorkflow::creationUnavailableReason);
     commands.delegate(
         tree::run, id -> tree.unavailableReason(), "file.open-design", "file.copy-relative-path");
     commands.bind("file.save", this::saveFocusedFile, () -> saveReason(text));
@@ -5802,6 +5485,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    designFileWorkflow.close();
     closing.close();
     documents.close();
     KeyboardFocusManager.getCurrentKeyboardFocusManager()

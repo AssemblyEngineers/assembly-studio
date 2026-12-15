@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -11,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
@@ -22,11 +25,13 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordingLocalSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class NewDesignFileWorkspaceTest {
   private static final String ID = "file.new-design";
+  private static final String EXAMPLE = "file.add-example-design";
   @TempDir Path root;
 
   private WorkspaceView open(DemoSite site) throws Exception {
@@ -40,7 +45,7 @@ class NewDesignFileWorkspaceTest {
   }
 
   /// Answers the dialog as a builder would: types `name` and presses Create.
-  private static WorkspaceView.NewDesignFileAsk typing(
+  private static DesignFileWorkflow.CreateAsk typing(
       Path root, String name, List<String> suggestions) {
     return (suggested, blocked, io, created) -> {
       suggestions.add(suggested);
@@ -148,6 +153,56 @@ class NewDesignFileWorkspaceTest {
   }
 
   @Test
+  void theExampleCommandPublishesTheWrittenFileAndReservesSiteWorkUntilDelivery() throws Exception {
+    Files.writeString(
+        root.resolve("site.ae"), "site demo { bounds = { min = [3, 4, 5] max = [4, 9, 5] } }\n");
+    var recording = RecordingLocalSite.open(root);
+    var view = open(recording.site());
+    var delivered = new CompletableFuture<Void>();
+    var file = Path.of("plots/floor.ae");
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.newDesignFileShowForTest(dialog -> {
+          assertEquals("example.ae", field(dialog).getText());
+          field(dialog).setText(file.toString());
+          dialog.primaryButton().doClick();
+          assertFalse(dialog.primaryButton().isEnabled());
+          assertTrue(view.editorPanel().writes().pending());
+          assertExampleWorkGuards(view);
+          view.editorPanel().writes().whenIdle(() -> delivered.complete(null));
+        });
+        view.run(EXAMPLE);
+      });
+      delivered.get(10, TimeUnit.SECONDS);
+      WorkspaceTestSupport.awaitLoaded(view);
+      var text = Files.readString(root.resolve(file));
+      assertTrue(text.contains("box = { min = [3, 4, 5] max = [4, 4, 5] }"), text);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("plots/floor.ae:1", view.caretPlace());
+        assertTrue(rows(view).contains("floor.ae"));
+      });
+      var reports = recording.reports();
+      int listed = reports.indexOf("watched CREATED plots/floor.ae");
+      assertTrue(listed >= 0, reports::toString);
+      assertTrue(reports.indexOf("open plots/floor.ae [" + text + "]") > listed, reports::toString);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private void assertExampleWorkGuards(WorkspaceView view) {
+    view.requestClose(() -> fail("the site still has queued work"), () -> {});
+    view.prepareQuit(prepared -> assertNull(prepared), () -> fail("quit during a site write"));
+    view.formatSession()
+        .reserve(
+            root,
+            admission -> {
+              assertNull(admission.reservation());
+              assertTrue(admission.refusal().startsWith("Wait for site and file operations"));
+            });
+  }
+
+  @Test
   void cancellingOrARefusedNameChangesNothing() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site demo {}\n");
     Files.writeString(root.resolve("platform.ae"), "cells platform {}\n");
@@ -197,17 +252,20 @@ class NewDesignFileWorkspaceTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         // Kept open, as a dialog is while its builder reads a finding that offers the command.
-        var shown = new ArrayList<org.assemblyengine.studio.ui.DialogScaffold>();
+        var shown = new ArrayList<DialogScaffold>();
         view.newDesignFileShowForTest(shown::add);
         view.run(ID);
         assertEquals(1, shown.size());
-        view.run(ID);
+        view.run(EXAMPLE);
         view.run(ID);
         assertEquals(1, shown.size(), "the open dialog is the only one");
         assertFalse(shown.getFirst().dismissed());
 
         // Once it closes the command asks again.
         shown.getFirst().closeButton().doClick();
+        view.run(EXAMPLE);
+        assertEquals(2, shown.size());
+        assertEquals("example.ae", field(shown.get(1)).getText());
         view.run(ID);
         assertEquals(2, shown.size());
         shown.get(1).closeButton().doClick();

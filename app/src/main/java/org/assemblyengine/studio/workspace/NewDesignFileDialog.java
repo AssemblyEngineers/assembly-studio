@@ -3,9 +3,12 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JTextField;
@@ -18,7 +21,7 @@ import org.assemblyengine.studio.ui.Prose;
 /// Asks for the name of a new design file and creates it in the site.
 ///
 /// The site folder is read and written on a worker, so a slow volume leaves the dialog able to be
-/// cancelled. A creation that finishes after Cancel is taken back.
+/// cancelled. Only an empty file can be taken back if creation finishes after Cancel.
 final class NewDesignFileDialog {
   static final String ACTION = "file.new-design";
   static final String FIELD = "newDesignFileName";
@@ -37,16 +40,25 @@ final class NewDesignFileDialog {
     <T> void run(Supplier<T> work, Consumer<T> done);
   }
 
-  /// What one press of Create came to: a created file, a reason, or neither after Cancel.
-  private record Attempt(NewDesignFile.Created created, String problem) {}
+  private sealed interface Attempt {
+    record Made(NewDesignFile.Created created) implements Attempt {}
+
+    record Refused(String reason, Path incomplete) implements Attempt {
+      Refused(String reason) {
+        this(reason, null);
+      }
+    }
+
+    record Cancelled() implements Attempt {}
+  }
 
   /// Makes the dialog, which the workspace shows and keeps hold of while it is open.
   ///
   /// @param suggested the name to start from, which may be a folder ending in `/`, or empty
   /// @param blocked why a file cannot be created at this moment, or null, read again on Create
   /// @param created receives the file once it exists, as a path relative to the site folder
-  /// @param left receives a file that was made as Cancel was pressed and could not be taken back,
-  ///   so the site lists it though nobody opens it
+  /// @param left receives a file that remains after cancellation or an incomplete write, so the
+  ///   site lists it without opening it
   static DialogScaffold createScaffold(
       Path root,
       String suggested,
@@ -54,22 +66,50 @@ final class NewDesignFileDialog {
       Io io,
       Consumer<Path> created,
       Consumer<Path> left) {
+    return createScaffold(root, suggested, blocked, io, created, left, null);
+  }
+
+  /// Reads bounds on the site worker, then renders the example using the view on the event thread.
+  static DialogScaffold exampleScaffold(
+      Path root,
+      Supplier<String> blocked,
+      Io io,
+      Function<SnapshotExtent.SiteBounds, String> example,
+      Consumer<Path> created,
+      Consumer<Path> left) {
+    return createScaffold(root, "example.ae", blocked, io, created, left, example);
+  }
+
+  private static DialogScaffold createScaffold(
+      Path root,
+      String suggested,
+      Supplier<String> blocked,
+      Io io,
+      Consumer<Path> created,
+      Consumer<Path> left,
+      Function<SnapshotExtent.SiteBounds, String> example) {
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
             .closeLabel("Cancel");
     var submission = namedSubmission(dialog, "Create", suggested);
-    var creation = new Creation(root, io, submission, created, left);
+    var creation = new Creation(root, io, submission, blocked, created, left, example);
     // Read by the worker, which must not start writing for a dialog that has been cancelled.
     var cancelled = new AtomicBoolean();
     dialog.onDismiss(() -> cancelled.set(true));
     creation.checkSuggestion(suggested);
-    submission.action().addActionListener(event -> creation.submit(blocked, cancelled));
+    submission.action().addActionListener(event -> creation.submit(cancelled));
     return dialog;
   }
 
   private record Creation(
-      Path root, Io io, Submission submission, Consumer<Path> created, Consumer<Path> left) {
+      Path root,
+      Io io,
+      Submission submission,
+      Supplier<String> blocked,
+      Consumer<Path> created,
+      Consumer<Path> left,
+      Function<SnapshotExtent.SiteBounds, String> example) {
     void checkSuggestion(String suggested) {
       // A whole suggestion may already name a file. A suggested folder needs no early check.
       if (suggested.isBlank() || suggested.endsWith("/")) return;
@@ -90,36 +130,67 @@ final class NewDesignFileDialog {
       }
     }
 
-    void submit(Supplier<String> blocked, AtomicBoolean cancelled) {
-      if (!submission.action().isEnabled()) return;
+    void submit(AtomicBoolean cancelled) {
+      if (!submission.ready() || !submission.allowed(blocked)) return;
       var typed = submission.field().getText();
-      var problem = blocked.get();
-      if (problem != null) {
-        submission.showRefusal(problem);
-        return;
-      }
       if (submission.refuseSpelling(typed)) return;
       submission.working(true);
+      if (example == null) write(typed, "", cancelled);
+      else prepareExample(typed, cancelled);
+    }
+
+    private void prepareExample(String typed, AtomicBoolean cancelled) {
       try {
-        io.run(() -> attempt(root, typed, cancelled), this::completed);
+        io.run(
+            () -> SnapshotExtent.readSiteBounds(root).orElse(null),
+            bounds -> exampleBoundsRead(typed, bounds, cancelled));
+      } catch (RuntimeException notStarted) {
+        submission.retry(CANNOT_CHECK);
+      }
+    }
+
+    private void exampleBoundsRead(
+        String typed, SnapshotExtent.SiteBounds bounds, AtomicBoolean cancelled) {
+      if (cancelled.get() || !submission.allowed(blocked)) return;
+      String text;
+      try {
+        text = example.apply(bounds);
+      } catch (RuntimeException unavailable) {
+        submission.retry("Studio couldn’t prepare the example. Try again.");
+        return;
+      }
+      // Submit before releasing the read's reservation. Close, quit and format still see work
+      // pending until the write is finished and its result is delivered.
+      write(typed, text, cancelled);
+    }
+
+    private void write(String typed, String text, AtomicBoolean cancelled) {
+      try {
+        io.run(() -> attempt(root, typed, text, cancelled), this::completed);
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
       }
     }
 
     private void completed(Attempt attempt) {
+      switch (attempt) {
+        case Attempt.Cancelled ignored -> {}
+        case Attempt.Made made -> publish(made.created());
+        case Attempt.Refused no -> {
+          if (no.incomplete() != null) left.accept(no.incomplete());
+          if (!submission.dialog().dismissed()) submission.retry(no.reason());
+        }
+      }
+    }
+
+    private void publish(NewDesignFile.Created file) {
       if (submission.dialog().dismissed()) {
-        // Cancel came while the file was being made, so nobody will open it.
-        if (attempt.created() != null) takeBack(io, attempt.created(), left);
+        takeBack(io, file, left);
         return;
       }
       submission.working(false);
-      if (attempt.problem() != null) {
-        submission.showRefusal(attempt.problem());
-        return;
-      }
       submission.dialog().dismiss();
-      created.accept(attempt.created().file());
+      created.accept(file.file());
     }
   }
 
@@ -170,12 +241,7 @@ final class NewDesignFileDialog {
 
   private record Movement(Path root, Io io, Submission submission, Mover mover) {
     void submit(Path existing, Supplier<String> blocked) {
-      if (!submission.action().isEnabled()) return;
-      var reason = blocked.get();
-      if (reason != null) {
-        submission.showRefusal(reason);
-        return;
-      }
+      if (!submission.ready() || !submission.allowed(blocked)) return;
       if (existing != null) {
         submission.working(true);
         moveTo(existing);
@@ -185,17 +251,19 @@ final class NewDesignFileDialog {
       if (submission.refuseSpelling(typed)) return;
       submission.working(true);
       try {
-        io.run(() -> checked(root, typed), this::nameChecked);
+        io.run(() -> checked(root, typed), answer -> nameChecked(answer, blocked));
       } catch (RuntimeException notStarted) {
         submission.retry(CANNOT_CHECK);
       }
     }
 
-    private void nameChecked(NewDesignFile.Answer answer) {
+    private void nameChecked(NewDesignFile.Answer answer, Supplier<String> blocked) {
       if (submission.dialog().dismissed()) return;
       switch (answer) {
         case NewDesignFile.Refused no -> submission.retry(no.reason());
-        case NewDesignFile.Accepted named -> moveTo(named.file());
+        case NewDesignFile.Accepted named -> {
+          if (submission.allowed(blocked)) moveTo(named.file());
+        }
       }
     }
 
@@ -222,6 +290,17 @@ final class NewDesignFileDialog {
 
   private record Submission(
       DialogScaffold dialog, JButton action, JTextField field, Consumer<String> refusal) {
+    boolean ready() {
+      return !dialog.dismissed() && action.isEnabled();
+    }
+
+    boolean allowed(Supplier<String> blocked) {
+      var reason = blocked.get();
+      if (reason == null) return true;
+      retry(reason);
+      return false;
+    }
+
     void working(boolean busy) {
       action.setEnabled(!busy);
       if (field != null) field.setEditable(!busy);
@@ -308,22 +387,25 @@ final class NewDesignFileDialog {
   }
 
   /// Checks the name against the site folder and creates the file. Runs on the worker.
-  private static Attempt attempt(Path root, String typed, AtomicBoolean cancelled) {
-    Path file = null;
+  private static Attempt attempt(Path root, String typed, String text, AtomicBoolean cancelled) {
+    if (cancelled.get()) return new Attempt.Cancelled();
+    return switch (checked(root, typed)) {
+      case NewDesignFile.Refused no -> new Attempt.Refused(no.reason());
+      case NewDesignFile.Accepted named ->
+          cancelled.get() ? new Attempt.Cancelled() : create(root, named.file(), text);
+    };
+  }
+
+  private static Attempt create(Path root, Path file, String text) {
     try {
-      if (cancelled.get()) return new Attempt(null, null);
-      switch (NewDesignFile.check(root, typed)) {
-        case NewDesignFile.Refused refused -> {
-          return new Attempt(null, refused.reason());
-        }
-        case NewDesignFile.Accepted accepted -> file = accepted.file();
-      }
-      if (cancelled.get()) return new Attempt(null, null);
-      return new Attempt(NewDesignFile.create(root, file), null);
+      return new Attempt.Made(NewDesignFile.create(root, file, text));
+    } catch (NewDesignFile.Incomplete incomplete) {
+      return new Attempt.Refused(
+          "Studio couldn’t finish writing " + file + ". Check the file in the site tree.", file);
     } catch (IOException failure) {
-      return new Attempt(null, failureText(file, failure));
+      return new Attempt.Refused(failureText(file, failure));
     } catch (RuntimeException failure) {
-      return new Attempt(null, "Studio couldn’t create the file. Nothing was added to the site.");
+      return new Attempt.Refused("Studio couldn’t create the file. Nothing was added to the site.");
     }
   }
 
@@ -333,8 +415,7 @@ final class NewDesignFileDialog {
           () -> {
             created.remove();
             // The removal keeps a file that gained text, and one it could not delete.
-            return java.nio.file.Files.exists(
-                created.added().getFirst(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            return Files.exists(created.added().getFirst(), LinkOption.NOFOLLOW_LINKS);
           },
           stays -> {
             if (stays) left.accept(created.file());

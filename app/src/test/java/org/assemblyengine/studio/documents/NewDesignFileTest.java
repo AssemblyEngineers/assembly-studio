@@ -207,6 +207,30 @@ class NewDesignFileTest {
   }
 
   @Test
+  void initialTextIsPresentAtCreationAndIsNeverWrittenIntoAnExistingFile() throws IOException {
+    var path = accepted("plots/east");
+    var target = root.resolve(path);
+    var text = "cells example_floor {}\n";
+    NewDesignFile.create(root, path, text);
+    assertEquals(text, Files.readString(target));
+
+    for (var other : List.of("", "cells mine {}\n")) {
+      Files.delete(target);
+      var next = accepted("plots/east");
+      Files.writeString(target, other);
+      assertThrows(FileAlreadyExistsException.class, () -> NewDesignFile.create(root, next, text));
+      assertEquals(other, Files.readString(target));
+    }
+  }
+
+  @Test
+  void creationRefusesAnUncheckedPathOutsideTheSite(@TempDir Path elsewhere) {
+    var outside = elsewhere.resolve("example.ae");
+    assertThrows(IOException.class, () -> NewDesignFile.create(root, outside, "cells example {}"));
+    assertFalse(Files.exists(outside));
+  }
+
+  @Test
   void aNameTakenAfterTheCheckIsNotOverwrittenAndLeavesNoNewFolder() throws IOException {
     var taken = accepted("platform");
     Files.writeString(root.resolve("platform.ae"), "cells platform {}\n");
