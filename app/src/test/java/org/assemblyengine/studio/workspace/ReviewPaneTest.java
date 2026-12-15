@@ -31,6 +31,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneContent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -685,6 +686,28 @@ class ReviewPaneTest {
       assertEquals("Keep changes", accept.getText());
       assertEquals("Send back", pane.button("proposal.send-back").getText());
       assertEquals("Undo changes…", pane.button("proposal.reject").getText());
+    });
+  }
+
+  @Test
+  void theResumeBarShowsTheReviewFilesActionWhenRequested() throws Exception {
+    onEdt(() -> {
+      var context = new Context();
+      var pane = new ReviewPane(context, new Heard());
+      pane.showReview(demoReview(), ReviewPane.Source.CHECKPOINT);
+      var button = (JButton) find(pane, "resumeComparison");
+      var bar = SwingUtilities.getAncestorOfClass(PaneContent.class, button);
+      assertFalse(bar.isVisible());
+
+      pane.showResumeBar(true);
+      assertTrue(bar.isVisible());
+      assertEquals("Resume comparison", button.getText());
+      assertEquals("proposal.review-files", button.getClientProperty("studio.actionId"));
+      button.doClick(0);
+      assertEquals(List.of("proposal.review-files"), context.ran);
+
+      pane.showResumeBar(false);
+      assertFalse(bar.isVisible());
     });
   }
 

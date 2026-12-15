@@ -205,7 +205,7 @@ final class ReviewPane extends ToolWindow {
   private final JComponent fileTab = PaneContent.fill(files);
   private final JPanel diffHolder = new StudioPanel(new BorderLayout());
   private final JButton resumeComparison =
-      Buttons.secondary("Resume comparison", Buttons.Height.COMPACT);
+      Buttons.secondary(ProposalController.RESUME_COMPARISON, Buttons.Height.COMPACT);
   private final JComponent resumeBar = PaneContent.bar(Ui.row(0, resumeComparison));
   private final DefaultListModel<Finding> findingModel = new DefaultListModel<>();
   private final JList<Finding> findingList = fitList(findingModel);
@@ -274,15 +274,14 @@ final class ReviewPane extends ToolWindow {
     return showingCheckpoint() ? fileList.getSelectedValue() : null;
   }
 
-  void comparisonPaused(boolean paused) {
-    resumeBar.setVisible(paused);
+  void showResumeBar(boolean visible) {
+    resumeBar.setVisible(visible);
   }
 
-  /// Read captions from the active review card so Find action uses the same wording as its buttons.
+  /// Find action uses the same decision captions as the buttons on the active review card.
   String actionCaption(String actionId) {
     if (review == null) return "";
     return switch (actionId) {
-      case REVIEW_FILES -> resumeBar.isVisible() ? resumeComparison.getText() : "";
       case ACCEPT, REJECT -> decisionCaption(actionId);
       default -> "";
     };

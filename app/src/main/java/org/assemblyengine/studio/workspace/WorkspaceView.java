@@ -3977,7 +3977,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             || action.id().equals(ProposalController.REDO_KEEP)))
       return proposals.keepActionName(action.id(), action.name());
     if (proposals != null) {
-      var caption = proposals.pane().actionCaption(action.id());
+      var caption = proposals.actionCaption(action.id());
       if (!caption.isEmpty()) return caption;
     }
     return actionName(action);

@@ -55,6 +55,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 class FindingDestinationDeskTest {
   private static final String SOURCE = "finding.go-to-source";
+  private static final Path BANK = Path.of("bank.ae");
+  private static final String REVISED_BANK = "// Bank\n// Changed line\n";
   private final DeskFocus focus = new DeskFocus();
   private KeyboardFocusManager previousFocus;
   private WorkspaceView view;
@@ -370,56 +372,86 @@ class FindingDestinationDeskTest {
   @Test
   void findActionUsesThePausedCheckpointCaptionsFromFindings(@TempDir Path temporary)
       throws Exception {
-    var site = Files.createDirectory(temporary.resolve("site")).toRealPath();
-    Files.writeString(site.resolve("site.ae"), "site bank {\n  language = 1\n}\n");
-    var file = Path.of("bank.ae");
-    var revised = "// Bank\n// Changed line\n";
-    Files.writeString(site.resolve(file), "// Bank\n// Original line\n");
-    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, false);
-    openCheckpointComparison(site, file, revised, preferences);
+    var site = openBankSource(temporary);
+    openCheckpointComparison(site);
 
-    openComparisonSource(file);
+    openComparisonSource(BANK);
     SwingUtilities.invokeAndWait(() -> {
       actionButton(view, "resumeComparison").doClick(0);
-      assertTrue(view.editorPanel().comparing());
-      assertEquals(2, view.editorPanel().comparisonAfterLine(file.toString()).orElseThrow());
+      assertBankComparison();
     });
-    openComparisonSource(file);
+    openComparisonSource(BANK);
 
     SwingUtilities.invokeAndWait(() -> {
-      reviewSource(revised).replaceSelection("\n// Unsaved note\n");
-      view.run("view.findings");
-      assertTrue(view.allFindings().surface().isVisible());
-      assertFalse(view.editorPanel().comparing());
-      chooseResumeComparison();
-      assertTrue(view.editorPanel().comparing());
-      assertEquals(2, view.editorPanel().comparisonAfterLine(file.toString()).orElseThrow());
+      reviewSource(REVISED_BANK).replaceSelection("\n// Unsaved note\n");
+      var picker = openFindActionOverAgentAndFindings();
+      assertNotNull(view.unavailableReason("proposal.accept"));
+      assertReviewMatch(
+          picker, "proposal.accept", "Keep changes", "Accept changes", "Keep changes");
+      assertReviewMatch(
+          picker, "proposal.reject", "Restore checkpoint…", "Reject changes", "Restore checkpoint");
+      chooseResumeComparison(picker);
     });
   }
 
-  private void openCheckpointComparison(
-      Path site, Path file, String revised, StudioPreferences preferences) throws Exception {
+  @Test
+  void findActionResumesTheHiddenAgentComparisonAndDropsItsCaptionWhenFinished(
+      @TempDir Path temporary) throws Exception {
+    var site = openBankSource(temporary);
+    var controller = view.proposals();
+    awaitReviewState(
+        "the agent checkpoint controls", () -> controller.agentTurnUnavailableReason() == null);
+    var turn = onEdt(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    Files.writeString(site.resolve(BANK), REVISED_BANK);
+    onEdt(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    runReviewCommand("proposal.review-files");
+    awaitReviewState(
+        "the agent comparison",
+        () -> controller.pane().showingAgent() && view.editorPanel().comparing());
+
+    openComparisonSource(BANK);
+    SwingUtilities.invokeAndWait(
+        () -> chooseResumeComparison(openFindActionOverAgentAndFindings()));
+
+    openComparisonSource(BANK);
+    var pausedPicker = onEdt(this::openFindActionOverAgentAndFindings);
+    runReviewCommand("proposal.accept");
+    awaitReviewState(
+        "the finished agent review", () -> !controller.isOpen() && controller.review() == null);
+    SwingUtilities.invokeAndWait(() -> assertDefaultReviewFilesCaption(pausedPicker));
+  }
+
+  private Path openBankSource(Path temporary) throws Exception {
+    var site = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site bank {\n  language = 1\n}\n");
+    Files.writeString(site.resolve(BANK), "// Bank\n// Original line\n");
+    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
+    preferences.setSiteTrust(site, false);
     SwingUtilities.invokeAndWait(() -> openReviewWorkspace(site, preferences));
     var editor = view.editorPanel();
     afterReviewState(
         "the initial source",
         () -> editor.currentFile() != null && !editor.isBusy(),
-        () -> editor.open(file));
+        () -> editor.open(BANK));
     awaitReviewState(
-        "the original source", () -> file.equals(editor.currentFile()) && !editor.isBusy());
+        "the original source", () -> BANK.equals(editor.currentFile()) && !editor.isBusy());
+    return site;
+  }
+
+  private void openCheckpointComparison(Path site) throws Exception {
+    var editor = view.editorPanel();
     runReviewCommand("checkpoint.save");
     awaitReviewState(
         "the saved checkpoint",
         () -> view.unavailableReason("proposal.review") == null && !editor.writes().pending());
 
     // Save through the editor so Review sees the same revision as the source and the watcher.
-    SwingUtilities.invokeAndWait(() -> reviewSource(editor.currentText()).setText(revised));
+    SwingUtilities.invokeAndWait(() -> reviewSource(editor.currentText()).setText(REVISED_BANK));
     runReviewCommand("file.save");
     awaitReviewState(
         "the saved source",
         () -> !editor.currentDirty() && !editor.isBusy() && !editor.writes().pending());
-    assertEquals(revised, Files.readString(site.resolve(file)));
+    assertEquals(REVISED_BANK, Files.readString(site.resolve(BANK)));
 
     runReviewCommand("proposal.review");
     awaitReviewState(
@@ -429,7 +461,7 @@ class FindingDestinationDeskTest {
           return review != null
               && review.files().stream()
                   .anyMatch(change ->
-                      change.path().equals(file.toString()) && revised.equals(change.after()));
+                      change.path().equals(BANK.toString()) && REVISED_BANK.equals(change.after()));
         });
     runReviewCommand("proposal.review-files");
     awaitReviewState("the checkpoint comparison", editor::comparing);
@@ -519,12 +551,19 @@ class FindingDestinationDeskTest {
     }
   }
 
-  private void chooseResumeComparison() {
-    var picker = PaletteSelection.open(view, view.allFindings().surface());
-    assertNotNull(view.unavailableReason("proposal.accept"));
-    assertReviewMatch(picker, "proposal.accept", "Keep changes", "Accept changes", "Keep changes");
-    assertReviewMatch(
-        picker, "proposal.reject", "Restore checkpoint…", "Reject changes", "Restore checkpoint");
+  private QuickPicker<StudioAction> openFindActionOverAgentAndFindings() {
+    view.run("view.agent");
+    view.run("view.findings");
+    assertEquals("agent", view.dockHost().selectedTaskPane());
+    assertFalse(view.dockHost().isOpen("review"));
+    assertFalse(view.proposals().pane().isShowing());
+    assertEquals("findings", view.dockHost().selectedDrawerPane());
+    assertTrue(view.allFindings().surface().isVisible());
+    assertFalse(view.editorPanel().comparing());
+    return PaletteSelection.open(view, view.allFindings().surface());
+  }
+
+  private void chooseResumeComparison(QuickPicker<StudioAction> picker) {
     assertReviewMatch(
         picker,
         "proposal.review-files",
@@ -533,6 +572,17 @@ class FindingDestinationDeskTest {
         "Resume",
         "Resume comparison");
     pressKey(picker.search(), KeyStroke.getKeyStroke("ENTER"));
+    assertBankComparison();
+    assertDefaultReviewFilesCaption(picker);
+  }
+
+  private void assertBankComparison() {
+    assertTrue(view.editorPanel().comparing());
+    assertEquals(2, view.editorPanel().comparisonAfterLine(BANK.toString()).orElseThrow());
+  }
+
+  private void assertDefaultReviewFilesCaption(QuickPicker<StudioAction> picker) {
+    picker.search().setText("Resume comparison");
     picker.refresh();
     assertTrue(picker.rows().isEmpty());
     assertReviewMatch(

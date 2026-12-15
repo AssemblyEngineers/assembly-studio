@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
+import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
@@ -109,6 +110,7 @@ final class ProposalController implements AutoCloseable {
   static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
   static final String REVIEW_FILES = "proposal.review-files";
+  static final String RESUME_COMPARISON = "Resume comparison";
   static final String ACCEPT = "proposal.accept";
 
   /// The comparison has its own action IDs so commands for a selected change stay distinct from
@@ -381,16 +383,24 @@ final class ProposalController implements AutoCloseable {
 
   private void showComparison() {
     boolean agentReview = pane.showingAgent();
-    var source = agentReview ? pane.proposalFiles.diff() : pane.checkpointComparison();
+    var source = comparisonSource();
     boolean visible = reviewSelected() && !closed;
     refreshComparisonActions();
     editor.reviewDiff(visible && !comparisonPaused ? source : null);
-    pane.comparisonPaused(visible && comparisonPaused && source != null);
+    pane.showResumeBar(visible && hasPausedComparison(source));
     scene.compare(
         visible && !comparisonPaused && agentReview ? agentComparison : null,
         reviewSession.changes(),
         pane.proposalFiles.addresses().selected());
     updateSourceCellNotice(visible);
+  }
+
+  private JComponent comparisonSource() {
+    return pane.showingAgent() ? pane.proposalFiles.diff() : pane.checkpointComparison();
+  }
+
+  private boolean hasPausedComparison(JComponent source) {
+    return comparisonPaused && source != null;
   }
 
   private boolean reviewSelected() {
@@ -857,6 +867,12 @@ final class ProposalController implements AutoCloseable {
   String keepActionName(String id, String name) {
     if (unavailableReason(id) != null) return name;
     return name + " for " + pane.proposalFiles.selectedPath();
+  }
+
+  String actionCaption(String id) {
+    if (!id.equals(REVIEW_FILES)) return pane.actionCaption(id);
+    // Hiding Review unmounts the comparison but leaves its paused source available to resume.
+    return !closed && isOpen() && hasPausedComparison(comparisonSource()) ? RESUME_COMPARISON : "";
   }
 
   CommandTargets captureReviewFileTarget() {
