@@ -276,7 +276,7 @@ final class PreviewNotices {
   void terrainNotice(TerrainNotice notice) {
     if (terrainNotice == notice) return;
     terrainNotice = notice;
-    cancelPress(terrainAction);
+    Buttons.cancelPress(terrainAction);
     if (notice == null) return;
     terrainText.setText(notice.message);
     terrainText.getAccessibleContext().setAccessibleName(notice.message);
@@ -292,7 +292,7 @@ final class PreviewNotices {
     var label = notice == null ? Actions.get(SHOW_SELECTION).name() : notice.label();
     // Keep focus on the button when its purpose changes. Cancel an in-progress press so its
     // release cannot activate a newly displayed action or a different selection.
-    cancelPress(selectionAction);
+    Buttons.cancelPress(selectionAction);
     selectionText.setText(message);
     selectionText.setToolTipText(message.isEmpty() ? null : message);
     selectionText.getAccessibleContext().setAccessibleName(message);
@@ -300,12 +300,6 @@ final class PreviewNotices {
     selectionAction.setText(label);
     selectionBar.revalidate();
     selectionBar.repaint();
-  }
-
-  private static void cancelPress(JButton action) {
-    var model = action.getModel();
-    model.setArmed(false);
-    model.setPressed(false);
   }
 
   void editSave(String message, BooleanSupplier stillCurrent, Runnable retry) {

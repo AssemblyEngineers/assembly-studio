@@ -130,10 +130,7 @@ public final class SegmentedChoice<T> extends StudioPanel {
     if (this.pending == pending) return;
     this.pending = pending;
     // The segments retain focus during a save. Release must still belong to a fresh press.
-    for (var button : buttons) {
-      button.getModel().setArmed(false);
-      button.getModel().setPressed(false);
-    }
+    for (var button : buttons) Buttons.cancelPress(button);
     strip.setRunning(pending);
     updateEnabled();
   }

@@ -496,14 +496,26 @@ final class KitControlsTest {
       choice.setDisabledReason("Editing is unavailable.");
       invoke(first, "RIGHT");
       choice.setDisabledReason(null);
-      var press = second.getModel();
-      press.setArmed(true);
-      press.setPressed(true);
-      choice.setPending(true);
-      choice.setPending(false);
-      press.setPressed(false);
-      assertEquals("changed", choice.value());
-      assertTrue(submissions.isEmpty());
+      var actions = new AtomicInteger();
+      for (var button : List.of(first, second)) {
+        button.addActionListener(event -> actions.incrementAndGet());
+        var press = button.getModel();
+        press.setArmed(true);
+        press.setPressed(true);
+        choice.setPending(true);
+        assertFalse(press.isArmed());
+        assertFalse(press.isPressed());
+        assertTrue(first.isSelected());
+        assertFalse(second.isSelected());
+        choice.setValue("all");
+        choice.setPending(false);
+        press.setPressed(false);
+        assertEquals("all", choice.value());
+        assertTrue(second.isSelected());
+        assertTrue(submissions.isEmpty());
+        choice.setValue("changed");
+      }
+      assertEquals(0, actions.get());
       second.doClick(0);
       assertEquals(List.of("all"), submissions);
     });

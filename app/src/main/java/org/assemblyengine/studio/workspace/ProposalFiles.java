@@ -733,13 +733,7 @@ final class ProposalFiles extends StudioPanel {
 
   /// A delayed release belongs to the row and pane that received the press.
   void cancelFilePresses() {
-    for (var button : List.of(accept, reject, undoKeep, redoKeep)) cancelPress(button);
-  }
-
-  private static void cancelPress(JButton button) {
-    var model = button.getModel();
-    model.setArmed(false);
-    model.setPressed(false);
+    for (var button : List.of(accept, reject, undoKeep, redoKeep)) Buttons.cancelPress(button);
   }
 
   private String fileHelp(Review.FileDiff file, boolean keepUndone) {
@@ -883,7 +877,7 @@ final class ProposalFiles extends StudioPanel {
 
   private void refreshKeepAction(JButton button, Review.FileDiff row, boolean applies) {
     var why = unavailableReason(button);
-    if (why != null || !applies) cancelPress(button);
+    if (why != null || !applies) Buttons.cancelPress(button);
     button.setEnabled(applies && why == null);
     button.setVisible(applies && (why == null || button == undoKeep));
     describeFileAction(button, row, why);

@@ -13,6 +13,7 @@ import java.awt.Container;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.beans.PropertyChangeListener;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -68,6 +70,61 @@ class PreviewNoticesTest {
 
       fixture.refresh(false);
       assertNotNull(named(notices.slot(), "previewOutOfView"));
+    });
+  }
+
+  @Test
+  void aHeldSelectionActionCannotFollowANewNotice() throws Exception {
+    onEdt(fixture -> {
+      var notices = fixture.notices;
+      var shown = new AtomicInteger();
+      var replacements = new AtomicInteger();
+      notices.bindActions(shown::incrementAndGet, () -> {}, () -> ViewMode.SCENE, ignored -> {});
+      notices.selection("post", "post is out of view");
+      fixture.refresh(false);
+      var action = assertInstanceOf(JButton.class, named(notices.slot(), "previewShowSelection"));
+
+      invokeKey(action, "pressed SPACE");
+      assertTrue(action.getModel().isPressed());
+      notices.selectionOverride(
+          new SelectionNotice(
+              "rail is out of view",
+              "view.show-selection",
+              "Show rail",
+              replacements::incrementAndGet));
+      fixture.refresh(false);
+      assertSame(action, named(notices.slot(), "previewShowSelection"));
+      invokeKey(action, "released SPACE");
+      assertEquals(0, shown.get());
+      assertEquals(0, replacements.get());
+
+      pressSpace(action);
+      assertEquals(0, shown.get());
+      assertEquals(1, replacements.get());
+    });
+  }
+
+  @Test
+  void aHeldTerrainActionCannotFollowANewNotice() throws Exception {
+    onEdt(fixture -> {
+      var notices = fixture.notices;
+      var toggles = new ArrayList<PreviewNotices.TerrainNotice>();
+      notices.bindActions(() -> {}, () -> {}, () -> ViewMode.SCENE, toggles::add);
+      notices.terrainNotice(PreviewNotices.TerrainNotice.BELOW_TERRAIN);
+      fixture.refresh(false);
+      var action =
+          assertInstanceOf(JButton.class, named(notices.slot(), "previewToggleBuriedCells"));
+
+      invokeKey(action, "pressed SPACE");
+      assertTrue(action.getModel().isPressed());
+      notices.terrainNotice(PreviewNotices.TerrainNotice.SEE_THROUGH);
+      fixture.refresh(false);
+      assertSame(action, named(notices.slot(), "previewToggleBuriedCells"));
+      invokeKey(action, "released SPACE");
+      assertTrue(toggles.isEmpty());
+
+      pressSpace(action);
+      assertEquals(List.of(PreviewNotices.TerrainNotice.SEE_THROUGH), toggles);
     });
   }
 
@@ -263,11 +320,14 @@ class PreviewNoticesTest {
   }
 
   private static void pressSpace(JComponent component) {
-    for (var key : List.of("pressed SPACE", "released SPACE")) {
-      var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
-      assertNotNull(binding);
-      component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
-    }
+    invokeKey(component, "pressed SPACE");
+    invokeKey(component, "released SPACE");
+  }
+
+  private static void invokeKey(JComponent component, String key) {
+    var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
+    assertNotNull(binding);
+    component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
   }
 
   @Test
