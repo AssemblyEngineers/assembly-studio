@@ -40,6 +40,7 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -230,6 +231,45 @@ class ArtifactDispatchTest {
   }
 
   @Test
+  void aCatalogReadForThePreviousServerCannotPublishItsApplyReceipt() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    var preferences = new StudioPreferences(directory.resolve("settings/preferences.properties"));
+    var view = workspace(site, preferences);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the default plan");
+      var catalogs = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.catalogDeliveryForTest(catalogs::add);
+        view.siteMemory().update(state -> state.withServer("sandbox"));
+      });
+      copyTree(
+          Path.of("src/test/resources/contracts/receipt-store/applied/receipts"),
+          site.resolve("receipts"));
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      var sandbox = completedRead(catalogs);
+      SwingUtilities.invokeAndWait(() -> {
+        view.siteMemory().update(state -> state.withServer("other"));
+        sandbox.run();
+        assertFalse(view.planFreshness().facts().applied());
+      });
+      var other = completedRead(catalogs);
+      SwingUtilities.invokeAndWait(() -> {
+        other.run();
+        var catalog = view.planFreshness().catalog();
+        assertEquals("other", catalog.server());
+        assertEquals(APPLY, catalog.receipts().getFirst().id());
+        assertFalse(view.planFreshness().facts().applied());
+        assertEquals(BOX, view.selectedPlanId());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void aLateDefaultPlanAndReceiptRefreshCannotTakeOverTheSelectedDetail() throws Exception {
     var site = createSite();
     var empty = savePlans(site);
@@ -368,6 +408,10 @@ class ArtifactDispatchTest {
   }
 
   private WorkspaceView workspace(Path root) throws Exception {
+    return workspace(root, null);
+  }
+
+  private WorkspaceView workspace(Path root, StudioPreferences preferences) throws Exception {
     var site = DemoSite.openLocal(root);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
@@ -377,7 +421,7 @@ class ArtifactDispatchTest {
           path -> {},
           theme -> {},
           null,
-          null,
+          preferences,
           runs,
           new LocalCommandRuns(runs.ownership()),
           new SessionOperations(),

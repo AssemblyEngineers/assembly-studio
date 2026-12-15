@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -380,6 +381,48 @@ class PlanStagingWorkspaceTest {
       SwingUtilities.invokeAndWait(view::dispose);
     }
     site.assertReuseAfterReopen(theme);
+  }
+
+  @Test
+  void aCompletedPlanCanReuseAnOlderPublicationWithoutTakingOverDeliberateBrowsing()
+      throws Exception {
+    var site = Site.create(temporary);
+    site.write(LIMIT);
+    site.write(WIDER);
+    var older = site.planFile(LIMIT, "manifest.json");
+    var olderDate = FileTime.from(Instant.ofEpochSecond(1));
+    Files.setLastModifiedTime(older, olderDate);
+    Files.setLastModifiedTime(
+        site.planFile(WIDER, "manifest.json"), FileTime.from(Instant.ofEpochSecond(2)));
+    var version = PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint();
+    var view = site.open(Theme.LIGHT);
+    try {
+      awaitState(() -> view.planPane().readWhole(site.id(WIDER)), "the default saved plan");
+      var preview = onEdt(() -> view.previewData().displayedPlan());
+      site.completeInBackground(view, LIMIT);
+      site.awaitCurrent(view, LIMIT);
+      awaitState(() -> view.planPane().readWhole(site.id(LIMIT)), "the reused plan in the summary");
+      assertEquals(olderDate, Files.getLastModifiedTime(older));
+      assertEquals(
+          version, PlanDesignInputs.read(site.root(), site.id(LIMIT)).manifestFingerprint());
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(site.id(LIMIT), view.selectedPlanId());
+        assertEquals(preview, view.previewData().displayedPlan());
+      });
+
+      openPlanRow(view, site.id(WIDER));
+      site.completeInBackground(view, SINGLE);
+      site.awaitCurrent(view, SINGLE);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(site.id(WIDER), view.selectedPlanId());
+        assertEquals(site.id(WIDER), view.previewData().displayedPlan());
+        assertEquals(site.id(SINGLE), view.newestPlanId());
+        view.run("go.newest-plan");
+        assertEquals(site.id(SINGLE), view.selectedPlanId());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
   }
 
   @Test
@@ -833,6 +876,44 @@ class PlanStagingWorkspaceTest {
       awaitCurrent(view, LIMIT);
       create(view, CommandFlow.STAGING, LIMIT, WIDER);
       awaitCurrent(view, WIDER);
+    }
+
+    void completeInBackground(WorkspaceView view, String stage) throws Exception {
+      var finish = new CountDownLatch(1);
+      var invocation =
+          PlanGeneration.invocation(root.resolve("ae"), root, snapshot, registry, stage);
+      var adapter = adapter();
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          var entry =
+              view.commandRuns()
+                  .submit(
+                      "planGeneration",
+                      invocation,
+                      new PlanGenerationPanel.Run() {
+                        @Override
+                        public CommandReport run(Invocation requested) {
+                          try {
+                            assertTrue(finish.await(10, TimeUnit.SECONDS));
+                          } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(interrupted);
+                          }
+                          return adapter.run(requested);
+                        }
+
+                        @Override
+                        public void cancel() {
+                          finish.countDown();
+                        }
+                      },
+                      15_000);
+          assertTrue(entry.background());
+        });
+      } finally {
+        finish.countDown();
+      }
+      assertEquals(invocation, runs.poll(10, TimeUnit.SECONDS));
     }
 
     void clearStagingFromSummary(WorkspaceView view, Theme theme) throws Exception {

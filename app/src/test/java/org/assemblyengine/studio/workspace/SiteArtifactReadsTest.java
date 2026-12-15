@@ -111,6 +111,27 @@ class SiteArtifactReadsTest {
     });
   }
 
+  @Test
+  void acceptingACatalogRetiresAQueuedSupplementalReadForTheSameSnapshot() throws Exception {
+    var ready = new LinkedBlockingQueue<Runnable>();
+    String selector = "0123456789abcdef".repeat(4);
+    SwingUtilities.invokeAndWait(() -> {
+      reads.tickDeliveryForTest(ready::add);
+      reads.snapshotTick(selector, (id, facts) -> show("old tick"));
+    });
+    var late = ready.poll(10, TimeUnit.SECONDS);
+    assertNotNull(late);
+    SwingUtilities.invokeAndWait(() -> {
+      reads.clearSnapshotTick();
+      reads.snapshotTick(selector, (id, facts) -> show("current tick"));
+      late.run();
+    });
+    var current = ready.poll(10, TimeUnit.SECONDS);
+    assertNotNull(current);
+    SwingUtilities.invokeAndWait(current);
+    assertOnly("current tick");
+  }
+
   private void show(String kind) {
     shown.add(kind);
     result.complete(kind);

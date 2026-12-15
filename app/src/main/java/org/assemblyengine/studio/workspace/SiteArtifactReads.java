@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
@@ -23,6 +23,7 @@ import org.assemblyengine.studio.settings.SiteState;
 final class SiteArtifactReads implements AutoCloseable {
   record Catalog(
       long generation,
+      SiteState.Planned confirmation,
       String usedSnapshot,
       SiteArtifacts.Snapshot artifacts,
       Map<String, ArtifactDate> dates,
@@ -52,9 +53,10 @@ final class SiteArtifactReads implements AutoCloseable {
   private final MutationRuns mutations;
   private final LatestRead catalog = new LatestRead();
   private final LatestRead details = new LatestRead();
-  private PlanInputScope inputScope = PlanInputScope.EMPTY;
+  private final LatestRead tick = new LatestRead();
   private long generation;
   private boolean readingPlan;
+  private String tickSelector;
 
   SiteArtifactReads(DemoSite site, LocalCommandRuns local, MutationRuns mutations) {
     this.site = site;
@@ -78,6 +80,10 @@ final class SiteArtifactReads implements AutoCloseable {
     details.deliveryForTest(delivery);
   }
 
+  void tickDeliveryForTest(Consumer<Runnable> delivery) {
+    tick.deliveryForTest(delivery);
+  }
+
   boolean readingPlan() {
     return details.pending() && readingPlan;
   }
@@ -88,10 +94,8 @@ final class SiteArtifactReads implements AutoCloseable {
 
   /// Retire a read that could have passed an affected input before the write. Keep the artifact
   /// inspection available for review while the next catalog establishes current design evidence.
-  Set<String> invalidateDesignInputs(List<Path> paths) {
-    var affected = inputScope.affected(site.root(), paths);
-    if (!affected.isEmpty()) catalog.cancel();
-    return affected;
+  void cancelCatalog() {
+    catalog.cancel();
   }
 
   /// Capture the server, dates and selectors together on the event thread. Even the applied status
@@ -104,13 +108,7 @@ final class SiteArtifactReads implements AutoCloseable {
       Consumer<Catalog> publish,
       Consumer<Throwable> failed) {
     long request = ++generation;
-    catalog.start(
-        () -> read(request, confirmed, state, usedSnapshot, discovery),
-        loaded -> {
-          inputScope = loaded.inputScope();
-          publish.accept(loaded);
-        },
-        failed);
+    catalog.start(() -> read(request, confirmed, state, usedSnapshot, discovery), publish, failed);
   }
 
   private Catalog read(
@@ -124,6 +122,7 @@ final class SiteArtifactReads implements AutoCloseable {
     if (site.isDemo()) {
       return new Catalog(
           request,
+          confirmed,
           usedSnapshot,
           SiteArtifacts.read(root),
           Map.of(),
@@ -142,6 +141,7 @@ final class SiteArtifactReads implements AutoCloseable {
     // Establishing receipt identity requires reading the request file, even to save a date.
     return new Catalog(
         request,
+        confirmed,
         usedSnapshot,
         artifacts,
         dates,
@@ -178,10 +178,30 @@ final class SiteArtifactReads implements AutoCloseable {
     details.cancel();
   }
 
+  /// The catalog and the selected snapshot can both establish a tick. Each new catalog retires the
+  /// supplemental read, since it may already have checked the same file.
+  void snapshotTick(String selector, BiConsumer<String, SiteArtifacts.SnapshotFacts> publish) {
+    if (selector == null) {
+      clearSnapshotTick();
+    } else if (!tick.pending() || !selector.equals(tickSelector)) {
+      tickSelector = selector;
+      tick.start(
+          () -> SiteArtifacts.snapshotFacts(site.root(), selector),
+          facts -> publish.accept(selector, facts),
+          failure -> publish.accept(selector, null));
+    }
+  }
+
+  void clearSnapshotTick() {
+    tick.cancel();
+    tickSelector = null;
+  }
+
   @Override
   public void close() {
     catalog.close();
     details.close();
+    tick.close();
   }
 
   /// The tick of each world snapshot a plan was made from, and of each the site could use, read off
