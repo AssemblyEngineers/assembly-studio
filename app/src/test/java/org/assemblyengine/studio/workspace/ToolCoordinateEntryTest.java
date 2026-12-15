@@ -43,6 +43,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ToolCoordinateEntryTest {
   private static final Dimension WIDE = new Dimension(1440, 900);
   private static final Dimension NARROW = new Dimension(1280, 800);
+  private static final Dimension COMPACT = new Dimension(960, 640);
   private static final String PENDING = "Submit the typed value or clear the field first.";
   private static final String INVALID =
       "Enter whole numbers for X, Y and Z within the coordinate range.";
@@ -66,7 +67,10 @@ class ToolCoordinateEntryTest {
         ReviewScreenshotTest.shootEveryTheme("area-coordinate-entry", view, WIDE);
         SwingUtilities.invokeAndWait(() -> refuseAndResize(view, focus));
         ReviewScreenshotTest.shootEveryTheme("area-coordinate-validation", view, NARROW);
+        SwingUtilities.invokeAndWait(() -> resizeCompact(view, focus));
+        ReviewScreenshotTest.shootEveryTheme("area-coordinate-validation-compact", view, COMPACT);
         SwingUtilities.invokeAndWait(() -> {
+          resize(view, NARROW);
           correctFirstCorner(view, focus);
           clickOppositeCorner(view);
           typeHeight(view, focus);
@@ -184,6 +188,17 @@ class ToolCoordinateEntryTest {
     assertEquals(List.of(new Point(7, -63, 7)), view.toolsForTest().session().drawing());
     assertFalse(field.isOpen());
     assertSame(view.view3dPane(), focus.getFocusOwner());
+  }
+
+  private static void resizeCompact(WorkspaceView view, Focus focus) {
+    var camera = view.view3dPane().camera();
+    resize(view, COMPACT);
+    var field = field(view);
+    assertEntryFits(view, INVALID);
+    assertEquals(camera, view.view3dPane().camera());
+    assertEquals("7", field.getSelectedText());
+    assertSame(field, focus.getFocusOwner());
+    assertTrue(view.toolsForTest().session().drawing().isEmpty());
   }
 
   private static void clickOppositeCorner(WorkspaceView view) {

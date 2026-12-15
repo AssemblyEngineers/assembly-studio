@@ -69,6 +69,10 @@ record SceneProjection(Camera camera, int width, int height, Rectangle area) {
     return framing.zoom(Math.min(1.0, Math.max(1.0, usable) / height));
   }
 
+  boolean fits(Extent box, int padding) {
+    return hasRoom() && contains(box, paddedArea(padding));
+  }
+
   /// A centered fit has to clear the controls on both sides of the projection's center.
   Camera frameCentered(Extent box, int padding) {
     if (!hasRoom()) return null;
@@ -76,7 +80,10 @@ record SceneProjection(Camera camera, int width, int height, Rectangle area) {
     double x = width / 2.0, y = height / 2.0;
     double roomX = Math.min(x - padded.x, padded.getMaxX() - x);
     double roomY = Math.min(y - padded.y, padded.getMaxY() - y);
-    return roomX <= 0 || roomY <= 0 ? null : camera.frame(box, roomX / y, roomY / y);
+    // A divider can lay out a sliver that happens to include the optical center. Leave at least
+    // as much room for the subject as for the padding before committing a new distance.
+    double minimum = Math.max(0, padding);
+    return roomX <= minimum || roomY <= minimum ? null : camera.frame(box, roomX / y, roomY / y);
   }
 
   private boolean hasRoom() {

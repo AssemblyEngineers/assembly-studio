@@ -135,7 +135,6 @@ public final class ToolLayer {
       if (session.heightStep()) refreshPrompt();
       else pane.positionDrawingPrompt();
     });
-    pane.onCameraChange(ignored -> pane.positionDrawingPrompt());
     top.addFocusListener(
         new FocusAdapter() {
           @Override
@@ -195,7 +194,7 @@ public final class ToolLayer {
     boolean slice = pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION;
     var component = slice ? top : pane;
     var mouse = component.isShowing() ? component.getMousePosition() : null;
-    if (mouse == null || pane.drawingPromptContains(component, mouse)) return;
+    if (mouse == null || !pane.drawingCanvasContains(component, mouse)) return;
     pointerX = mouse.x;
     pointerY = mouse.y;
     hover =
@@ -654,11 +653,7 @@ public final class ToolLayer {
     int type = e.getID();
     if (pickingLevel()) return levelMouse(e, top);
     if (type == MouseEvent.MOUSE_EXITED) {
-      hover = null;
-      measurementPointer = false;
-      pane.drawingPointer(null);
-      measurement.refresh(null);
-      pane.drawingPromptPointer(e, false);
+      clearDrawingPointer();
       e.getComponent().repaint();
       return false;
     }
@@ -693,8 +688,24 @@ public final class ToolLayer {
   }
 
   private boolean overDrawingCanvas(MouseEvent event) {
-    return event.getComponent().contains(event.getPoint())
-        && !pane.drawingPromptContains(event.getComponent(), event.getPoint());
+    return pane.drawingCanvasContains(event.getComponent(), event.getPoint());
+  }
+
+  private void clearDrawingPointer() {
+    hover = null;
+    measurementPointer = false;
+    prompt.pointerLevel(null);
+    pane.drawingPointer(null);
+    measurement.refresh(null);
+    prompt.throughPointer(null);
+  }
+
+  void viewportResized() {
+    if (session.placement() == null) return;
+    // The old pixel no longer identifies the same ray or slice cell. Keep the accepted points
+    // and any typed value, and let the next pointer event establish a fresh preview.
+    trackingHeight = false;
+    if (hover != null || measurementPointer) clearDrawingPointer();
   }
 
   private static boolean tracksPlacement(int type) {
@@ -787,12 +798,7 @@ public final class ToolLayer {
   private boolean levelMouse(MouseEvent event, boolean slice) {
     int type = event.getID();
     if (type == MouseEvent.MOUSE_EXITED) {
-      hover = null;
-      measurementPointer = false;
-      prompt.pointerLevel(null);
-      pane.drawingPointer(null);
-      measurement.refresh(null);
-      pane.drawingPromptPointer(event, false);
+      clearDrawingPointer();
       event.getComponent().repaint();
       return false;
     }
@@ -833,14 +839,7 @@ public final class ToolLayer {
 
   private Point levelCell(int x, int y, boolean slice) {
     if (slice) return pane.sliceView().levelCell(x, y, this::solidColumn);
-    if (!pane.editBounds().contains(x, y)) return null;
-    if (pane.getWidth() == 0 || pane.getHeight() == 0) return null;
-    var ray =
-        pane.camera()
-            .rayThrough(
-                2.0 * (x + 0.5) / pane.getWidth() - 1,
-                1 - 2.0 * (y + 0.5) / pane.getHeight(),
-                (double) pane.getWidth() / pane.getHeight());
+    var ray = pane.rayAt(x, y);
     var cell = pane.slicePane().pickLevel(ray, pane.cutLevel());
     var ground = ground(ray);
     if (cell == null) return topSolid(ground);
@@ -860,7 +859,6 @@ public final class ToolLayer {
 
   private Point placementCell(int x, int yPixel, boolean slice) {
     if (slice) return pane.sliceView().placementCell(x, yPixel);
-    if (!pane.editBounds().contains(x, yPixel)) return null;
     if (session.redrawingBox()) {
       long y =
           session.drawingFootprint()
@@ -887,13 +885,7 @@ public final class ToolLayer {
   }
 
   private Point firstPlacementGround(int x, int y) {
-    if (!session.drawing().isEmpty() || pane.getWidth() <= 0 || pane.getHeight() <= 0) return null;
-    return ground(
-        pane.camera()
-            .rayThrough(
-                2.0 * (x + 0.5) / pane.getWidth() - 1,
-                1 - 2.0 * (y + 0.5) / pane.getHeight(),
-                (double) pane.getWidth() / pane.getHeight()));
+    return session.drawing().isEmpty() ? ground(pane.rayAt(x, y)) : null;
   }
 
   // Snap the first click to the nearest visible upward terrain face. Use only resident world
@@ -1439,12 +1431,7 @@ public final class ToolLayer {
   }
 
   private double[] horizontal(int x, int y, double height) {
-    var ray =
-        pane.camera()
-            .rayThrough(
-                2.0 * (x + 0.5) / pane.getWidth() - 1,
-                1 - 2.0 * (y + 0.5) / pane.getHeight(),
-                (double) pane.getWidth() / pane.getHeight());
+    var ray = pane.rayAt(x, y);
     if (Math.abs(ray.direction()[1]) < 0.000001) return null;
     double t = (height - ray.origin()[1]) / ray.direction()[1];
     return t <= 0
