@@ -5,6 +5,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -22,6 +23,7 @@ import java.nio.file.StandardWatchEventKinds;
 import java.time.Duration;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -58,6 +60,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 class UndoRealWorkspaceTest {
   private static final Path GRADE = Path.of("grade.ae");
   private static final String CUT_SLOPE = "field-cut_slope";
+  private static final String CUT_SLOPE_UPDATED = "Cut slope updated.";
+  private static final String PAD_RESIZED = "Pad 1 resized.";
+  private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
   @TempDir Path temporary;
 
   @Test
@@ -183,13 +188,18 @@ class UndoRealWorkspaceTest {
       var source = edt(() -> source(view));
       String before = edt(source::getText);
       assertFalse(before.contains("cut_slope = 3/4"));
+      var link = editSlopeAndFindRecoveryBeforeItsNotice(view, source, first);
+      DesignEditUndoTest.awaitIdle(opened.operations());
       awaitText(
           source,
-          text -> text.contains("cut_slope = 3/4"),
-          () -> enterSlope(first, "3/4"),
-          "the first slope edit");
-      var link = assertUndoOffer(view);
-      awaitText(source, before::equals, () -> undoFromEditMenu(view), "menu undo");
+          before::equals,
+          () -> {
+            assertUndoOffer(view, link, CUT_SLOPE_UPDATED);
+            undoFromEditMenu(view);
+          },
+          "menu undo");
+      DesignEditUndoTest.awaitIdle(opened.operations());
+      assertFalse(edt(link::isVisible), "Menu undo clears the first edit's link.");
 
       // Undo replaces the Inspector form while the engine checks the restored buffer.
       var second =
@@ -204,24 +214,47 @@ class UndoRealWorkspaceTest {
           text -> text.contains("cut_slope = 2/3"),
           () -> enterSlope(second, "2/3"),
           "the second slope edit");
-      awaitState(link::isVisible, "the link for the second edit", 30);
-      undoFromStatusLink(opened, source, link, before, "link undo");
+      undoFromStatusLink(opened, source, before, CUT_SLOPE_UPDATED, "link undo");
 
       moveAreaAndCheckHistory(opened);
-      dragPadAndUndoAroundTyping(view);
+      dragPadAndUndoAroundTyping(opened);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
-  private static AbstractButton assertUndoOffer(WorkspaceView view) throws Exception {
-    var link = edt(() -> statusUndo(view));
-    awaitState(link::isVisible, "the status Undo link", 30);
-    var message = edt(() -> messageText(view));
+  private static AbstractButton editSlopeAndFindRecoveryBeforeItsNotice(
+      WorkspaceView view, RSyntaxTextArea source, JTextField field) throws Exception {
+    var beforeNotice =
+        new FutureTask<>(() -> {
+          var link = statusRecovery(view);
+          assertFalse(
+              link.isVisible() && UNDO_DESIGN_EDIT.equals(link.getActionCommand()),
+              "The buffer changes before the edit offers Undo.");
+          return link;
+        });
+    awaitText(
+        source,
+        text -> {
+          if (!text.contains("cut_slope = 3/4")) return false;
+          // Queue this from the document event. The worker cannot queue the edit's completion
+          // until the buffer update returns, so this sees the control before it is labeled Undo.
+          SwingUtilities.invokeLater(beforeNotice);
+          return true;
+        },
+        () -> enterSlope(field, "3/4"),
+        "the first slope edit");
+    return beforeNotice.get();
+  }
+
+  private static void assertUndoOffer(WorkspaceView view, AbstractButton link, String outcome) {
+    var message = messageText(view);
+    assertTrue(message.startsWith(outcome), message);
     assertTrue(
         message.endsWith("Undo with Command Z.") || message.endsWith("Undo with Ctrl Z."), message);
-    assertEquals("Undo", edt(link::getText));
-    return link;
+    assertTrue(link.isVisible(), () -> "Expected an Undo link beside " + message);
+    assertEquals(UNDO_DESIGN_EDIT, link.getActionCommand());
+    assertEquals("Undo", link.getText());
   }
 
   private static void undoFromEditMenu(WorkspaceView view) {
@@ -417,11 +450,10 @@ class UndoRealWorkspaceTest {
         text -> text.contains("cut_slope = 3/4"),
         () -> clickRetryTwice(retry),
         "the retried slope");
-    awaitState(() -> messageText(view).startsWith("Cut slope updated."), "slope saved once", 30);
+    awaitState(() -> messageText(view).startsWith(CUT_SLOPE_UPDATED), "slope saved once", 30);
     assertEquals(2, scenario.gate().requests());
     assertTrue(save(opened).contains("cut_slope = 3/4"), "slope saved to disk");
-    var link = edt(() -> statusUndo(view));
-    undoFromStatusLink(opened, source, link, original.buffer(), "one undo of retry");
+    undoFromStatusLink(opened, source, original.buffer(), CUT_SLOPE_UPDATED, "one undo of retry");
   }
 
   private void interruptInspectorPrint(
@@ -504,11 +536,11 @@ class UndoRealWorkspaceTest {
     String resized = original.replace("max = [7, -56, 7]", "max = [8, -56, 7]");
     assertNotEquals(original, resized);
     awaitText(source, resized::equals, () -> clickRetryTwice(retry), "the retried grip");
-    var link = edt(() -> statusUndo(view));
-    awaitState(link::isVisible, "grip is saved once", 30);
+    DesignEditUndoTest.awaitIdle(opened.operations());
+    SwingUtilities.invokeAndWait(() -> assertUndoOffer(view, statusRecovery(view), PAD_RESIZED));
     assertEquals(4, scenario.gate().requests());
     assertEquals(resized, save(opened), "grip saved to disk");
-    awaitText(source, original::equals, () -> link.doClick(0), "one undo of grip retry");
+    undoFromStatusLink(opened, source, original, PAD_RESIZED, "one undo of grip retry");
   }
 
   private static void startGripEdit(DelayedEdits scenario) throws Exception {
@@ -553,9 +585,20 @@ class UndoRealWorkspaceTest {
   }
 
   private static void undoFromStatusLink(
-      Opened opened, RSyntaxTextArea source, AbstractButton link, String restored, String expected)
+      Opened opened, RSyntaxTextArea source, String restored, String outcome, String expected)
       throws Exception {
-    awaitText(source, restored::equals, () -> link.doClick(0), expected);
+    var view = opened.view();
+    var link = edt(() -> statusRecovery(view));
+    // A matching buffer can precede the notice and the release of the Undo action.
+    DesignEditUndoTest.awaitIdle(opened.operations());
+    awaitText(
+        source,
+        restored::equals,
+        () -> {
+          assertUndoOffer(view, link, outcome);
+          link.doClick(0);
+        },
+        expected);
     // The document publishes inside the replay. The status link clears when replay finishes.
     DesignEditUndoTest.awaitIdle(opened.operations());
     assertFalse(edt(link::isVisible), "The link goes with the message it undid.");
@@ -702,7 +745,8 @@ class UndoRealWorkspaceTest {
     assertTrue(LiveLanguageServer.awaitClosed(Duration.ofSeconds(5)), "print proxy shut down");
   }
 
-  private static void dragPadAndUndoAroundTyping(WorkspaceView view) throws Exception {
+  private static void dragPadAndUndoAroundTyping(Opened opened) throws Exception {
+    var view = opened.view();
     var shapes = edt(view::shapesForTest);
     var pad = new ShapeId("pads", 0, "box");
     var preview = edt(view::view3dPane);
@@ -727,10 +771,11 @@ class UndoRealWorkspaceTest {
             drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
           },
           "pad resize, without reformat");
-      assertEquals("Undo Resize Pad 1", edt(() -> view.historyActionName(false, canvas)));
-      assertTrue(edt(() -> messageText(view)).startsWith("Pad 1 resized."));
-      var link = edt(() -> statusUndo(view));
-      assertTrue(edt(link::isVisible));
+      DesignEditUndoTest.awaitIdle(opened.operations());
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("Undo Resize Pad 1", view.historyActionName(false, canvas));
+        assertUndoOffer(view, statusRecovery(view), PAD_RESIZED);
+      });
       String typed = original.replace("level = -60", " level = -60");
       awaitText(
           area,
@@ -784,12 +829,9 @@ class UndoRealWorkspaceTest {
     return ((javax.swing.JLabel) find(view, "statusMessage")).getText();
   }
 
-  private static AbstractButton statusUndo(WorkspaceView view) {
-    return (AbstractButton)
-        find(
-            view.statusBar(),
-            component ->
-                component instanceof AbstractButton button && "Undo".equals(button.getText()));
+  private static AbstractButton statusRecovery(WorkspaceView view) {
+    return assertInstanceOf(
+        AbstractButton.class, find(view.statusBar(), "statusRecovery"), "Status recovery control");
   }
 
   private static JMenuItem item(JMenu menu, String id) {
