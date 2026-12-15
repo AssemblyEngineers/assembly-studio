@@ -391,7 +391,7 @@ public final class ChildProcesses {
     var state = commandLiveness(entry);
     if (state.observationLost())
       entry.ended.completeExceptionally(
-          new IllegalStateException("Process observation incomplete"));
+          new IllegalStateException("Studio couldn’t confirm that every process stopped."));
     return state.alive();
   }
 
