@@ -4,12 +4,16 @@ import java.awt.BasicStroke;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.font.LineBreakMeasurer;
+import java.awt.font.TextAttribute;
+import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.nio.file.Path;
+import java.text.AttributedString;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -107,7 +111,7 @@ final class OutlineLayer {
   private boolean pressOwned;
   private ShapeId hoveredWire;
   java.util.function.BooleanSupplier redrawing = () -> false;
-  java.util.function.Supplier<List<java.awt.Rectangle>> gripBounds = List::of;
+  java.util.function.Supplier<List<Rectangle>> labelObstacles = List::of;
   Runnable focusCanvas = () -> {};
   private final java.awt.Rectangle paintedBounds = new java.awt.Rectangle();
 
@@ -824,7 +828,7 @@ final class OutlineLayer {
     paintSelectedWires(g, projection);
     // Complete every wire before placing captions, so a crossing edge cannot obscure a name.
     double sectionCell = sectionCellHeight(projection);
-    var occupied = new ArrayList<>(gripBounds.get());
+    var occupied = new ArrayList<>(labelObstacles.get());
     for (var hit : hits)
       if (sectionCell == 0 || !hit.shape.horizontalPath()) paintLabel(g, clip, hit, occupied, 0);
     if (sectionCell > 0)
@@ -910,35 +914,79 @@ final class OutlineLayer {
       boolean hover,
       List<java.awt.Rectangle> occupied,
       double sectionCell) {
-    g.setFont(StudioTheme.font("ui-caption"));
-    var nameMetrics = g.getFontMetrics();
-    g.setFont(StudioTheme.font("numeric"));
-    var valueMetrics = g.getFontMetrics();
-    int gap = measurement.isEmpty() ? 0 : StudioTheme.px("space-4");
     int pad = StudioTheme.px("space-4");
-    int w = nameMetrics.stringWidth(name) + gap + valueMetrics.stringWidth(measurement) + 2 * pad;
-    int line = Math.max(nameMetrics.getHeight(), valueMetrics.getHeight());
-    int h = line + 2 * pad;
-    if (w > clip.width || h > clip.height) return null;
-    var best = placeLabel(g, labelAnchor(lines, clip), w, h, clip, occupied, pad, sectionCell);
-    if (best == null) return null;
-    int radius = StudioTheme.px("radius-sm");
-    g.setColor(StudioTheme.color("surface-raised"));
-    g.fillRoundRect(best.x, best.y, w, h, radius, radius);
-    g.setColor(
-        StudioTheme.color(current ? "cad-selection" : hover ? "cad-hover" : "border-subtle"));
-    g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-    g.drawRoundRect(best.x, best.y, w, h, radius, radius);
-    int baseline = best.y + pad + Math.max(nameMetrics.getAscent(), valueMetrics.getAscent());
-    g.setFont(StudioTheme.font("ui-caption"));
-    g.setColor(StudioTheme.color("text-primary"));
-    g.drawString(name, best.x + pad, baseline);
-    if (!measurement.isEmpty()) {
-      g.setFont(StudioTheme.font("numeric"));
-      g.setColor(StudioTheme.color("text-secondary"));
-      g.drawString(measurement, best.x + pad + nameMetrics.stringWidth(name) + gap, baseline);
+    var room = new Rectangle(clip);
+    // The stroke extends past its rectangle. Keep it away from the drawing's hard clip.
+    int edge = StudioTheme.px("space-4");
+    room.grow(-edge, -edge);
+    var caption = Caption.fit(g, name, measurement, room.width - 2 * pad, room.height - 2 * pad);
+    if (caption == null) return null;
+    var box =
+        placeLabel(
+            g,
+            labelAnchor(lines, clip),
+            caption.width() + 2 * pad,
+            caption.height() + 2 * pad,
+            room,
+            occupied,
+            pad,
+            sectionCell);
+    if (box != null) caption.paint(g, box, pad, current, hover);
+    return box;
+  }
+
+  private record Caption(List<TextLayout> lines, int width, int height) {
+    /// Measure the same lines we paint, including the measurement's numeric face.
+    static Caption fit(Graphics2D g, String name, String measurement, int width, int height) {
+      if (width <= 0 || height <= 0 || name.isEmpty() && measurement.isEmpty()) return null;
+      var text = captionText(name, measurement);
+      var iterator = text.getIterator();
+      var breaker = new LineBreakMeasurer(iterator, g.getFontRenderContext());
+      var lines = new ArrayList<TextLayout>();
+      float usedHeight = 0;
+      int usedWidth = 0;
+      while (breaker.getPosition() < iterator.getEndIndex()) {
+        var line = breaker.nextLayout(width);
+        usedHeight += lineHeight(line);
+        usedWidth = Math.max(usedWidth, (int) Math.ceil(line.getVisibleAdvance()));
+        if (usedHeight > height || usedWidth > width) return null;
+        lines.add(line);
+      }
+      return new Caption(lines, usedWidth, (int) Math.ceil(usedHeight));
     }
-    return best;
+
+    private static AttributedString captionText(String name, String measurement) {
+      String label = measurement.isEmpty() ? name : name + " " + measurement;
+      var text = new AttributedString(label);
+      text.addAttribute(TextAttribute.FONT, StudioTheme.font("ui-caption"));
+      text.addAttribute(TextAttribute.FOREGROUND, StudioTheme.color("text-primary"));
+      if (!measurement.isEmpty()) {
+        int start = name.length() + 1;
+        text.addAttribute(TextAttribute.FONT, StudioTheme.font("numeric"), start, label.length());
+        text.addAttribute(
+            TextAttribute.FOREGROUND, StudioTheme.color("text-secondary"), start, label.length());
+      }
+      return text;
+    }
+
+    private static float lineHeight(TextLayout line) {
+      return line.getAscent() + line.getDescent() + line.getLeading();
+    }
+
+    void paint(Graphics2D g, Rectangle box, int pad, boolean current, boolean hover) {
+      int radius = StudioTheme.px("radius-sm");
+      g.setColor(StudioTheme.color("surface-raised"));
+      g.fillRoundRect(box.x, box.y, box.width, box.height, radius, radius);
+      g.setColor(
+          StudioTheme.color(current ? "cad-selection" : hover ? "cad-hover" : "border-subtle"));
+      g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+      g.drawRoundRect(box.x, box.y, box.width - 1, box.height - 1, radius, radius);
+      float y = box.y + pad;
+      for (var line : lines) {
+        line.draw(g, box.x + pad, y + line.getAscent());
+        y += lineHeight(line);
+      }
+    }
   }
 
   private static Rectangle placeLabel(

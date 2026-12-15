@@ -189,7 +189,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     selection.bindShapes(shapes);
     outlines.bind(shapes);
     outlines.redrawing = () -> toolLayer != null && toolLayer.redrawingShape();
-    outlines.gripBounds = () -> handles == null ? List.of() : handles.outlineObstacles();
+    outlines.labelObstacles = this::outlineLabelObstacles;
     outlines.focusCanvas = () -> handles.enterCanvasFromOutline();
     disconnectShapes =
         shapes.listen((model, source) -> {
@@ -604,37 +604,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                   : 0;
           if (toolPrompt != null && toolPrompt.isVisible())
             toolPrompt.setBounds(0, getHeight() - promptHeight, available, promptHeight);
-          // The two hints never show together, so they share the place above the bottom edge.
-          for (var hint : List.of(gripHint, cameraHint)) {
-            if (!hint.isVisible()) continue;
-            var insets = hint.getInsets();
-            var metrics = hint.getFontMetrics(hint.getFont());
-            int width =
-                Math.min(
-                    available,
-                    metrics.stringWidth(hint.getText())
-                        + insets.left
-                        + insets.right
-                        + StudioTheme.px("space-4"));
-            hint.setSize(width, Short.MAX_VALUE);
-            int height = hint.getPreferredSize().height;
-            hint.setBounds(
-                left + (getWidth() - left - width) / 2, getHeight() - gap - height, width, height);
-          }
+          int top = canvasContentTop() + gap;
           if (pickBanner.isVisible()) {
             var size = pickBanner.getPreferredSize();
-            int width = Math.min(size.width, available);
-            int height = Math.min(size.height, Math.max(0, getHeight() - 2 * gap));
+            int width = Math.min(size.width, Math.max(0, available - left - 2 * gap));
+            int height = Math.min(size.height, Math.max(0, getHeight() - top - gap));
             int x = left + (getWidth() - left - width) / 2;
-            pickBanner.setBounds(x, pickBannerY(gap), width, height);
+            pickBanner.setBounds(x, top, width, height);
+            top += height + gap;
           }
           if (newElementsNotice.isVisible()) {
-            int y =
-                pickBanner.isVisible()
-                    ? pickBanner.getY() + pickBanner.getHeight() + gap
-                    : pickBannerY(gap);
-            newElementsNotice.place(left, getWidth(), gap, y);
+            newElementsNotice.place(left, getWidth(), gap, top);
+            top += newElementsNotice.getHeight() + gap;
           }
+          layoutHint(left, top, gap);
           layoutDrawingInset(promptHeight, gap);
         }
       };
@@ -1125,6 +1108,53 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.add(hint, javax.swing.JLayeredPane.PALETTE_LAYER);
   }
 
+  private javax.swing.JTextArea visibleHint() {
+    if (gripHint.isVisible()) return gripHint;
+    return cameraHint.isVisible() ? cameraHint : null;
+  }
+
+  private void layoutHint(int left, int top, int gap) {
+    var hint = visibleHint();
+    if (hint == null) return;
+    var insets = hint.getInsets();
+    // The canvas already excludes the tool rail. A slice also reserves its row labels.
+    int room = canvas.getWidth() - left - 2 * gap;
+    int bottom = canvas.getHeight() - gap;
+    if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) {
+      var notice = slices.sliceNotice();
+      if (notice != null && notice.getParent() == slices)
+        bottom -= notice.getPreferredSize().height;
+    }
+    if (room <= insets.left + insets.right) {
+      hint.setBounds(0, 0, 0, 0);
+      return;
+    }
+    var metrics = hint.getFontMetrics(hint.getFont());
+    int width =
+        Math.min(
+            room,
+            metrics.stringWidth(hint.getText())
+                + insets.left
+                + insets.right
+                + StudioTheme.px("space-4"));
+    hint.setSize(width, Short.MAX_VALUE);
+    int height = hint.getPreferredSize().height;
+    // A short canvas can have room for the controls but nowhere to show the whole hint.
+    if (height > bottom - top) hint.setBounds(0, 0, 0, 0);
+    else
+      hint.setBounds(left + (canvas.getWidth() - left - width) / 2, bottom - height, width, height);
+  }
+
+  private List<Rectangle> outlineLabelObstacles() {
+    var grips = handles == null ? List.<Rectangle>of() : handles.outlineObstacles();
+    var hint = visibleHint();
+    if (hint == null || hint.getBounds().isEmpty()) return grips;
+    var surface = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : this;
+    var obstacles = new java.util.ArrayList<>(grips);
+    obstacles.add(SwingUtilities.convertRectangle(canvas, hint.getBounds(), surface));
+    return obstacles;
+  }
+
   /// Shows how to orbit and zoom over the 3D view while `wanted` says the builder has not yet done
   /// either, and runs `used` the first time one is done here. The answer is asked again at each
   /// change, so a turn made in another window takes the hint away in this one too.
@@ -1185,13 +1215,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.add(pickBanner, javax.swing.JLayeredPane.PALETTE_LAYER);
   }
 
-  private int pickBannerY(int gap) {
+  private int canvasContentTop() {
     boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
-    int top =
-        slice
-            ? SwingUtilities.convertPoint(sliceView(), 0, sliceView().drawingBounds().y, canvas).y
-            : editBounds().y - canvas.getY();
-    return top + gap;
+    return slice
+        ? SwingUtilities.convertPoint(sliceView(), 0, sliceView().drawingBounds().y, canvas).y
+        : editBounds().y - canvas.getY();
   }
 
   public void invalidateExtensionOverlays() {

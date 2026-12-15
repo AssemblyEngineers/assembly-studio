@@ -1449,18 +1449,8 @@ public class View3dPaneTest {
       });
       write(paint(pane[0]), "view3d-camera-hint-" + theme.id());
 
-      // The default 3D pane is a narrow strip, where the hint wraps instead of running off it.
       SwingUtilities.invokeAndWait(() -> {
-        pane[0].setSize(300, 440);
-        layoutAll(pane[0]);
-        layoutAll(pane[0]);
-        var hint = hint(pane[0]);
-        var canvas = hint.getParent();
-        assertTrue(
-            new java.awt.Rectangle(canvas.getSize()).contains(hint.getBounds()),
-            hint.getBounds() + " in " + canvas.getSize());
-        int line = hint.getFontMetrics(hint.getFont()).getHeight();
-        assertTrue(hint.getHeight() >= 2 * line, "it wraps: " + hint.getBounds());
+        checkCameraHintAtShortAndNarrowSizes(pane[0]);
       });
       write(paint(pane[0]), "view3d-camera-hint-narrow-" + theme.id());
 
@@ -1486,6 +1476,31 @@ public class View3dPaneTest {
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
     }
+  }
+
+  private static void checkCameraHintAtShortAndNarrowSizes(View3dPane pane) {
+    var hint = hint(pane);
+    var narrow = new java.awt.Dimension(250, 440);
+    pane.setSize(narrow);
+    layoutAll(pane);
+    int line = hint.getFontMetrics(hint.getFont()).getHeight();
+    assertTrue(hint.getHeight() >= 2 * line, "it wraps: " + hint.getBounds());
+    assertCameraHintFits(pane);
+    int chrome = pane.getHeight() - pane.editBounds().height;
+    pane.setSize(narrow.width, chrome + line);
+    layoutAll(pane);
+    assertTrue(hint.getBounds().isEmpty(), "a short canvas has no place for a complete hint");
+    pane.setSize(narrow);
+    layoutAll(pane);
+    assertCameraHintFits(pane);
+  }
+
+  private static void assertCameraHintFits(View3dPane pane) {
+    var hint = hint(pane);
+    var box = SwingUtilities.convertRectangle(hint.getParent(), hint.getBounds(), pane);
+    assertTrue(pane.editBounds().contains(box), box + " in " + pane.editBounds());
+    assertEquals(new java.awt.Rectangle(hint.getSize()), hint.getVisibleRect());
+    assertEquals(hint.getPreferredSize().height, hint.getHeight());
   }
 
   @Test
