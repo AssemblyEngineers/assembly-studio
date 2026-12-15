@@ -1,8 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.event.ActionEvent;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.Locale;
 import javax.swing.AbstractAction;
 import javax.swing.JButton;
@@ -25,9 +29,16 @@ final class ToolDrawingEditor extends JTextField {
   private final ToolSession session;
   private final Runnable focusCanvas;
   private final Runnable inputChanged;
-  private final JPanel entry = new StudioPanel(new BorderLayout());
   private final Prose validation = Prose.small("", "danger-text");
   private final JButton place = Buttons.secondary("Place point", Buttons.Height.COMPACT);
+  private final JPanel entry =
+      new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), StudioTheme.px("space-2"))) {
+        @Override
+        public Dimension getPreferredSize() {
+          validation.setWidthHint(getWidth());
+          return super.getPreferredSize();
+        }
+      };
 
   ToolDrawingEditor(
       ToolSession session, ActionContext context, Runnable focusCanvas, Runnable inputChanged) {
@@ -36,7 +47,6 @@ final class ToolDrawingEditor extends JTextField {
     this.inputChanged = inputChanged;
     setFont(StudioTheme.font("numeric"));
     entry.setOpaque(false);
-    entry.setLayout(new BorderLayout(StudioTheme.px("space-4"), 0));
     entry.add(this, BorderLayout.CENTER);
     entry.add(place, BorderLayout.LINE_END);
     entry.add(validation, BorderLayout.SOUTH);
@@ -61,6 +71,12 @@ final class ToolDrawingEditor extends JTextField {
               @Override
               public void changedUpdate(DocumentEvent event) {}
             });
+    bindKeys(context);
+  }
+
+  private void bindKeys(ActionContext context) {
+    place.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "pressed");
+    place.getInputMap().put(KeyStroke.getKeyStroke("released ENTER"), "released");
     var back = KeyStroke.getKeyStroke("BACK_SPACE");
     var editText = getActionMap().get(getInputMap().get(back));
     getInputMap().put(back, "tools.draw-remove");
@@ -68,28 +84,29 @@ final class ToolDrawingEditor extends JTextField {
         .put(
             "tools.draw-remove",
             new AbstractAction() {
-              public void actionPerformed(java.awt.event.ActionEvent e) {
+              @Override
+              public void actionPerformed(ActionEvent e) {
                 if (getText().isEmpty()) MenuBars.dispatch(context, "tools.draw-remove");
                 else editText.actionPerformed(e);
               }
             });
-    getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"), "revertDrawingInput");
-    getActionMap()
-        .put(
-            "revertDrawingInput",
-            new AbstractAction() {
-              @Override
-              public boolean isEnabled() {
-                return !getText().isEmpty();
-              }
+    var escape =
+        new AbstractAction() {
+          @Override
+          public boolean isEnabled() {
+            return !getText().isEmpty();
+          }
 
-              @Override
-              public void actionPerformed(java.awt.event.ActionEvent e) {
-                close();
-                inputChanged.run();
-                focusCanvas.run();
-              }
-            });
+          @Override
+          public void actionPerformed(ActionEvent e) {
+            close();
+            focusCanvas.run();
+          }
+        };
+    for (var control : List.of(this, place)) {
+      control.getInputMap().put(KeyStroke.getKeyStroke("ESCAPE"), "revertDrawingInput");
+      control.getActionMap().put("revertDrawingInput", escape);
+    }
   }
 
   JPanel component() {
@@ -125,6 +142,10 @@ final class ToolDrawingEditor extends JTextField {
   }
 
   void open(String initial) {
+    if (isOpen()) {
+      if (!initial.isEmpty()) replaceSelection(initial);
+      return;
+    }
     boolean height = editingHeight();
     var draft = session.hostDraft();
     var footprintLevel = session.footprintLevel();
@@ -135,7 +156,11 @@ final class ToolDrawingEditor extends JTextField {
                 ? "Set " + draft.instructions().toLowerCase(Locale.ROOT)
                 : height ? "Set height" : "Place point");
     place.setActionCommand(height ? "tools.draw-height" : "tools.draw-add");
+    place.putClientProperty("studio.actionId", place.getActionCommand());
     place.setToolTipText(place.getText() + " (Enter in the field)");
+    putClientProperty(
+        FlatClientProperties.PLACEHOLDER_TEXT,
+        height ? "Y" : session.drawingFootprint() ? "X, Z" : "X, Y, Z");
     getAccessibleContext()
         .setAccessibleName(
             height
@@ -143,12 +168,10 @@ final class ToolDrawingEditor extends JTextField {
                 : session.drawingFootprint()
                     ? "Drawing point X, Z in blocks"
                     : "Drawing point X, Y, Z in blocks");
-    entry.setVisible(true);
     setText(initial);
-    entry.revalidate();
-    // The strip grows by this row, so it fits again now rather than on the next layout pass.
-    inputChanged.run();
-    requestFocusInWindow();
+    setCaretPosition(getDocument().getLength());
+    entry.setVisible(true);
+    validateCoordinates();
   }
 
   void addPoint() {
@@ -167,7 +190,6 @@ final class ToolDrawingEditor extends JTextField {
         return;
       }
       close();
-      focusCanvas.run();
     } catch (NumberFormatException | ArithmeticException invalid) {
       showFailure(
           editingHeight()

@@ -46,6 +46,8 @@ public final class DrawingPrompt extends StudioPanel {
   private final JButton changeHeight = Buttons.secondary("Change height", Buttons.Height.COMPACT);
   private final JPanel footer =
       new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), StudioTheme.px("space-4")));
+  private final JPanel footerActions =
+      new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), StudioTheme.px("space-4")));
   private final JPanel buttons = new StudioPanel(new GridBagLayout());
   private final JPanel actions =
       new StudioPanel(
@@ -144,6 +146,7 @@ public final class DrawingPrompt extends StudioPanel {
 
   private void initializeFooter() {
     footer.setOpaque(false);
+    footerActions.setOpaque(false);
     actions.setOpaque(false);
     recovery.setOpaque(false);
     recovery.setLayout(
@@ -172,14 +175,15 @@ public final class DrawingPrompt extends StudioPanel {
     measurementControl.add(measurementLabel, BorderLayout.LINE_START);
     measurementControl.add(measurementField, BorderLayout.CENTER);
     measurementControl.setVisible(false);
-    footer.add(measurementControl, BorderLayout.NORTH);
+    footerActions.add(measurementControl, BorderLayout.NORTH);
     buttons.add(back);
     buttons.add(backWhy, buttonGap);
     buttons.add(cancel, buttonGap);
     finish.setName("drawingFinish");
     buttons.add(finishWhy, buttonGap);
     buttons.add(finish, buttonGap);
-    footer.add(buttons, BorderLayout.LINE_END);
+    footerActions.add(buttons, BorderLayout.LINE_END);
+    footer.add(footerActions, BorderLayout.CENTER);
     add(footer, BorderLayout.SOUTH);
   }
 
@@ -248,17 +252,28 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   public void coordinates(JComponent field) {
+    if (pickEditor == null && coordinateField != null) footer.remove(coordinateField);
     coordinateField = field;
     if (pickEditor == null) footer.add(field, BorderLayout.NORTH);
   }
 
   public void picking(JComponent editor) {
     if (pickEditor == editor) return;
-    var previous = pickEditor == null ? coordinateField : pickEditor;
+    var previous = activeEditor();
     if (previous != null) footer.remove(previous);
     pickEditor = editor;
-    var current = pickEditor == null ? coordinateField : pickEditor;
+    var current = activeEditor();
     if (current != null) footer.add(current, BorderLayout.NORTH);
+  }
+
+  private JComponent activeEditor() {
+    return pickEditor == null ? coordinateField : pickEditor;
+  }
+
+  private void sizeEditor(int width) {
+    var editor = activeEditor();
+    // The editor needs its allocated width before the footer asks how tall its text will be.
+    if (editor != null && editor.isVisible()) editor.setSize(width, editor.getHeight());
   }
 
   public void title(String value) {
@@ -429,13 +444,13 @@ public final class DrawingPrompt extends StudioPanel {
   }
 
   private void placeMeasurement(boolean shared) {
-    var layout = (BorderLayout) footer.getLayout();
+    var layout = (BorderLayout) footerActions.getLayout();
     String constraint = shared ? BorderLayout.LINE_START : BorderLayout.NORTH;
-    if (measurementControl.getParent() == footer
+    if (measurementControl.getParent() == footerActions
         && constraint.equals(layout.getConstraints(measurementControl))) return;
     Container parent = measurementControl.getParent();
     if (parent != null) parent.remove(measurementControl);
-    footer.add(measurementControl, constraint);
+    footerActions.add(measurementControl, constraint);
   }
 
   private void arrangeCompactActions(boolean stacked) {
@@ -533,12 +548,14 @@ public final class DrawingPrompt extends StudioPanel {
   private void compact(boolean next) {
     if (compact == next) return;
     compact = next;
+    // The editor keeps its footer row when the measurement and drawing buttons move.
+    footerActions.setVisible(!next);
     var layout = (BorderLayout) getLayout();
     if (next) {
       copy.remove(summary);
       copy.remove(keys);
-      footer.remove(measurementControl);
-      footer.remove(buttons);
+      footerActions.remove(measurementControl);
+      footerActions.remove(buttons);
       actions.add(measurementControl);
       actions.add(buttons);
       compactBand.add(summary);
@@ -555,8 +572,8 @@ public final class DrawingPrompt extends StudioPanel {
       actions.remove(buttons);
       copy.add(summary, BorderLayout.CENTER);
       copy.add(keys, BorderLayout.LINE_END);
-      footer.add(measurementControl, BorderLayout.NORTH);
-      footer.add(buttons, BorderLayout.LINE_END);
+      footerActions.add(measurementControl, BorderLayout.NORTH);
+      footerActions.add(buttons, BorderLayout.LINE_END);
       remove(compactBand);
       add(copy, BorderLayout.CENTER);
       add(trailing, BorderLayout.EAST);
@@ -1057,7 +1074,7 @@ public final class DrawingPrompt extends StudioPanel {
     int width = Math.max(1, available - insets.left - insets.right);
     var layout = (BorderLayout) getLayout();
     var copyLayout = (BorderLayout) copy.getLayout();
-    var footerLayout = (BorderLayout) footer.getLayout();
+    var actionsLayout = (BorderLayout) footerActions.getLayout();
     int minimumTextWidth = StudioTheme.px("inspector-label-max-width");
     if (buttons.isVisible() && finish.isVisible()) {
       finish.setPreferredSize(null);
@@ -1070,13 +1087,11 @@ public final class DrawingPrompt extends StudioPanel {
     boolean shareMeasurementRow =
         fieldWidth > 0
             && buttons.isVisible()
-            && fieldWidth + footerLayout.getHgap() + buttonWidth <= width;
-    int footerWidth = buttonWidth;
-    if (fieldWidth > 0)
-      footerWidth =
-          shareMeasurementRow
-              ? fieldWidth + footerLayout.getHgap() + buttonWidth
-              : Math.max(fieldWidth, buttonWidth);
+            && fieldWidth + actionsLayout.getHgap() + buttonWidth <= width;
+    int footerWidth =
+        shareMeasurementRow
+            ? fieldWidth + actionsLayout.getHgap() + buttonWidth
+            : Math.max(fieldWidth, buttonWidth);
     int naturalKeyWidth = keys.isVisible() ? preferredTextWidth(keys) : 0;
     int keyWidth =
         keys.isVisible()
@@ -1090,6 +1105,7 @@ public final class DrawingPrompt extends StudioPanel {
     fitButtons(actionWidth, buttonWidth);
     placeMeasurement(shareMeasurementRow);
     placeFooter(inline);
+    sizeEditor(inline ? footerWidth : width);
     return measurePrompt(width, insets, layout, copyLayout, inline, keyWidth);
   }
 
@@ -1352,7 +1368,9 @@ public final class DrawingPrompt extends StudioPanel {
     int fieldWidth =
         measurementControl.isVisible() ? measurementControl.getPreferredSize().width : 0;
     int actionGap = StudioTheme.px("space-8");
-    int maxButtons = Math.max(1, width - fieldWidth - (fieldWidth == 0 ? 0 : 3 * actionGap));
+    // FlowLayout keeps both edge gaps even when the measurement is hidden.
+    int rowGaps = fieldWidth == 0 ? 2 * actionGap : 3 * actionGap;
+    int maxButtons = Math.max(1, width - fieldWidth - rowGaps);
     fitCompactButtons(maxButtons, buttonGap);
 
     int actionWidth = measureCompactActions(width, fieldWidth, actionGap);
@@ -1366,8 +1384,9 @@ public final class DrawingPrompt extends StudioPanel {
       keys.setSize(keyWidth, metrics.getHeight());
     }
     var bandSize = compactBand.preferredSizeAt(width);
-    var typed = pickEditor == null ? coordinateField : pickEditor;
+    var typed = activeEditor();
     footer.setVisible(recovery.isVisible() || typed != null && typed.isVisible());
+    sizeEditor(width);
     int height = insets.top + insets.bottom + bandSize.height;
     if (footer.isVisible() && footer.getPreferredSize().height > 0)
       height += ((BorderLayout) getLayout()).getVgap() + footer.getPreferredSize().height;

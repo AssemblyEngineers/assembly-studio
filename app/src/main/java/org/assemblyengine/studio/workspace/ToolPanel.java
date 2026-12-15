@@ -401,7 +401,18 @@ final class ToolPanel {
         || hasCommandModifier(event)
         || (character != '-' && (character < '0' || character > '9'))) return;
     event.consume();
-    drawingEditor.open(String.valueOf(character));
+    openDrawingEditor(String.valueOf(character));
+  }
+
+  private void openDrawingEditor(String initial) {
+    drawingEditor.open(initial);
+    focusRequest.accept(drawingEditor);
+  }
+
+  private void submitDrawingInput() {
+    drawingEditor.addPoint();
+    if (drawingEditor.isOpen()) focusRequest.accept(drawingEditor);
+    else focusCanvas();
   }
 
   private static boolean hasCommandModifier(KeyEvent event) {
@@ -485,9 +496,10 @@ final class ToolPanel {
     };
   }
 
-  /// Return belongs to the preview and its drawing prompt. Text fields and other buttons keep it.
+  /// Submit controls handle Return before it can finish the drawing.
   private boolean finishDrawingFrom(Component source) {
     if (source instanceof JTextComponent
+        || SwingUtilities.isDescendingFrom(source, drawingEditor.component())
         || !(source == view || SwingUtilities.isDescendingFrom(source, view))
         || (source instanceof AbstractButton
             && SwingUtilities.getAncestorOfClass(DrawingPrompt.class, source) == null)) {
@@ -501,11 +513,14 @@ final class ToolPanel {
     if (layer.escapeMeasurement()) return true;
     if (unavailableReason("tools.cancel") != null) return false;
     // An editor can revert its own input without abandoning the drawing.
-    if (event.getComponent() instanceof JTextComponent text) {
+    if (event.getComponent() instanceof JComponent control
+        && (control instanceof JTextComponent
+            || SwingUtilities.isDescendingFrom(control, drawingEditor.component()))) {
       var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
-      var key = text.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
+      var key = control.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
       return key != null
-          && SwingUtilities.notifyAction(text.getActionMap().get(key), stroke, event, text, 0);
+          && SwingUtilities.notifyAction(
+              control.getActionMap().get(key), stroke, event, control, 0);
     }
     MenuBars.dispatch(context, "tools.cancel");
     return true;
@@ -1625,8 +1640,8 @@ final class ToolPanel {
   void run(String id) {
     if (unavailableReason(id) != null) return;
     switch (id) {
-      case "tools.draw" -> drawingEditor.open("");
-      case "tools.draw-add", "tools.draw-height" -> drawingEditor.addPoint();
+      case "tools.draw" -> openDrawingEditor("");
+      case "tools.draw-add", "tools.draw-height" -> submitDrawingInput();
       case "tools.draw-remove" -> {
         if (pickEditor != null) {
           pickEditor.back();
