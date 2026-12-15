@@ -16,6 +16,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.ManualEngineTimer;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +31,7 @@ class ServeConnectionTest {
   private static final String FULL = "a".repeat(64);
   private static final String WIRE =
       """
-      import sys,json
+      import sys,json,time
       from pathlib import Path
       log=sys.argv[1]
       def send(v):
@@ -68,6 +71,8 @@ class ServeConnectionTest {
         if method=='initialize':
           send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16','experimental':{'ae':{'protocol':1,'status':True,'serve':{'namespaces':['job','scene','tool','workspace'],'protocol':1}}}}}})
         elif method=='ae/setContext':
+          selector=p.get('snapshot')
+          while selector and Path('hold-'+selector).exists(): time.sleep(0.01)
           if p.get('snapshot')=='dead':
             error(i,-32803,'Context rejected',{'problems':[{'input':'snapshot','selector':'dead','cause':'no_stored_file','candidates':[]}]})
           elif p.get('snapshot')=='a'*64 and Path('refuse-reselection').exists():
@@ -119,8 +124,7 @@ class ServeConnectionTest {
   }
 
   private LiveLanguageServer connect() {
-    return servers.track(
-        new LiveLanguageServer(List.of("python3", script.toString(), log.toString()), dir));
+    return servers.track(new LiveLanguageServer(command(), dir));
   }
 
   private List<Map<String, Object>> received() throws Exception {
@@ -194,6 +198,34 @@ class ServeConnectionTest {
           .get(5, TimeUnit.SECONDS);
       await(() -> seen.size() >= 2);
       assertEquals("checking=true current=false", seen.get(0));
+    }
+  }
+
+  @Test
+  void aStatusListenerCanRestartWithoutRefreshingTheReplacementForTheOldCompile() throws Exception {
+    try (var server = connect()) {
+      await(() -> initialized(server) && server.elementsRevision() > 0 && !server.checkingDesign());
+      long oldEpoch = server.connectionGeneration();
+      long oldRefresh = server.elementsRevision();
+      var reader = new AtomicReference<Thread>();
+      var replacementRefresh = new AtomicLong();
+      server.onChange(() -> {
+        if (server.connectionGeneration() != oldEpoch || server.status().isEmpty()) return;
+        if (!reader.compareAndSet(null, Thread.currentThread())) return;
+        server.restart();
+        await(() ->
+            initialized(server)
+                && server.elementsRevision() > oldRefresh
+                && !server.checkingDesign());
+        replacementRefresh.set(server.elementsRevision());
+      });
+      server.request("test/published", Map.of());
+      await(() -> reader.get() != null);
+      // Wait for the old reader to return from the listener and finish handling its status.
+      assertTrue(reader.get().join(Duration.ofSeconds(10)));
+      assertEquals(oldRefresh + 1, replacementRefresh.get());
+      assertEquals(replacementRefresh.get(), server.elementsRevision());
+      assertTrue(server.status().isEmpty());
     }
   }
 
@@ -285,6 +317,202 @@ class ServeConnectionTest {
       assertEquals(
           3L, received().stream().filter(m -> "ae/setContext".equals(m.get("method"))).count());
     }
+  }
+
+  @Test
+  void retryingSavedInputsCannotOvertakeASnapshotChoice() throws Exception {
+    try (var server = connect()) {
+      await(() -> initialized(server));
+      server
+          .setContext(LanguageContext.Change.select("aaaa"), LanguageContext.Change.KEEP)
+          .get(5, TimeUnit.SECONDS);
+      var refuse = Files.createFile(dir.resolve("refuse-reselection"));
+      server.restart();
+      await(server::canRetrySavedInputs);
+
+      var hold = Files.createFile(dir.resolve("hold-bbbb"));
+      var choice =
+          server.setContext(LanguageContext.Change.select("bbbb"), LanguageContext.Change.KEEP);
+      await(() -> contextRequests().size() == 3);
+      Files.delete(refuse);
+      server.retrySavedInputs();
+      Files.delete(hold);
+
+      var accepted = choice.get(5, TimeUnit.SECONDS);
+      server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+      assertEquals(accepted, server.context().orElseThrow());
+      assertEquals(3, contextRequests().size());
+      assertTrue(server.savedInputFailure().isEmpty());
+    }
+  }
+
+  @Test
+  void aRefusedNewChoiceLeavesTheSavedInputFailureAvailableForRetry() throws Exception {
+    var inherited = new LanguageContext(1, new LanguageContext.Input(FULL, "client"), null);
+    var hold = Files.createFile(dir.resolve("hold-" + FULL));
+    Files.createFile(dir.resolve("refuse-reselection"));
+    try (var server = servers.track(new LiveLanguageServer(command(), dir, inherited))) {
+      await(() -> initialized(server) && server.selectingSavedInputs());
+      var choice =
+          server.setContext(LanguageContext.Change.select("dead"), LanguageContext.Change.KEEP);
+      Files.delete(hold);
+      var failure = assertThrows(ExecutionException.class, () -> choice.get(5, TimeUnit.SECONDS));
+      assertEquals(
+          "snapshot", assertInstanceOf(ServeRefusal.class, failure.getCause()).failedInput());
+      assertTrue(server.canRetrySavedInputs());
+      assertEquals(inherited, server.chosenContext().orElseThrow());
+      assertTrue(server.context().isEmpty());
+    }
+  }
+
+  @Test
+  void overlappingPartialChoicesConfirmEachEngineReplyInOrder() throws Exception {
+    try (var server = connect()) {
+      await(() -> initialized(server));
+      var first = Files.createFile(dir.resolve("hold-aaaa"));
+      var second = Files.createFile(dir.resolve("hold-bbbb"));
+      try {
+        var a =
+            server.setContext(
+                LanguageContext.Change.select("aaaa"), LanguageContext.Change.select("cccc"));
+        var b =
+            server.setContext(LanguageContext.Change.select("bbbb"), LanguageContext.Change.KEEP);
+        Files.delete(first);
+        var acceptedA = a.get(5, TimeUnit.SECONDS);
+        assertEquals(FULL, acceptedA.snapshot().selector());
+        assertEquals(acceptedA, server.context().orElseThrow());
+        assertFalse(b.isDone());
+
+        Files.delete(second);
+        var acceptedB = b.get(5, TimeUnit.SECONDS);
+        assertEquals(acceptedA.generation() + 1, acceptedB.generation());
+        assertEquals("b".repeat(64), acceptedB.snapshot().selector());
+        assertEquals(acceptedA.registry(), acceptedB.registry());
+        assertEquals(acceptedB, server.context().orElseThrow());
+      } finally {
+        Files.deleteIfExists(first);
+        Files.deleteIfExists(second);
+      }
+    }
+  }
+
+  @Test
+  void cancellingTheWaitKeepsTheChoiceTheEngineAccepted() throws Exception {
+    try (var server = connect()) {
+      await(() -> initialized(server));
+      var hold = Files.createFile(dir.resolve("hold-aaaa"));
+      try {
+        var choice =
+            server.setContext(LanguageContext.Change.select("aaaa"), LanguageContext.Change.KEEP);
+        await(() -> contextRequests().size() == 1);
+        assertTrue(choice.cancel(false));
+      } finally {
+        Files.deleteIfExists(hold);
+      }
+      server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+      assertEquals(FULL, server.context().orElseThrow().snapshot().selector());
+      assertTrue(server.checkedWithChosenInputs());
+    }
+  }
+
+  @Test
+  void aCompileAfterATimedOutChoiceDoesNotConfirmTheInputs() throws Exception {
+    var time = new ManualEngineTimer();
+    try (var server =
+        servers.track(new LiveLanguageServer(command(), dir, null, null, time.timers().get()))) {
+      await(() -> initialized(server));
+      var hold = Files.createFile(dir.resolve("hold-bbbb"));
+      try {
+        var choice =
+            server.setContext(LanguageContext.Change.select("bbbb"), LanguageContext.Change.KEEP);
+        await(() -> contextRequests().size() == 1);
+        time.advance(Duration.ofSeconds(150));
+        var failure = assertThrows(ExecutionException.class, () -> choice.get(5, TimeUnit.SECONDS));
+        assertInstanceOf(LiveLanguageServer.RequestTimeout.class, failure.getCause());
+      } finally {
+        Files.deleteIfExists(hold);
+      }
+      server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+
+      assertEquals(1, server.status().orElseThrow().context());
+      assertFalse(server.checkedWithChosenInputs());
+      assertTrue(server.context().isEmpty());
+      server.restart();
+      await(() -> initialized(server));
+      server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+      assertEquals(0, server.status().orElseThrow().context());
+      assertEquals(1, contextRequests().size());
+    }
+  }
+
+  @Test
+  void reconnectingDoesNotBringBackInputsClearedAfterAnEarlierConnection() throws Exception {
+    try (var session = new LanguageServerSession()) {
+      session.connect(command(), dir);
+      await(() -> initialized(session));
+      session
+          .setContext(LanguageContext.Change.select("aaaa"), LanguageContext.Change.KEEP)
+          .get(5, TimeUnit.SECONDS);
+      session.disconnect();
+      assertEquals(FULL, session.chosenContext().orElseThrow().snapshot().selector());
+
+      session.connect(command(), dir);
+      await(() -> session.context().isPresent());
+      session
+          .setContext(LanguageContext.Change.CLEAR, LanguageContext.Change.KEEP)
+          .get(5, TimeUnit.SECONDS);
+      session.restart();
+      await(() -> initialized(session));
+      assertTrue(session.chosenContext().isEmpty());
+
+      session.connect(command(), dir);
+      await(() -> initialized(session));
+      session.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+      assertTrue(session.context().isEmpty());
+      assertEquals(3, contextRequests().size());
+    }
+  }
+
+  @Test
+  void changingTheConnectionKeepsAnOutstandingBlockListAfterAPartialChoice() throws Exception {
+    try (var session = new LanguageServerSession()) {
+      session.connect(command(), dir);
+      await(() -> initialized(session));
+      var original =
+          session
+              .setContext(
+                  LanguageContext.Change.select("aaaa"), LanguageContext.Change.select("cccc"))
+              .get(5, TimeUnit.SECONDS);
+      Files.createFile(dir.resolve("refuse-reselection"));
+      session.restart();
+      await(() -> session.savedInputFailure().isPresent());
+      var partial =
+          session
+              .setContext(LanguageContext.Change.select("bbbb"), LanguageContext.Change.KEEP)
+              .get(5, TimeUnit.SECONDS);
+      assertNull(partial.registry());
+      assertEquals(Optional.of(LanguageServer.SavedInput.BLOCK_LIST), session.unchosenSavedInput());
+
+      session.connect(command(), dir);
+      await(() -> session.context().isPresent());
+      var replayed = session.context().orElseThrow();
+      assertEquals(partial.snapshot(), replayed.snapshot());
+      assertEquals(original.registry(), replayed.registry());
+      assertTrue(session.unchosenSavedInput().isEmpty());
+    }
+  }
+
+  private List<String> command() {
+    return List.of("python3", script.toString(), log.toString());
+  }
+
+  private List<Map<String, Object>> contextRequests() throws Exception {
+    return received().stream().filter(m -> "ae/setContext".equals(m.get("method"))).toList();
+  }
+
+  private static boolean initialized(LanguageServer server) {
+    var state = server.state();
+    return state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED;
   }
 
   @Test

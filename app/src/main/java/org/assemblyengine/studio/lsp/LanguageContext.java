@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.lsp;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.json.Json;
 
@@ -75,13 +74,6 @@ public record LanguageContext(long generation, Input snapshot, Input registry) {
     return new java.io.UncheckedIOException(
         new LiveLanguageServer.RequestFailure(
             "Studio couldn’t use the selected world snapshot or block list.", detail));
-  }
-
-  /// The changes that select the same files again, for a service that has started anew.
-  List<Change> reselect() {
-    return List.of(
-        snapshot == null ? Change.KEEP : Change.select(snapshot.selector()),
-        registry == null ? Change.KEEP : Change.select(registry.selector()));
   }
 
   /// Whether no stored file is selected.

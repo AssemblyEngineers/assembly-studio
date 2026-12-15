@@ -246,17 +246,13 @@ public final class LiveLanguageServer implements LanguageServer {
   private volatile SiteWatcher watcher;
   private volatile State state = State.RELOADING;
   private volatile Exit exit;
-  private volatile LanguageContext context;
-  private volatile LanguageContext reselect;
+  private final ContextSelection inputs;
   private volatile List<String> namespaces = List.of();
   private volatile Status status;
   private volatile Notice compileNotice;
   private volatile Notice workerNotice;
   private volatile String startupNotice;
   private volatile boolean slowStart;
-  private volatile Throwable savedInputFailure;
-  private long contextRequest;
-  private boolean retryingSavedInputs;
 
   /// One reported stop. The same report remains current until it is cleared or replaced. The retry
   /// flag describes the report. Availability also depends on the running service.
@@ -295,7 +291,7 @@ public final class LiveLanguageServer implements LanguageServer {
           "textDocument/publishDiagnostics", this::diagnosticsMessage,
           "ae/resync", (params, epoch) -> resync(params),
           "ae/status", this::statusMessage,
-          "ae/compile/stopped", (params, epoch) -> compileStopped(params),
+          "ae/compile/stopped", this::compileStopped,
           "ae/worker/stopped", this::workerStopped,
           "ae/tool/preview", (params, epoch) -> publish("ae/tool/preview", params, epoch),
           "ae/job/progress", (params, epoch) -> publish("ae/job/progress", params, epoch));
@@ -420,7 +416,7 @@ public final class LiveLanguageServer implements LanguageServer {
     this.argv = List.copyOf(argv);
     this.cwd = cwd.toAbsolutePath().normalize();
     this.site = realPath(this.cwd);
-    this.reselect = inherited == null || inherited.empty() ? null : inherited;
+    this.inputs = new ContextSelection(inherited);
     restart();
   }
 
@@ -443,21 +439,18 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public Optional<LanguageContext> context() {
-    return Optional.ofNullable(context);
+  public synchronized Optional<LanguageContext> context() {
+    return Optional.ofNullable(inputs.confirmed());
   }
 
   @Override
-  public boolean checkedWithChosenInputs() {
-    var latest = status;
-    var chosen = context;
-    return latest == null || chosen == null || latest.context() == chosen.generation();
+  public synchronized boolean checkedWithChosenInputs() {
+    return status == null || inputs.matchesCompile(status.context());
   }
 
   @Override
-  public Optional<LanguageContext> chosenContext() {
-    var accepted = context;
-    return Optional.ofNullable(accepted != null ? accepted : reselect);
+  public synchronized Optional<LanguageContext> chosenContext() {
+    return Optional.ofNullable(inputs.chosen());
   }
 
   @Override
@@ -491,25 +484,21 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public Optional<Throwable> savedInputFailure() {
-    return Optional.ofNullable(savedInputFailure);
+  public synchronized Optional<Throwable> savedInputFailure() {
+    return Optional.ofNullable(inputs.refusal());
   }
 
   @Override
   public synchronized boolean selectingSavedInputs() {
-    return retryingSavedInputs;
+    return inputs.restoring();
   }
 
   synchronized boolean canRetrySavedInputs() {
-    return initialized
-        && !closed
-        && reselect != null
-        && savedInputFailure != null
-        && !retryingSavedInputs;
+    return currentConnection(generation) && inputs.canRetry();
   }
 
   synchronized void retrySavedInputs() {
-    if (canRetrySavedInputs()) selectAgain(generation);
+    if (canRetrySavedInputs()) restoreInputs();
   }
 
   boolean canRetryDesignChecks() {
@@ -562,15 +551,12 @@ public final class LiveLanguageServer implements LanguageServer {
     inherited.addAll(findings.keySet());
     elementView = elementView.asStale();
     cachedCells.clear();
-    if (context != null) reselect = keptOver(context, reselect);
-    context = null;
+    inputs.reconnecting();
     status = null;
     compileNotice = null;
     workerNotice = null;
     startupNotice = null;
     slowStart = false;
-    savedInputFailure = null;
-    retryingSavedInputs = false;
     exit = null;
     namespaces = List.of();
     synchronized (errors) {
@@ -909,13 +895,13 @@ public final class LiveLanguageServer implements LanguageServer {
         namespaces = advertised;
         notifyMessage("initialized", Map.of());
         initialized = true;
-        if (reselect != null) selectAgain(target.epoch);
+        restoreInputs();
         docs.forEach((file, doc) -> sendOpen(file, doc));
         state = State.READY;
       }
       StudioDiagnostics.record("engine ready generation=" + target.epoch + " pid=" + p.pid());
       changed();
-      refreshForDesignCheck();
+      refreshElements(target.epoch, true);
     } catch (RuntimeException e) {
       startupFailed(target, INITIALIZE_FAILURE, e);
     }
@@ -1090,6 +1076,14 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// A compile published, so a stop it reported is over and the status says what it found.
   private void statusMessage(Map<String, Object> params, long epoch) {
+    if (!publishStatus(readStatus(params), params, epoch)) return;
+    changed();
+    // A compile can finish without changing any diagnostics. Its status is the publication
+    // boundary, so fetch the newly bound elements even when no diagnostics notification arrives.
+    refreshElements(epoch, false);
+  }
+
+  private static Status readStatus(Map<String, Object> params) {
     var checks = new LinkedHashMap<String, String>();
     for (Object item : arr(params.get("checks"))) {
       var check = obj(item);
@@ -1097,105 +1091,56 @@ public final class LiveLanguageServer implements LanguageServer {
     }
     var counts = params.get("counts") instanceof Map<?, ?> map ? map : Map.of();
     var pending = counts.get("pendingSolves");
-    status =
-        new Status(
-            integer(params.get("compile")),
-            integer(params.get("context")),
-            checks,
-            pending instanceof Number n && n.longValue() >= 0 && n.longValue() <= Integer.MAX_VALUE
-                ? java.util.OptionalInt.of(n.intValue())
-                : java.util.OptionalInt.empty());
-    compileNotice = null;
-    synchronized (this) {
-      // A status follows all of its compile's diagnostics, so a file this process has
-      // not published by its first status is one its compile found nothing in. Until then the
-      // earlier process's findings stay as they were, so none is shown as current that this
-      // process has yet to check, nor dropped before it says so.
-      if (epoch == generation && !inherited.isEmpty() && fullWord(params)) {
-        for (var path : inherited) {
-          findings.remove(path);
-          findingsSources.remove(path);
-        }
-        // A file closed before the restart, which this process's first check did not mention, is
-        // one it found nothing in.
-        for (var closed : List.copyOf(closing.keySet()))
-          if (inherited.contains(SitePath.slashed(closed))) {
-            closing.remove(closed);
-            edits.remove(closed);
-          }
-        inherited.clear();
-        publishFindings();
-      }
-    }
-    changed();
-    // A compile can finish without changing any diagnostics. Its status is the publication
-    // boundary, so fetch the newly bound elements even when no diagnostics notification arrives.
-    refreshElements();
+    return new Status(
+        integer(params.get("compile")),
+        integer(params.get("context")),
+        checks,
+        pending instanceof Number n && n.longValue() >= 0 && n.longValue() <= Integer.MAX_VALUE
+            ? java.util.OptionalInt.of(n.intValue())
+            : java.util.OptionalInt.empty());
   }
 
-  /// Whether a status of this process is of a compile of the text Studio holds, with the stored
-  /// files it chose again: only then is its silence on a file its word that the file is clean. A
-  /// first compile can run before the files are chosen again or on text Studio has since changed,
-  /// and its silence then says nothing of the files as they are.
-  private boolean fullWord(Map<String, Object> params) {
-    if (!(params.get("versions") instanceof Map<?, ?> given)) return false;
+  private synchronized boolean publishStatus(
+      Status report, Map<String, Object> params, long epoch) {
+    // receive checked the transport before parsing. A restart can intervene before publication.
+    if (!currentConnection(epoch)) return false;
+    status = report;
+    compileNotice = null;
+    if (!inherited.isEmpty()
+        && inputs.accountsForSavedInputs(report.context())
+        && statusCoversOpenText(params.get("versions"))) discardInheritedFindings();
+    return true;
+  }
+
+  private boolean statusCoversOpenText(Object reportedVersions) {
+    if (!(reportedVersions instanceof Map<?, ?> given)) return false;
     var versions = new LinkedHashMap<String, Integer>();
     for (var entry : given.entrySet())
       if (entry.getValue() instanceof Number n)
         versions.put(String.valueOf(entry.getKey()), n.intValue());
       else return false;
-    if (!versions.equals(fileVersions())) return false;
-    var chosen = context;
-    if (chosen != null)
-      return integer(params.get("context")) == chosen.generation() && choosesEverySaved(chosen);
-    // Files still to be chosen again: this compile ran with none.
-    return reselect == null;
+    return versions.equals(fileVersions());
   }
 
-  /// A compile can replace inherited findings only after each saved input is chosen again.
-  private boolean choosesEverySaved(LanguageContext chosen) {
-    return unchosen(chosen) == null;
-  }
-
-  private SavedInput unchosen(LanguageContext chosen) {
-    var saved = reselect;
-    if (saved == null) return null;
-    if (saved.snapshot() != null && chosen.snapshot() == null) return SavedInput.SNAPSHOT;
-    if (saved.registry() != null && chosen.registry() == null) return SavedInput.BLOCK_LIST;
-    return null;
+  /// Status follows the compile's diagnostics. Once it covers the current text and inputs, any file
+  /// the new process has yet to publish, including a closed file, came back clean.
+  private void discardInheritedFindings() {
+    for (var path : inherited) {
+      findings.remove(path);
+      findingsSources.remove(path);
+    }
+    for (var closed : List.copyOf(closing.keySet()))
+      if (inherited.contains(SitePath.slashed(closed))) {
+        closing.remove(closed);
+        edits.remove(closed);
+      }
+    inherited.clear();
+    publishFindings();
   }
 
   @Override
-  public Optional<SavedInput> unchosenSavedInput() {
-    var chosen = context;
-    return chosen == null ? Optional.empty() : Optional.ofNullable(unchosen(chosen));
-  }
-
-  /// Carry both accepted inputs and choices still pending into the next process. An input
-  /// explicitly cleared has already been removed from the pending choices.
-  private static LanguageContext keptOver(LanguageContext accepted, LanguageContext waiting) {
-    var kept =
-        new LanguageContext(
-            accepted.generation(),
-            accepted.snapshot() != null || waiting == null
-                ? accepted.snapshot()
-                : waiting.snapshot(),
-            accepted.registry() != null || waiting == null
-                ? accepted.registry()
-                : waiting.registry());
-    return kept.empty() ? null : kept;
-  }
-
-  /// An explicit clear removes that input from the pending choices, so future checks can publish.
-  private static LanguageContext withoutCleared(
-      LanguageContext saved, LanguageContext.Change snapshot, LanguageContext.Change registry) {
-    if (saved == null) return null;
-    var kept =
-        new LanguageContext(
-            saved.generation(),
-            LanguageContext.Change.CLEAR.equals(snapshot) ? null : saved.snapshot(),
-            LanguageContext.Change.CLEAR.equals(registry) ? null : saved.registry());
-    return kept.empty() ? null : kept;
+  public synchronized Optional<SavedInput> unchosenSavedInput() {
+    return Optional.ofNullable(inputs.unchosenSavedInput());
   }
 
   @Override
@@ -1205,9 +1150,12 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// A compile that ended early leaves the retained elements stale until a later one publishes.
-  private void compileStopped(Map<String, Object> params) {
-    var reason = params.get("reason");
-    reportCompileStop(reason, "ae/compile/stopped\n" + Json.encode(params));
+  private void compileStopped(Map<String, Object> params, long epoch) {
+    synchronized (this) {
+      if (!currentConnection(epoch)) return;
+      recordCompileStop(params.get("reason"), "ae/compile/stopped\n" + Json.encode(params));
+    }
+    changed();
   }
 
   private void workerStopped(Map<String, Object> params, long epoch) {
@@ -1224,11 +1172,9 @@ public final class LiveLanguageServer implements LanguageServer {
     publish("ae/worker/stopped", params, epoch);
   }
 
-  private void reportCompileStop(Object reason, String details) {
-    synchronized (this) {
-      markStale();
-      if (state == State.READY) state = State.PAUSED;
-    }
+  private void recordCompileStop(Object reason, String details) {
+    markStale();
+    if (state == State.READY) state = State.PAUSED;
     // ae/compile/stopped carries no identity of the inputs it was compiling. One that arrives late,
     // for the inputs chosen before the current ones, cannot be told from one for the current
     // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
@@ -1239,7 +1185,6 @@ public final class LiveLanguageServer implements LanguageServer {
             details,
             "exited".equals(reason),
             reason instanceof String named ? named : null);
-    changed();
   }
 
   private static List<String> serveNamespaces(Map<String, Object> capabilities) {
@@ -1252,20 +1197,10 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// Chooses the files the last process or connection had chosen. The service starts with none, and
   /// a stored file that has since gone is refused and shown, not replaced by another.
-  private void selectAgain(long epoch) {
-    retryingSavedInputs = true;
-    var changes = reselect.reselect();
-    var result = setContext(changes.get(0), changes.get(1));
-    long request = contextRequest;
-    result.whenComplete((accepted, failure) -> {
-      synchronized (this) {
-        if (epoch != generation || closed) return;
-        retryingSavedInputs = false;
-        if (request != contextRequest) return;
-        savedInputFailure = failure;
-      }
-      changed();
-    });
+  private void restoreInputs() {
+    var request = inputs.restore();
+    if (request == null) return;
+    requestSelection(request);
     changed();
   }
 
@@ -1276,31 +1211,43 @@ public final class LiveLanguageServer implements LanguageServer {
       return CompletableFuture.failedFuture(
           new RequestFailure(
               "The engine isn’t ready to use the selected files.", "Server not ready"));
-    long epoch = generation;
-    long request = ++contextRequest;
-    return sendRequest("ae/setContext", LanguageContext.params(snapshot, registry))
-        .thenApply(value -> {
-          var accepted = LanguageContext.parse(value);
-          synchronized (this) {
-            if (epoch != generation || closed)
-              throw new CompletionException(
-                  new RequestFailure(
-                      "The engine restarted before it could use the selected files.",
-                      "Engine restarted"));
-            context = accepted;
-            reselect = withoutCleared(reselect, snapshot, registry);
-            if (request == contextRequest) savedInputFailure = null;
-            // A stop reported before now was of a check of other inputs. The check started
-            // below reports its own if it stops too.
-            compileNotice = null;
-            markStale();
-            // The check starts before anyone hears of the new inputs, so no listener sees them
-            // beside the old compile's findings with nothing checking.
-            refreshForDesignCheck();
-          }
-          changed();
-          return accepted;
-        });
+    // Cancelling the caller's wait does not cancel the queued command or its state transition.
+    return requestSelection(new ContextSelection.Request(snapshot, registry, false)).copy();
+  }
+
+  private CompletableFuture<LanguageContext> requestSelection(ContextSelection.Request request) {
+    var params = request.parameters();
+    var target = transport;
+    inputs.sent(request);
+    return sendRequest(target, "ae/setContext", params, null)
+        .thenApply(LanguageContext::parse)
+        .whenComplete((accepted, failure) -> finishSelection(target, request, accepted, failure));
+  }
+
+  private void finishSelection(
+      Transport target,
+      ContextSelection.Request request,
+      LanguageContext accepted,
+      Throwable failure) {
+    boolean publish;
+    synchronized (this) {
+      if (failure == null) {
+        if (target != transport || closed)
+          throw new CompletionException(
+              new RequestFailure(
+                  "The engine restarted before it could use the selected files.",
+                  "Engine restarted"));
+        inputs.accepted(request, accepted);
+        compileNotice = null;
+        markStale();
+        // Start the check before a listener sees the accepted inputs beside the previous status.
+        refreshForDesignCheck();
+        publish = true;
+      } else {
+        publish = target == transport && !closed && inputs.failed(request, failure);
+      }
+    }
+    if (publish) changed();
   }
 
   private record DiagnosticPublication(Path file, Object version, Doc source, Doc compiled) {
@@ -1332,7 +1279,7 @@ public final class LiveLanguageServer implements LanguageServer {
         list.add(parseDiagnostic(path, publication.source(), document, repairText, obj(item)));
       if (!publishDiagnostics(target, epoch, publication, list)) return;
       changed();
-      refreshElements();
+      refreshElements(epoch, false);
     } catch (RuntimeException malformed) {
       fail("Invalid diagnostic: " + malformed.getMessage());
     }
@@ -1495,19 +1442,20 @@ public final class LiveLanguageServer implements LanguageServer {
   private record RefreshStamp(long generation, long sequence, Map<String, Integer> versions) {}
 
   private void refreshForDesignCheck() {
-    // The results of one check can trigger several element reads as diagnostics and status arrive.
-    designCheckSequence.incrementAndGet();
-    refreshElements();
+    refreshElements(generation, true);
   }
 
-  private void refreshElements() {
+  private void refreshElements(long epoch, boolean newCheck) {
     final RefreshStamp stamp;
     final boolean beganChecking;
     final CompletableFuture<Object> query;
     synchronized (this) {
-      if (!initialized || closed) return;
+      if (epoch != generation || closed) return;
+      // The results of one check can trigger several reads as diagnostics and status arrive.
+      if (newCheck) designCheckSequence.incrementAndGet();
+      if (!currentConnection(epoch)) return;
       boolean wasChecking = checkingDesign();
-      stamp = new RefreshStamp(generation, refreshSequence.incrementAndGet(), fileVersions());
+      stamp = new RefreshStamp(epoch, refreshSequence.incrementAndGet(), fileVersions());
       beganChecking = !wasChecking && checkingDesign();
       // The outbox replaces unsent queries in enqueue order. Taking the stamp and enqueueing
       // together prevents an older refresh from replacing the only one that can publish.
@@ -1520,14 +1468,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private void completeRefresh(RefreshStamp stamp, Object result, Throwable failure) {
     try {
       if (failure != null) {
-        if (failure instanceof ServeRefusal refusal
-            && refusal.compileStopped()
-            && stamp.generation() == generation
-            && stamp.sequence() == refreshSequence.get()) {
-          // A blocked input is refused without compiling again, so only the reply reports why
-          // the retained elements stay stale.
-          reportCompileStop(refusal.data().get("reason"), refusal.details());
-        }
+        if (failure instanceof ServeRefusal refusal && refusal.compileStopped())
+          publishRefreshStop(stamp, refusal);
         return;
       }
       if (!currentRefresh(stamp)) return;
@@ -1538,14 +1480,41 @@ public final class LiveLanguageServer implements LanguageServer {
         rejectElementView(stamp, malformed);
       }
     } finally {
-      boolean wasWaiting = checkingDesign();
-      settledRefresh.accumulateAndGet(stamp.sequence(), Math::max);
-      if (wasWaiting && !checkingDesign()) changed();
+      settleRefresh(stamp);
     }
   }
 
-  private boolean currentRefresh(RefreshStamp stamp) {
-    return stamp.generation() == generation
+  private void publishRefreshStop(RefreshStamp stamp, ServeRefusal refusal) {
+    synchronized (this) {
+      if (!currentRefresh(stamp)) return;
+      // A blocked input is refused without compiling again, so only the reply explains the stop.
+      recordCompileStop(refusal.data().get("reason"), refusal.details());
+    }
+    changed();
+  }
+
+  private void settleRefresh(RefreshStamp stamp) {
+    boolean finished;
+    synchronized (this) {
+      if (stamp.generation() != generation) return;
+      boolean wasWaiting = checkingDesign();
+      settledRefresh.accumulateAndGet(stamp.sequence(), Math::max);
+      finished = wasWaiting && !checkingDesign();
+    }
+    if (finished) changed();
+  }
+
+  /// Tests ownership under the server lock at the point a report would change observed state.
+  private boolean currentConnection(long epoch) {
+    return epoch == generation
+        && initialized
+        && !closed
+        && !transport.retiring
+        && !transport.terminal;
+  }
+
+  private synchronized boolean currentRefresh(RefreshStamp stamp) {
+    return currentConnection(stamp.generation())
         && stamp.sequence() == refreshSequence.get()
         && stamp.versions().equals(fileVersions());
   }
@@ -2528,5 +2497,11 @@ public final class LiveLanguageServer implements LanguageServer {
     releaseWatcher();
     if (active.process == null) state = State.STOPPED;
     timer.shutdown();
+  }
+
+  /// Captures everything owed to the next connection after this one stops accepting replies.
+  synchronized LanguageContext closeAndRetainSelection() {
+    close();
+    return inputs.forReconnect();
   }
 }

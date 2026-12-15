@@ -90,12 +90,10 @@ public final class LanguageServerSession implements LanguageServer {
     synchronized (this) {
       if (closed) throw new IllegalStateException("Session closed");
       var old = delegate;
-      // The chosen files belong to the site, not to a particular process.
-      old.context().ifPresent(context -> retained = context);
       keepListed(old);
       // Closed before the next one is made, so that one's process waits for this one's to end
       // rather than working in the same site beside it. Closing only queues the shutdown.
-      old.close();
+      retainAndClose(old);
       var selected = List.copyOf(argv);
       var next = new LiveLanguageServer(selected, cwd, environment, retained, timers.get());
       documents.forEach(next::openDocument);
@@ -121,24 +119,28 @@ public final class LanguageServerSession implements LanguageServer {
 
   /// Disconnects the live server while retaining open documents for a later connection.
   public void disconnect() {
-    LanguageServer old;
     synchronized (this) {
       if (closed) return;
-      old = detachLocked();
+      detachLocked();
     }
-    old.close();
     changed();
   }
 
-  private LanguageServer detachLocked() {
+  private void detachLocked() {
     var old = delegate;
-    old.context().ifPresent(context -> retained = context);
     keepListed(old);
     unsubscribe.run();
     unsubscribe = () -> {};
     replaceConnection(new UnavailableLanguageServer(), command);
     for (var subscription : subscriptions) subscription.attach(delegate);
-    return old;
+    retainAndClose(old);
+  }
+
+  private void retainAndClose(LanguageServer old) {
+    // A live connection owns the selection, including when its user has cleared all inputs.
+    // Capture it as the connection closes, so no later reply can revise what we carry over.
+    if (old instanceof LiveLanguageServer live) retained = live.closeAndRetainSelection();
+    else old.close();
   }
 
   @Override
@@ -335,8 +337,9 @@ public final class LanguageServerSession implements LanguageServer {
   /// While no engine is connected, the context the last one had, which the next one selects.
   @Override
   public synchronized Optional<LanguageContext> chosenContext() {
-    var chosen = delegate.chosenContext();
-    return chosen.isPresent() ? chosen : Optional.ofNullable(retained);
+    return delegate instanceof LiveLanguageServer
+        ? delegate.chosenContext()
+        : Optional.ofNullable(retained);
   }
 
   @Override
@@ -562,14 +565,12 @@ public final class LanguageServerSession implements LanguageServer {
 
   @Override
   public void close() {
-    LanguageServer old;
     synchronized (this) {
       if (closed) return;
       closed = true;
-      old = detachLocked();
+      detachLocked();
       while (!subscriptions.isEmpty()) subscriptions.getLast().run();
     }
-    old.close();
     changed();
   }
 }

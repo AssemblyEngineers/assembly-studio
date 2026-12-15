@@ -866,7 +866,7 @@ class LanguageStartupTest {
   }
 
   @Test
-  void theEngineDialogKeepsTheFileInUseWhenItIsChosenThere() throws Exception {
+  void reopeningTheEngineDialogKeepsTheConfirmedChoice() throws Exception {
     installRuntime("one");
     preferences.setSiteTrust(site, true);
     store("snapshots", NEW_SNAPSHOT, 200);
@@ -874,32 +874,13 @@ class LanguageStartupTest {
     var startup = startup(session);
     begin(startup);
     await(() -> NEW_SNAPSHOT.equals(selected(session, true)));
-    var panel = new AtomicReference<LanguageConnectionPanel>();
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      panel.set(
-          new LanguageConnectionPanel(
-              site,
-              session,
-              WorkspaceEngine.none(),
-              new LanguageConnectionPanel.AssetArchive(
-                  java.util.Optional::empty, () -> {}, () -> {}),
-              new LanguageConnectionPanel.SiteTrust(() -> true, () -> {})));
-      panel
-          .get()
-          .following(
-              new LanguageConnectionPanel.Following(
-                  snapshot -> chosen(startup, snapshot),
-                  (snapshot, registry) ->
-                      foreground.execute(() -> startup.followNewest(snapshot, registry)),
-                  (snapshot, registry) -> choose(startup, snapshot, registry)));
-    });
+    var panel = openEngineDialog(session, startup);
     try {
-      await(() -> onEdt(() -> allText(panel.get()).contains("follows the newest fetch")));
+      await(() -> onEdt(() -> allText(panel).contains("follows the newest fetch")));
       var fixed = List.of("Keep current choice", "Follow the newest fetch", "None");
       await(() ->
           onEdt(() -> {
-            var chooser = combo(panel.get(), "World snapshot");
+            var chooser = combo(panel, "World snapshot");
             for (int i = 0; i < chooser.getItemCount(); i++)
               if (!fixed.contains(chooser.getItemAt(i).toString())) return true;
             return false;
@@ -907,22 +888,56 @@ class LanguageStartupTest {
 
       SwingUtilities.invokeAndWait(() -> {
         // The only stored snapshot, which is the one in use.
-        var chooser = combo(panel.get(), "World snapshot");
+        var chooser = combo(panel, "World snapshot");
         for (int i = 0; i < chooser.getItemCount(); i++)
           if (!fixed.contains(chooser.getItemAt(i).toString())) chooser.setSelectedIndex(i);
-        button(panel.get(), "Use selected files").doClick();
+        button(panel, "Use selected files").doClick();
       });
 
-      await(() -> onEdt(() -> allText(panel.get()).contains("chosen for this site")));
+      await(() -> onEdt(() -> allText(panel).contains("chosen for this site")));
       assertEquals(NEW_SNAPSHOT, preferences.siteContext(site).orElseThrow().snapshot());
-      store("manifests", MANIFEST, 300);
-      store("registry", NEW_REGISTRY, 300);
-      onForeground(() -> startup.fetched(MANIFEST, NEW_REGISTRY));
-      await(() -> NEW_REGISTRY.equals(selected(session, false)));
-      assertEquals(NEW_SNAPSHOT, selected(session, true));
     } finally {
-      SwingUtilities.invokeAndWait(() -> panel.get().close());
+      SwingUtilities.invokeAndWait(panel::close);
     }
+
+    store("manifests", MANIFEST, 300);
+    store("registry", NEW_REGISTRY, 300);
+    onForeground(() -> startup.fetched(MANIFEST, NEW_REGISTRY));
+    await(() -> NEW_REGISTRY.equals(selected(session, false)));
+    int requests = contextRequests().size();
+    var reopened = openEngineDialog(session, startup);
+    try {
+      await(() -> onEdt(() -> allText(reopened).contains(", chosen for this site")));
+      assertEquals(
+          "Keep current choice",
+          onEdt(() -> combo(reopened, "World snapshot").getSelectedItem().toString()));
+      assertEquals(NEW_SNAPSHOT, selected(session, true));
+      assertEquals(requests, contextRequests().size());
+    } finally {
+      SwingUtilities.invokeAndWait(reopened::close);
+    }
+  }
+
+  private LanguageConnectionPanel openEngineDialog(
+      LanguageServerSession session, LanguageStartup startup) {
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var panel =
+          new LanguageConnectionPanel(
+              site,
+              session,
+              WorkspaceEngine.none(),
+              new LanguageConnectionPanel.AssetArchive(
+                  java.util.Optional::empty, () -> {}, () -> {}),
+              new LanguageConnectionPanel.SiteTrust(() -> true, () -> {}));
+      panel.following(
+          new LanguageConnectionPanel.Following(
+              snapshot -> chosen(startup, snapshot),
+              (snapshot, registry) ->
+                  foreground.execute(() -> startup.followNewest(snapshot, registry)),
+              (snapshot, registry) -> choose(startup, snapshot, registry)));
+      return panel;
+    });
   }
 
   /// Studio's own request for an earlier fetch is answered while the user's choice still loads. The
