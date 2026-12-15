@@ -25,6 +25,7 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
 
   static final String FETCH = "server.fetch-world";
   static final String PLAN = "plan.again";
+  static final String STAGING = "plan.staging";
   static final String RENDER = "plan.render";
   static final String APPLY = "server.apply";
   static final String NEW_DESIGN = "file.new-design";

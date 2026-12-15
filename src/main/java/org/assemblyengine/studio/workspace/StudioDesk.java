@@ -40,6 +40,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.actions.StudioAction;
@@ -87,6 +88,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final JPanel planBook = deck();
   private final Command history;
   private final Command nextStep;
+  private final Command staging;
   private final CellEditor cells;
   private boolean historic, expanded, placing, disposed;
   private String active = "site", pinned, output, document = "editor";
@@ -148,6 +150,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     registerExplore();
     history = command(owner, "studio.plan-history", "View history", "receipt");
     nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
+    staging =
+        command(owner, CommandFlow.STAGING, Actions.get(CommandFlow.STAGING).name(), "plan-again");
     mountPlanHome();
     warning =
         bar(
@@ -300,13 +304,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   private void mountPlanHome() {
     int inset = px("space-16");
+    reason.setName("currentDesignPlanStatus");
     planHome.setBorder(Ui.pad(inset, inset, inset, inset));
     planHome.add(
         Ui.stack(
             px("space-12"),
             Ui.title("Current design"),
             reason,
-            Ui.row(0, nextStep),
+            Ui.row(0, nextStep, staging),
             copy("Open history to compare saved plans or check receipts from earlier changes."),
             Ui.row(0, history)),
         BorderLayout.NORTH);
@@ -610,35 +615,31 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private void updatePlans() {
-    String id = owner.newestPlanId();
-    String late = id == null ? "" : owner.planOutOfDateSentence(id);
     select(planBook, historic ? "history" : "home");
-    if (!historic) {
-      var current = owner.toolbarCommands();
-      String message =
-          !late.isBlank()
-              ? late
-              : owner.demo()
-                  ? "Open a saved plan or receipt from this recorded site."
-                  : current.contains(CommandFlow.NEW_DESIGN)
-                      ? "Add a design before creating a plan."
-                      : current.contains(CommandFlow.FETCH)
-                          ? "Fetch the world to compare it with your design."
-                          : !owner.hasPlanInputs()
-                              ? "Check the design and select a world snapshot and block list before planning."
-                              : current.contains(CommandFlow.APPLY)
-                                      || current.contains(CommandFlow.RENDER)
-                                  ? "A saved plan is available. Review its changes and destination before applying."
-                                  : "Create a plan to compare the design with the saved world before applying changes.";
-      if (!message.equals(reason.getText())) reason.setText(message);
-      history.setText(
-          owner.hasPlanInputs()
-                  && (current.contains(CommandFlow.APPLY) || current.contains(CommandFlow.RENDER))
-              ? "Review saved plans"
-              : "View history");
-      nextStep.setVisible(current.contains(CommandFlow.PLAN));
-      nextStep.refresh();
-    }
+    if (historic) return;
+    var toolbar = owner.toolbarCommands();
+    var current = owner.currentDesignPlan();
+    String message =
+        owner.demo()
+            ? "Open a saved plan or receipt from this recorded site."
+            : toolbar.contains(CommandFlow.NEW_DESIGN)
+                ? "Add a design before creating a plan."
+                : current.text();
+    if (!message.equals(reason.getText())) reason.setText(message);
+    boolean review =
+        current.id() != null
+            && owner.hasPlanInputs()
+            && (toolbar.contains(CommandFlow.APPLY) || toolbar.contains(CommandFlow.RENDER));
+    history.setText(review ? "Review saved plans" : "View history");
+    nextStep.setVisible(
+        !owner.demo()
+            && CommandFlow.PLAN.equals(current.nextAction())
+            && toolbar.contains(CommandFlow.PLAN));
+    nextStep.refresh();
+    staging.setVisible(
+        !owner.demo()
+            && CommandFlow.STAGING.equals(current.nextAction())
+            && staging.refresh().isEmpty());
   }
 
   private PaneRegion region(PaneSpec spec) {

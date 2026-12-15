@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -35,6 +36,7 @@ final class CommandForms implements AutoCloseable {
   private final EnumMap<CommandForm, JDialog> windows = new EnumMap<>(CommandForm.class);
   private ReviewOpener opener;
   private BiConsumer<CommandForm, CommandDefaults> localOpener;
+  private Function<Path, PlanGenerationPanel> planPanelForTest;
   private Runnable closeReview = () -> {};
   private MutationPanel mutation;
   private PlanGenerationPanel.Settings lastSettings;
@@ -128,13 +130,13 @@ final class CommandForms implements AutoCloseable {
   }
 
   private LocalCommandPanel openLocal(CommandForm form, CommandForm.Selection selection) {
+    if (form == CommandForm.PLAN) return openPlan(selection.choices(), null);
     var root = site.root();
     var runs = workspace.commandRuns();
     var engines = workspace.engines();
     var defaults = selection.choices();
     var dialog =
         switch (form) {
-          case PLAN -> PlanGenerationPanel.show(workspace, root, runs, engines, defaults);
           case RENDER -> RenderAllPanel.show(workspace, root, runs, engines, selection);
           case NOTE -> ReceiptNotePanel.show(workspace, root, runs, engines, selection);
           case CHECK -> CheckEvidencePanel.show(workspace, root, runs, engines, selection);
@@ -145,20 +147,74 @@ final class CommandForms implements AutoCloseable {
                   workspace, root, preferences, runs, workspace.siteMemory(), engines, defaults);
           case APPLY, ROLLBACK ->
               throw new IllegalArgumentException("A world change needs a review");
+          case PLAN -> throw new IllegalArgumentException("Planning has its own form");
         };
     if (dialog == null) return null;
     track(form, dialog);
     LocalCommandPanel.attachActions(dialog, workspace);
     var panel = (LocalCommandPanel) dialog.getContentPane();
-    if (panel instanceof PlanGenerationPanel plan)
-      plan.onSubmitted((settings, run) -> {
-        lastSettings = settings;
-        lastPlan = run;
-      });
-    if (form == CommandForm.PLAN || form == CommandForm.RENDER)
-      panel.bindResultAction(workspace::commandResultAction);
+    if (form == CommandForm.RENDER) panel.bindResultAction(workspace::commandResultAction);
     if (form == CommandForm.FETCH) panel.snapshotInUse(workspace::usesSnapshot);
     return panel;
+  }
+
+  private PlanGenerationPanel openPlan(CommandDefaults defaults, PlanOptions options) {
+    var root = site.root();
+    var panel =
+        planPanelForTest == null
+            ? new PlanGenerationPanel(root, () -> {})
+            : planPanelForTest.apply(root);
+    LocalCommandPanel.withOwner(panel, workspace.commandRuns());
+    LocalCommandPanel.withEngine(panel, workspace.engines());
+    if (options != null)
+      panel.changeStaging(options, () -> stagingRefusal(options), workspace::openMatchingPlan);
+    LocalCommandPanel.withDefaults(panel, defaults);
+    panel.attachActions(workspace);
+    panel.onSubmitted((settings, run) -> {
+      lastSettings = settings;
+      lastPlan = run;
+    });
+    panel.bindResultAction(workspace::commandResultAction);
+    if (planPanelForTest == null)
+      track(CommandForm.PLAN, LocalCommandPanel.showDialog(workspace, "Create plan", panel));
+    return panel;
+  }
+
+  void openStaging() {
+    if (showOpenPlan()) return;
+    var freshness = workspace.planFreshness();
+    var id = freshness.stagingPlan();
+    if (id == null) return;
+    var target = workspace.commandTarget(CommandForm.PLAN, id);
+    if (target.version() == null)
+      target = target.inspected(freshness.plan(id).designInputs().manifestFingerprint());
+    request(CommandForm.PLAN, target, this::showStaging);
+  }
+
+  private void showStaging(CommandForm.Selection selection) {
+    var options = PlanOptions.from(workspace.planFreshness(), selection);
+    var refusal = stagingRefusal(options);
+    if (refusal != null) {
+      workspace.status(refusal);
+      return;
+    }
+    var choices = selection.choices();
+    var inputs = options.defaults().inputs();
+    if (!choices.snapshots().ids().contains(inputs.snapshot())
+        || !choices.registries().ids().contains(inputs.registry())) {
+      workspace.status("Choose a saved world snapshot and block list before changing staging.");
+      return;
+    }
+    if (!showOpenPlan()) openPlan(choices, options);
+  }
+
+  private String stagingRefusal(PlanOptions options) {
+    var refusal = workspace.unavailableReason(CommandFlow.STAGING);
+    if (refusal != null) return refusal;
+    if (!options.stillAvailable(workspace.planFreshness())) return PlanOptions.CHANGED;
+    return workspace.commandRuns().blocked(site.root())
+        ? "A command is still using this site. Check its result before trying again."
+        : null;
   }
 
   PlanGenerationPanel.Settings previousPlan() {
@@ -183,7 +239,7 @@ final class CommandForms implements AutoCloseable {
             workspace.status(refusal);
             return;
           }
-          var form = (PlanGenerationPanel) openLocal(CommandForm.PLAN, selection);
+          var form = openPlan(selection.choices(), null);
           if (form == null) return;
           if (!settings.matches(selection.choices())) {
             workspace.status(
@@ -259,6 +315,10 @@ final class CommandForms implements AutoCloseable {
 
   void localOpener(BiConsumer<CommandForm, CommandDefaults> opener) {
     localOpener = opener;
+  }
+
+  void planPanelForTest(Function<Path, PlanGenerationPanel> factory) {
+    planPanelForTest = factory;
   }
 
   void artifactsChanged(List<Path> paths) {

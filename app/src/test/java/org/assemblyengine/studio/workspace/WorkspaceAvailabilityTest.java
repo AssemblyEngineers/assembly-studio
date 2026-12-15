@@ -191,7 +191,7 @@ class WorkspaceAvailabilityTest {
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
           app.reopen-sites go.source-change
-          site.snapshots site.snapshot-details plan.compare
+          site.snapshots site.snapshot-details plan.compare plan.staging
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
           engine.change-snapshot engine.change-block-list engine.output view.tasks
@@ -309,7 +309,7 @@ class WorkspaceAvailabilityTest {
           tools.draw tools.draw-add tools.draw-height tools.draw-remove
           tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
           annotations.add-at annotations.add-by-click annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
-          plan.again plan.render plan.note
+          plan.again plan.staging plan.render plan.note
           server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
           servers.add-server servers.edit-server servers.add-site
           agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.reject

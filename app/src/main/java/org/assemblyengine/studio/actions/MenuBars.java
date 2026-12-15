@@ -555,6 +555,7 @@ public final class MenuBars {
         context,
         surface,
         "plan.again",
+        "plan.staging",
         "plan.repeat",
         "plan.render",
         SEPARATOR,

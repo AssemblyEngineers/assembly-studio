@@ -34,7 +34,15 @@ final class SiteArtifactReads implements AutoCloseable {
       Map<String, SiteArtifacts.SnapshotFacts> ticks) {}
 
   record PlanDisplay(
-      PlanInspection.Result plan, Instant modified, InspectionRecordInspection.Result record) {}
+      PlanInspection.Result plan, Instant modified, InspectionRecordInspection.Result record) {
+    static PlanDisplay read(Path site, String id) {
+      var modified = SiteArtifacts.planModified(site, id);
+      var plan = PlanInspection.inspect(site, id);
+      var snapshot = plan.manifest() == null ? null : plan.manifest().provenance().snapshot();
+      var record = InspectionRecordInspection.inspect(site, id, snapshot);
+      return new PlanDisplay(plan, modified, record);
+    }
+  }
 
   private final DemoSite site;
   private final LocalCommandRuns local;
@@ -137,16 +145,7 @@ final class SiteArtifactReads implements AutoCloseable {
 
   void plan(String id, Consumer<PlanDisplay> publish, Consumer<Throwable> failed) {
     readingPlan = true;
-    details.start(
-        () -> {
-          var modified = SiteArtifacts.planModified(site.root(), id);
-          var plan = PlanInspection.inspect(site.root(), id);
-          var snapshot = plan.manifest() == null ? null : plan.manifest().provenance().snapshot();
-          var record = InspectionRecordInspection.inspect(site.root(), id, snapshot);
-          return new PlanDisplay(plan, modified, record);
-        },
-        publish,
-        failed);
+    details.start(() -> PlanDisplay.read(site.root(), id), publish, failed);
   }
 
   void receipt(String id, Consumer<ReceiptInspection.Result> publish, Consumer<Throwable> failed) {

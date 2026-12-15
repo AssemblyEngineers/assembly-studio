@@ -338,6 +338,12 @@ public final class Actions {
         "meta ENTER",
         "ctrl ENTER",
         "ae --json plan --snapshot {snapshot} --registry {registry}");
+    addKeyedLocal(
+        "plan.staging",
+        "Change stage limit…",
+        "alt shift ENTER",
+        "alt shift ENTER",
+        "plan staging create plan maximum cells per stage single stage");
     addKeyedNonWorldCommand(
         "plan.render",
         "Render…",
@@ -616,6 +622,7 @@ public final class Actions {
           "scene.toggle-design",
           "scene.select-at-target",
           "plan.again",
+          "plan.staging",
           "plan.render",
           "plan.note",
           "plan.compare",

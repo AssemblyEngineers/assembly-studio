@@ -364,6 +364,22 @@ public final class CommandPaletteTest {
   }
 
   @Test
+  void stageSearchFindsThePlanningForm() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var context = new FakeContext();
+      context.unavailable.put("plan.again", "The site already has a current plan.");
+      var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
+      picker.search().setText("stage");
+      var action = picker.results().getSelectedValue();
+      assertEquals("plan.staging", action.id());
+      assertNotNull(action.keyStroke());
+      invoke(picker.search(), "choose");
+      assertEquals(List.of(action.id()), context.ran);
+    });
+  }
+
+  @Test
   void paletteAndEmptySearchFitAllThemes() throws Exception {
     var output = Path.of(System.getProperty("studio.screenshots"));
     Files.createDirectories(output);

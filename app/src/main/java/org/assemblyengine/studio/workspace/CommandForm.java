@@ -36,19 +36,24 @@ enum CommandForm {
     };
   }
 
+  /// Planning can take a saved plan as the source of options, without consuming it as an artifact.
+  boolean readsPlanTarget() {
+    return this == PLAN || usesPlan();
+  }
+
   /// Read under the site lease, immediately before the worker starts the frozen command. Only a
   /// deliberate new choice may replace the version passed in by another surface.
   String recheck(CommandTarget target) {
     if (target.version() == null) return null;
     var current =
-        usesPlan()
+        readsPlanTarget()
             ? PlanInspection.inspect(target.site(), target.id()).version()
             : ReceiptInspection.inspect(target.site(), target.id()).version();
     return target.changed(current) ? selectionChangedReason() : null;
   }
 
   String selectionChangedReason() {
-    return usesPlan()
+    return readsPlanTarget()
         ? "This plan changed. Choose it again or choose another plan."
         : "This receipt changed. Choose it again or choose another receipt.";
   }
@@ -64,7 +69,7 @@ enum CommandForm {
   }
 
   private String missing(String id, CommandDefaults available) {
-    if (usesPlan()) return available.plans().ids().contains(id) ? null : PLAN_MISSING;
+    if (readsPlanTarget()) return available.plans().ids().contains(id) ? null : PLAN_MISSING;
     if (this != CHECK && this != ROLLBACK)
       throw new IllegalArgumentException(this + " does not take a plan or receipt.");
     return available.receipts().all().ids().contains(id) ? null : RECEIPT_MISSING;
@@ -74,6 +79,7 @@ enum CommandForm {
     if (id == null) return available;
     var reason = refusal(id, available);
     if (reason != null) throw new IllegalArgumentException(reason);
+    if (this == PLAN) return available;
     return usesPlan() ? available.selected(id, null) : available.selected(null, id);
   }
 
@@ -83,14 +89,14 @@ enum CommandForm {
     if (target == null) return new Selection(available, null);
     if (!target.site().equals(available.site())) {
       var reason =
-          usesPlan()
+          readsPlanTarget()
               ? "This plan belongs to another site."
               : "This receipt belongs to another site.";
       return new Selection(available, reason);
     }
     var missing = missing(target.id(), available);
     if (missing != null) return new Selection(available, missing);
-    return usesPlan() ? readPlan(target, available) : readReceipt(target, available);
+    return readsPlanTarget() ? readPlan(target, available) : readReceipt(target, available);
   }
 
   private Selection readPlan(CommandTarget target, CommandDefaults available) {

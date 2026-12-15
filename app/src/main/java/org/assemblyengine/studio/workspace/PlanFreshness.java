@@ -59,6 +59,41 @@ record PlanFreshness(
     return CommandFlow.current(facts, dirty, used) ? facts.newestPlan() : null;
   }
 
+  /// An unconfirmed run can still give Studio the previous stage limit. Missing proof of its design
+  /// bytes prevents reuse, but does not prevent a new, reviewed compile.
+  String stagingPlan() {
+    if (!used.complete()) return null;
+    var id = facts.newestPlan();
+    if (facts.design(id).current() && used.equals(facts.planInputs())) return id;
+    if (confirmed == null || facts.design(confirmed.planId()) != PlanDesignMatch.UNCONFIRMED)
+      return null;
+    var run = CommandFlowFacts.confirmation(plan(confirmed.planId()), confirmed);
+    return run != null && used.equals(new CommandFlow.Inputs(run.snapshot(), run.registry()))
+        ? run.planId()
+        : null;
+  }
+
+  boolean offersStaging(PlanProvenance displayed) {
+    if (!displayed.id().equals(stagingPlan())) return false;
+    var saved = plan(displayed.id());
+    return displayed.manifestFingerprint() != null
+        && saved != null
+        && saved.designInputs() != null
+        && displayed.manifestFingerprint().equals(saved.designInputs().manifestFingerprint());
+  }
+
+  SiteState.Planned exactConfirmation(CommandTarget target) {
+    if (facts.design(target.id()) != PlanDesignMatch.CONFIRMED || confirmed == null) return null;
+    var inputs = new CommandFlow.Inputs(confirmed.snapshot(), confirmed.registry());
+    return inputs.complete()
+            && inputs.equals(used)
+            && target.id().equals(confirmed.planId())
+            && target.version() != null
+            && target.version().equals(confirmed.manifestFingerprint())
+        ? confirmed
+        : null;
+  }
+
   /// The current design can have a pending step while a saved plan is still open for review.
   record CurrentDesignPlan(String id, String text, String nextAction) {}
 
@@ -68,7 +103,9 @@ record PlanFreshness(
     if (current == null) return null;
     var reason = createRefusal(dirty, trusted);
     return new CurrentDesignPlan(
-        current, reason == null ? designNote(current, dirty) : reason, null);
+        current,
+        reason == null ? designNote(current, dirty) : reason,
+        current.equals(stagingPlan()) ? CommandFlow.STAGING : null);
   }
 
   CurrentDesignPlan nextDesignPlan(boolean dirty, String blocked, String action) {

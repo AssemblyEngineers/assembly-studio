@@ -18,9 +18,9 @@ record CommandTarget(Path site, String id, String version) {
   }
 
   boolean affectedBy(CommandForm form, Path changedFile) {
-    var catalog = site.resolve(form.usesPlan() ? ".ae/plans" : "receipts");
+    var catalog = site.resolve(form.readsPlanTarget() ? ".ae/plans" : "receipts");
     var target = form == CommandForm.ROLLBACK ? catalog : catalog.resolve(id);
-    if (form.usesPlan() && changedFile.startsWith(target)) {
+    if (form.readsPlanTarget() && changedFile.startsWith(target)) {
       var relative = target.relativize(changedFile);
       // Published renders and inspection output can change independently of the saved plan.
       if (relative.getNameCount() > 1

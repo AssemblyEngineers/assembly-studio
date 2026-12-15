@@ -8,11 +8,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
 
 /// One background read supplies all design match decisions for an artifact refresh.
 record PlanDesignMatches(SiteArtifacts.Plan preferred, Map<String, PlanDesignMatch> matches) {
+  static boolean matchesBytes(
+      Path site, List<Path> designs, PlanDesignInputs manifest, String fingerprint)
+      throws IOException {
+    var source = DesignFingerprint.source(site, designs);
+    return fingerprint.equals(DesignFingerprint.read(site, source, manifest));
+  }
+
   static PlanDesignMatches read(
       Path site, List<Path> designs, List<SiteArtifacts.Plan> plans, SiteState.Planned saved) {
     if (plans.isEmpty()) return new PlanDesignMatches(null, Map.of());
@@ -60,8 +68,7 @@ record PlanDesignMatches(SiteArtifacts.Plan preferred, Map<String, PlanDesignMat
       if (fingerprint == null) return PlanDesignMatch.UNCONFIRMED;
       try {
         if (saved.manifestFingerprint() == null) return legacy(plan, saved);
-        var source = DesignFingerprint.source(site, designs);
-        return fingerprint.equals(DesignFingerprint.read(site, source, plan.designInputs()))
+        return matchesBytes(site, designs, plan.designInputs(), fingerprint)
             ? PlanDesignMatch.CONFIRMED
             : PlanDesignMatch.CHANGED;
       } catch (NoSuchFileException deleted) {

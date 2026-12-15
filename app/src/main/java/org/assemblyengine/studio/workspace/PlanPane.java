@@ -109,7 +109,13 @@ public final class PlanPane extends StudioPanel {
   // the sentence points to, there to press. It is offered only while pressing it would work.
   private final JButton again = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
   private final JPanel againRow = Ui.row(0, again);
+  private final JButton staging =
+      Buttons.secondary(
+          org.assemblyengine.studio.actions.Actions.get(CommandFlow.STAGING).name(),
+          Buttons.Height.COMPACT);
+  private final JPanel stagingRow = Ui.row(0, staging);
   private String snapshotAction;
+  private String stagingPlan;
   private final Consumer<String> renderRequested;
   private ActionContext actions;
   private Consumer<String> applyRequested;
@@ -203,6 +209,10 @@ public final class PlanPane extends StudioPanel {
       if (snapshotAction != null) MenuBars.dispatch(actions, snapshotAction);
     });
     againRow.setVisible(false);
+    staging.setName("selectedPlanChangeStageLimit");
+    staging.putClientProperty("studio.actionId", CommandFlow.STAGING);
+    staging.addActionListener(e -> MenuBars.dispatch(actions, CommandFlow.STAGING));
+    stagingRow.setVisible(false);
     design.setName("selectedPlanDesign");
     details.setFocusable(false);
     inspectionRecord.setVisible(false);
@@ -227,6 +237,7 @@ public final class PlanPane extends StudioPanel {
             rolledBackLine,
             snapshotLine,
             againRow,
+            stagingRow,
             actionsRow,
             applyBlock,
             nextRow,
@@ -480,6 +491,11 @@ public final class PlanPane extends StudioPanel {
     snapshotLine.revalidate();
   }
 
+  void stagingPlan(String id) {
+    stagingPlan = id;
+    showStaging();
+  }
+
   void showInspectionRecord(String id, String record) {
     if (id.equals(selectedPlan) && !record.isEmpty()) {
       inspectionRecord.setText(record.strip());
@@ -597,6 +613,7 @@ public final class PlanPane extends StudioPanel {
     applyBlock.setVisible(said != null);
     showRecovery(decision.recovery());
     showPlanCreation();
+    showStaging();
   }
 
   private String recoveryAction(PlanEvidence.Recovery recovery) {
@@ -654,6 +671,17 @@ public final class PlanPane extends StudioPanel {
     create.setVisible(
         actions != null && !closed && (actions.demo() || actions.primaryCommand("plan.again")));
     create.setText(actions != null && actions.demo() ? "Open site…" : "Create plan…");
+  }
+
+  private void showStaging() {
+    stagingRow.setVisible(
+        stagingPlan != null
+            && stagingPlan.equals(selectedPlan)
+            && version(selectedPlan) != null
+            && !receiptShowing
+            && !closed
+            && actions != null
+            && available(CommandFlow.STAGING) != null);
   }
 
   /// Why Apply can't open for a plan: what the plan's files say first, then `commandReason`, why

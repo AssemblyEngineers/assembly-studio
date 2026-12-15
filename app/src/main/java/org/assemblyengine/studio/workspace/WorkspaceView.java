@@ -2587,7 +2587,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (recorded == null
         || planPane.isReceiptShowing()
         || !recorded.id().equals(planPane.selectedPlanId())) return;
-    var summary = planFreshness().snapshotSummary(recorded, editor.hasUnsavedDesignFiles());
+    var freshness = planFreshness();
+    var summary = freshness.snapshotSummary(recorded, editor.hasUnsavedDesignFiles());
+    planPane.stagingPlan(freshness.offersStaging(recorded) ? recorded.id() : null);
     if (hasPendingSolve()) {
       summary =
           new PlanFreshness.SnapshotSummary(joinPlanNotes(summary.text(), planSolveStep()), null);
@@ -2634,7 +2636,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return usedInputs();
   }
 
-  private PlanFreshness planFreshness() {
+  PlanFreshness planFreshness() {
     return new PlanFreshness(commandFacts, siteArtifacts, confirmedPlan, usedInputs());
   }
 
@@ -3020,25 +3022,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selectedPlanId = id;
     artifactReads.plan(
         id,
-        display -> {
-          status.clearProblem("read-plan");
-          if (focus) {
-            showInspectedPlan(id, display.plan(), display.modified());
-            dock.showPane("plan");
-          } else {
-            planPane.showPlan(id, display.plan(), planMetadata(id), display.modified());
-            view3d.renders().showPlan(id);
-            refreshRenderNotice();
-          }
-          if (afterSelection != null) afterSelection.run();
-          if (disposed || !id.equals(selectedPlanId) || planPane.isReceiptShowing()) return;
-          planPane.showInspectionRecord(id, PlanBrowser.formatRecord(display.record()));
-          displayedPlanProvenance =
-              PlanProvenance.fromInspection(id, display.modified(), display.plan());
-          showPlanSnapshot();
-          refreshCommandAvailability();
-          stateChanged.run();
-        },
+        display -> showPlanDisplay(id, focus, display, afterSelection),
         failure ->
             showWorkspaceProblem(
                 "read-plan",
@@ -3046,6 +3030,26 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 "Studio couldn’t open plan " + CommandDefaults.shortId(id) + ".",
                 failure,
                 () -> loadPlan(id, focus, afterSelection)));
+  }
+
+  private void showPlanDisplay(
+      String id, boolean focus, SiteArtifactReads.PlanDisplay display, Runnable afterSelection) {
+    status.clearProblem("read-plan");
+    if (focus) {
+      showInspectedPlan(id, display.plan(), display.modified());
+      dock.showPane("plan");
+    } else {
+      planPane.showPlan(id, display.plan(), planMetadata(id), display.modified());
+      view3d.renders().showPlan(id);
+      refreshRenderNotice();
+    }
+    if (afterSelection != null) afterSelection.run();
+    if (disposed || !id.equals(selectedPlanId) || planPane.isReceiptShowing()) return;
+    planPane.showInspectionRecord(id, PlanBrowser.formatRecord(display.record()));
+    displayedPlanProvenance = PlanProvenance.fromInspection(id, display.modified(), display.plan());
+    showPlanSnapshot();
+    refreshCommandAvailability();
+    stateChanged.run();
   }
 
   private void renderPlan(String id) {
@@ -3656,9 +3660,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commandForms.localOpener(opener);
   }
 
+  void configurePlanPanel(Function<Path, PlanGenerationPanel> factory) {
+    commandForms.planPanelForTest(factory);
+  }
+
   CommandTarget commandTarget(CommandForm form, String id) {
     if (id == null) return null;
-    var version = form.usesPlan() ? planPane.version(id) : receiptSummary.version(id);
+    var version = form.readsPlanTarget() ? planPane.version(id) : receiptSummary.version(id);
     return new CommandTarget(site.root(), id, version);
   }
 
@@ -4708,6 +4716,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           else commandForms.open(CommandForm.PLAN, null);
         },
         this::createPlanReason);
+    commands.bind(CommandFlow.STAGING, commandForms::openStaging, this::stagingReason);
     commands.bind("plan.repeat", this::repeatPlan, () -> unavailableReason("plan.again"));
     commands.bindPlan(
         "plan.render",
@@ -4772,6 +4781,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (proposals != null && proposals.isOpen())
       return "Finish the open review before creating a plan.";
     return null;
+  }
+
+  private String stagingReason() {
+    var preparation = planPreparationReason();
+    if (preparation != null) return preparation;
+    if (hasPendingSolve()) return planSolveStep();
+    if (editor.hasUnsavedDesignFiles()) return "Save the design before changing the stage limit.";
+    if (noAuthoredElements()) return "Add a design file before changing the stage limit.";
+    return planFreshness().stagingPlan() != null
+        ? null
+        : "Create a plan for the saved design and the chosen world data first.";
   }
 
   private void bindRuns() {
@@ -4900,6 +4920,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               view3d.renders().selectRender(arguments.get(6), arguments.get(8));
             });
     }
+  }
+
+  void openMatchingPlan(SiteArtifactReads.PlanDisplay display) {
+    if (disposed) return;
+    var id = display.plan().manifest().planId();
+    artifactReads.clearDetails();
+    selectedReceiptId = null;
+    if (planPane.isReceiptShowing()) planPane.clearPlan();
+    showPlanDisplay(id, true, display, null);
+    planResult(id, "Opened the saved plan with these inputs.");
   }
 
   /// Keeps a result that names `plan` in the status bar until the builder dismisses it, another
@@ -5476,8 +5506,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return site.isDemo() ? null : "See the exact command before checking design file formatting.";
     if (id.equals("edit.format"))
       return site.isDemo() ? null : "See the exact command before formatting design files.";
-    if (id.equals("plan.again"))
-      return "Choose the world snapshot and block list, then see the exact plan command.";
+    if (Set.of(CommandFlow.PLAN, CommandFlow.STAGING).contains(id))
+      return "Choose the world snapshot, block list and stage limit, then see the exact plan command.";
     if (id.equals("plan.render")) return "Choose the views and see the exact render commands.";
     if (id.equals("plan.note"))
       return "Choose the receipt and the renders you checked, then verify the exact command.";
