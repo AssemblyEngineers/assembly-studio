@@ -37,7 +37,7 @@ final class RecoveryPanel extends DialogScaffold {
   private static final int HISTORY_ROWS = 5;
 
   private final Path site;
-  private final MutationRuns runs;
+  private final Runnable stopLateExit;
   private final Inspect inspect;
   private final DefaultListModel<MutationRuns.Run> history = new DefaultListModel<>();
   private final JList<MutationRuns.Run> list = new JList<>(history);
@@ -57,7 +57,6 @@ final class RecoveryPanel extends DialogScaffold {
     super(Width.WIDE, Risk.ORDINARY);
     heading("Inspect the commands and records saved for this site.");
     this.site = site.toAbsolutePath().normalize();
-    this.runs = runs;
     this.inspect = inspect;
     intro("Site: " + this.site);
     list.setName("recoveryHistory");
@@ -87,22 +86,23 @@ final class RecoveryPanel extends DialogScaffold {
         showSelected();
       }
     });
+    stopLateExit = runs.onLateExit(this.site, this::runChanged);
     for (var run : runs.history(this.site)) {
       history.addElement(run);
-      if (run.running())
-        run.completion()
-            .thenRun(() ->
-                SwingUtilities.invokeLater(() -> {
-                  if (!closed) {
-                    list.repaint();
-                    if (list.getSelectedValue() == run) showSelected();
-                  }
-                }));
+      if (run.running()) run.completion().thenRun(() -> runChanged(run));
     }
     if (history.isEmpty())
       runDetails.setText(
           "No commands are listed in this Studio session. Inspect local records to find receipts from earlier commands.");
     else list.setSelectedIndex(history.size() - 1);
+  }
+
+  private void runChanged(MutationRuns.Run run) {
+    SwingUtilities.invokeLater(() -> {
+      if (closed || !history.contains(run)) return;
+      list.repaint();
+      if (list.getSelectedValue() == run) showSelected();
+    });
   }
 
   /// The row of a command in the list: what it was and how it ended.
@@ -115,7 +115,7 @@ final class RecoveryPanel extends DialogScaffold {
               run.review().mode(),
               run.review().artifact(),
               run.review().server().name());
-      status = historyStatus(run, outcome.status());
+      status = historyStatus(outcome.status(), stoppedAfterCapture(run));
     }
     String operation =
         switch (run.review().mode()) {
@@ -159,10 +159,12 @@ final class RecoveryPanel extends DialogScaffold {
     };
   }
 
-  private static String historyStatus(MutationRuns.Run run, MutationOutcome.Status status) {
-    if (status == MutationOutcome.Status.TERMINATION_UNCONFIRMED && !run.ownershipUnresolved())
-      return "Stopped, outcome unknown";
-    return historyStatus(status);
+  private static String historyStatus(MutationOutcome.Status status, boolean stoppedAfterCapture) {
+    return stoppedAfterCapture ? "Stopped, outcome unknown" : historyStatus(status);
+  }
+
+  private static boolean stoppedAfterCapture(MutationRuns.Run run) {
+    return run.terminationWasUnconfirmed() && !run.ownershipUnresolved();
   }
 
   private void showSelected() {
@@ -173,13 +175,15 @@ final class RecoveryPanel extends DialogScaffold {
     }
     var review = run.review();
     var text = new StringBuilder("Server: ").append(review.server().name());
+    boolean stoppedAfterCapture = stoppedAfterCapture(run);
     if (run.running()) appendRunning(text, run);
-    else appendFinished(text, run);
+    else appendFinished(text, run, stoppedAfterCapture);
     text.append("\n\nProcess reports and local records do not prove the current world state. ");
     if (review.mode() == MutationReview.Mode.APPLY)
       text.append("Fetch a new world snapshot to check an Apply receipt. ");
-    text.append(
-        "If a command may still be running, check and stop it and its child processes before trying again.");
+    if (!stoppedAfterCapture)
+      text.append(
+          "If a command may still be running, check and stop it and its child processes before trying again.");
     text.append("\n\nCommand:\n")
         .append(new Invocation(review.executable(), review.site(), review.arguments()).preview());
     runDetails.setText(text.toString());
@@ -194,7 +198,8 @@ final class RecoveryPanel extends DialogScaffold {
     appendProcessFlags(text, run.cancellationRequested(), run.deadlineReached());
   }
 
-  private static void appendFinished(StringBuilder text, MutationRuns.Run run) {
+  private static void appendFinished(
+      StringBuilder text, MutationRuns.Run run, boolean stoppedAfterCapture) {
     var review = run.review();
     var observation = run.observation().orElseThrow();
     var result =
@@ -202,10 +207,13 @@ final class RecoveryPanel extends DialogScaffold {
             observation, review.mode(), review.artifact(), review.server().name());
     boolean reportedSuccess = result.status() == MutationOutcome.Status.REPORTED_SUCCESS;
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
-    text.append("\nStatus: ").append(historyStatus(run, result.status()));
+    text.append("\nStatus: ").append(historyStatus(result.status(), stoppedAfterCapture));
     if (result.completeness() == MutationOutcome.Completeness.PARTIAL)
       text.append("\nOnly part of the engine report could be used.");
-    if (!reportedSuccess) text.append('\n').append(result.summary());
+    if (stoppedAfterCapture)
+      text.append(
+          "\nAfter collecting the result, Studio confirmed that the command and the child processes it tracked had stopped.");
+    else if (!reportedSuccess) text.append('\n').append(result.summary());
     else {
       var choice = MutationEventDisplay.readChoice(run.readChoice());
       if (!choice.isEmpty()) text.append('\n').append(choice);
@@ -334,6 +342,7 @@ final class RecoveryPanel extends DialogScaffold {
 
   void close() {
     closed = true;
+    stopLateExit.run();
     cancelInspection();
     refresh.setEnabled(false);
   }

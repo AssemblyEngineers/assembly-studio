@@ -637,7 +637,8 @@ public final class LocalCommandRuns {
       // The report is already settled. A transferred lease still requires editor reconciliation.
       if (reservedClaim != null && !reconciliationBlocked()) reservedClaim.release();
       if (lease != null) lease.release();
-      publishHistory(HistoryChange.RESULTS, callbacks);
+      // A tracked process may have written files since the scan triggered by the saved report.
+      publishFinishedHistory(value, batchReport(), callbacks);
     }
 
     private void prepareLaunch(Path canonical) throws IOException {
@@ -835,14 +836,15 @@ public final class LocalCommandRuns {
         running = false;
         callbacks = List.copyOf(listeners);
       }
+      publishFinishedHistory(value, batchValue, callbacks);
+    }
+
+    private void publishFinishedHistory(
+        CommandReport value, RenderBatch.Result batchValue, List<Runnable> callbacks) {
       var change =
           savedFilesMayHaveChanged(value, batchValue)
               ? HistoryChange.POSSIBLE_WRITE
               : HistoryChange.RESULTS;
-      publishHistory(change, callbacks);
-    }
-
-    private void publishHistory(HistoryChange change, List<Runnable> callbacks) {
       Set<Path> evicted;
       List<Runnable> historyCallbacks;
       synchronized (LocalCommandRuns.this) {

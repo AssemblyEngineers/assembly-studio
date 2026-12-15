@@ -312,8 +312,14 @@ public final class MutationRuns {
             .lifecycle()
             .terminationConfirmation()
             .ifPresent(confirmation ->
-                confirmation.thenRunAsync(this::retireOwnership, Thread::startVirtualThread));
+                confirmation.thenRunAsync(this::retireLateOwnership, Thread::startVirtualThread));
       notifyCompletion(this);
+    }
+
+    private void retireLateOwnership() {
+      retireOwnership();
+      // This changes admission and what can be read from disk. The captured result stays settled.
+      lateExitListeners.publish(canonicalSite, listener -> listener.accept(this));
     }
 
     private void retireOwnership() {
@@ -339,6 +345,7 @@ public final class MutationRuns {
   private final List<Run> history = new ArrayList<>();
   private final CopyOnWriteArrayList<Runnable> completionListeners = new CopyOnWriteArrayList<>();
   private final SiteListeners<Consumer<Run>> siteListeners = new SiteListeners<>();
+  private final SiteListeners<Consumer<Run>> lateExitListeners = new SiteListeners<>();
   private final SiteCommandOwnership ownership;
   private final Supplier<Command> commands;
   private final Duration timeout;
@@ -495,6 +502,12 @@ public final class MutationRuns {
   /** Observes completed commands for a workspace's already resolved site. */
   public Runnable onCompletion(Path canonicalSite, Consumer<Run> listener) {
     return siteListeners.add(canonicalSite, listener);
+  }
+
+  /// Reports confirmed late exit on a worker thread once the run has released its site lease. The
+  /// run still carries the observation and receipt evidence saved at result capture.
+  public Runnable onLateExit(Path canonicalSite, Consumer<Run> listener) {
+    return lateExitListeners.add(canonicalSite, listener);
   }
 
   private void notifyCompletion(Run run) {

@@ -1241,12 +1241,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     for (var entry : localCommandRuns.manualFetchesForCanonical(root))
       if (!entry.running()) seenManualFetches.add(entry.id);
     var stopLocal = localCommandRuns.onHistoryChange(root, this::localCommandsChanged);
-    var stopMutation = mutationRuns.onCompletion(root, this::mutationCompleted);
+    var stopMutation = mutationRuns.onCompletion(root, this::mutationHistoryChanged);
+    var stopLateExit = mutationRuns.onLateExit(root, this::mutationHistoryChanged);
     var stopOwnership = mutationRuns.ownership().onChange(root, this::commandOwnershipChanged);
     refreshLocalRunViews();
     refreshLocalRunResults();
     return () -> {
       stopOwnership.run();
+      stopLateExit.run();
       stopMutation.run();
       stopLocal.run();
     };
@@ -2810,9 +2812,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     rememberFinishedPlans();
   }
 
-  private void mutationCompleted(MutationRuns.Run run) {
+  private void mutationHistoryChanged(MutationRuns.Run run) {
     if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(() -> mutationCompleted(run));
+      SwingUtilities.invokeLater(() -> mutationHistoryChanged(run));
       return;
     }
     if (disposed) return;

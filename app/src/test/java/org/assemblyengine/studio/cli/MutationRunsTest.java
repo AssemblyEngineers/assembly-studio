@@ -10,9 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -37,17 +41,15 @@ class MutationRunsTest {
   @TempDir Path temp;
 
   private MutationReview review() throws Exception {
+    var site = reviewedSite();
+    copyTree(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+    return capture(site, MutationReview.Mode.ROLLBACK, "r-000000000001");
+  }
+
+  private Path reviewedSite() throws IOException {
     Path root = temp.toRealPath();
     Path site = Files.createDirectories(root.resolve("site"));
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
-    Path fixture = Path.of("src/test/resources/ownership-index/merged-claim");
-    try (var paths = Files.walk(fixture)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(fixture.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
     Path exe = root.resolve("executable");
     Files.writeString(exe, "fake");
     assertTrue(exe.toFile().setExecutable(true));
@@ -55,8 +57,24 @@ class MutationRunsTest {
     Files.writeString(
         config,
         "{\"sandbox\":{\"key\":\"synthetic\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    return site;
+  }
+
+  private static MutationReview capture(Path site, MutationReview.Mode mode, String artifact)
+      throws MutationReview.ReviewException {
+    var root = site.getParent();
     return MutationReview.capture(
-        MutationReview.Mode.ROLLBACK, exe, site, config, "sandbox", "r-000000000001");
+        mode, root.resolve("executable"), site, root.resolve("config"), "sandbox", artifact);
+  }
+
+  private static void copyTree(Path source, Path destination) throws IOException {
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = destination.resolve(source.relativize(path));
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+    }
   }
 
   @Test
@@ -325,13 +343,8 @@ class MutationRunsTest {
               (ignored, outcome) -> MutationEvidence.unavailable());
       var local = new LocalCommandRuns(ownership);
       var view = openWorkspace(review.site(), runs);
-      var released = new CountDownLatch(1);
-      var unsubscribe =
-          ownership.onChange(
-              review.site(),
-              () -> {
-                if (!ownership.blocked(review.site())) released.countDown();
-              });
+      var exits = new LinkedBlockingQueue<MutationRuns.Run>();
+      var unsubscribe = runs.onLateExit(review.site(), exits::add);
       try {
         var delivery = new LinkedBlockingQueue<Runnable>();
         var run = runs.submit(review, delivery::add, ignored -> {});
@@ -345,9 +358,10 @@ class MutationRunsTest {
         assertNull(prepareQuit(view));
         assertFalse(local.prepareQuit());
         assertTrue(run.ownershipUnresolved());
+        assertNull(exits.poll());
 
         process.exitLast();
-        assertTrue(released.await(5, TimeUnit.SECONDS));
+        assertSame(run, exits.poll(5, TimeUnit.SECONDS));
         assertFalse(runs.active(review.site()));
         assertFalse(run.ownershipUnresolved());
         assertTrue(local.prepareQuit());
@@ -645,27 +659,83 @@ class MutationRunsTest {
 
   @Test
   void laterRunCanSettleAndDeliverBeforeAnOlderHandoff() throws Exception {
-    var review = review();
-    var runs = completedCommands();
+    var site = reviewedSite();
+    copyTree(
+        Path.of("src/test/resources/contracts/plan-directory/one-box/.ae"), site.resolve(".ae"));
+    var apply = capture(site, MutationReview.Mode.APPLY, "p-49bcd844612d72ac");
+    var runs = new MutationRuns(MutationRunsTest::applyThenRollback, Duration.ofSeconds(5));
     var eventThread = new LinkedBlockingQueue<Runnable>();
     var received = new LinkedBlockingQueue<MutationRuns.Run>();
-    var older = runs.submit(review, ReadChoice.LATER, eventThread::add, received::add);
+    var older = runs.submit(apply, ReadChoice.LATER, eventThread::add, received::add);
     var delayed = takeDelivery(eventThread);
-    var newer = runs.submit(review, eventThread::add, received::add);
+    assertSuccessfulWrite(older, "r-000000000001");
+    var rollback = capture(site, MutationReview.Mode.ROLLBACK, "r-000000000001");
+    var newer = runs.submit(rollback, eventThread::add, received::add);
     var ahead = takeDelivery(eventThread);
+    assertSuccessfulWrite(newer, "r-000000000002");
 
     assertTrue(older.settlementOrder() < newer.settlementOrder());
-    assertEquals(ReadChoice.LATER, runs.history(review.site()).getFirst().readChoice());
+    assertEquals(List.of(older, newer), runs.history(site));
     SwingUtilities.invokeAndWait(ahead);
     var firstDelivered = received.remove();
     assertSame(newer, firstDelivered);
     assertEquals(ReadChoice.UNRECORDED, firstDelivered.readChoice());
-    assertTrue(runs.awaitingHandoff(review.site()));
+    assertTrue(runs.awaitingHandoff(site));
     SwingUtilities.invokeAndWait(delayed);
     var lastDelivered = received.remove();
     assertSame(older, lastDelivered);
     assertEquals(ReadChoice.LATER, lastDelivered.readChoice());
-    assertFalse(runs.awaitingHandoff(review.site()));
+    assertFalse(runs.awaitingHandoff(site));
+  }
+
+  private static MutationRuns.Command applyThenRollback() {
+    return new MutationRuns.Command() {
+      public ProcessRunner.Result run(Invocation invocation) {
+        try {
+          var site = invocation.directory();
+          var fixtures = Path.of("src/test/resources/ownership-index");
+          String events =
+              switch (invocation.arguments().get(1)) {
+                case "apply" -> {
+                  copyTree(fixtures.resolve("unknown-file"), site);
+                  Files.delete(site.resolve("index/notes.txt"));
+                  yield """
+                  {"event":"started","command":"apply","server":"sandbox","plan_id":"p-49bcd844612d72ac"}
+                  {"event":"finished","plan_id":"p-49bcd844612d72ac","receipt_id":"r-000000000001","path":"receipts/r-000000000001","cells":256}
+                  """;
+                }
+                case "rollback" -> {
+                  Files.delete(site.resolve("index/minecraft/overworld/r.0.0/c.0.0.own"));
+                  copyTree(fixtures.resolve("unmerged"), site);
+                  yield """
+                  {"event":"started","command":"rollback","server":"sandbox","receipt_id":"r-000000000001"}
+                  {"event":"finished","receipt_id":"r-000000000002","rolls_back":"r-000000000001","path":"receipts/r-000000000002","cells":256}
+                  """;
+                }
+                default -> throw new AssertionError(invocation.arguments());
+              };
+          return new ProcessRunner.Completed(events, "", ProcessLifecycleFixtures.exited());
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
+        }
+      }
+
+      public void cancel() {}
+    };
+  }
+
+  private static void assertSuccessfulWrite(MutationRuns.Run run, String receipt) {
+    var review = run.review();
+    var outcome =
+        MutationOutcome.interpret(
+            run.observation().orElseThrow(),
+            review.mode(),
+            review.artifact(),
+            review.server().name());
+    assertEquals(MutationOutcome.Status.REPORTED_SUCCESS, outcome.status());
+    var evidence = run.evidence().orElseThrow();
+    assertEquals(MutationEvidence.Status.CONSISTENT, evidence.status(), evidence.reason());
+    assertEquals(List.of(receipt), evidence.newReceipts());
   }
 
   private static Runnable takeDelivery(LinkedBlockingQueue<Runnable> eventThread)

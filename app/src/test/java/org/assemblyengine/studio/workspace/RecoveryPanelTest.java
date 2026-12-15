@@ -4,6 +4,9 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -13,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JButton;
@@ -24,6 +28,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.LateProcess;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -31,6 +36,7 @@ import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -223,6 +229,118 @@ class RecoveryPanelTest {
   }
 
   @Test
+  void lateExitUpdatesOpenRecoveryAndFindsReceiptsAfterTheFirstScan(@TempDir Path temporary)
+      throws Exception {
+    var review = applyReview(temporary.toRealPath());
+    var site = review.site();
+    try (var process = new LateProcess(false)) {
+      var runs = MutationTestRuns.create(() -> observe(process.runner()), Duration.ofSeconds(10));
+      var view = workspaceWithoutWatcher(site, runs);
+      var catalogs = new LinkedBlockingQueue<Runnable>();
+      var handoffs = new LinkedBlockingQueue<Runnable>();
+      var delivered = new LinkedBlockingQueue<MutationRuns.Run>();
+      var completed = new LinkedBlockingQueue<MutationRuns.Run>();
+      var unsubscribe = runs.onCompletion(site, completed::add);
+      try {
+        WorkspaceTestSupport.awaitLoaded(view);
+        SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(catalogs::add));
+        var run = runs.submit(review, handoffs::add, delivered::add);
+        var original = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        var evidence = run.evidence().orElseThrow();
+        var handoff = handoffs.poll(5, TimeUnit.SECONDS);
+        assertNotNull(handoff);
+        publishCatalog(catalogs);
+        assertSame(run, completed.poll(5, TimeUnit.SECONDS));
+        assertTrue(onEdt(() -> view.planFreshness().catalog().receipts().isEmpty()));
+
+        var panel = onEdt(() -> new RecoveryPanel(site, runs, RecoveryInspection::inspect));
+        try {
+          var details = onEdt(() -> runDetails(panel));
+          assertTrue(onEdt(details::getText).contains("Status: May still be running"));
+          process.exitFirst();
+          assertTrue(process.awaitFirstExitObservation());
+          assertTrue(runs.active(site));
+          String receipt = saveLateReceipt(site);
+          awaitText(
+              details,
+              value -> value.contains("Status: Stopped, outcome unknown"),
+              process::exitLast,
+              "confirmed exit and an unknown outcome in the open Recovery details");
+          publishCatalog(catalogs);
+          SwingUtilities.invokeAndWait(() -> {
+            assertEquals(receipt, view.planFreshness().catalog().receipts().getFirst().id());
+            assertSame(run, ((JList<?>) named(panel, "recoveryHistory")).getSelectedValue());
+            assertFalse(details.getText().contains("before trying again"));
+          });
+          assertFalse(runs.active(site));
+          assertTrue(runs.awaitingHandoff(site));
+          assertNull(delivered.poll());
+          assertNull(completed.poll(), "Late exit must not replay the completion notification");
+          assertSame(original, run.observation().orElseThrow());
+          assertSame(evidence, run.evidence().orElseThrow());
+          assertTrue(run.terminationWasUnconfirmed());
+          SwingUtilities.invokeAndWait(handoff);
+          assertSame(run, delivered.remove());
+          assertFalse(runs.awaitingHandoff(site));
+        } finally {
+          SwingUtilities.invokeAndWait(panel::close);
+        }
+      } finally {
+        unsubscribe.run();
+        SwingUtilities.invokeAndWait(view::dispose);
+      }
+    }
+  }
+
+  private static MutationRuns.Command observe(ProcessRunner runner) {
+    return new MutationRuns.Command() {
+      public ProcessRunner.Result run(Invocation invocation) {
+        return runner.run(invocation);
+      }
+
+      public void cancel() {
+        runner.cancel();
+      }
+    };
+  }
+
+  private static WorkspaceView workspaceWithoutWatcher(Path site, MutationRuns runs)
+      throws Exception {
+    var local = DemoSite.openLocal(site);
+    return onEdt(() -> {
+      var workspace =
+          new WorkspaceView(
+              local,
+              ignored -> {},
+              ignored -> {},
+              null,
+              null,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              WorkspaceEngine.none());
+      workspace.stopWatchingSiteForTest();
+      return workspace;
+    });
+  }
+
+  private static void publishCatalog(LinkedBlockingQueue<Runnable> catalogs) throws Exception {
+    var publish = catalogs.poll(5, TimeUnit.SECONDS);
+    assertNotNull(publish, "The command did not trigger an artifact scan");
+    SwingUtilities.invokeAndWait(publish);
+  }
+
+  private static String saveLateReceipt(Path site) throws Exception {
+    String id = "r-000000000001";
+    Path source = Path.of("src/test/resources/contracts/receipt-store/applied/receipts", id);
+    Path receipt = Files.createDirectories(site.resolve("receipts").resolve(id));
+    Files.copy(source.resolve("request.json"), receipt.resolve("request.json"));
+    Files.copy(source.resolve("receipt.json"), receipt.resolve("receipt.json"));
+    return id;
+  }
+
+  @Test
   void reopeningObservesActiveRunWithoutCancellingIt(@TempDir Path temporary) throws Exception {
     var review = applyReview(temporary.toRealPath());
     Path site = review.site();
@@ -261,6 +379,7 @@ class RecoveryPanelTest {
 
   private static MutationReview applyReview(Path temporary) throws Exception {
     Path site = Files.createDirectory(temporary.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Path source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
     try (var paths = Files.walk(source)) {
       for (Path path : paths.toList()) {

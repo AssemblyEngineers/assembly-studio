@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -30,6 +31,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class LocalCommandRunsTest {
   private static Invocation invocation(String site) {
@@ -371,6 +374,41 @@ class LocalCommandRunsTest {
       assertTrue(run.releaseBlocked());
       assertTrue(local.blocked(site));
       assertFalse(local.prepareQuit());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"receiptNote, POSSIBLE_WRITE", "checkEvidence, RESULTS"})
+  void lastChildExitRefreshesSiteHistoryWithTheOriginalWriteRisk(
+      String operation, LocalCommandRuns.HistoryChange expected, @TempDir Path directory)
+      throws Exception {
+    var site = directory.toRealPath();
+    var local = new LocalCommandRuns();
+    var changes = new LinkedBlockingQueue<LocalCommandRuns.HistoryChange>();
+    var unsubscribe =
+        local.onHistoryChange(
+            site,
+            change -> {
+              if (change != LocalCommandRuns.HistoryChange.ACTIVITY) changes.add(change);
+            });
+    try (var process = new LateProcess(false)) {
+      var run = local.submit(operation, invocation(site.toString()), command(process), 10000);
+      assertEquals(expected, changes.poll(5, TimeUnit.SECONDS));
+      var report = run.report();
+      process.exitFirst();
+      assertTrue(process.awaitFirstExitObservation());
+      assertTrue(local.blocked(site));
+      assertNull(changes.poll());
+
+      process.exitLast();
+      assertEquals(expected, changes.poll(5, TimeUnit.SECONDS));
+      assertFalse(local.blocked(site));
+      assertFalse(run.processTerminationUnconfirmed());
+      assertTrue(run.terminationWasUnconfirmed());
+      assertSame(report, run.report());
+      assertFalse(run.succeeded());
+    } finally {
+      unsubscribe.run();
     }
   }
 
