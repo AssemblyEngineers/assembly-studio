@@ -159,7 +159,7 @@ final class ElementInspector extends ToolWindow {
   private Consumer<EditSaveProgress> previewSaving = progress -> {};
   private ShapeId currentAddress;
   private EditSource completingShapeWrite;
-  private Consumer<JComponent> focusRequest = JComponent::requestFocusInWindow;
+  private Consumer<JComponent> focusRequest;
   private Span siteBounds;
   private ElementShapes shapes;
   private ShapeDrawing drawing;
@@ -373,6 +373,10 @@ final class ElementInspector extends ToolWindow {
     helpStrip.add(settingHelp);
     settingHelp.setVisible(false);
     tabs.addChangeListener(e -> {
+      if (siteTabSelected()) {
+        var previous = predecessorForm();
+        if (previous != null) previous.cancelInheritedSettingFocus();
+      }
       settingHelp.setText(" ");
       settingHelp.setVisible(tabs.getSelectedIndex() == 0 && shown != null);
     });

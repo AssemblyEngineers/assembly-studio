@@ -4,14 +4,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +38,7 @@ import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
@@ -43,6 +53,7 @@ import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -219,53 +230,294 @@ class InspectorRoundTwoTest {
     }
   }
 
-  @Test
-  void selectingAnInheritedEntryWritesTheSiteValueAndSelectsTheNewField(@TempDir Path site)
-      throws Exception {
-    var design = site.resolve(ELEMENT.path());
-    Files.writeString(design, "earthwork grade {\n}\n");
-    var channel = new Recording(site);
-    var mounted = new AtomicReference<ElementInspector>();
-    var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
-    var inspector =
-        edt(() -> {
-          StudioTheme.install(Theme.DARK);
-          return inspector(
-              channel,
-              (edit, done) -> {
-                var outcome = new WorkspaceEditApplier(site, path -> Optional.empty()).apply(edit);
-                mounted.get().refresh();
-                done.accept(outcome);
-                applied.complete(outcome);
-              });
-        });
-    mounted.set(inspector);
+  private enum FocusDelivery {
+    BEFORE_REFRESH,
+    AFTER_REFRESH
+  }
+
+  @ParameterizedTest
+  @EnumSource(FocusDelivery.class)
+  void selectingAnInheritedEntryWritesTheSiteValueAndSelectsTheNewField(
+      FocusDelivery delivery, @TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
     try {
+      scenario.chooseOverride();
+      scenario.writeOverride();
+      var requested = scenario.focus.requested.get(5, TimeUnit.SECONDS);
+      if (delivery == FocusDelivery.BEFORE_REFRESH)
+        SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      scenario.replaceWrittenField(requested);
+      scenario.typeAsFocusArrives();
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void aDeclinedFocusRequestRestoresTheFieldsNormalCaretPolicy(@TempDir Path site)
+      throws Exception {
+    Files.writeString(site.resolve(ELEMENT.path()), "earthwork grade {\n}\n");
+    var scenario = edt(() -> new InheritedSettingScenario(site, false));
+    try {
+      scenario.chooseOverride();
+      scenario.writeOverride();
+      SwingUtilities.invokeAndWait(() -> {
+        var field = scenario.interval();
+        assertEquals("6", field.getSelectedText());
+        assertFalse(field.isFocusOwner());
+        assertNull(field.getClientProperty(FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY));
+      });
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void savingAnOverrideKeepsFocusWhereTheBuilderMovedIt(@TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
+    var elsewhere = edt(() -> new JTextField("Other work"));
+    try {
+      scenario.chooseOverride();
+      SwingUtilities.invokeAndWait(() -> scenario.focus.grant(elsewhere));
+      scenario.writeOverride();
+      SwingUtilities.invokeAndWait(() -> {
+        scenario.focus.deliver();
+        assertSame(elsewhere, scenario.focus.getFocusOwner());
+        assertNull(scenario.interval().getSelectedText());
+      });
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  @Test
+  void switchingTabsSupersedesTheHandoffBeforeAwtMovesFocus(@TempDir Path site) throws Exception {
+    var scenario = openOverride(site);
+    try {
+      scenario.chooseOverride();
+      SwingUtilities.invokeAndWait(() -> {
+        var tabs = (JTabbedPane) named(scenario.inspector, "inspectorTabs");
+        tabs.setSelectedIndex(1);
+        tabs.setSelectedIndex(0);
+      });
+      scenario.writeOverride();
+      SwingUtilities.invokeAndWait(() -> assertFalse(scenario.focus.requested.isDone()));
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  private enum Navigation {
+    STAYS_IN_FIELD,
+    MOVES_AWAY
+  }
+
+  @ParameterizedTest
+  @EnumSource(Navigation.class)
+  void savingAnOverrideKeepsNewerInputInTheField(Navigation navigation, @TempDir Path site)
+      throws Exception {
+    var scenario = openOverride(site);
+    var elsewhere = edt(JTextField::new);
+    boolean movedAway = navigation == Navigation.MOVES_AWAY;
+    try {
+      scenario.chooseOverride();
+      SwingUtilities.invokeAndWait(() -> scenario.focus.grant(scenario.interval()));
+      SwingUtilities.invokeAndWait(() -> {
+        var field = scenario.interval();
+        field.setCaretPosition(0);
+        scenario.focus.type('8');
+        assertEquals("86", field.getText());
+        if (movedAway) scenario.focus.grant(elsewhere);
+      });
+      scenario.writeOverride();
+      SwingUtilities.invokeAndWait(scenario.focus::deliver);
+      SwingUtilities.invokeAndWait(() -> {
+        var field = scenario.interval();
+        assertSame(movedAway ? elsewhere : field, scenario.focus.getFocusOwner());
+        assertEquals("86", field.getText());
+        assertEquals(1, field.getCaretPosition());
+        assertNull(field.getSelectedText());
+      });
+      scenario.assertWritten();
+    } finally {
+      SwingUtilities.invokeAndWait(scenario::dispose);
+    }
+  }
+
+  private static InheritedSettingScenario openOverride(Path site) throws Exception {
+    Files.writeString(site.resolve(ELEMENT.path()), "earthwork grade {\n}\n");
+    return edt(() -> new InheritedSettingScenario(site, true));
+  }
+
+  private record PendingWrite(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {}
+
+  private static final class InheritedSettingScenario {
+    private final Path site;
+    private final Recording channel;
+    private final CompletableFuture<PendingWrite> writer = new CompletableFuture<>();
+    private final ElementInspector inspector;
+    private final InspectorFocus focus;
+
+    InheritedSettingScenario(Path site, boolean deliverFocus) {
+      this.site = site;
+      StudioTheme.install(Theme.DARK);
+      channel = new Recording(site);
+      inspector = inspector(channel, (edit, done) -> writer.complete(new PendingWrite(edit, done)));
+      focus = new InspectorFocus(inspector);
+      if (deliverFocus) inspector.focusRequest(focus::request);
+    }
+
+    JTextField interval() {
+      return (JTextField) named(inspector, "field-interval");
+    }
+
+    void chooseOverride() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         dock(inspector);
-        assertEquals("6", ((JTextField) named(inspector, "field-interval")).getText());
+        assertEquals("6", interval().getText());
         click(inspector, "addSetting");
         dock(inspector);
-        var list = (javax.swing.JList<?>) named(inspector, "unsetSettings");
+      });
+      // The picker is focused on its own turn before the next input event chooses an entry.
+      SwingUtilities.invokeAndWait(focus::deliver);
+      SwingUtilities.invokeAndWait(() -> {
+        var list = (JList<?>) named(inspector, "unsetSettings");
         var cell = list.getCellBounds(0, 0);
         clickAt(
             inspector,
             list,
             SwingUtilities.convertPoint(list, 16, cell.y + cell.height / 2, inspector));
       });
-      assertInstanceOf(WorkspaceEditApplier.Applied.class, applied.get(5, TimeUnit.SECONDS));
-      SwingUtilities.invokeAndWait(() -> dock(inspector));
+      writer.get(5, TimeUnit.SECONDS);
+    }
+
+    void writeOverride() throws Exception {
+      var write = writer.get(5, TimeUnit.SECONDS);
+      var outcome =
+          new WorkspaceEditApplier(site, path -> Optional.empty()).applyPrinted(write.edit());
+      assertInstanceOf(WorkspaceEditApplier.Applied.class, outcome);
       SwingUtilities.invokeAndWait(() -> {
-        var field = (JTextField) named(inspector, "field-interval");
-        assertEquals("6", field.getText());
-        assertEquals("6", field.getSelectedText(), "Typing replaces the inherited value");
-        assertNull(field.getClientProperty("JTextField.placeholderText"));
+        channel.overrideWritten = true;
+        inspector.refresh();
+        write.done().accept(outcome);
       });
-      assertEquals("earthwork grade {\n  interval = 6\n}\n", Files.readString(design));
+    }
+
+    void replaceWrittenField(JComponent requested) throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        channel.newGroup = true;
+        inspector.refresh();
+      });
+      // The completed members reply is already ahead of this turn in the AWT queue.
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotSame(requested, interval());
+        focus.grantIfMounted(requested);
+        assertNull(requested.getClientProperty(FlatClientProperties.SELECT_ALL_ON_FOCUS_POLICY));
+        dock(inspector);
+      });
+    }
+
+    void typeAsFocusArrives() throws Exception {
+      var firstKey =
+          new FutureTask<Void>(
+              () -> {
+                var field = interval();
+                assertEquals("6", field.getText());
+                assertEquals("6", field.getSelectedText(), "Typing replaces the inherited value");
+                assertNull(field.getClientProperty("JTextField.placeholderText"));
+                assertSame(field, focus.getFocusOwner());
+                focus.type('8');
+                assertEquals("8", field.getText());
+              },
+              null);
+      // The key is already queued when AWT grants focus. FlatLaf's deferred work, if any,
+      // runs after it and before the next keystroke.
+      SwingUtilities.invokeAndWait(() -> {
+        SwingUtilities.invokeLater(focus::deliver);
+        SwingUtilities.invokeLater(firstKey);
+      });
+      firstKey.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        focus.type('9');
+        assertEquals("89", interval().getText());
+      });
+    }
+
+    void assertWritten() throws Exception {
+      assertEquals(
+          "earthwork grade {\n  interval = 6\n}\n", Files.readString(site.resolve(ELEMENT.path())));
+      assertEquals(1, channel.prints.size());
       assertEquals("interval", channel.prints.getFirst().get("member"));
       assertEquals(6L, channel.prints.getFirst().get("value"));
-    } finally {
-      SwingUtilities.invokeAndWait(inspector::dispose);
+    }
+
+    void dispose() {
+      inspector.dispose();
+      focus.close();
+    }
+  }
+
+  /// A focus request and its AWT delivery are distinct turns, even without a native window.
+  private static final class InspectorFocus extends DefaultKeyboardFocusManager {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+    private final ElementInspector inspector;
+    private final CompletableFuture<JComponent> requested = new CompletableFuture<>();
+    private JComponent pending;
+    private Component owner;
+
+    InspectorFocus(ElementInspector inspector) {
+      this.inspector = inspector;
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    @Override
+    public Component getFocusOwner() {
+      return owner;
+    }
+
+    @Override
+    public Component getPermanentFocusOwner() {
+      return owner;
+    }
+
+    void request(JComponent target) {
+      pending = target;
+      if ("field-interval".equals(target.getName())) requested.complete(target);
+    }
+
+    void deliver() {
+      var target = pending;
+      pending = null;
+      grantIfMounted(target);
+    }
+
+    void grantIfMounted(JComponent target) {
+      if (target != null && SwingUtilities.isDescendingFrom(target, inspector)) grant(target);
+    }
+
+    void grant(Component next) {
+      var old = owner;
+      if (old == next) return;
+      owner = null;
+      if (old != null)
+        redispatchEvent(old, new FocusEvent(old, FocusEvent.FOCUS_LOST, false, next));
+      owner = next;
+      if (next != null)
+        redispatchEvent(next, new FocusEvent(next, FocusEvent.FOCUS_GAINED, false, old));
+    }
+
+    void type(char key) {
+      redispatchEvent(
+          owner, new KeyEvent(owner, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, key));
+    }
+
+    void close() {
+      grant(null);
+      setCurrentKeyboardFocusManager(previous);
     }
   }
 
@@ -518,12 +770,12 @@ class InspectorRoundTwoTest {
     clickAt(root, part, p);
   }
 
-  private static void clickAt(ElementInspector root, Component part, java.awt.Point p) {
+  private static void clickAt(ElementInspector root, Component part, Point p) {
     var hit = SwingUtilities.getDeepestComponentAt(root, p.x, p.y);
     assertEquals(part, hit, part.getName() + " is the visible control at this point");
     var local = SwingUtilities.convertPoint(root, p, hit);
     var events =
-        hit instanceof javax.swing.JList<?>
+        hit instanceof JList<?>
             // The headless toolkit cannot run BasicListUI's native modifier lookup on press.
             ? List.of(MouseEvent.MOUSE_CLICKED)
             : List.of(
@@ -559,6 +811,7 @@ class InspectorRoundTwoTest {
     boolean presentation = true;
     boolean requiresSetup;
     boolean overrideWritten;
+    boolean newGroup;
     Object members =
         Json.parse(
             """
@@ -581,10 +834,7 @@ class InspectorRoundTwoTest {
             case "ae/workspace/settings" -> settings(Files.exists(file));
             case "ae/workspace/print" -> {
               prints.add(params);
-              if ("interval".equals(params.get("member"))) {
-                overrideWritten = true;
-                yield printOverride();
-              }
+              if ("interval".equals(params.get("member"))) yield printOverride();
               yield print(params.get("value"), params.containsKey("members"));
             }
             default -> throw new AssertionError(method);
@@ -593,6 +843,7 @@ class InspectorRoundTwoTest {
 
     private Map<String, Object> memberReply() {
       var reply = new LinkedHashMap<>(Json.object(overrideWritten ? writtenOverride() : members));
+      if (newGroup) reply.put("groups", List.of(Map.of("id", "slopes", "label", "Slopes")));
       reply.put(
           "element",
           Map.of("name", ELEMENT.name(), "kind", ELEMENT.kind(), "component", ELEMENT.component()));
