@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -25,12 +26,13 @@ final class ArtifactJson {
   private ArtifactJson() {}
 
   static String read(Path path) throws IOException {
-    byte[] bytes;
     try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-      bytes = input.readNBytes(MAX_BYTES + 1);
+      return read(input);
     }
-    if (bytes.length > MAX_BYTES) throw new LimitException("File exceeds the read size limit");
-    return decode(bytes);
+  }
+
+  static String read(InputStream input) throws IOException {
+    return decode(input.readNBytes(MAX_BYTES + 1));
   }
 
   static String decode(byte[] bytes) throws IOException {

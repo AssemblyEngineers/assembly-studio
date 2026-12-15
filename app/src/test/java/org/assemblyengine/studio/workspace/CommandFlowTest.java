@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.assemblyengine.studio.workspace.CommandFlow.Activity;
 import org.assemblyengine.studio.workspace.CommandFlow.Design;
 import org.junit.jupiter.api.Test;
@@ -15,8 +16,14 @@ class CommandFlowTest {
   static final StoredInputs.Stored SNAPSHOT =
       new StoredInputs.Stored("a".repeat(64), "manifest", TIME);
 
-  private static CommandFlow.Facts saved(String plan, boolean applied, Boolean confirmed) {
-    return new CommandFlow.Facts(List.of(SNAPSHOT), true, plan, TIME, TIME, applied, confirmed);
+  private static CommandFlow.Facts saved(String plan, boolean applied, PlanDesignMatch match) {
+    return new CommandFlow.Facts(
+        List.of(SNAPSHOT),
+        true,
+        plan,
+        applied,
+        CommandFlow.Inputs.UNKNOWN,
+        plan == null ? Map.of() : Map.of(plan, match));
   }
 
   private static List<String> next(CommandFlow.Facts facts, Design design) {
@@ -32,7 +39,7 @@ class CommandFlowTest {
   void anErrorSuppressesActions() {
     var blocked =
         new CommandFlow(
-            saved(null, false, null),
+            saved(null, false, PlanDesignMatch.UNKNOWN),
             CommandFlow.Inputs.UNKNOWN,
             Activity.DESIGN_ERRORS,
             Design.EDITED);
@@ -49,26 +56,39 @@ class CommandFlowTest {
 
   @Test
   void noPlanOrChangedDesignOffersCreate() {
-    assertEquals(List.of(CommandFlow.PLAN), next(saved(null, false, null), Design.SAVED));
-    assertEquals(List.of(CommandFlow.PLAN), next(saved("current", false, true), Design.EDITED));
-    assertEquals(List.of(CommandFlow.PLAN), next(saved("older", true, false), Design.SAVED));
+    assertEquals(
+        List.of(CommandFlow.PLAN), next(saved(null, false, PlanDesignMatch.UNKNOWN), Design.SAVED));
+    assertEquals(
+        List.of(CommandFlow.PLAN),
+        next(saved("current", false, PlanDesignMatch.CONFIRMED), Design.EDITED));
+    assertEquals(
+        List.of(CommandFlow.PLAN),
+        next(saved("older", true, PlanDesignMatch.CHANGED), Design.SAVED));
+    assertEquals(
+        List.of(CommandFlow.PLAN),
+        next(saved("unchecked", false, PlanDesignMatch.UNCONFIRMED), Design.SAVED));
   }
 
   @Test
   void matchingPlanOffersRenderThenApply() {
     assertEquals(
         List.of(CommandFlow.RENDER, CommandFlow.APPLY),
-        next(saved("current", false, true), Design.SAVED));
+        next(saved("current", false, PlanDesignMatch.CONFIRMED), Design.SAVED));
+    assertEquals(
+        List.of(CommandFlow.RENDER, CommandFlow.APPLY),
+        next(saved("current", false, PlanDesignMatch.DATES), Design.SAVED));
   }
 
   @Test
   void appliedPlanOnlyOffersRender() {
-    assertEquals(List.of(CommandFlow.RENDER), next(saved("current", true, true), Design.SAVED));
+    assertEquals(
+        List.of(CommandFlow.RENDER),
+        next(saved("current", true, PlanDesignMatch.CONFIRMED), Design.SAVED));
   }
 
   @Test
   void turnProposalAndOpeningEachSuppressActions() {
-    var plan = saved("current", false, true);
+    var plan = saved("current", false, PlanDesignMatch.CONFIRMED);
     for (var activity :
         List.of(Activity.AGENT_TURN, Activity.REVIEW, Activity.OPENING, Activity.PENDING_SOLVE)) {
       var flow = new CommandFlow(plan, CommandFlow.Inputs.UNKNOWN, activity, Design.SAVED);
@@ -79,7 +99,7 @@ class CommandFlowTest {
 
   @Test
   void aSiteWithNoElementIsLedToANewDesignFile() {
-    var facts = saved(null, false, null);
+    var facts = saved(null, false, PlanDesignMatch.UNKNOWN);
     var choices = List.of(CommandFlow.NEW_DESIGN, CommandFlow.EXAMPLE_DESIGN);
     assertEquals(choices, next(facts, Design.EMPTY));
     assertEquals(choices, next(CommandFlow.Facts.EMPTY, Design.EMPTY));

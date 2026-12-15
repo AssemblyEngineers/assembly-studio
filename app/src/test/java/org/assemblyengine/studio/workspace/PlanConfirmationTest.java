@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -13,13 +14,23 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.CommandFlow.Activity;
 import org.assemblyengine.studio.workspace.CommandFlow.Design;
 import org.junit.jupiter.api.Test;
@@ -27,6 +38,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PlanConfirmationTest {
   private static final String PLAN = "p-1ff8f4e3e445f169";
+  private static final String DATA = "data/solved/grade.solved";
+  private static final String SNAPSHOT = "a".repeat(64);
+  private static final String REGISTRY = "b".repeat(64);
   @TempDir Path directory;
 
   private Path site() throws Exception {
@@ -36,10 +50,26 @@ class PlanConfirmationTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/manifests/" + "a".repeat(64) + ".json"), "{}");
     Files.writeString(site.resolve(".ae/registry/" + "b".repeat(64) + ".json"), "{}");
-    var plan = Files.createDirectories(site.resolve(".ae/plans/" + PLAN));
-    Files.writeString(plan.resolve("manifest.json"), "{}");
-    Files.setLastModifiedTime(plan.resolve("manifest.json"), FileTime.from(Instant.EPOCH));
+    writeManifest(site, PLAN, SNAPSHOT, "c".repeat(64), null, Instant.EPOCH);
     return site.toRealPath();
+  }
+
+  static Path writeManifest(
+      Path site, String id, String snapshot, String model, String data, Instant modified)
+      throws Exception {
+    var folder = Files.createDirectories(site.resolve(".ae/plans/" + id));
+    var file = folder.resolve("manifest.json");
+    var dependencies = data == null ? "" : "\"data_files\":[\"" + data + "\"],";
+    var json =
+        """
+        {"blocking":false,%s"dimension":"minecraft:overworld","elements":[],"files":{"order.json":"sha256:%s","registry.json":"sha256:%s"},"info":{"engine":{"build":"sha256:%s"},"snapshot":"sha256:%s"},"model":"sha256:%s","plan_id":"%s","roles":{}}
+        """;
+    Files.writeString(
+        file,
+        json.formatted(dependencies, "d".repeat(64), REGISTRY, "e".repeat(64), snapshot, model, id)
+            .stripTrailing());
+    Files.setLastModifiedTime(file, FileTime.from(modified));
+    return file;
   }
 
   private static CommandReport success() {
@@ -106,10 +136,7 @@ class PlanConfirmationTest {
     stateStore.save(SiteState.empty().withPlanned(confirmation));
     var remembered = SiteStateStore.open(directory.resolve("preferences"), site).load().planned();
     assertEquals(confirmation, remembered);
-    var date =
-        ArtifactDate.recorded(
-                site, null, runs, new org.assemblyengine.studio.cli.MutationRuns(), List.of())
-            .get(PLAN);
+    var date = ArtifactDate.recorded(site, null, runs, new MutationRuns(), List.of()).get(PLAN);
     assertEquals(Instant.ofEpochMilli(confirmation.createdAt()), date.time());
     assertTrue(date.label().startsWith("Confirmed "));
     Files.setLastModifiedTime(
@@ -117,7 +144,7 @@ class PlanConfirmationTest {
     var facts =
         CommandFlowFacts.read(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), remembered);
-    assertEquals(Boolean.TRUE, facts.confirmedCurrent());
+    assertEquals(PlanDesignMatch.CONFIRMED, facts.design(PLAN));
     assertEquals(
         List.of(CommandFlow.RENDER, CommandFlow.APPLY),
         new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next());
@@ -139,7 +166,7 @@ class PlanConfirmationTest {
     facts =
         CommandFlowFacts.read(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), remembered);
-    assertEquals(Boolean.FALSE, facts.confirmedCurrent());
+    assertEquals(PlanDesignMatch.CHANGED, facts.design(PLAN));
     assertEquals(
         List.of(CommandFlow.PLAN),
         new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next());
@@ -148,7 +175,7 @@ class PlanConfirmationTest {
   @Test
   void sameConfirmedIdRetainsRealRendersAndReceiptEvenWhenTheyPredateTheRun() throws Exception {
     var site = site();
-    org.assemblyengine.studio.artifacts.RealRenderFixture.install(site);
+    RealRenderFixture.install(site);
     var receipt = Files.createDirectories(site.resolve("receipts/r-000000000001"));
     try (var input = getClass().getResourceAsStream("/contracts/receipt/live-gate4/receipt.json")) {
       assertNotNull(input);
@@ -163,7 +190,7 @@ class PlanConfirmationTest {
         CommandFlowFacts.read(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), entry.planConfirmation());
     assertEquals(PLAN, facts.newestPlan());
-    assertEquals(Boolean.TRUE, facts.confirmedCurrent());
+    assertEquals(PlanDesignMatch.CONFIRMED, facts.design(PLAN));
     assertTrue(facts.applied());
     assertEquals(
         List.of(CommandFlow.RENDER),
@@ -174,36 +201,17 @@ class PlanConfirmationTest {
   void successfulPlanCompletionRefreshesTheWorkspaceAndPersistsItsConfirmedDesign()
       throws Exception {
     var site = site();
+    var data = data(site);
     var preferences =
-        new org.assemblyengine.studio.settings.StudioPreferences(
-            directory.resolve("preferences/preferences.properties"));
+        new StudioPreferences(directory.resolve("preferences/preferences.properties"));
     preferences.setSiteTrust(site, false);
-    var engines = WorkspaceEngine.none();
-    var mutations = new org.assemblyengine.studio.cli.MutationRuns();
+    var mutations = new MutationRuns();
     var runs = new LocalCommandRuns(mutations.ownership());
-    var created = new java.util.concurrent.atomic.AtomicReference<WorkspaceView>();
-    javax.swing.SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
-      created.set(
-          new WorkspaceView(
-              org.assemblyengine.studio.demo.DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              mutations,
-              runs,
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
-      engines.use(new org.assemblyengine.studio.cli.Engine(site.resolve("ae")));
-    });
-    var view = created.get();
+    var view = openSyntheticWorkspace(site, preferences, mutations, runs);
     try {
-      org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded(view);
+      WorkspaceTestSupport.awaitLoaded(view);
       var advanced = new CountDownLatch(1);
-      javax.swing.SwingUtilities.invokeAndWait(() -> {
+      SwingUtilities.invokeAndWait(() -> {
         assertTrue(view.primaryCommand(CommandFlow.PLAN));
         view.onStateChanged(() -> {
           if (view.primaryCommand(CommandFlow.APPLY)) advanced.countDown();
@@ -211,13 +219,62 @@ class PlanConfirmationTest {
       });
       done(submit(runs, site, PlanConfirmationTest::success));
       assertTrue(advanced.await(10, TimeUnit.SECONDS), "Plan completion must advance the toolbar");
+      Files.writeString(data, "different data with no solver finding");
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      assertStaleWorkspace(view);
     } finally {
-      javax.swing.SwingUtilities.invokeAndWait(view::dispose);
+      SwingUtilities.invokeAndWait(view::dispose);
     }
     var remembered = SiteMemory.prepare(preferences.siteStatesDirectory(), site).saved().planned();
     assertNotNull(remembered);
     assertEquals(PLAN, remembered.planId());
-    assertEquals(DesignFingerprint.read(site), remembered.designFingerprint());
+    assertEquals(PlanDesignMatch.CHANGED, match(site, remembered));
+    var reopened = openSyntheticWorkspace(site, preferences, mutations, runs);
+    try {
+      WorkspaceTestSupport.awaitLoaded(reopened);
+      assertStaleWorkspace(reopened);
+      Files.writeString(data, "original terrain");
+      SwingUtilities.invokeAndWait(reopened::refreshArtifacts);
+      SwingTestSignals.awaitState(
+          () -> PLAN.equals(reopened.currentDesignPlan().id()),
+          "restored design to match the plan");
+    } finally {
+      SwingUtilities.invokeAndWait(reopened::dispose);
+    }
+  }
+
+  private static WorkspaceView openSyntheticWorkspace(
+      Path site, StudioPreferences preferences, MutationRuns mutations, LocalCommandRuns runs)
+      throws Exception {
+    return SwingTestSignals.onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      return new WorkspaceView(
+          DemoSite.openLocal(site),
+          path -> {},
+          theme -> {},
+          null,
+          preferences,
+          mutations,
+          runs,
+          new SessionOperations(),
+          LanguageStartup::forWorkspace,
+          WorkspaceEngine.fixed(new Engine(site.resolve("ae"))));
+    });
+  }
+
+  private static void assertStaleWorkspace(WorkspaceView view) throws Exception {
+    SwingTestSignals.awaitState(
+        () ->
+            view.primaryCommand(CommandFlow.PLAN)
+                && view.planOutOfDateSentence(PLAN).contains("changed"),
+        "the referenced data change to make Create plan the current-design step");
+    SwingTestSignals.onEdt(() -> {
+      var design = view.currentDesignPlan();
+      assertNull(design.id());
+      assertEquals(CommandFlow.PLAN, design.nextAction());
+      assertTrue(design.text().startsWith(PlanDesignMatch.CHANGED.note()), design.text());
+      return null;
+    });
   }
 
   @Test
@@ -232,7 +289,9 @@ class PlanConfirmationTest {
               return success();
             });
     done(changed);
-    assertNull(changed.planConfirmation());
+    assertNotNull(changed.planConfirmation());
+    assertNull(changed.planConfirmation().designFingerprint());
+    assertEquals(PlanDesignMatch.UNCONFIRMED, match(site, changed.planConfirmation()));
     var refused =
         submit(
             new LocalCommandRuns(),
@@ -258,5 +317,189 @@ class PlanConfirmationTest {
     assertNotEquals(original, DesignFingerprint.read(site));
     Files.delete(site.resolve("road.ae"));
     assertEquals(original, DesignFingerprint.read(site));
+  }
+
+  @Test
+  void exactlyTheManifestDependenciesParticipateInTheSavedIdentity() throws Exception {
+    var site = site();
+    var data = data(site);
+    var store = Files.createDirectories(site.resolve("data/stores/terrain")).resolve("ground");
+    Files.writeString(store, "independent store");
+    var entry = submit(new LocalCommandRuns(), site, PlanConfirmationTest::success);
+    done(entry);
+    var saved = entry.planConfirmation();
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, saved));
+    var date = Files.getLastModifiedTime(data);
+    Files.writeString(store, "new store bytes");
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, saved));
+
+    Files.writeString(data, "new terrain");
+    Files.setLastModifiedTime(data, date);
+    assertEquals(PlanDesignMatch.CHANGED, match(site, saved));
+    Files.delete(data);
+    assertEquals(PlanDesignMatch.CHANGED, match(site, saved));
+    Files.createDirectory(data);
+    assertEquals(PlanDesignMatch.UNREADABLE, match(site, saved));
+    Files.delete(data);
+    Files.writeString(data, "original terrain");
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, saved));
+
+    var states = SiteStateStore.open(directory.resolve("state"), site);
+    states.save(SiteState.empty().withPlanned(saved));
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, states.load().planned()));
+  }
+
+  @Test
+  void aDependencyFirstNamedByTheResultMustPredateLaunch() throws Exception {
+    var site = site();
+    var data = data(site);
+    var oldDate = Files.getLastModifiedTime(data);
+    var entry =
+        submit(
+            new LocalCommandRuns(),
+            site,
+            () -> {
+              Files.writeString(data, "changed while planning");
+              Files.setLastModifiedTime(data, oldDate);
+              return success();
+            });
+    done(entry);
+    var saved = entry.planConfirmation();
+    assertNotNull(saved);
+    assertNull(saved.designFingerprint());
+    assertEquals(PlanDesignMatch.UNCONFIRMED, match(site, saved));
+    var store = SiteStateStore.open(directory.resolve("state"), site);
+    store.save(SiteState.empty().withPlanned(saved));
+    assertEquals(saved, store.load().planned());
+  }
+
+  @Test
+  void aPriorVerifiedManifestEnablesPreAndPostIdentityWithoutChangeTime() throws Exception {
+    var site = site();
+    var first = DesignFingerprint.prepare(site, null, null);
+    var data = data(site);
+    var manifest = PlanDesignInputs.read(site, PLAN);
+    assertNull(
+        first.settle(site, manifest), "The first run only learns the dependency afterwards.");
+
+    var previous =
+        new SiteState.Planned(PLAN, null, 1L, SNAPSHOT, REGISTRY, manifest.manifestFingerprint());
+    var second = DesignFingerprint.prepare(site, previous, null);
+    var source = DesignFingerprint.source(site, List.of(Path.of("site.ae")));
+    assertEquals(DesignFingerprint.read(site, source, manifest), second.settle(site, manifest));
+    var reopened = DesignFingerprint.prepare(site, null, null);
+    assertNotNull(
+        reopened.settle(site, manifest), "The saved manifest can supply paths after reopen.");
+
+    var date = Files.getLastModifiedTime(data);
+    Files.writeString(data, "changed terrain");
+    Files.setLastModifiedTime(data, date);
+    assertNull(
+        second.settle(site, manifest), "Preserving the timestamp cannot hide changed bytes.");
+  }
+
+  @Test
+  void aChangeTimeTickMustEndBeforeLaunch() {
+    var second = Instant.parse("2026-10-01T00:00:00Z");
+    var coarse = FileTime.from(second);
+    assertFalse(DesignFingerprint.predates(coarse, second.plusMillis(999)));
+    assertFalse(DesignFingerprint.predates(coarse, second.plusSeconds(1)));
+    assertTrue(DesignFingerprint.predates(coarse, second.plusSeconds(1).plusNanos(1)));
+    var milli = second.plusMillis(123);
+    assertFalse(DesignFingerprint.predates(FileTime.from(milli), milli.plusNanos(500_000)));
+    assertTrue(DesignFingerprint.predates(FileTime.from(milli), milli.plusMillis(2)));
+  }
+
+  @Test
+  void aReusedIdNeedsTheSameManifestGenerationForSavedConfirmation() throws Exception {
+    var site = site();
+    var now = Instant.now().plusSeconds(10);
+    var manifest = writeManifest(site, PLAN, SNAPSHOT, "c".repeat(64), null, now);
+    var entry = submit(new LocalCommandRuns(), site, PlanConfirmationTest::success);
+    done(entry);
+    var saved = entry.planConfirmation();
+    String otherSnapshot = "e".repeat(64);
+    writeManifest(site, PLAN, otherSnapshot, "c".repeat(64), null, now);
+    var facts = facts(site, saved);
+    assertEquals(PlanDesignMatch.DATES, facts.design(PLAN));
+    assertEquals(otherSnapshot, facts.planInputs().snapshot());
+
+    // The time stays the same. Restoring the exact generation restores its confirmation.
+    writeManifest(site, PLAN, SNAPSHOT, "c".repeat(64), null, now);
+    assertEquals(FileTime.from(now), Files.getLastModifiedTime(manifest));
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, saved));
+  }
+
+  @Test
+  void legacySourceHashesLeaveReferencedDataToDateEvidence() throws Exception {
+    var site = site();
+    var data = data(site);
+    var time = Instant.now().plusSeconds(10);
+    var legacy = new SiteState.Planned(PLAN, DesignFingerprint.read(site), time.toEpochMilli());
+    assertEquals(PlanDesignMatch.DATES, match(site, legacy));
+    Files.setLastModifiedTime(data, FileTime.from(time.plusSeconds(1)));
+    assertEquals(PlanDesignMatch.NEWER_FILES, match(site, legacy));
+  }
+
+  @Test
+  void badDependencyPathsAffectOnlyThePlanThatNamesThem() throws Exception {
+    var site = site();
+    var entry = submit(new LocalCommandRuns(), site, PlanConfirmationTest::success);
+    done(entry);
+    String bad = "p-0000000000000002";
+    String unavailable = "p-0000000000000003";
+    Files.createDirectories(site.resolve("data"));
+    writeManifest(site, bad, SNAPSHOT, "c".repeat(64), "data/../elsewhere", Instant.EPOCH);
+    writeManifest(
+        site, unavailable, SNAPSHOT, "c".repeat(64), "data/" + "x".repeat(1_024), Instant.EPOCH);
+    var matches = facts(site, entry.planConfirmation());
+    assertEquals(PlanDesignMatch.CONFIRMED, matches.design(PLAN));
+    assertEquals(PlanDesignMatch.UNKNOWN, matches.design(bad));
+    // A schema-valid name can still be unusable on the host filesystem.
+    assertEquals(PlanDesignMatch.UNREADABLE, matches.design(unavailable));
+  }
+
+  @Test
+  void aNewManifestCanDropAFormerDependency() throws Exception {
+    var site = site();
+    var data = data(site);
+    var original = submit(new LocalCommandRuns(), site, PlanConfirmationTest::success);
+    done(original);
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, original.planConfirmation()));
+    var source = site.resolve("site.ae");
+    Files.writeString(source, "site without_reference {}\n");
+    Files.delete(data);
+    var updated =
+        submit(
+            new LocalCommandRuns(),
+            site,
+            () -> {
+              writeManifest(site, PLAN, SNAPSHOT, "f".repeat(64), null, Instant.EPOCH);
+              return success();
+            });
+    done(updated);
+    assertEquals(List.of(), PlanDesignInputs.read(site, PLAN).dataFiles());
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, updated.planConfirmation()));
+    Files.writeString(data, "rebuilt independently");
+    assertEquals(PlanDesignMatch.CONFIRMED, match(site, updated.planConfirmation()));
+    Files.writeString(source, "site example {}\n");
+    assertEquals(PlanDesignMatch.CHANGED, match(site, updated.planConfirmation()));
+  }
+
+  private static Path data(Path site) throws Exception {
+    var file = site.resolve(DATA);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "original terrain");
+    writeManifest(site, PLAN, SNAPSHOT, "c".repeat(64), DATA, Instant.EPOCH);
+    return file;
+  }
+
+  private static PlanDesignMatch match(Path site, SiteState.Planned saved) throws Exception {
+    return facts(site, saved).design(PLAN);
+  }
+
+  private static CommandFlow.Facts facts(Path site, SiteState.Planned saved) throws Exception {
+    return CommandFlowFacts.read(
+        site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), saved);
   }
 }

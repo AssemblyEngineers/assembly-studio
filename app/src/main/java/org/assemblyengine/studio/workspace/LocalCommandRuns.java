@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
@@ -448,7 +449,7 @@ public final class LocalCommandRuns {
       SiteCommandOwnership.Lease lease = null;
       boolean pending = reservedLease == null;
       boolean started = false;
-      String plannedDesign = null;
+      DesignFingerprint.Prepared plannedDesign = null;
       try {
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
         alarm = timer.schedule(() -> cancel(true), timeoutMillis, TimeUnit.MILLISECONDS);
@@ -464,13 +465,13 @@ public final class LocalCommandRuns {
           throw new IOException("Formatting can no longer start. Review the command again.");
         }
         prepareLaunch(canonical);
+        if (operation.equals("planGeneration")) plannedDesign = preparePlan(canonical);
         started = beginLaunch();
         if (!started) {
           value = new CommandReport("Cancellation was requested before command start.", "", "");
         } else if (batch != null) {
           batchValue = runReviewedBatch();
         } else {
-          if (operation.equals("planGeneration")) plannedDesign = designFingerprint();
           value = command.run(invocation);
           if (value == null) throw new IllegalStateException("Missing command report");
         }
@@ -492,7 +493,7 @@ public final class LocalCommandRuns {
     private void finishExecution(
         SiteCommandOwnership.Lease lease,
         boolean started,
-        String plannedDesign,
+        DesignFingerprint.Prepared plannedDesign,
         CommandReport value,
         RenderBatch.Result batchValue) {
       var confirmed = confirmPlan(plannedDesign, value);
@@ -550,9 +551,16 @@ public final class LocalCommandRuns {
       return result;
     }
 
-    private String designFingerprint() {
+    private DesignFingerprint.Prepared preparePlan(Path site) {
       try {
-        return DesignFingerprint.read(invocation.directory());
+        var previous =
+            history(invocation.directory(), operation).reversed().stream()
+                .filter(entry -> entry.id < id)
+                .map(Entry::planConfirmation)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        return DesignFingerprint.prepare(site, previous);
       } catch (IOException | SecurityException unreadable) {
         // Engine can still diagnose unreadable inputs, but Studio cannot confirm their identity.
         return null;
@@ -584,22 +592,40 @@ public final class LocalCommandRuns {
           summary + failure, "", "", ProcessRunner.Lifecycle.unknown(), null, detail);
     }
 
-    private SiteState.Planned confirmPlan(String plannedDesign, CommandReport value) {
-      if (plannedDesign == null
-          || cancellationRequested()
+    private SiteState.Planned confirmPlan(
+        DesignFingerprint.Prepared plannedDesign, CommandReport value) {
+      if (cancellationRequested()
           || deadlineReached()
           || value == null
           || value.lifecycle().releaseBlocked()
           || !(value.observation() instanceof CommandReport.Plan plan)
           || !(plan.result() instanceof PlanEvents.Finished finished)) return null;
-      // Edits can continue while Engine plans. Only bind an unchanged design to this result.
-      if (!plannedDesign.equals(designFingerprint())) return null;
+      var site = invocation.directory();
+      PlanDesignInputs manifest;
+      try {
+        manifest = PlanDesignInputs.read(site, finished.planId());
+      } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+        return null;
+      }
+      String fingerprint = settlePlan(site, plannedDesign, manifest);
       return new SiteState.Planned(
           finished.planId(),
-          plannedDesign,
+          fingerprint,
           System.currentTimeMillis(),
           namedFile(invocation.arguments(), "--snapshot"),
-          namedFile(invocation.arguments(), "--registry"));
+          namedFile(invocation.arguments(), "--registry"),
+          manifest.manifestFingerprint());
+    }
+
+    private static String settlePlan(
+        Path site, DesignFingerprint.Prepared prepared, PlanDesignInputs manifest) {
+      if (prepared == null) return null;
+      try {
+        return prepared.settle(site, manifest);
+      } catch (IOException | SecurityException unreadable) {
+        // A finished command still gives a saved plan. Its date cannot stand in for input identity.
+        return null;
+      }
     }
 
     private CommandReport reconcile(CommandReport observed) {

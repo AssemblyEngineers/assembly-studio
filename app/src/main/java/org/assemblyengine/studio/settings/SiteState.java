@@ -24,7 +24,7 @@ import java.util.Map;
 /// @param view the 3D view's camera and display options, or null when it was never saved
 /// @param layers which layers of the 3D view are shown
 /// @param tabs the open editor tabs
-/// @param planned the last plan Studio confirmed against the saved design contents
+/// @param planned the last plan observed after Create plan, with saved input identity when known
 /// @param window where the site's window was, or null when it was never saved
 /// @param dates when Studio confirmed a plan or first saw a receipt, by the plan or receipt id. The
 ///   run history those come from lasts only while Studio runs, and a file's own time moves when the
@@ -161,17 +161,33 @@ public record SiteState(
   /// @param snapshot the world snapshot the run named, as the 64 digits of its file, or null when
   ///   the run named it another way or an older Studio saved the confirmation
   /// @param registry the block list the run named, in the same form, or null
+  /// @param manifestFingerprint the exact manifest generation returned by Create plan, or null for
+  ///   older preferences that recorded only a hash of the design files
+  /// @param designFingerprint the saved inputs confirmed by that run, or null if Studio could
+  ///   identify the returned manifest but could not confirm the run's inputs
   public record Planned(
-      String planId, String designFingerprint, long createdAt, String snapshot, String registry) {
+      String planId,
+      String designFingerprint,
+      long createdAt,
+      String snapshot,
+      String registry,
+      String manifestFingerprint) {
     public Planned {
       if (planId == null
           || !planId.matches("p-[0-9a-f]{16}")
-          || designFingerprint == null
-          || !designFingerprint.matches("[0-9a-f]{64}")
+          || (designFingerprint == null
+              ? manifestFingerprint == null
+              : !designFingerprint.matches("[0-9a-f]{64}"))
           || createdAt < 0
           || snapshot != null && !snapshot.matches("[0-9a-f]{64}")
-          || registry != null && !registry.matches("[0-9a-f]{64}"))
+          || registry != null && !registry.matches("[0-9a-f]{64}")
+          || manifestFingerprint != null && !manifestFingerprint.matches("sha256:[0-9a-f]{64}"))
         throw new IllegalArgumentException("Invalid plan confirmation");
+    }
+
+    public Planned(
+        String planId, String designFingerprint, long createdAt, String snapshot, String registry) {
+      this(planId, designFingerprint, createdAt, snapshot, registry, null);
     }
 
     public Planned(String planId, String designFingerprint, long createdAt) {

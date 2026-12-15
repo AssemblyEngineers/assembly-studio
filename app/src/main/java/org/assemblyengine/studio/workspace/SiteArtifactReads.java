@@ -96,9 +96,7 @@ final class SiteArtifactReads implements AutoCloseable {
     }
     var designs = discovery.get();
     var artifacts = SiteArtifacts.read(root, state.server());
-    var dates =
-        ArtifactDate.recorded(
-            root, confirmed, local, mutations, artifacts.receipts(), state.dates());
+    var dates = ArtifactDate.recorded(root, confirmed, local, mutations, artifacts, state.dates());
     var facts = CommandFlowFacts.read(root, designs.files(), artifacts, confirmed);
     // Establishing receipt identity requires reading the request file, even to save a date.
     return new Catalog(

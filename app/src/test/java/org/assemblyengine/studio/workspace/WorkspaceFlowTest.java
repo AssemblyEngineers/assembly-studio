@@ -174,8 +174,7 @@ class WorkspaceFlowTest {
     Files.writeString(site.resolve(".ae/manifests/" + DIGEST + ".json"), "{}");
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
-    var plan = Files.createDirectories(site.resolve(".ae/plans/" + PLAN));
-    Files.writeString(plan.resolve("manifest.json"), "{}");
+    PlanConfirmationTest.writeManifest(site, PLAN, DIGEST, DIGEST, null, Instant.now());
     var engines = WorkspaceEngine.none();
     var runs = new MutationRuns();
     var created = new AtomicReference<WorkspaceView>();
@@ -727,6 +726,8 @@ class WorkspaceFlowTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     String id = "p-b378ba7fd977ab4c";
+    var solved = Files.createDirectories(site.resolve("data/solved"));
+    Files.writeString(solved.resolve("grade.solved"), "Recorded test solve");
     var plan = Files.createDirectories(site.resolve(".ae/plans/" + id));
     Files.writeString(
         plan.resolve("manifest.json"),
@@ -849,10 +850,11 @@ class WorkspaceFlowTest {
     var view = created.get();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
+      awaitNext(view, "workspacePlanAgain");
       await(() ->
-          !button(view, "workspaceApply").isEnabled()
-              && "The saved plan is not valid."
-                  .equals(button(view, "workspaceApply").getToolTipText()));
+          !button(view, "workspaceApply").isVisible()
+              && !find(view, "applyPlan").isEnabled()
+              && "The saved plan is not valid.".equals(find(view, "applyPlan").getToolTipText()));
       var part = site.resolve(".ae/manifest.json.part");
       Files.writeString(part, whole);
       Files.move(

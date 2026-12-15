@@ -42,23 +42,46 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
       MutationRuns mutations,
       List<SiteArtifacts.Receipt> catalog,
       Map<String, SiteState.Dated> remembered) {
+    return recorded(site, saved, local, mutations, catalog, remembered, null);
+  }
+
+  static Map<String, ArtifactDate> recorded(
+      Path site,
+      SiteState.Planned saved,
+      LocalCommandRuns local,
+      MutationRuns mutations,
+      SiteArtifacts.Snapshot catalog,
+      Map<String, SiteState.Dated> remembered) {
+    var plans = new HashMap<String, SiteArtifacts.Plan>();
+    for (var plan : catalog.plans()) plans.put(plan.id(), plan);
+    return recorded(site, saved, local, mutations, catalog.receipts(), remembered, plans);
+  }
+
+  private static Map<String, ArtifactDate> recorded(
+      Path site,
+      SiteState.Planned saved,
+      LocalCommandRuns local,
+      MutationRuns mutations,
+      List<SiteArtifacts.Receipt> catalog,
+      Map<String, SiteState.Dated> remembered,
+      Map<String, SiteArtifacts.Plan> plans) {
     var dates = new HashMap<String, ArtifactDate>();
     var receipts = new HashMap<String, SiteArtifacts.Receipt>();
     for (var receipt : catalog) receipts.put(receipt.id(), receipt);
     remembered.forEach((id, date) -> {
       var receipt = receipts.get(id);
       if (date.receipt().isEmpty()
-          ? receipt == null
+          ? receipt == null && matchesPlanDate(id, date, saved, plans)
           : receipt != null && date.receipt().equals(identity(site, receipt)))
         dates.put(
             id,
             new ArtifactDate(Instant.ofEpochMilli(date.at()), date.source().label, date.inPlace()));
     });
-    if (saved != null)
+    if (saved != null && holdsForPlan(saved, plans))
       dates.merge(saved.planId(), plan(saved.planId(), null, saved), ArtifactDate::later);
     for (var entry : local.history(site, "planGeneration")) {
       var plan = entry.planConfirmation();
-      if (plan != null) {
+      if (plan != null && holdsForPlan(plan, plans)) {
         var date = plan(plan.planId(), null, plan);
         dates.merge(
             plan.planId(),
@@ -79,6 +102,24 @@ record ArtifactDate(Instant time, String source, boolean inPlace) {
               .toList());
     }
     return Map.copyOf(dates);
+  }
+
+  private static boolean holdsForPlan(
+      SiteState.Planned observed, Map<String, SiteArtifacts.Plan> plans) {
+    if (plans == null) return true;
+    return CommandFlowFacts.confirmation(plans.get(observed.planId()), observed) != null;
+  }
+
+  private static boolean matchesPlanDate(
+      String id,
+      SiteState.Dated date,
+      SiteState.Planned saved,
+      Map<String, SiteArtifacts.Plan> plans) {
+    if (plans == null) return true;
+    if (saved != null && saved.planId().equals(id) && date.at() == saved.createdAt())
+      return holdsForPlan(saved, plans);
+    var plan = plans.get(id);
+    return plan == null || plan.modified().toEpochMilli() <= date.at();
   }
 
   /// A receipt as a run's evidence saw it in the store.

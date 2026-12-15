@@ -143,6 +143,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return commandFacts.newestPlan();
   }
 
+  PlanFreshness.CurrentDesignPlan currentDesignPlan() {
+    var freshness = planFreshness();
+    boolean dirty = editor.hasUnsavedDesignFiles();
+    var current =
+        freshness.currentDesign(
+            dirty,
+            startup == null || startup.trusted(),
+            hasPendingSolve() ? planSolveStep() : null);
+    return current != null
+        ? current
+        : freshness.nextDesignPlan(
+            dirty, planPreparationReason(), toolbarCommands().stream().findFirst().orElse(null));
+  }
+
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
 
   /// The files open when the workspace appears, in tab order. The last one is selected.
@@ -2223,6 +2237,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
   }
 
+  private String planSolveStep() {
+    return PlanEvents.solveNextStep(solves.elementsBlockingPlan());
+  }
+
   private void solveForPlan(List<String> names) {
     var target = solves.planTarget(names);
     if (target == null) status.message("The listed elements no longer need a solve.");
@@ -2560,6 +2578,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         || planPane.isReceiptShowing()
         || !recorded.id().equals(planPane.selectedPlanId())) return;
     var summary = planFreshness().snapshotSummary(recorded, editor.hasUnsavedDesignFiles());
+    if (hasPendingSolve()) {
+      summary =
+          new PlanFreshness.SnapshotSummary(joinPlanNotes(summary.text(), planSolveStep()), null);
+    }
+    var match = commandFacts.design(recorded.id());
+    if ((match == PlanDesignMatch.CHANGED || match == PlanDesignMatch.UNCONFIRMED)
+        && planApplicable(recorded.id())) {
+      summary =
+          new PlanFreshness.SnapshotSummary(
+              joinPlanNotes(summary.text(), "Apply opens a review for this saved plan."),
+              summary.action());
+    }
+    publishPlanSnapshot(summary);
+  }
+
+  private void publishPlanSnapshot(PlanFreshness.SnapshotSummary summary) {
     if (CommandFlow.PLAN.equals(summary.action())) {
       var blocked = unavailableReason(CommandFlow.PLAN);
       if (blocked != null) summary = summary.createBlocked(blocked);
@@ -2567,6 +2601,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var action = summary.action();
     if ("language.restart".equals(action) && unavailableReason(action) != null) action = null;
     planPane.snapshot(summary.text(), action);
+  }
+
+  private static String joinPlanNotes(String first, String next) {
+    return first.isBlank() ? next : first + " " + next;
   }
 
   /// The world snapshot and block list the site uses ([#usedSelectors]), as a plan names them. A
@@ -2743,7 +2781,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.records.showRecords(
         siteArtifacts,
         artifactDates,
-        planFreshness().currentPlan(editor.hasUnsavedDesignFiles()),
+        currentDesignPlan().id(),
         planPane.isReceiptShowing() ? selectedReceiptId : selectedPlanId);
     // An edit makes a plan out of date with no new plan or receipt for the list to show.
     planPane.records.refreshStatus();
@@ -2763,7 +2801,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var outOfDate = planOutOfDate(id);
       changed = outOfDate == null ? null : outOfDate.sentence();
     }
-    renders.planOutOfDate(changed, changed == null ? null : unavailableReason("plan.again"));
+    boolean needsSolve = changed != null && hasPendingSolve();
+    var wait =
+        changed == null ? null : needsSolve ? planSolveStep() : unavailableReason("plan.again");
+    if (needsSolve) changed = joinPlanNotes(changed, wait);
+    renders.planOutOfDate(changed, wait);
   }
 
   private void receiptCommand(String id, String action) {
@@ -2855,6 +2897,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           stateChanged.run();
         },
         failure -> {
+          commandFacts = commandFacts.withoutDesignEvidence();
+          refreshCommandAvailability();
           showWorkspaceProblem(
               "refresh-artifacts",
               "Refresh saved site files",
@@ -2868,13 +2912,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void publishArtifacts(SiteArtifactReads.Catalog state) {
     status.clearProblem("refresh-artifacts");
     commandFacts = state.facts();
+    siteArtifacts = state.artifacts();
     siteFilesLoaded = true;
     var bounds = state.bounds().map(b -> new Span(b.min(), b.max())).orElse(null);
     tools.layer().siteBounds(bounds);
     view3d.siteBounds(bounds);
     inspector.setSiteBounds(bounds);
     updateToolbarSnapshot();
-    siteArtifacts = state.artifacts();
     followPlanResult(state.generation());
     artifactDates = state.dates();
     snapshotTicks = new PlanHistory.SnapshotTicks(state.ticks(), state.usedSnapshot());
@@ -2903,12 +2947,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // A plan read while it was being written reads as not valid. Its files have
     // changed since, so until it is read whole it is read again, and a read under way
     // may be of the files as they were.
-    if (newest != null
+    if (displayedPlanReplaced()) loadPlan(selectedPlanId, inspectingPlan, null);
+    else if (newest != null
         && (!newest.equals(selectedPlanId) || !planPane.readWhole(newest))
         && !planPane.isReceiptShowing()
         && !inspectingPlan) showDefaultPlan(newest);
     refreshCommandAvailability();
     commandForms.refresh();
+  }
+
+  private boolean displayedPlanReplaced() {
+    var displayed = displayedPlanProvenance;
+    if (displayed == null
+        || planPane.isReceiptShowing()
+        || artifactReads.readingPlan()
+        || !displayed.id().equals(selectedPlanId)) return false;
+    var current = planFreshness().plan(selectedPlanId);
+    var version =
+        current == null ? null : PlanProvenance.fromCatalog(current).manifestFingerprint();
+    return !Objects.equals(displayed.manifestFingerprint(), version);
   }
 
   /// A default plan supplies the saved summary and render without overriding the 3D or Top mode.
@@ -3027,7 +3084,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The findings of the run in this session that made a plan, newest first, or none.
   private List<EngineFinding> planFindings(String id) {
+    var generation = planFreshness().plan(id);
     for (var entry : localCommandRuns.history(site.root(), "planGeneration").reversed()) {
+      var observed = entry.planConfirmation();
+      if (observed != null
+          && observed.manifestFingerprint() != null
+          && CommandFlowFacts.confirmation(generation, observed) == null) continue;
       var report = entry.report();
       if (report != null
           && report.observation() instanceof CommandReport.Plan plan
@@ -4305,7 +4367,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
     commands.bind(
         "go.newest-plan",
-        () -> selectStoredPlan(siteArtifacts.plans().getFirst().id()),
+        () -> {
+          var preferred = newestPlanId();
+          selectStoredPlan(preferred == null ? siteArtifacts.plans().getFirst().id() : preferred);
+        },
         () -> siteArtifacts.plans().isEmpty() ? "No saved plans in this site." : null);
     commands.bind(
         "go.newest-receipt",
@@ -4663,16 +4728,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String createPlanReason() {
+    var preparation = planPreparationReason();
+    if (preparation != null) return preparation;
+    return hasPendingSolve()
+        ? null
+        : planFreshness()
+            .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
+  }
+
+  private String planPreparationReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals != null && proposals.isOpen())
       return "Finish the open review before creating a plan.";
-    return hasPendingSolve()
-        ? null
-        : planFreshness()
-            .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
+    return null;
   }
 
   private void bindRuns() {

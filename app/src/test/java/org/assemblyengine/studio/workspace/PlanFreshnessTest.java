@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.junit.jupiter.api.Test;
 
@@ -27,11 +28,9 @@ class PlanFreshnessTest {
             List.of(before, after),
             true,
             NEWEST,
-            LATER,
-            LATER,
             false,
-            true,
-            new CommandFlow.Inputs(AFTER, null));
+            new CommandFlow.Inputs(AFTER, null),
+            Map.of(NEWEST, PlanDesignMatch.CONFIRMED, SELECTED, PlanDesignMatch.SAME_MODEL));
     var older = new SiteArtifacts.Plan(SELECTED, FIRST, false, true, BEFORE, null, null, MODEL);
     var latest = new SiteArtifacts.Plan(NEWEST, LATER, false, true, AFTER, null, null, MODEL);
     return new PlanFreshness(

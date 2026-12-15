@@ -6,11 +6,15 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
 
 /// The inputs a saved plan records. The catalog and the pane's inspection can have been read at
-/// different times. Each supplies its own manifest time when checking a later confirmation.
-record PlanProvenance(String id, Instant modified, CommandFlow.Inputs recorded) {
+/// different times. Each supplies the identity of the manifest it actually read.
+record PlanProvenance(
+    String id, Instant modified, String manifestFingerprint, CommandFlow.Inputs recorded) {
   static PlanProvenance fromCatalog(SiteArtifacts.Plan plan) {
     return new PlanProvenance(
-        plan.id(), plan.modified(), new CommandFlow.Inputs(plan.snapshot(), plan.registry()));
+        plan.id(),
+        plan.modified(),
+        plan.designInputs() == null ? null : plan.designInputs().manifestFingerprint(),
+        new CommandFlow.Inputs(plan.snapshot(), plan.registry()));
   }
 
   static PlanProvenance fromInspection(String id, Instant modified, PlanInspection.Result plan) {
@@ -20,12 +24,15 @@ record PlanProvenance(String id, Instant modified, CommandFlow.Inputs recorded) 
         source == null
             ? CommandFlow.Inputs.UNKNOWN
             : CommandFlow.Inputs.fromSelectors(source.snapshot(), source.registry());
-    return new PlanProvenance(id, modified, recorded);
+    return new PlanProvenance(id, modified, plan.version(), recorded);
   }
 
-  /// A manifest written after the confirmation is the newer evidence for that plan ID.
+  /// Older preferences can only distinguish a later write by its date. A new confirmation binds to
+  /// exact manifest bytes, so replacing and restoring a generation also restores its evidence.
   SiteState.Planned confirmation(SiteState.Planned confirmed) {
     if (confirmed == null || !confirmed.planId().equals(id)) return null;
+    if (confirmed.manifestFingerprint() != null)
+      return confirmed.manifestFingerprint().equals(manifestFingerprint) ? confirmed : null;
     return modified != null && modified.toEpochMilli() > confirmed.createdAt() ? null : confirmed;
   }
 

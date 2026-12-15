@@ -1,0 +1,329 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JList;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.RealTerrainFixture;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class PlanFreshnessWorkspaceTest {
+  private static final String SOLVED = "data/solved/grade.solved";
+  private static final String GROUND = "data/stores/earthworks/grade/ground.aeground";
+  private static final String SOLVE_STEP = "Solve grade first.";
+  @TempDir Path temporary;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void undoingAndRedoingASolveUpdatesTheSavedPlanAndTheCurrentDesign(Theme theme) throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var site = fixture.site();
+    var earlier = solution(site);
+    var model = DemoSite.openLocal(site);
+    var view = fixture.open(theme, model);
+    var engine = (LanguageServerSession) model.lsp();
+    String plan;
+    try {
+      openGrade(view, engine, fixture);
+      editAndAccept(view, engine);
+      var accepted = solution(site);
+      byte[] source = Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN));
+      plan = createPlan(view, site);
+      assertEquals(List.of(SOLVED), PlanDesignInputs.read(site, plan).dataFiles());
+      renderPlan(view, site, plan);
+      awaitCurrent(view, plan);
+
+      runWhenAvailable(view, "proposal.undo-accept");
+      awaitState(
+          () -> needsSolve(engine) && !view.planOutOfDateSentence(plan).isBlank(),
+          "undo to make the saved plan out of date",
+          60);
+      earlier.assertRestored(site);
+      assertArrayEquals(
+          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
+      assertUndoStatus(view, plan, theme);
+
+      runWhenAvailable(view, "edit.redo-workspace-edit");
+      awaitCurrent(view, plan);
+      accepted.assertRestored(site);
+      assertArrayEquals(
+          source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+
+    var reopened = fixture.open(theme, DemoSite.openLocal(site));
+    try {
+      WorkspaceTestSupport.awaitLoaded(reopened);
+      awaitCurrent(reopened, plan);
+    } finally {
+      SwingUtilities.invokeAndWait(reopened::dispose);
+    }
+  }
+
+  private static void openGrade(
+      WorkspaceView view, LanguageServerSession engine, EarthworksWorkspaceFixture fixture)
+      throws Exception {
+    WorkspaceTestSupport.awaitLoaded(view);
+    onEdt(view::extensionSession).ready().get(30, TimeUnit.SECONDS);
+    fixture.selectStoredInputs(engine);
+    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+    awaitState(
+        () -> EarthworksWorkspaceFixture.DESIGN.equals(view.editorPanel().currentFile()),
+        "the grade design file",
+        30);
+  }
+
+  private static void editAndAccept(WorkspaceView view, LanguageServerSession engine)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel().selectedEditor().area();
+      String before = editor.getText();
+      String wider = before.replace("max = [10, -56, 10]", "max = [11, -56, 10]");
+      assertFalse(before.equals(wider), before);
+      editor.setText(wider);
+      view.run("file.save");
+    });
+    awaitState(
+        () ->
+            !view.editorPanel().dirty()
+                && !view.editorPanel().isBusy()
+                && engine.designCurrent()
+                && !engine.checkingDesign()
+                && SOLVE_STEP.equals(view.currentDesignPlan().text()),
+        "the engine to check the saved edit and report that grade needs a solve",
+        60);
+    runWhenAvailable(view, CommandFlow.PLAN);
+    runWhenAvailable(view, "solve.for-plan");
+    runWhenAvailable(view, "proposal.accept");
+    awaitState(
+        () ->
+            !needsSolve(engine)
+                && !view.proposals().isOpen()
+                && view.primaryCommand(CommandFlow.PLAN),
+        "the accepted solve to be ready for planning",
+        60);
+  }
+
+  private static boolean needsSolve(LanguageServer engine) {
+    return engine.diagnostics().stream().anyMatch(d -> "AE3005".equals(d.code()));
+  }
+
+  private static void runWhenAvailable(WorkspaceView view, String action) throws Exception {
+    try {
+      awaitState(
+          () -> {
+            if (view.unavailableReason(action) != null) return false;
+            view.run(action);
+            return true;
+          },
+          action + " to be available",
+          30);
+    } catch (AssertionError failure) {
+      throw new AssertionError(
+          onEdt(() -> view.unavailableReason(action) + " " + view.statusBar().message()), failure);
+    }
+  }
+
+  private static String createPlan(WorkspaceView view, Path site) throws Exception {
+    var defaults = openForm(view, CommandForm.PLAN, CommandFlow.PLAN, null);
+    var panel = onEdt(() -> prepare(new PlanGenerationPanel(site, () -> {}), view, defaults));
+    try {
+      SwingUtilities.invokeAndWait(() -> field(panel, "planGenerationStage").setText("5"));
+      startForm(panel, "planGenerationRun");
+      var completed = completed(view, site, "planGeneration");
+      assertNotNull(completed.planConfirmation(), completed.report().summary());
+      assertNotNull(completed.planConfirmation().designFingerprint());
+      return completed.planConfirmation().planId();
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static void renderPlan(WorkspaceView view, Path site, String id) throws Exception {
+    var defaults = openForm(view, CommandForm.RENDER, CommandFlow.RENDER, id);
+    var archive = RealTerrainFixture.archive();
+    var assets =
+        Files.isRegularFile(archive)
+            ? archive
+            : Path.of(System.getProperty("studio.root"))
+                .resolve(
+                    "app/src/test/resources/org/assemblyengine/studio/view3d/scene-tiles/assets.zip");
+    var panel =
+        onEdt(() -> {
+          var render = prepare(new RenderAllPanel(site, () -> {}), view, defaults);
+          field(render, "renderAllAssets").setText(assets.toString());
+          ((JButton) named(render, "renderAllLoad")).doClick(0);
+          return render;
+        });
+    try {
+      awaitState(
+          () -> ((JComboBox<?>) named(panel, "renderAllView")).getItemCount() > 1,
+          "the saved plan's render views");
+      SwingUtilities.invokeAndWait(
+          () -> ((JComboBox<?>) named(panel, "renderAllView")).setSelectedItem("iso"));
+      startForm(panel, "renderAllRun");
+      completed(view, site, "renderAll");
+      assertTrue(Files.isRegularFile(site.resolve(".ae/plans/" + id + "/renders/iso.change.png")));
+      SwingUtilities.invokeAndWait(() -> {
+        view.selectStoredPlan(id);
+        view.view3dPane().setMode(ViewMode.RENDER);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static CommandDefaults openForm(
+      WorkspaceView view, CommandForm expected, String action, String plan) throws Exception {
+    var shown = new CompletableFuture<CommandDefaults>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.configureLocalCommand((form, defaults) -> {
+        if (form == expected) shown.complete(defaults);
+      });
+      if (plan != null) view.selectStoredPlan(plan);
+      view.run(action);
+    });
+    return shown.get(30, TimeUnit.SECONDS);
+  }
+
+  private static <T extends LocalCommandPanel> T prepare(
+      T panel, WorkspaceView view, CommandDefaults defaults) {
+    LocalCommandPanel.withOwner(panel, view.commandRuns());
+    LocalCommandPanel.withEngine(panel, view.engines());
+    return LocalCommandPanel.withDefaults(panel, defaults);
+  }
+
+  private static JTextField field(Container root, String name) {
+    return (JTextField) named(root, name);
+  }
+
+  private static void startForm(LocalCommandPanel panel, String button) throws Exception {
+    var start = (JButton) onEdt(() -> named(panel, button));
+    SwingTestSignals.awaitEnabled(start);
+    SwingUtilities.invokeAndWait(() -> start.doClick(0));
+  }
+
+  private static LocalCommandRuns.Entry completed(WorkspaceView view, Path site, String operation)
+      throws Exception {
+    awaitState(
+        () -> view.commandRuns().history(site, operation).stream().anyMatch(e -> !e.running()),
+        operation + " to finish",
+        90);
+    var result = view.commandRuns().history(site, operation).getLast();
+    assertTrue(
+        result.succeeded(), () -> result.report() == null ? operation : result.report().summary());
+    return result;
+  }
+
+  private static void awaitCurrent(WorkspaceView view, String plan) throws Exception {
+    assertNotNull(plan);
+    awaitState(
+        () ->
+            plan.equals(view.currentDesignPlan().id())
+                && view.planOutOfDateSentence(plan).isBlank()
+                && planNote(view).equals(PlanDesignMatch.CONFIRMED.note()),
+        "the plan to match the saved inputs",
+        60);
+  }
+
+  private static void assertUndoStatus(WorkspaceView view, String plan, Theme theme)
+      throws Exception {
+    awaitState(
+        () -> named(view.view3dPane().renders(), "renderImageSize").isEnabled(),
+        "the saved render to be visible with the stale plan warning",
+        15);
+    onEdt(() -> {
+      assertNull(view.currentDesignPlan().id());
+      assertEquals(SOLVE_STEP, view.currentDesignPlan().text());
+      assertEquals(PlanDesignMatch.CHANGED.note(), planNote(view));
+      assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
+      var savedApply = (JButton) named(view.planPane(), "applyPlan");
+      assertTrue(savedApply.isEnabled(), "The saved plan remains available for deliberate review.");
+      assertTrue(view.planOutOfDateSentence(plan).contains("changed"));
+      String summary = ((JTextArea) named(view.planPane(), "selectedPlanSnapshotLine")).getText();
+      assertTrue(summary.contains(SOLVE_STEP), summary);
+      assertTrue(summary.contains("Apply opens a review for this saved plan."), summary);
+      assertTrue(rowName((JList<?>) named(view.planPane(), "planRecords")).contains("Out of date"));
+      ((AbstractButton) named(view.planPane(), "planDetailsDisclosure")).doClick(0);
+      screenshot(view, theme);
+      return null;
+    });
+  }
+
+  private static String planNote(WorkspaceView view) {
+    return ((JTextArea) named(view.planPane(), "selectedPlanDesign")).getText();
+  }
+
+  private static <E> String rowName(JList<E> list) {
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, true, false)
+        .getAccessibleContext()
+        .getAccessibleName();
+  }
+
+  private static void screenshot(WorkspaceView view, Theme theme) throws Exception {
+    view.setSize(1440, 900);
+    layout(view);
+    var image = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      view.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    var output = Files.createDirectories(Path.of(System.getProperty("studio.screenshots")));
+    ImageIO.write(
+        image, "png", output.resolve("plan-freshness-undo-" + theme.id() + ".png").toFile());
+  }
+
+  private static void layout(Container root) {
+    root.doLayout();
+    for (var component : root.getComponents())
+      if (component instanceof Container child) layout(child);
+  }
+
+  private static Solution solution(Path site) throws Exception {
+    return new Solution(
+        Files.readAllBytes(site.resolve(SOLVED)), Files.readAllBytes(site.resolve(GROUND)));
+  }
+
+  private record Solution(byte[] solved, byte[] ground) {
+    void assertRestored(Path site) throws Exception {
+      assertArrayEquals(solved, Files.readAllBytes(site.resolve(SOLVED)));
+      assertArrayEquals(ground, Files.readAllBytes(site.resolve(GROUND)));
+    }
+  }
+}

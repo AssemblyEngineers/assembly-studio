@@ -20,6 +20,8 @@ public final class SiteArtifacts {
   ///   stored dump's content hash), in the same form, or null
   /// @param model the model hash of the design the plan was made from (`model`), in the same form,
   ///   or null. Two plans with the same one were made from the same design.
+  /// @param designInputs the validated manifest's identity and dependency list, or null when no
+  ///   supported manifest could be read
   /// @param stages how many stages a plan made with `--stage` has (`stages.json`), or null for a
   ///   plan made without, or one whose stages could not be read
   /// @param applied whether finished Apply receipts hold the plan in the world on the server the
@@ -33,7 +35,31 @@ public final class SiteArtifacts {
       String registry,
       String dimension,
       String model,
-      Integer stages) {
+      Integer stages,
+      PlanDesignInputs designInputs) {
+    public Plan(
+        String id,
+        Instant modified,
+        boolean applied,
+        boolean clearOfBlockingFindings,
+        String snapshot,
+        String registry,
+        String dimension,
+        String model,
+        Integer stages) {
+      this(
+          id,
+          modified,
+          applied,
+          clearOfBlockingFindings,
+          snapshot,
+          registry,
+          dimension,
+          model,
+          stages,
+          null);
+    }
+
     public Plan(String id, Instant modified, boolean applied, boolean clearOfBlockingFindings) {
       this(id, modified, applied, clearOfBlockingFindings, null, null, null, null, null);
     }
@@ -178,7 +204,8 @@ public final class SiteArtifacts {
               read.registry(),
               read.dimension(),
               read.model(),
-              read.stages()));
+              read.stages(),
+              read.designInputs()));
     }
     plans.sort(Comparator.comparing(Plan::modified).reversed().thenComparing(Plan::id));
     return new Snapshot(plans, receipts, server);
@@ -243,25 +270,41 @@ public final class SiteArtifacts {
   private static Plan plan(Path manifest, String id, boolean applied) {
     var modified = modified(manifest);
     try {
-      if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
-          && ArtifactJson.parse(ArtifactJson.read(manifest)) instanceof Map<?, ?> map
-          && id.equals(map.get("plan_id")))
-        return new Plan(
-            id,
-            modified,
-            applied,
-            Boolean.FALSE.equals(map.get("blocking")),
-            digest(map.get("info") instanceof Map<?, ?> info ? info.get("snapshot") : null),
-            digest(map.get("files") instanceof Map<?, ?> files ? files.get("registry.json") : null),
-            map.get("dimension") instanceof String dimension ? dimension : null,
-            digest(map.get("model")),
-            map.get("files") instanceof Map<?, ?> files && files.containsKey("stages.json")
-                ? stages(manifest.resolveSibling("stages.json"))
-                : null);
+      if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+        String text = ArtifactJson.read(manifest);
+        if (ArtifactJson.parse(text) instanceof Map<?, ?> map && id.equals(map.get("plan_id")))
+          return catalogPlan(manifest, id, applied, modified, text, map);
+      }
     } catch (IOException | IllegalArgumentException | SecurityException invalid) {
       // A manifest that cannot be read says nothing of the plan.
     }
     return new Plan(id, modified, applied, false);
+  }
+
+  private static Plan catalogPlan(
+      Path manifest, String id, boolean applied, Instant modified, String text, Map<?, ?> map) {
+    var files = map.get("files") instanceof Map<?, ?> listed ? listed : Map.of();
+    var info = map.get("info") instanceof Map<?, ?> recorded ? recorded : Map.of();
+    return new Plan(
+        id,
+        modified,
+        applied,
+        Boolean.FALSE.equals(map.get("blocking")),
+        digest(info.get("snapshot")),
+        digest(files.get("registry.json")),
+        map.get("dimension") instanceof String dimension ? dimension : null,
+        digest(map.get("model")),
+        files.containsKey("stages.json") ? stages(manifest.resolveSibling("stages.json")) : null,
+        designInputs(text, map));
+  }
+
+  private static PlanDesignInputs designInputs(String text, Map<?, ?> map) {
+    try {
+      return PlanDesignInputs.fromManifest(text, map);
+    } catch (IllegalArgumentException unsupported) {
+      // Browsing still shows the artifact; its dependency list cannot establish freshness.
+      return null;
+    }
   }
 
   /// How many stages a plan's `stages.json` lists, or null when it can't be read.

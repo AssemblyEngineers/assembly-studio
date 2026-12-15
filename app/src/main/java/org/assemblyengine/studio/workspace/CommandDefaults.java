@@ -161,15 +161,7 @@ record CommandDefaults(
         ServerChoices.initial(site, preferences, state),
         new Regions(region, state.regions()),
         LocalFiles.read(site, preferences),
-        labels(
-            site,
-            stored,
-            plans,
-            receipts,
-            completedApplies,
-            state.planned(),
-            planDetails.made(),
-            used));
+        labels(site, stored, plans, receipts, completedApplies, planDetails.evidence(), used));
   }
 
   private static String selector(LanguageContext.Input input) {
@@ -180,11 +172,11 @@ record CommandDefaults(
   record PlanDetails(
       Map<String, List<String>> views,
       Map<String, List<SavedRender>> renders,
-      Map<String, CommandFlow.Inputs> made) {
+      Map<String, PlanLabel> evidence) {
     PlanDetails {
       views = copyLists(views);
       renders = copyLists(renders);
-      made = Map.copyOf(made);
+      evidence = Map.copyOf(evidence);
     }
 
     private static <T> Map<String, List<T>> copyLists(Map<String, List<T>> source) {
@@ -200,29 +192,28 @@ record CommandDefaults(
         Path site, List<String> plans, SiteState.Planned confirmation, boolean includeRenders) {
       var views = new LinkedHashMap<String, List<String>>();
       var renders = new LinkedHashMap<String, List<SavedRender>>();
-      var made = new LinkedHashMap<String, CommandFlow.Inputs>();
+      var evidence = new LinkedHashMap<String, PlanLabel>();
       for (var plan : plans) {
-        var manifest = PlanInspection.inspect(site, plan).manifest();
+        var inspected = PlanInspection.inspect(site, plan);
+        var manifest = inspected.manifest();
         if (manifest != null) {
           views.put(plan, manifest.views());
-          var recorded = manifest.provenance();
-          made.put(
-              plan,
-              CommandFlowFacts.lastMadeFrom(
-                  new SiteArtifacts.Plan(
-                      plan,
-                      SiteArtifacts.planModified(site, plan),
-                      false,
-                      false,
-                      SiteArtifacts.digest(recorded.snapshot()),
-                      SiteArtifacts.digest(recorded.registry())),
-                  confirmation));
+          var modified = SiteArtifacts.planModified(site, plan);
+          var provenance = PlanProvenance.fromInspection(plan, modified, inspected);
+          var confirmed = provenance.confirmation(confirmation);
+          var date =
+              confirmed == null
+                  ? ArtifactDate.fileTime(modified)
+                  : ArtifactDate.plan(plan, modified, confirmed).label();
+          evidence.put(plan, new PlanLabel(date, provenance.lastMadeFrom(confirmation)));
         }
         if (includeRenders) renders.put(plan, SavedRender.listed(site, plan));
       }
-      return new PlanDetails(views, renders, made);
+      return new PlanDetails(views, renders, evidence);
     }
   }
+
+  record PlanLabel(String date, CommandFlow.Inputs made) {}
 
   static String choose(List<String> available, String... preferred) {
     for (var value : preferred) if (value != null && available.contains(value)) return value;
@@ -249,8 +240,7 @@ record CommandDefaults(
       List<String> plans,
       List<String> receipts,
       List<ReceiptStoreInspection.Receipt> completedApplies,
-      SiteState.Planned confirmation,
-      Map<String, CommandFlow.Inputs> made,
+      Map<String, PlanLabel> evidence,
       CommandFlow.Inputs used) {
     var labels = new LinkedHashMap<String, String>();
     for (var snapshot : stored.snapshots())
@@ -272,16 +262,17 @@ record CommandDefaults(
             .collect(Collectors.toSet());
     for (var id : plans) {
       boolean applied = appliedPlans.contains(id);
+      var label = evidence.get(id);
       labels.put(
           id,
-          (confirmation != null && confirmation.planId().equals(id)
-                  ? ArtifactDate.plan(id, null, confirmation).label()
-                  : modified(site.resolve(".ae/plans").resolve(id).resolve("manifest.json")))
+          (label == null
+                  ? modified(site.resolve(".ae/plans").resolve(id).resolve("manifest.json"))
+                  : label.date())
               + " · "
               + shortId(id)
               + " · "
               + (applied ? APPLY_RECORDED : NO_COMPLETED_APPLY)
-              + olderInputs(stored, made.get(id), used));
+              + olderInputs(stored, label == null ? null : label.made(), used));
     }
     for (var id : receipts)
       labels.put(

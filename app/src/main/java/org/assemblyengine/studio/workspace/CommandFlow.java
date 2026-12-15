@@ -1,7 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
-import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 
 /// The toolbar offers only the actions useful for the current design.
@@ -64,31 +64,19 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
       List<StoredInputs.Stored> snapshots,
       boolean registry,
       String newestPlan,
-      Instant planTime,
-      Instant designTime,
       boolean applied,
-      Boolean confirmedCurrent,
-      Inputs planInputs) {
-    static final Facts EMPTY =
-        new Facts(List.of(), false, null, Instant.MIN, Instant.MIN, false, null, Inputs.UNKNOWN);
+      Inputs planInputs,
+      Map<String, PlanDesignMatch> designs) {
+    static final Facts EMPTY = new Facts(List.of(), false, null, false, Inputs.UNKNOWN, Map.of());
 
-    Facts(
-        List<StoredInputs.Stored> snapshots,
-        boolean registry,
-        String newestPlan,
-        Instant planTime,
-        Instant designTime,
-        boolean applied,
-        Boolean confirmedCurrent) {
-      this(
-          snapshots,
-          registry,
-          newestPlan,
-          planTime,
-          designTime,
-          applied,
-          confirmedCurrent,
-          Inputs.UNKNOWN);
+    PlanDesignMatch design(String plan) {
+      return plan == null
+          ? PlanDesignMatch.UNKNOWN
+          : designs.getOrDefault(plan, PlanDesignMatch.UNKNOWN);
+    }
+
+    Facts withoutDesignEvidence() {
+      return new Facts(snapshots, registry, newestPlan, applied, planInputs, Map.of());
     }
   }
 
@@ -123,10 +111,6 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
 
   /// Whether the newest plan was made from the design as it is saved now.
   static boolean designCurrent(Facts facts, boolean dirty) {
-    return facts.newestPlan() != null
-        && !dirty
-        && (facts.confirmedCurrent() != null
-            ? facts.confirmedCurrent()
-            : !facts.planTime().isBefore(facts.designTime()));
+    return !dirty && facts.design(facts.newestPlan()).current();
   }
 }

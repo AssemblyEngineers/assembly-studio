@@ -26,16 +26,7 @@ class OlderPlanDesignTest {
   @TempDir Path site;
 
   private void plan(String id, String model, Instant modified) throws Exception {
-    var directory = Files.createDirectories(site.resolve(".ae/plans/" + id));
-    var manifest = directory.resolve("manifest.json");
-    Files.writeString(
-        manifest,
-        "{\"blocking\":false,\"dimension\":\"minecraft:overworld\",\"model\":\"sha256:"
-            + model
-            + "\",\"plan_id\":\""
-            + id
-            + "\"}");
-    Files.setLastModifiedTime(manifest, FileTime.from(modified));
+    PlanConfirmationTest.writeManifest(site, id, "a".repeat(64), model, null, modified);
   }
 
   /// What the render notice decides for the older plan, read from the files as a restarted Studio

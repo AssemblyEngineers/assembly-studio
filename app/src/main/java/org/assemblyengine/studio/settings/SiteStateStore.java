@@ -237,15 +237,19 @@ public final class SiteStateStore {
   private static SiteState.Planned planned(Object value) {
     if (!(value instanceof Map<?, ?> map)
         || !(map.get("planId") instanceof String id)
-        || !(map.get("designFingerprint") instanceof String fingerprint)
+        || (map.containsKey("designFingerprint")
+            && !(map.get("designFingerprint") instanceof String))
+        || (map.containsKey("manifestFingerprint")
+            && !(map.get("manifestFingerprint") instanceof String))
         || !(map.get("createdAt") instanceof Long time)) return null;
     try {
       return new SiteState.Planned(
           id,
-          fingerprint,
+          (String) map.get("designFingerprint"),
           time,
           map.get("snapshot") instanceof String snapshot ? snapshot : null,
-          map.get("registry") instanceof String registry ? registry : null);
+          map.get("registry") instanceof String registry ? registry : null,
+          (String) map.get("manifestFingerprint"));
     } catch (IllegalArgumentException invalid) {
       return null;
     }
@@ -537,16 +541,7 @@ public final class SiteStateStore {
     }
     top.putAll(viewFields(state, true));
     top.put("tabs", tabFields(state.tabs()));
-    if (state.planned() != null) {
-      var planned = state.planned();
-      var saved = new LinkedHashMap<String, Object>();
-      saved.put("planId", planned.planId());
-      saved.put("designFingerprint", planned.designFingerprint());
-      saved.put("createdAt", planned.createdAt());
-      if (planned.snapshot() != null) saved.put("snapshot", planned.snapshot());
-      if (planned.registry() != null) saved.put("registry", planned.registry());
-      top.put("planned", saved);
-    }
+    if (state.planned() != null) top.put("planned", plannedFields(state.planned()));
     if (!state.dates().isEmpty()) {
       var dates = new LinkedHashMap<String, Object>();
       state
@@ -570,6 +565,19 @@ public final class SiteStateStore {
     var out = new StringBuilder();
     write(out, top, 0);
     return out.append('\n').toString();
+  }
+
+  private static Map<String, Object> plannedFields(SiteState.Planned planned) {
+    var saved = new LinkedHashMap<String, Object>();
+    saved.put("planId", planned.planId());
+    if (planned.designFingerprint() != null)
+      saved.put("designFingerprint", planned.designFingerprint());
+    saved.put("createdAt", planned.createdAt());
+    if (planned.snapshot() != null) saved.put("snapshot", planned.snapshot());
+    if (planned.registry() != null) saved.put("registry", planned.registry());
+    if (planned.manifestFingerprint() != null)
+      saved.put("manifestFingerprint", planned.manifestFingerprint());
+    return saved;
   }
 
   private static Map<String, Object> tabFields(SiteState.Tabs state) {

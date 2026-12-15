@@ -16,6 +16,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -176,7 +177,7 @@ class PlanSnapshotLineTest {
     var planned = new CommandFlow.Inputs(MADE_FROM, LIST);
     var facts =
         new CommandFlow.Facts(
-            stored, true, "p-49bcd844612d72ac", Instant.now(), Instant.MIN, false, true, planned);
+            stored, true, PLAN, false, planned, Map.of(PLAN, PlanDesignMatch.CONFIRMED));
     var apply = List.of(CommandFlow.RENDER, CommandFlow.APPLY);
     var plan = List.of(CommandFlow.PLAN);
     assertEquals(apply, new CommandFlow(facts, planned, Activity.READY, Design.SAVED).next());
@@ -204,11 +205,11 @@ class PlanSnapshotLineTest {
     // which side is not, and what would make it known.
     var unknown = CommandFlow.Inputs.UNKNOWN;
     assertEquals(
-        "The design, world snapshot and block list have not changed since the last plan.",
-        PlanFreshness.currentReason(planned, planned, true));
+        PlanFreshness.PLAN_IS_CURRENT, PlanFreshness.currentReason(planned, planned, true));
     for (var used : List.of(unknown, new CommandFlow.Inputs(MADE_FROM, null))) {
       String open = PlanFreshness.currentReason(planned, used, true);
-      assertTrue(open.startsWith("The design has not changed since the last plan. Studio does"));
+      assertTrue(
+          open.startsWith("The saved design inputs match the last Create plan. Studio does"));
       assertTrue(
           open.endsWith("Use Change world snapshot… and Change block list… to choose them."), open);
       assertTrue(
@@ -395,7 +396,10 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() -> view.run("go.newest-plan"));
       awaitLine(view, recorded + " " + confirmed);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
+        assertEquals(
+            PlanDesignMatch.LEGACY_SOURCE.note()
+                + " It uses the site's world snapshot and block list.",
+            view.unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view.toolbarCommands());
         assertFalse(find(view, "selectedPlanAgain").getParent().isVisible());
         assertEquals(
@@ -458,7 +462,7 @@ class PlanSnapshotLineTest {
       awaitLine(view[0], plain);
       // The design is as it was when the plan was made, and so is everything else.
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
         view[0].view3dPane().renders().showPlan(PLAN);
       });
@@ -509,7 +513,7 @@ class PlanSnapshotLineTest {
       list.set(LIST);
       listeners.forEach(Runnable::run);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
       });
     } finally {
@@ -518,12 +522,14 @@ class PlanSnapshotLineTest {
   }
 
   private static void assertSiteInputsUnknown(WorkspaceView view) {
-    assertEquals(PlanFreshness.SITE_INPUTS_UNKNOWN, view.unavailableReason(CommandFlow.PLAN));
+    String reason = view.unavailableReason(CommandFlow.PLAN);
+    assertTrue(reason.startsWith(PlanDesignMatch.DATES.note()), reason);
+    assertTrue(reason.contains("cannot tell whether they changed"), reason);
     assertEquals("", view.planOutOfDateSentence(PLAN));
     assertFalse(view.primaryCommand(CommandFlow.PLAN));
     assertTrue(((JButton) find(view.planPane(), "applyPlan")).isEnabled());
     view.run(CommandFlow.PLAN);
-    assertEquals(PlanFreshness.SITE_INPUTS_UNKNOWN, view.statusBar().message());
+    assertEquals(reason, view.statusBar().message());
   }
 
   /// Each case modifies an independent copy of the plan and its stored inputs.
@@ -707,7 +713,7 @@ class PlanSnapshotLineTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view.unavailableReason("plan.again"));
         var rows = (javax.swing.JList<?>) find(view, "planRecords");
         assertEquals(2, rows.getModel().getSize());
         rows.setSelectedIndex(1);

@@ -1,9 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
@@ -27,53 +26,23 @@ final class CommandFlowFacts {
       Path site, List<Path> designs, SiteArtifacts.Snapshot artifacts, SiteState.Planned confirmed)
       throws IOException {
     var stored = StoredInputs.list(site);
-    Instant designTime = Instant.MIN;
-    for (Path design : designs) {
-      Path file = design.isAbsolute() ? design : site.resolve(design);
-      if (Files.isRegularFile(file)) {
-        Instant modified = Files.getLastModifiedTime(file).toInstant();
-        if (modified.isAfter(designTime)) designTime = modified;
-      }
-    }
-    boolean matches = false;
-    if (confirmed != null) {
-      try {
-        matches = confirmed.designFingerprint().equals(DesignFingerprint.read(site, designs));
-      } catch (IOException | SecurityException unreadable) {
-        // Never keep an unreadable or deleted design marked current.
-      }
-    }
-    var plan = artifacts.plans().isEmpty() ? null : artifacts.plans().getFirst();
-    if (matches) {
-      plan =
-          artifacts.plans().stream()
-              .filter(candidate -> candidate.id().equals(confirmed.planId()))
-              .findFirst()
-              .orElse(plan);
-    }
-    String id = plan == null ? null : plan.id();
-    Boolean confirmedCurrent = confirmed != null && confirmed.planId().equals(id) ? matches : null;
-    boolean applied = plan != null && plan.applied();
+    var designMatches = PlanDesignMatches.read(site, designs, artifacts.plans(), confirmed);
+    var plan = designMatches.preferred();
     return new CommandFlow.Facts(
         stored.snapshots().stream()
             .sorted(
-                java.util.Comparator.comparing(StoredInputs.Stored::modified)
+                Comparator.comparing(StoredInputs.Stored::modified)
                     .reversed()
                     .thenComparing(StoredInputs.Stored::digest))
             .toList(),
         !stored.registries().isEmpty(),
         plan == null ? null : plan.id(),
-        plan == null ? Instant.MIN : plan.modified(),
-        designTime,
-        applied,
-        confirmedCurrent,
-        lastMadeFrom(plan, confirmed));
+        plan != null && plan.applied(),
+        lastMadeFrom(plan, confirmed),
+        designMatches.matches());
   }
 
-  /// The confirmation that says something of `plan`, or null: Studio ran Create plan and got this
-  /// plan, and the manifest has not been written since. A manifest newer than the confirmation was
-  /// written by a later run, so what it records is the later word and the confirmation is passed
-  /// over.
+  /// The confirmation for this generation, or null when the manifest has newer evidence.
   static SiteState.Planned confirmation(SiteArtifacts.Plan plan, SiteState.Planned confirmed) {
     return plan == null ? null : PlanProvenance.fromCatalog(plan).confirmation(confirmed);
   }

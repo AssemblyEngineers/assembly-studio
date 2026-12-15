@@ -11,17 +11,27 @@ record PlanOutOfDate(String row, String brief, String sentence, boolean design, 
   static final PlanOutOfDate DESIGN =
       new PlanOutOfDate(OUT_OF_DATE, "Design changed", RenderPanel.DESIGN_CHANGED, true, false);
 
+  static PlanOutOfDate unchecked(String reason) {
+    return new PlanOutOfDate(
+        "Design match not checked", "Design match not checked", reason, true, false);
+  }
+
   /// A plan made from inputs the site no longer uses, and of another design when `design` is true.
   ///
   /// @param inputsBrief a few words for what the site uses now, such as "World snapshot changed"
   /// @param inputsSentence the same in full
   static PlanOutOfDate of(
       boolean design, String inputsBrief, String inputsSentence, String inputsNote) {
-    return design
+    return of(design ? DESIGN : null, inputsBrief, inputsSentence, inputsNote);
+  }
+
+  static PlanOutOfDate of(
+      PlanOutOfDate design, String inputsBrief, String inputsSentence, String inputsNote) {
+    return design != null
         ? new PlanOutOfDate(
-            OUT_OF_DATE,
-            "Design and " + Character.toLowerCase(inputsBrief.charAt(0)) + inputsBrief.substring(1),
-            joined(inputsSentence),
+            design.row(),
+            designAndInputs(design, inputsBrief),
+            design == DESIGN ? joined(inputsSentence) : design.sentence() + " " + inputsSentence,
             true,
             true)
         : new PlanOutOfDate(
@@ -30,6 +40,12 @@ record PlanOutOfDate(String row, String brief, String sentence, boolean design, 
             inputsSentence,
             false,
             true);
+  }
+
+  private static String designAndInputs(PlanOutOfDate design, String inputsBrief) {
+    return design == DESIGN
+        ? "Design and " + Character.toLowerCase(inputsBrief.charAt(0)) + inputsBrief.substring(1)
+        : inputsBrief;
   }
 
   // The design's sentence and the inputs' as one, so "this plan" is said once: "The design changed

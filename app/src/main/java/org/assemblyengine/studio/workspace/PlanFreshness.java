@@ -1,12 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
-import java.util.Objects;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
 
-/// Observations from one site refresh. The newest plan can be confirmed by a matching design
-/// fingerprint. For an older one, prefer model identity over modification time when available.
+/// One comparison of saved design evidence and the site's chosen world inputs.
 record PlanFreshness(
     CommandFlow.Facts facts,
     SiteArtifacts.Snapshot catalog,
@@ -14,8 +12,12 @@ record PlanFreshness(
     CommandFlow.Inputs used) {
 
   static final String PLAN_IS_CURRENT =
-      "The design, world snapshot and block list have not changed since the last plan.";
-  private static final String DESIGN_IS_CURRENT = "The design has not changed since the last plan.";
+      "The saved design inputs, world snapshot and block list match the last Create plan.";
+  static final String PLAN_DATES_CURRENT =
+      "File dates show no saved design inputs newer than this plan."
+          + " It uses the site's world snapshot and block list.";
+  private static final String DESIGN_IS_CURRENT =
+      "The saved design inputs match the last Create plan.";
   static final String SITE_INPUTS_UNKNOWN =
       DESIGN_IS_CURRENT
           + " Studio does not know which world snapshot and block list the site uses, so it"
@@ -35,15 +37,19 @@ record PlanFreshness(
   }
 
   PlanOutOfDate compare(String id, boolean dirty) {
-    if (id == null) return null;
-    boolean newest = id.equals(facts.newestPlan());
-    var made = newest ? facts.planInputs() : CommandFlowFacts.lastMadeFrom(plan(id), confirmed);
-    boolean changed = dirty || designChanged(id, newest);
-    if (!made.differFrom(used)) return changed ? PlanOutOfDate.DESIGN : null;
+    if (id == null || facts.newestPlan() == null) return null;
+    var saved = plan(id);
+    if (saved == null) return null;
+    var made =
+        id.equals(facts.newestPlan())
+            ? facts.planInputs()
+            : CommandFlowFacts.lastMadeFrom(saved, confirmed);
+    var issue = designIssue(id, dirty);
+    if (!made.differFrom(used)) return issue;
     var before = snapshot(made.snapshot());
     var now = snapshot(used.snapshot());
     return PlanOutOfDate.of(
-        changed,
+        issue,
         made.otherSnapshot(used) ? "World snapshot changed" : "Block list changed",
         SnapshotAge.outOfDate(made, before, used, now),
         SnapshotAge.rowNote(made, before, used, now));
@@ -53,8 +59,46 @@ record PlanFreshness(
     return CommandFlow.current(facts, dirty, used) ? facts.newestPlan() : null;
   }
 
+  /// The current design can have a pending step while a saved plan is still open for review.
+  record CurrentDesignPlan(String id, String text, String nextAction) {}
+
+  CurrentDesignPlan currentDesign(boolean dirty, boolean trusted, String pendingSolve) {
+    if (pendingSolve != null) return new CurrentDesignPlan(null, pendingSolve, null);
+    var current = currentPlan(dirty);
+    if (current == null) return null;
+    var reason = createRefusal(dirty, trusted);
+    return new CurrentDesignPlan(
+        current, reason == null ? designNote(current, dirty) : reason, null);
+  }
+
+  CurrentDesignPlan nextDesignPlan(boolean dirty, String blocked, String action) {
+    if (blocked != null) return new CurrentDesignPlan(null, blocked, null);
+    if (dirty) return new CurrentDesignPlan(null, "Save the design before creating a plan.", null);
+    var newest = facts.newestPlan();
+    var note = newest == null ? "" : designNote(newest, false) + " ";
+    return new CurrentDesignPlan(null, note + nextStep(action), action);
+  }
+
+  private static String nextStep(String action) {
+    if (CommandFlow.FETCH.equals(action)) return "Fetch a world snapshot and block list first.";
+    if (CommandFlow.PLAN.equals(action)) return "Create a plan for the current design.";
+    if (CommandFlow.NEW_DESIGN.equals(action)) return "Add a design file before creating a plan.";
+    return "No plan is ready for the current design.";
+  }
+
   String createRefusal(boolean dirty, boolean trusted) {
-    return currentPlan(dirty) == null ? null : currentReason(facts.planInputs(), used, trusted);
+    var id = currentPlan(dirty);
+    if (id == null) return null;
+    var match = facts.design(id);
+    if (match == PlanDesignMatch.CONFIRMED) return currentReason(facts.planInputs(), used, trusted);
+    if (!used.complete()) {
+      var reason = trusted ? SITE_INPUTS_UNKNOWN : SITE_INPUTS_NEED_TRUST;
+      return match.note() + reason.substring(DESIGN_IS_CURRENT.length());
+    }
+    if (!facts.planInputs().complete()) return null;
+    return match == PlanDesignMatch.DATES
+        ? PLAN_DATES_CURRENT
+        : match.note() + " It uses the site's world snapshot and block list.";
   }
 
   /// An unknown site input leaves Studio unable to say what changed. With both site inputs known,
@@ -81,10 +125,11 @@ record PlanFreshness(
   SnapshotSummary snapshotSummary(PlanProvenance displayed, boolean dirty) {
     var made = displayed.lastMadeFrom(confirmed);
     boolean changed = made.differFrom(used);
-    var newest = changed ? currentPlan(dirty) : null;
+    var issue = designIssue(displayed.id(), dirty);
+    var newest = changed || issue != null ? currentPlan(dirty) : null;
     boolean covered = newest != null && !newest.equals(displayed.id());
     String text =
-        PlanOutOfDate.summary(compare(displayed.id(), dirty), changed)
+        (issue == null ? "" : issue.sentence() + " ")
             + SnapshotAge.planLine(
                 snapshot(displayed.recorded().snapshot()),
                 SnapshotAge.confirmation(displayed, confirmed, used),
@@ -94,7 +139,8 @@ record PlanFreshness(
                 snapshot(used.snapshot()),
                 covered ? CommandDefaults.shortId(newest) : null);
     return new SnapshotSummary(
-        text, covered ? "go.newest-plan" : changed ? CommandFlow.PLAN : null);
+        text.stripTrailing(),
+        covered ? "go.newest-plan" : changed || issue != null ? CommandFlow.PLAN : null);
   }
 
   record SnapshotSummary(String text, String action) {
@@ -105,17 +151,9 @@ record PlanFreshness(
     }
   }
 
-  private boolean designChanged(String id, boolean newest) {
-    boolean current = CommandFlow.designCurrent(facts, false);
-    if (newest) return !current;
-    // Saving an edit and undoing it advances the modification time without changing the design.
-    var older = plan(id);
-    if (older == null) return false;
-    var latest = plan(facts.newestPlan());
-    if (current && latest != null && latest.model() != null && older.model() != null) {
-      return !older.model().equals(latest.model());
-    }
-    return older.modified().isBefore(facts.designTime());
+  private PlanOutOfDate designIssue(String id, boolean dirty) {
+    if (dirty) return PlanOutOfDate.DESIGN;
+    return facts.newestPlan() == null ? null : facts.design(id).issue();
   }
 
   private StoredInputs.Stored snapshot(String selector) {
@@ -123,13 +161,7 @@ record PlanFreshness(
   }
 
   String designNote(String id, boolean dirty) {
-    if (!Objects.equals(id, facts.newestPlan()))
-      return "Studio hasn’t checked this plan against the current design.";
     if (dirty) return "The design has unsaved changes.";
-    if (Boolean.TRUE.equals(facts.confirmedCurrent()))
-      return "Matches the design from the last Create plan.";
-    return CommandFlow.designCurrent(facts, false)
-        ? "No newer design file found."
-        : "This plan may not match the current design.";
+    return facts.design(id).note();
   }
 }
