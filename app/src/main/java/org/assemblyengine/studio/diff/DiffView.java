@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -217,6 +218,85 @@ public final class DiffView extends StudioPanel {
     }
     goTo(index);
     return true;
+  }
+
+  /// The 1-based line in the after text for the caret, or for the first change before the reader
+  /// has moved it. Removed rows use the next surviving line, or the last line at end of file. A
+  /// different file or a deleted file has no destination in this comparison.
+  public OptionalInt afterLine(String file) {
+    if (!fileName.equals(file) || state == State.DELETED) return OptionalInt.empty();
+    int anchor =
+        touched ? caretRow() : diff.changes().isEmpty() ? 0 : diff.changes().getFirst().start();
+    var rows = diff.rows();
+    for (int i = anchor; i < rows.size(); i++) {
+      int number = rows.get(i).afterNumber();
+      if (number > 0) return OptionalInt.of(number);
+    }
+    for (int i = anchor - 1; i >= 0; i--) {
+      int number = rows.get(i).afterNumber();
+      if (number > 0) return OptionalInt.of(number);
+    }
+    return OptionalInt.of(1);
+  }
+
+  private int caretRow() {
+    int line = caretLine();
+    return switch (items.get(line)) {
+      case RowItem row -> row.row();
+      case FoldItem fold -> fold.fold().start();
+      // A note either follows its source row or represents the entire empty file.
+      case NoteItem _ -> line == 0 ? 0 : ((RowItem) items.get(line - 1)).row();
+    };
+  }
+
+  /// The source whose line numbers identify a place in the comparison.
+  public enum Side {
+    BEFORE,
+    AFTER
+  }
+
+  /// Reveals the first changed hunk in an inclusive, 1-based source range. If the range has no
+  /// changed line on that side, reveals its first line of context, expanding a fold if necessary.
+  public boolean revealLines(Side side, int first, int last) {
+    if (first < 1 || last < first) return false;
+    int context = -1;
+    var rows = diff.rows();
+    for (int index = 0; index < rows.size(); index++) {
+      var row = rows.get(index);
+      int number = side == Side.BEFORE ? row.beforeNumber() : row.afterNumber();
+      if (number > last) break;
+      if (number < first) continue;
+      if (row.kind() != TextDiff.Kind.CONTEXT) {
+        revealHunkAt(index);
+        return true;
+      }
+      if (context < 0) context = index;
+    }
+    if (context < 0) return false;
+    revealContext(context);
+    return true;
+  }
+
+  private void revealHunkAt(int row) {
+    var hunks = diff.changes();
+    for (int index = 0; index < hunks.size(); index++) {
+      if (row < hunks.get(index).end()) {
+        goTo(index);
+        return;
+      }
+    }
+    throw new IllegalStateException("No change contains diff row " + row);
+  }
+
+  private void revealContext(int row) {
+    int line = lineOfRow[row];
+    if (items.get(line) instanceof FoldItem fold) {
+      expanded.add(fold.fold().start());
+      rebuild(row);
+      line = lineOfRow[row];
+    }
+    area.setCaretPosition(lineStart(line));
+    scrollLines(line, line);
   }
 
   /// The view that has keyboard focus, or null when focus is not in a diff.
@@ -612,14 +692,17 @@ public final class DiffView extends StudioPanel {
     int end = endLine(change);
     touched = true;
     area.setCaretPosition(lineStart(start));
+    scrollLines(start, end);
+    updatePosition();
+  }
 
+  private void scrollLines(int start, int end) {
     int height = area.getLineHeight();
     int top = area.getInsets().top;
     int first = Math.max(0, start - SCROLL_MARGIN_LINES);
     int last = Math.min(items.size() - 1, end + SCROLL_MARGIN_LINES);
     area.scrollRectToVisible(
         new Rectangle(0, top + first * height, 1, (last - first + 1) * height));
-    updatePosition();
   }
 
   /// Finds the change the caret is in, and says where the reader is among the changes.

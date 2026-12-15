@@ -674,9 +674,12 @@ class ReviewPaneTest {
           ((javax.swing.JLabel) find(pane, "reviewCheckpoint"))
               .getText()
               .startsWith("Checkpoint 3 · Saved "));
-      // The first file is selected and its diff shown.
+      // The first file is ready when the reviewer opens Files.
       assertEquals("plots/east.ae", pane.fileList().getSelectedValue().path());
-      assertNotNull(pane.diffView());
+      assertNull(pane.checkpointComparison());
+      pane.tabs().setSelectedIndex(1);
+      assertSame(pane.diffView(), pane.checkpointComparison());
+      assertNull(find(pane, "reviewDiff"));
       assertTrue(pane.diffView().changeCount() > 0);
       pane.changeTree().select("platform_deck");
       assertEquals("platform_deck", pane.changeTree().selected().orElseThrow().element());
@@ -689,6 +692,7 @@ class ReviewPaneTest {
     onEdt(() -> {
       var pane = new ReviewPane(new Context(), new Heard());
       pane.showReview(demoReview(), ReviewPane.Source.CHECKPOINT);
+      pane.tabs().setSelectedIndex(1);
 
       pane.selectFile("plots/signal.ae");
       assertEquals(1, pane.diffView().changeCount());
@@ -696,8 +700,10 @@ class ReviewPaneTest {
       assertEquals(1, pane.diffView().changeCount());
       pane.selectFile("data/roads/curve.bin");
       assertNull(pane.diffView());
+      assertNull(find(pane, "reviewNoDiff"));
       assertTrue(
-          ((javax.swing.JTextArea) find(pane, "reviewNoDiff"))
+          ((javax.swing.JTextArea)
+                  find((java.awt.Container) pane.checkpointComparison(), "reviewNoDiff"))
               .getText()
               .contains("isn’t text, so Studio can’t show a line-by-line comparison."));
     });
@@ -852,6 +858,39 @@ class ReviewPaneTest {
   }
 
   @Test
+  void checkpointDefaultsToFilesAndKeepsAnExplicitTabWhenCellEvidenceArrives() throws Exception {
+    onEdt(() -> {
+      var pane = new ReviewPane(new Context(), new Heard());
+      pane.showNone(true);
+      assertEquals(
+          "Checkpoint saved", ((javax.swing.JLabel) find(pane, "reviewNoneTitle")).getText());
+      assertEquals("Review changes", ((JButton) find(pane, "reviewEmptyNext")).getText());
+      var review = demoReview();
+      String reason = "No world snapshot is chosen for design checks.";
+      pane.showReview(
+          review.withDesign(Optional.empty(), reason, Optional.empty()),
+          ReviewPane.Source.CHECKPOINT);
+      assertEquals(1, pane.tabs().getSelectedIndex());
+      assertSame(pane.diffView(), pane.checkpointComparison());
+      var note = (JTextComponent) find(pane, "reviewDesignNote");
+      assertEquals(reason, note.getText());
+      assertFalse(pane.changeTree().isVisible());
+      assertEquals(reason, pane.tabs().getToolTipTextAt(0));
+
+      pane.tabs().setSelectedIndex(0);
+      pane.showReview(review, ReviewPane.Source.CHECKPOINT);
+      assertEquals(0, pane.tabs().getSelectedIndex());
+      assertTrue(pane.changeTree().isVisible());
+      pane.showReview(
+          review.withDesign(Optional.empty(), reason, Optional.empty()),
+          ReviewPane.Source.CHECKPOINT);
+      assertEquals(0, pane.tabs().getSelectedIndex());
+      assertEquals(reason, note.getText());
+      assertFalse(pane.changeTree().isVisible());
+    });
+  }
+
+  @Test
   void theViewButtonsChooseTheViewAndAreOffWhenThereAreNoCellsToShow() throws Exception {
     onEdt(() -> {
       var heard = new Heard();
@@ -888,14 +927,12 @@ class ReviewPaneTest {
           "No design file has changed.",
           ((javax.swing.JLabel) find(pane, "reviewSummary")).getText());
       var files = (javax.swing.JButton) find(pane, "reviewFilesButton");
-      assertTrue(files.isVisible());
-      assertTrue(files.isEnabled());
-      files.doClick();
+      assertFalse(files.isVisible(), "The Files tab is the checkpoint's file navigator.");
       var engine = (javax.swing.JButton) find(pane, "reviewEngineSettings");
       assertTrue(engine.isVisible());
       assertTrue(engine.isEnabled());
       engine.doClick();
-      assertEquals(List.of("proposal.review-files", "engine.settings"), context.ran);
+      assertEquals(List.of("engine.settings"), context.ran);
     });
   }
 

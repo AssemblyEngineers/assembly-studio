@@ -3,11 +3,14 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Dimension;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,14 +29,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -43,6 +49,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -234,11 +241,11 @@ class ProposalWorkspaceTest {
 
   @Test
   void comparingASavedCheckpointOpensAReviewWithoutAgentControls() throws Exception {
-    assertFalse(statusText().contains("Proposal open"));
+    assertFalse(statusText().contains("Checkpoint review open"));
 
     startProposal();
 
-    assertTrue(statusText().contains("Proposal open"), statusText());
+    assertTrue(statusText().contains("Checkpoint review open"), statusText());
     var checkpoint = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
     assertTrue(checkpoint.hasDesignCells(), "the cells of the moment are kept");
     assertEquals(List.of("gate.ae", "plots/east.ae", "site.ae"), checkpoint.designFiles());
@@ -621,9 +628,337 @@ class ProposalWorkspaceTest {
     var design = ui(() -> pane.review().design()).orElseThrow();
     assertFalse(design.isEmpty());
     assertTrue(design.elements().stream().anyMatch(e -> e.name().equals("platform_deck")));
-    // The diff of the selected file is shown.
-    assertNotNull(ui(pane::diffView));
-    assertTrue(ui(() -> pane.diffView().changeCount()) > 0);
+    var split = ui(() -> view.dockHost().sizes());
+    run("proposal.review-files");
+    assertEquals(split, ui(() -> view.dockHost().sizes()));
+    assertTrue(ui(() -> view.editorPanel().comparing()));
+    assertNull(ui(() -> ExtensionUiFixture.named(pane, "reviewDiff")));
+    assertSame(ui(pane::diffView), ui(this::editorDiff));
+    assertTrue(ui(() -> editorDiff().changeCount()) > 0);
+  }
+
+  @Test
+  void checkpointComparisonKeysMoveFindAndPauseWithoutEditingTheWorkingFile() throws Exception {
+    openGateSource();
+    step("checkpoint.save");
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]") + "# Second change\n");
+    step("proposal.review");
+    awaitReviewedFiles("gate.ae");
+    assertTrue(ui(() -> view.editorPanel().comparing()));
+    run("proposal.review-files");
+
+    SwingUtilities.invokeAndWait(this::navigateAndPauseCheckpointComparison);
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+    assertTrue(ui(() -> reviewButton("resumeComparison").isVisible()));
+    SwingUtilities.invokeAndWait(() -> reviewButton("resumeComparison").doClick());
+    assertEquals(1, ui(() -> editorDiff().currentChange()));
+
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
+    until(() -> ui(() -> !view.editorPanel().comparing() && view.caretPlace().equals("gate.ae:5")));
+    assertTrue(ui(() -> view.editorPanel().selectedEditor().area().isEditable()));
+    assertFalse(ui(() -> view.editorPanel().dirty()));
+  }
+
+  private void navigateAndPauseCheckpointComparison() {
+    var diff = editorDiff();
+    var area = diffArea(diff);
+    assertFalse(area.isEditable());
+    assertTrue(area.getText().contains("[1, 1, 1]"));
+    assertTrue(area.getText().contains("[2, 2, 2]"));
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      focus.press(area, "diff.next-change");
+      focus.press(area, "diff.next-change");
+      assertEquals(2, diff.currentChange());
+      focus.press(area, "diff.prev-change");
+      assertEquals(1, diff.currentChange());
+      var text = area.getText();
+      focus.type(area, 'x');
+      assertEquals(text, area.getText());
+      assertEquals("This text cannot be edited.", view.unavailableReason("edit.delete"));
+
+      view.run("edit.find");
+      assertTrue(view.editorPanel().canSearch());
+      pressEscape(focus, area);
+      assertTrue(view.editorPanel().comparing(), "Escape closes Find first");
+      pressEscape(focus, area);
+    }
+  }
+
+  private static void pressEscape(DesignEditUndoTest.Focus focus, RSyntaxTextArea area) {
+    focus.redispatchEvent(
+        area,
+        new KeyEvent(
+            area, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void openSourceFollowsTheHunkAndFindMatchAndResumeKeepsTheCaret(boolean agent) throws Exception {
+    openGateSource();
+    var after = GATE.replace("[1, 1, 1]", "[2, 2, 2]") + "# Second change\n";
+    if (agent) {
+      var controller = view.proposals();
+      var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+      write("gate.ae", after);
+      ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    } else {
+      step("checkpoint.save");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(after));
+      saveOpenFiles();
+      step("proposal.review");
+    }
+    awaitReviewedFiles("gate.ae");
+    run("proposal.review-files");
+    var diff = ui(() -> mountedDiff(agent));
+    assertNotNull(diff);
+    int hunkCaret = ui(() -> findInComparison(diff, "# Second change", true));
+    openSourceAtLine(7);
+    run("proposal.review-files");
+    assertSame(diff, ui(() -> mountedDiff(agent)));
+    assertEquals(2, ui(diff::currentChange));
+    assertEquals(hunkCaret, ui(() -> diffArea(diff).getCaretPosition()));
+
+    int matchCaret = ui(() -> findInComparison(diff, "block rail", false));
+    openSourceAtLine(4);
+    run("proposal.review-files");
+    assertSame(diff, ui(() -> mountedDiff(agent)));
+    assertEquals(matchCaret, ui(() -> diffArea(diff).getCaretPosition()));
+    assertOpeningSourcePreservesAnUnsavedCaret();
+  }
+
+  private void assertOpeningSourcePreservesAnUnsavedCaret() throws Exception {
+    openSourceAtLine(4);
+    SwingUtilities.invokeAndWait(() -> {
+      var source = view.editorPanel().selectedEditor().area();
+      source.append("# Unsaved\n");
+      source.setCaretPosition(3);
+    });
+    run("proposal.review-files");
+    assertTrue(ui(() -> view.editorPanel().comparing()));
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+    assertEquals(3, ui(() -> view.editorPanel().selectedEditor().area().getCaretPosition()));
+    assertTrue(ui(() -> view.editorPanel().currentText().endsWith("# Unsaved\n")));
+    assertFalse(read("gate.ae").endsWith("# Unsaved\n"));
+  }
+
+  @Test
+  void openSourceInAHeldAgentReviewUsesTheWorkingCopyRatherThanAHistoricalLine() throws Exception {
+    openGateSource();
+    startAgentReview();
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    until(() -> reason("proposal.undo-accept") == null);
+    step("proposal.undo-accept");
+    until(() ->
+        ui(() -> view.proposals().proposal().reopened() && view.proposals().pane().showingAgent()));
+    run("proposal.review-files");
+    var diff = ui(() -> mountedDiff(true));
+    assertTrue(ui(diff::nextChange));
+    assertTrue(ui(() -> diff.afterLine("gate.ae").orElseThrow()) > 1);
+    openSourceAtLine(1);
+    assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
+  }
+
+  private int findInComparison(DiffView diff, String query, boolean moveToHunk) {
+    var area = diffArea(diff);
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      if (moveToHunk) {
+        focus.press(area, "diff.next-change");
+        focus.press(area, "diff.next-change");
+        assertEquals(2, diff.currentChange());
+      }
+      view.run("edit.find");
+      var search = (EditorSearch) ExtensionUiFixture.named(view.editorPanel(), "comparisonSearch");
+      assertTrue(search.isVisible());
+      search.setQuery(query);
+      assertTrue(search.find(true));
+      pressEscape(focus, area);
+      assertFalse(search.isVisible());
+      return area.getCaretPosition();
+    }
+  }
+
+  private void openSourceAtLine(int line) throws Exception {
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
+    until(() ->
+        ui(() -> !view.editorPanel().comparing() && view.caretPlace().equals("gate.ae:" + line)));
+  }
+
+  private DiffView mountedDiff(boolean agent) {
+    return (DiffView) ExtensionUiFixture.named(view.editorPanel(), agent ? "diff" : "reviewDiff");
+  }
+
+  private DiffView editorDiff() {
+    return mountedDiff(false);
+  }
+
+  private static RSyntaxTextArea diffArea(DiffView diff) {
+    for (var child : diff.getComponents())
+      if (child instanceof JScrollPane scroll)
+        return (RSyntaxTextArea) scroll.getViewport().getView();
+    throw new AssertionError("The comparison has no text viewport.");
+  }
+
+  private JButton reviewButton(String name) {
+    return (JButton) ExtensionUiFixture.named(view.proposals().pane(), name);
+  }
+
+  private JButton editorButton(String name) {
+    return (JButton) ExtensionUiFixture.named(view.editorPanel(), name);
+  }
+
+  @Test
+  void checkpointComparisonRefreshFollowsSavedFilesAndFallsBackWhenAFileNoLongerDiffers()
+      throws Exception {
+    openGateSource();
+    step("checkpoint.save");
+    var saved = GATE + "# Saved edit\n";
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(saved));
+    saveOpenFiles();
+    write("plots/east.ae", read("plots/east.ae") + "# Other saved edit\n");
+    step("proposal.review");
+    awaitReviewedFiles("gate.ae", "plots/east.ae");
+    run("proposal.review-files");
+    var first = ui(this::editorDiff);
+    assertNotNull(first);
+    assertTrue(ui(first::nextChange));
+    var previous =
+        ui(() -> {
+          var published = view.proposals().review();
+          view.run("proposal.refresh");
+          return published;
+        });
+    until(() -> ui(() -> view.proposals().review()) != previous);
+    assertSame(first, ui(this::editorDiff));
+    assertEquals(1, ui(first::currentChange));
+
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
+    until(() -> ui(() -> !view.editorPanel().comparing()));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# Unsaved edit\n"));
+    run("proposal.review-files");
+    assertSame(first, ui(this::editorDiff));
+    assertFalse(ui(() -> diffArea(first).getText().contains("Unsaved edit")));
+    assertEquals(ProposalController.SAVE_FIRST, reason("proposal.accept"));
+    run("proposal.refresh");
+    until(() -> ui(() -> view.view3dPane().readoutText().contains("unsaved edits")));
+    SwingUtilities.invokeAndWait(() -> view.proposals().pane().chooseView(ReviewView.BEFORE));
+    assertEquals(ReviewView.BEFORE, ui(() -> view.proposals().pane().view()));
+    assertTrue(ui(() -> view.view3dPane().readoutText().contains("unsaved edits")));
+
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
+    until(() -> ui(() -> !view.editorPanel().comparing()));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(GATE));
+    saveOpenFiles();
+    run("proposal.refresh");
+    awaitReviewedFiles("plots/east.ae");
+    run("proposal.review-files");
+    assertEquals("plots/east.ae", ui(() -> view.proposals().pane().checkpointFile().path()));
+    assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Other saved edit")));
+  }
+
+  /// Wait for the saved comparison to publish. A refresh read does not reserve a write.
+  private void awaitReviewedFiles(String... paths) throws Exception {
+    until(() ->
+        ui(() -> {
+          var review = view.proposals().review();
+          return review != null
+              && review.files().stream().map(FileDiff::path).toList().equals(List.of(paths));
+        }));
+  }
+
+  @Test
+  void filesOpenedWhileTheCheckpointIsReadingPresentTheComparisonWhenItArrives() throws Exception {
+    step("checkpoint.save");
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              entered.countDown();
+              if (!release.await(10, TimeUnit.SECONDS))
+                throw new IOException("Review read stayed blocked.");
+              return BEFORE_CELLS;
+            }));
+    try {
+      write("gate.ae", GATE + "# Saved while reviewing\n");
+      step("proposal.review");
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      run("proposal.review-files");
+      assertEquals(1, ui(() -> view.proposals().pane().tabs().getSelectedIndex()));
+      assertFalse(ui(() -> view.editorPanel().comparing()));
+    } finally {
+      release.countDown();
+    }
+    awaitReviewedFiles("gate.ae");
+    assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Saved while reviewing")));
+  }
+
+  @Test
+  void checkpointAndAgentComparisonsHandOffTheSameEditorAndKeepTheirOwnActions() throws Exception {
+    run("view.annotations");
+    step("checkpoint.save");
+    step("proposal.review");
+    awaitReviewedFiles();
+    run("proposal.review-files");
+    assertFalse(ui(() -> view.editorPanel().comparing()), "An empty review leaves source visible.");
+    write("gate.ae", GATE + "# Checkpoint edit\n");
+    run("proposal.refresh");
+    awaitReviewedFiles("gate.ae");
+    var human = ui(this::editorDiff);
+    assertNotNull(human);
+    assertNotNull(reason(ProposalController.ACCEPT_CHANGE));
+    assertNotNull(reason(ProposalController.RETURN_TO_CHAT));
+    run("view.agent");
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+    run("proposal.review-files");
+    assertSame(human, ui(this::editorDiff));
+    step("proposal.accept");
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+    assertEquals("annotations", ui(() -> view.dockHost().selectedTaskPane()));
+
+    startAgentReview();
+    run("proposal.review-files");
+    assertTrue(ui(() -> view.editorPanel().comparing()));
+    assertNull(ui(this::editorDiff), "The agent comparison owns the editor now.");
+    assertNull(reason(ProposalController.RETURN_TO_CHAT));
+    assertNull(reason(ProposalController.ACCEPT_CHANGE));
+    step("proposal.accept");
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+
+    step("checkpoint.save");
+    write("gate.ae", GATE + "# Another checkpoint edit\n");
+    step("proposal.review");
+    awaitReviewedFiles("gate.ae");
+    run("proposal.review-files");
+    assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Another checkpoint edit")));
+    assertNotNull(reason(ProposalController.RETURN_TO_CHAT));
+  }
+
+  @Test
+  void checkpointBinaryChangesUseTheEditorAndLeaveTextActionsUnavailable() throws Exception {
+    var store = "data/stores/org.example.fixture";
+    var file = Files.createDirectories(site.resolve(store)).resolve("state.bin");
+    Files.write(file, new byte[] {(byte) 0xFF});
+    SwingUtilities.invokeAndWait(() -> view.proposals().registerCheckpointStore(store));
+    step("checkpoint.save");
+    Files.write(file, new byte[] {(byte) 0xFE});
+    step("proposal.review");
+    awaitReviewedFiles(store + "/state.bin");
+    run("proposal.review-files");
+
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      assertTrue(editor.comparing());
+      assertNull(editorDiff());
+      assertFalse(editor.canSearch());
+      assertFalse(editorButton("openComparisonSource").isEnabled());
+      var note = (javax.swing.JTextArea) ExtensionUiFixture.named(editor, "reviewNoDiff");
+      assertNotNull(note);
+      assertTrue(note.getText().startsWith(store + "/state.bin changed."));
+      assertNull(ExtensionUiFixture.named(view.proposals().pane(), "reviewNoDiff"));
+    });
   }
 
   @Test
@@ -920,6 +1255,11 @@ class ProposalWorkspaceTest {
     var later = GATE + "# Saved during confirmation\n";
     try {
       write("gate.ae", GATE + "# Originally proposed\n");
+      run("proposal.refresh");
+      awaitReviewedFiles("gate.ae");
+      run("proposal.review-files");
+      var compared = ui(this::editorDiff);
+      assertNotNull(compared);
       SwingUtilities.invokeAndWait(() ->
           controller.confirmationForTest((plan, unsaved) -> {
             shown.complete(plan);
@@ -937,6 +1277,9 @@ class ProposalWorkspaceTest {
                   && controller.review().files().size() == 1
                   && later.equals(controller.review().files().getFirst().after())));
       assertEquals(checkpoint, ui(() -> controller.proposal().checkpoint().orElseThrow()));
+      assertNotSame(compared, ui(this::editorDiff));
+      assertTrue(
+          ui(() -> diffArea(editorDiff()).getText().contains("# Saved during confirmation")));
     } finally {
       answer.complete(true);
     }
@@ -944,6 +1287,7 @@ class ProposalWorkspaceTest {
     until(() -> statusText().contains("Studio couldn’t restore these files."));
     assertEquals(later, read("gate.ae"));
     assertTrue(ui(controller::isOpen));
+    assertTrue(ui(() -> view.editorPanel().comparing()));
     assertTrue(ui(controller::proposal).savedCheckpoints().isEmpty());
   }
 
@@ -1007,6 +1351,8 @@ class ProposalWorkspaceTest {
               return true;
             }));
 
+    run("proposal.review-files");
+    assertTrue(ui(editor::comparing));
     step("proposal.reject");
 
     assertEquals(1, asked.size());
@@ -1017,8 +1363,12 @@ class ProposalWorkspaceTest {
     assertTrue(Files.isRegularFile(site.resolve("plots/east.ae")));
     assertFalse(Files.exists(site.resolve("plots/west.ae")));
     assertFalse(ui(() -> view.proposals().isOpen()));
-    assertFalse(statusText().contains("Proposal open"));
-    assertTrue(statusText().contains("Proposal rejected."), statusText());
+    assertFalse(statusText().contains("Checkpoint review open"));
+    assertTrue(statusText().contains("Checkpoint 1 restored."), statusText());
+    assertTrue(
+        statusText().contains("Your previous files are saved as checkpoint 2."), statusText());
+    assertFalse(ui(editor::comparing));
+    assertTrue(ui(() -> view.statusBar().hasAction(ProposalController.RECOVER)));
     // The open tab of the restored file reads the restored text, and the one of the deleted file is
     // closed.
     until(() ->
@@ -1051,7 +1401,7 @@ class ProposalWorkspaceTest {
     assertTrue(ui(editor::currentText).endsWith("# still typing\n"));
     assertTrue(ui(() -> view.proposals().isOpen()), "declined, so still open");
     assertEquals(GATE.replace("[1, 1, 1]", "[2, 2, 2]"), read("gate.ae"));
-    assertTrue(statusText().contains("The proposal is kept."), statusText());
+    assertTrue(statusText().contains("Checkpoint restore cancelled."), statusText());
   }
 
   private EditorPanel openForDecision(String file) throws Exception {
@@ -1266,7 +1616,7 @@ class ProposalWorkspaceTest {
 
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertEquals(edited, read("gate.ae"), "accept changes no file");
-    assertFalse(statusText().contains("Proposal open"));
+    assertFalse(statusText().contains("Checkpoint review open"));
     assertNull(reason("proposal.undo-accept"));
     assertNotNull(reason("proposal.accept"));
     assertNotNull(reason("proposal.reject"));
@@ -1277,7 +1627,7 @@ class ProposalWorkspaceTest {
     assertTrue(ui(() -> view.proposals().isOpen()));
     assertEquals(first.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
     assertNotNull(reason("proposal.undo-accept"));
-    assertTrue(statusText().contains("Proposal open"));
+    assertTrue(statusText().contains("Checkpoint review open"));
     until(() -> ui(() -> view.proposals().review()) != null);
     assertEquals(
         List.of("gate.ae"),
@@ -1618,7 +1968,7 @@ class ProposalWorkspaceTest {
     openWindow();
 
     assertTrue(ui(() -> view.proposals().isOpen()));
-    until(() -> statusText().contains("Proposal open"));
+    until(() -> statusText().contains("Checkpoint review open"));
   }
 
   @Test
@@ -1888,7 +2238,7 @@ class ProposalWorkspaceTest {
     startProposal();
     var item = ui(this::proposalStatus);
     assertNotNull(item);
-    assertEquals("Proposal open", item.getText());
-    assertEquals("Review the proposal", item.getToolTipText());
+    assertEquals("Checkpoint review open", item.getText());
+    assertEquals("Review checkpoint changes", item.getToolTipText());
   }
 }

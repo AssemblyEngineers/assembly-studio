@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
@@ -36,6 +35,7 @@ import javax.swing.KeyStroke;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
@@ -49,6 +49,7 @@ import org.assemblyengine.studio.proposal.SolverAcceptance.FileSummary;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.review.AddressList;
 import org.assemblyengine.studio.review.ChangeTree;
+import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
@@ -81,6 +82,9 @@ final class ReviewPane extends ToolWindow {
 
     /// A file was activated: the editor opens it at `line`, 1-based.
     void fileActivated(Review.FileDiff file, int line);
+
+    /// The reviewer asked to compare the selected checkpoint file.
+    default void checkpointFileSelected() {}
 
     /// A finding was activated: the editor opens its place.
     void findingActivated(Finding finding);
@@ -135,6 +139,8 @@ final class ReviewPane extends ToolWindow {
   private final JPanel content = new StudioPanel(cards);
   private final JPanel storeReview = new StudioPanel(new BorderLayout());
   private final JLabel acceptedAt = Ui.small("", "text-secondary");
+  private final JLabel emptyTitle = Ui.heading("Nothing to review");
+  private final JLabel emptyMessage = Ui.small(NO_REVIEW, "text-secondary");
   private final JButton emptyNext = Buttons.secondary("Save checkpoint", Buttons.Height.COMPACT);
   private String emptyNextAction = ProposalController.SAVE_CHECKPOINT;
   private final JButton undoSolve = Buttons.secondary("Undo Accept solve", Buttons.Height.COMPACT);
@@ -188,6 +194,7 @@ final class ReviewPane extends ToolWindow {
   private final DefaultListModel<Review.FileDiff> fileModel = new DefaultListModel<>();
   private final JList<Review.FileDiff> fileList = fitList(fileModel);
   private final JScrollPane fileScroll = new JScrollPane(fileList);
+  private final JPanel files = new StudioPanel(new BorderLayout());
   private final JPanel diffHolder = new StudioPanel(new BorderLayout());
   private final JButton resumeComparison =
       Buttons.secondary("Resume comparison", Buttons.Height.COMPACT);
@@ -199,8 +206,11 @@ final class ReviewPane extends ToolWindow {
   private final JLabel about = Ui.small("", "text-secondary");
   private final Map<String, JButton> buttons = new java.util.LinkedHashMap<>();
   private Review review;
-  private DiffView diff;
-  private Review.FileDiff displayedFile;
+  private final ReviewFileComparison fileComparison = new ReviewFileComparison();
+  private boolean checkpointSourceRequested;
+  // The initial tab is chosen from the first useful evidence or an explicit choice, whichever
+  // comes first. A later publication can fill the other tabs without taking the reviewer there.
+  private boolean checkpointTabSettled;
   private Source reviewSource;
   private ReviewView view = ReviewView.CHANGES;
   private boolean quiet;
@@ -215,6 +225,7 @@ final class ReviewPane extends ToolWindow {
       String checkAction,
       boolean reopened,
       boolean cellsPending) {
+    forgetCheckpointSource();
     proposalFiles.showComments(commentBox);
     review = next;
     agentReview = true;
@@ -225,6 +236,18 @@ final class ReviewPane extends ToolWindow {
 
   boolean showingAgent() {
     return agentReview && review != null;
+  }
+
+  boolean showingCheckpoint() {
+    return review != null && !agentReview && reviewSource == Source.CHECKPOINT;
+  }
+
+  JComponent checkpointComparison() {
+    return showingCheckpoint() && checkpointSourceRequested ? fileComparison.body() : null;
+  }
+
+  Review.FileDiff checkpointFile() {
+    return showingCheckpoint() ? fileList.getSelectedValue() : null;
   }
 
   void comparisonPaused(boolean paused) {
@@ -262,7 +285,9 @@ final class ReviewPane extends ToolWindow {
     content.add(reviewPanel, REVIEW_CARD);
     content.add(storeReview, "solverStore");
     setupSolveReview();
-    content.add(agentCard(), "agentReview");
+    content.add(proposalFiles, "agentReview");
+    setupResumeComparison();
+    body().add(resumeBar, BorderLayout.NORTH);
     body().add(content, BorderLayout.CENTER);
     setPreferredSize(new Dimension(440, 640));
     // The pane shares a tab group with the agent, and a minimum of its own would stop the dividers
@@ -272,14 +297,11 @@ final class ReviewPane extends ToolWindow {
   }
 
   private JComponent emptyCard() {
-    var title = Ui.heading("Nothing to review");
-    title.setName("reviewNoneTitle");
-    var message = Ui.small(NO_REVIEW, "text-secondary");
-    message.setName("reviewNone");
-    message.getAccessibleContext().setAccessibleName(NO_REVIEW);
+    emptyTitle.setName("reviewNoneTitle");
+    emptyMessage.setName("reviewNone");
     emptyNext.setName("reviewEmptyNext");
     emptyNext.addActionListener(event -> context.run(emptyNextAction));
-    return new EmptyState("proposal", title, message, emptyNext);
+    return new EmptyState("proposal", emptyTitle, emptyMessage, emptyNext);
   }
 
   private void setupSolveReview() {
@@ -320,15 +342,11 @@ final class ReviewPane extends ToolWindow {
     solveSummary.setFont(StudioTheme.font("ui-title"));
   }
 
-  private JComponent agentCard() {
-    var panel = new StudioPanel(new BorderLayout());
+  private void setupResumeComparison() {
     resumeComparison.setName("resumeComparison");
     resumeComparison.putClientProperty("studio.actionId", REVIEW_FILES);
     resumeComparison.addActionListener(e -> context.run(REVIEW_FILES));
     resumeBar.setVisible(false);
-    panel.add(resumeBar, BorderLayout.NORTH);
-    panel.add(proposalFiles, BorderLayout.CENTER);
-    return panel;
   }
 
   private static void describe(JTextArea area) {
@@ -396,13 +414,27 @@ final class ReviewPane extends ToolWindow {
       updateAbout();
     });
     changes.onActivate(host::changeActivated);
-    var files = fileTab();
+    setupFileTab();
     setupFindingList();
     tabs.setName("reviewTabs");
     tabs.addTab("Changes", comparisonTab());
     tabs.addTab("Files", PaneContent.fill(files));
     tabs.addTab("Findings", findingTab());
-    tabs.addChangeListener(e -> updateAbout());
+    tabs.addChangeListener(e -> {
+      if (!quiet && showingCheckpoint()) checkpointTabSettled = true;
+      requestCheckpointFile();
+      updateAbout();
+    });
+    tabs.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mousePressed(MouseEvent event) {
+            if (showingCheckpoint()
+                && SwingUtilities.isLeftMouseButton(event)
+                && tabs.indexAtLocation(event.getX(), event.getY()) >= 0)
+              checkpointTabSettled = true;
+          }
+        });
     return tabs;
   }
 
@@ -420,13 +452,17 @@ final class ReviewPane extends ToolWindow {
     return comparison;
   }
 
-  private JComponent fileTab() {
+  private void setupFileTab() {
     fileList.setName("reviewFiles");
+    fileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     fileList.getAccessibleContext().setAccessibleName("Files changed since the checkpoint");
     ListRows.install(fileList, this::fileRow);
     StudioTheme.bg(fileList, "surface-panel");
     fileList.addListSelectionListener(e -> {
-      if (!quiet && !e.getValueIsAdjusting()) showDiff(fileList.getSelectedValue());
+      if (!quiet && !e.getValueIsAdjusting()) {
+        showDiff(fileList.getSelectedValue());
+        requestCheckpointFile();
+      }
       updateAbout();
     });
     fileList
@@ -446,19 +482,35 @@ final class ReviewPane extends ToolWindow {
         new MouseAdapter() {
           @Override
           public void mouseClicked(MouseEvent event) {
+            if (!SwingUtilities.isLeftMouseButton(event) || !clickedSelectedFile(event)) return;
             if (event.getClickCount() == 2) activateFile();
+            else if (resumeBar.isVisible()) requestCheckpointFile();
           }
         });
     diffHolder.setOpaque(false);
-    // The list takes the height of its rows, up to a few, and the diff has the rest.
     fileScroll.setName("reviewFilesScroll");
-    fileScroll.setBorder(Ui.line(0, 0, 1, 0));
     fileScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    var files = new StudioPanel(new BorderLayout());
     files.setOpaque(false);
-    files.add(fileScroll, BorderLayout.NORTH);
-    files.add(diffHolder, BorderLayout.CENTER);
-    return files;
+  }
+
+  private boolean clickedSelectedFile(MouseEvent event) {
+    int index = fileList.getSelectedIndex();
+    var bounds = index < 0 ? null : fileList.getCellBounds(index, index);
+    return bounds != null && bounds.contains(event.getPoint());
+  }
+
+  private void requestCheckpointFile() {
+    if (quiet || !showingCheckpoint() || tabs.getSelectedIndex() != 1) return;
+    checkpointSourceRequested = true;
+    host.checkpointFileSelected();
+  }
+
+  private void layoutFileTab() {
+    boolean checkpoint = showingCheckpoint();
+    files.removeAll();
+    fileScroll.setBorder(checkpoint ? null : Ui.line(0, 0, 1, 0));
+    files.add(fileScroll, checkpoint ? BorderLayout.CENTER : BorderLayout.NORTH);
+    files.add(diffHolder, checkpoint ? BorderLayout.NORTH : BorderLayout.CENTER);
   }
 
   private void setupFindingList() {
@@ -582,15 +634,27 @@ final class ReviewPane extends ToolWindow {
 
   /// There are no changes waiting for a decision.
   void showNone(boolean checkpoint) {
+    emptyTitle.setText(checkpoint ? "Checkpoint saved" : "Nothing to review");
+    emptyMessage.setText(
+        checkpoint ? "Compare the site’s saved files with this checkpoint." : NO_REVIEW);
+    emptyMessage.getAccessibleContext().setAccessibleName(emptyMessage.getText());
     emptyNextAction = checkpoint ? ProposalController.REVIEW : ProposalController.SAVE_CHECKPOINT;
     emptyNext.setText(checkpoint ? "Review changes" : "Save checkpoint");
     emptyNext.setActionCommand(emptyNextAction);
+    forgetCheckpointSource();
     review = null;
     agentReview = false;
     proposalFiles.clear();
     clearComment();
     cards.show(content, NONE_CARD);
     refreshActions();
+  }
+
+  private void forgetCheckpointSource() {
+    checkpointTabSettled = false;
+    if (!showingCheckpoint()) return;
+    checkpointSourceRequested = false;
+    fileComparison.select(null);
   }
 
   void showAcceptedSolve(Proposal.AcceptedSolve solve) {
@@ -614,6 +678,7 @@ final class ReviewPane extends ToolWindow {
       List<FileSummary> summaries,
       Jobs.Preview preview,
       boolean previewFailed) {
+    forgetCheckpointSource();
     showingSet = false;
     review = null;
     agentReview = false;
@@ -674,6 +739,7 @@ final class ReviewPane extends ToolWindow {
   /// solved. Each was solved against the proposals before it, so Accept and Reject decide them all
   /// together; there is no control for one alone.
   void showStoreSet(List<SetEntry> entries) {
+    forgetCheckpointSource();
     review = null;
     agentReview = false;
     proposalFiles.clear();
@@ -892,7 +958,12 @@ final class ReviewPane extends ToolWindow {
 
   /// Keeps the reviewer's selection, tab and comment on refresh.
   void showReview(Review next, Source source) {
+    showReview(next, source, true);
+  }
+
+  void showReview(Review next, Source source, boolean showCellNote) {
     var refresh = refreshKind(next, source);
+    if (refresh == Refresh.NEW_REVIEW && review != null) checkpointTabSettled = false;
     agentReview = false;
     reviewSource = source;
     proposalFiles.clear();
@@ -904,9 +975,15 @@ final class ReviewPane extends ToolWindow {
     quiet = true;
     try {
       review = next;
-      showComparison(next);
+      if (refresh == Refresh.NEW_REVIEW) {
+        checkpointSourceRequested = false;
+        fileComparison.select(null);
+        layoutFileTab();
+      }
+      showComparison(next, showCellNote);
       showFiles(next.files(), refresh, selectedPath);
       showAvailableViews(next);
+      chooseCheckpointTab(next);
     } finally {
       quiet = false;
     }
@@ -939,28 +1016,54 @@ final class ReviewPane extends ToolWindow {
                 + (restores ? "…" : ""));
   }
 
-  private void showComparison(Review next) {
+  private void showComparison(Review next, boolean showCellNote) {
     checkpointLabel.setText(
         "Checkpoint " + next.checkpoint() + " · Saved " + Dates.format(next.created()));
     summary.setText(summaryText(next));
     checkpointLabel.setToolTipText(checkpointLabel.getText());
-    var note = withReferences(next.designNote(), next);
+    var design = next.design().orElse(null);
+    boolean checkpoint = showingCheckpoint();
+    boolean compared = design != null && design.outcome() == DesignChanges.Outcome.COMPARED;
+    String cellNote = checkpoint ? checkpointCellNote(next, design) : next.designNote();
+    var note = withReferences(showCellNote ? cellNote : "", next);
     designNote.setText(note);
     designNote.setVisible(!note.isEmpty());
-    var design = next.design();
-    if (design.isPresent()) changes.setChanges(design.get());
+    tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
+    changes.setVisible(!checkpoint || compared);
+    if (checkpoint && !compared) changes.showMessage("", "");
+    else if (design != null) changes.setChanges(design);
     else changes.showMessage("Not compared", next.designNote());
-    reviewFiles.setVisible(
-        design.isEmpty()
-            || design.get().outcome()
-                != org.assemblyengine.studio.review.DesignChanges.Outcome.COMPARED);
+    reviewFiles.setVisible(!checkpoint && !compared);
     engineSettings.setVisible(next.after().isEmpty());
     comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
   }
 
+  /// The checkpoint header is the single place that presents the published cell reason.
+  private static String checkpointCellNote(Review next, DesignChanges design) {
+    if (!next.designNote().isBlank()) return next.designNote();
+    if (design == null) return "No cells are available to compare.";
+    return switch (design.outcome()) {
+      case NO_CHECKPOINT_CELLS -> "The checkpoint has no cells to compare.";
+      case NO_COMMON_REGION -> "The design has moved outside the area saved in the checkpoint.";
+      case COMPARED -> "";
+    };
+  }
+
+  private void chooseCheckpointTab(Review next) {
+    if (!showingCheckpoint()) return;
+    if (!checkpointTabSettled) {
+      boolean cellChanges =
+          next.design()
+              .filter(d -> d.outcome() == DesignChanges.Outcome.COMPARED && !d.isEmpty())
+              .isPresent();
+      tabs.setSelectedIndex(!cellChanges && !next.files().isEmpty() ? 1 : 0);
+      checkpointTabSettled = cellChanges || !next.files().isEmpty();
+    }
+    if (tabs.getSelectedIndex() == 1) checkpointSourceRequested = true;
+  }
+
   private void showFiles(List<Review.FileDiff> files, Refresh refresh, String selectedPath) {
     if (refresh != Refresh.SAME_FILES) {
-      if (refresh == Refresh.NEW_REVIEW) displayedFile = null;
       fileModel.clear();
       for (var file : files) fileModel.addElement(file);
     }
@@ -988,6 +1091,7 @@ final class ReviewPane extends ToolWindow {
     var button = viewButtons.get(side);
     button.setEnabled(available);
     button.setToolTipText(available ? null : reason);
+    button.getAccessibleContext().setAccessibleDescription(available ? null : reason);
   }
 
   static String withReferences(String message, Review review) {
@@ -1081,10 +1185,8 @@ final class ReviewPane extends ToolWindow {
   }
 
   private void showDiff(Review.FileDiff file) {
-    if (file != null && Objects.equals(displayedFile, file)) return;
-    displayedFile = file;
+    if (!fileComparison.select(file) && file != null) return;
     diffHolder.removeAll();
-    diff = null;
     if (file == null) {
       boolean unchanged = review != null && review.files().isEmpty();
       diffHolder.add(
@@ -1098,24 +1200,8 @@ final class ReviewPane extends ToolWindow {
                   "text-secondary"),
               null),
           BorderLayout.CENTER);
-    } else if (!file.text()) {
-      var note =
-          new JTextArea(
-              file.path()
-                  + switch (file.kind()) {
-                    case ADDED -> " was added.";
-                    case DELETED -> " was deleted.";
-                    case CHANGED -> " changed.";
-                  }
-                  + " This file isn’t text, so Studio can’t show a line-by-line comparison.");
-      note.setName("reviewNoDiff");
-      describe(note);
-      note.setBorder(Ui.pad(StudioTheme.px("space-6"), 0, 0, 0));
-      diffHolder.add(note, BorderLayout.CENTER);
-    } else {
-      diff = new DiffView(file.path(), file.before(), file.after());
-      diff.setName("reviewDiff");
-      diffHolder.add(diff, BorderLayout.CENTER);
+    } else if (!showingCheckpoint()) {
+      diffHolder.add(fileComparison.body(), BorderLayout.CENTER);
     }
     diffHolder.revalidate();
     diffHolder.repaint();
@@ -1176,9 +1262,31 @@ final class ReviewPane extends ToolWindow {
       }
   }
 
+  /// Keeps the change list in view while selecting the same file in the Files tab.
+  DiffView selectCheckpointSource(String path) {
+    if (!showingCheckpoint()) return null;
+    quiet = true;
+    try {
+      selectFile(path);
+    } finally {
+      quiet = false;
+    }
+    var file = checkpointFile();
+    if (file == null || !file.path().equals(path) || !file.text()) return null;
+    showDiff(file);
+    checkpointSourceRequested = true;
+    return diffView();
+  }
+
   /// Shows the Changes tab, as a click on a change in the 3D view needs.
   void showChangesTab() {
     tabs.setSelectedIndex(0);
+  }
+
+  /// Records the file command even when the first checkpoint comparison is still being read.
+  void showFilesTab() {
+    if (review == null || showingCheckpoint()) checkpointTabSettled = true;
+    tabs.setSelectedIndex(1);
   }
 
   private Optional<ChangeTree.Target> aboutChange() {
@@ -1320,7 +1428,7 @@ final class ReviewPane extends ToolWindow {
 
   /// The diff of the selected file, or null when the file has none to show.
   DiffView diffView() {
-    return diff;
+    return fileComparison.text();
   }
 
   JTextArea commentArea() {

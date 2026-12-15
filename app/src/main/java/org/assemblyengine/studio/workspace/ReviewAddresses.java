@@ -94,7 +94,7 @@ final class ReviewAddresses {
     }
   }
 
-  private record Fact(String path, WorkspaceClient.Members members) {}
+  private record Fact(LanguageServer.Element element, WorkspaceClient.Members members) {}
 
   /// The answers of one round of requests, and whether every element asked about answered.
   private record Answers(Map<String, Fact> facts, boolean complete) {
@@ -158,6 +158,19 @@ final class ReviewAddresses {
   boolean canCompare(long checkpoint) {
     var saved = before.get(checkpoint);
     return saved != null && saved.readable();
+  }
+
+  /// The declaration belongs to the same binding as the addresses on its side of the comparison. A
+  /// missing checkpoint binding has no source position for a removed declaration.
+  Optional<LanguageServer.Element> sourceElement(long checkpoint, String name, boolean earlier) {
+    if (!earlier)
+      return source.ready()
+          ? source.elements().stream().filter(element -> element.name().equals(name)).findFirst()
+          : Optional.empty();
+    var saved = before.get(checkpoint);
+    return saved == null
+        ? Optional.empty()
+        : Optional.ofNullable(saved.facts().get(name)).map(Fact::element);
   }
 
   /// Capture the original members once the engine has bound the saved files. An edit retires the
@@ -282,7 +295,7 @@ final class ReviewAddresses {
           earlier
               .facts()
               .forEach((name, fact) -> {
-                if (paths.contains(fact.path())
+                if (paths.contains(fact.element().path())
                     && (now.complete() || now.facts().containsKey(name)))
                   was.put(name, fact.members());
               });
@@ -314,7 +327,7 @@ final class ReviewAddresses {
             element.name(),
             source
                 .members(element, snapshot.get())
-                .thenApply(members -> new Fact(element.path(), members))
+                .thenApply(members -> new Fact(element, members))
                 .exceptionally(failed -> null));
       } catch (RuntimeException refused) {
         omitted = true;

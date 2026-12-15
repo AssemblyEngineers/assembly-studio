@@ -25,6 +25,12 @@ import org.assemblyengine.studio.view3d.View3dPane;
 /// Everything runs on the event thread. The boxes are built on the layer's own thread, and a view
 /// chosen after another supersedes it.
 final class ReviewScene {
+  enum CellNotePlacement {
+    REVIEW,
+    PREVIEW,
+    BOTH
+  }
+
   // The camera looks at a change from this many times its longer side, and never from nearer than
   // this many blocks.
   private static final double FRAMING_SPAN = 1.6;
@@ -100,8 +106,8 @@ final class ReviewScene {
   }
 
   /// Draws what the review shows for `view`: the changed cells, or the design cells of the
-  /// checkpoint or of today. A view with nothing to draw draws nothing, and says why.
-  void show(ReviewView next, Review review) {
+  /// checkpoint or of today. The preview supplies the cell reason when Review does not own it.
+  void show(ReviewView next, Review review, CellNotePlacement placement) {
     if (closed) return;
     if (review.after().isEmpty() && (view == ReviewView.AFTER || !changeBoxes.isEmpty()))
       pane.pickNote(null);
@@ -123,7 +129,10 @@ final class ReviewScene {
         review.after().ifPresentOrElse(file -> layer.showCells(file.runs()), layer::clear);
       }
     }
-    marks.reviewNote(readout(next, review));
+    marks.reviewNote(
+        placement == CellNotePlacement.PREVIEW
+            ? review.designNote()
+            : readout(next, review, placement == CellNotePlacement.REVIEW));
   }
 
   /// Draws nothing and shows the design tiles again, as when no proposal is under review.
@@ -139,9 +148,11 @@ final class ReviewScene {
     if (!closed) marks.reviewNote(null);
   }
 
-  private String readout(ReviewView next, Review review) {
+  private String readout(ReviewView next, Review review, boolean reasonInReview) {
     return switch (next) {
       case CHANGES -> {
+        if (reasonInReview
+            && (design == null || design.outcome() != DesignChanges.Outcome.COMPARED)) yield null;
         if (design == null)
           yield review.designNote().isBlank()
               ? "Review: the cells that changed are not known."
@@ -167,8 +178,9 @@ final class ReviewScene {
               ? "Review: the cells as the checkpoint has them."
               : "Review: the checkpoint kept no cells.";
       case AFTER -> {
-        if (review.after().isEmpty()) yield "Review: today's cells are not known.";
-        if (!review.designNote().isBlank()) yield review.designNote();
+        if (review.after().isEmpty())
+          yield reasonInReview ? null : "Review: today's cells are not known.";
+        if (!reasonInReview && !review.designNote().isBlank()) yield review.designNote();
         yield "Review: the cells as they are now.";
       }
     };

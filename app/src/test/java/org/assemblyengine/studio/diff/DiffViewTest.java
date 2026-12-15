@@ -81,6 +81,49 @@ final class DiffViewTest {
   }
 
   @Test
+  void sourceRangesRevealHunksOnEitherSideAndOpenFoldedContext() throws Exception {
+    var view = view("site.ae", BEFORE, AFTER);
+    var changes = view.diff().changes();
+    var rows = view.diff().rows();
+    var removed = rows.get(changes.getLast().start()).beforeNumber();
+    assertTrue(call(() -> view.revealLines(DiffView.Side.BEFORE, removed, removed)));
+    assertEquals(3, view.currentChange());
+
+    var first = changes.getFirst();
+    int added = rows.get(first.end() - 1).afterNumber();
+    assertTrue(call(() -> view.revealLines(DiffView.Side.AFTER, added, added)));
+    assertEquals(1, view.currentChange());
+
+    int folded = rows.get(view.diff().folds().get(1).start()).afterNumber();
+    assertTrue(call(() -> view.revealLines(DiffView.Side.AFTER, folded, folded)));
+    assertEquals(0, view.currentChange());
+    assertEquals(rows.get(view.diff().folds().get(1).start()).text(), currentLine(view));
+  }
+
+  @Test
+  void afterLineMapsRemovedAddedAndContextRowsToTheSameFile() throws Exception {
+    var view = view("gate.ae", "a\nold\ncontext\nlast\n", "a\nnew\ncontext\n");
+    assertEquals(2, call(() -> view.afterLine("gate.ae").orElseThrow()));
+    assertTrue(call(() -> view.afterLine("site.ae").isEmpty()));
+    run(() -> {
+      for (int row = 1; row < view.area().getLineCount(); row++) {
+        view.area().setCaretPosition(view.area().getLineStartOffset(row));
+        assertEquals(row <= 2 ? 2 : 3, view.afterLine("gate.ae").orElseThrow());
+      }
+      return null;
+    });
+    var deleted = view("gate.ae", "old", null);
+    assertTrue(call(() -> deleted.afterLine("gate.ae").isEmpty()));
+    var added = view("gate.ae", null, "one\ntwo");
+    assertTrue(call(() -> added.revealLines(DiffView.Side.AFTER, 2, 2)));
+    run(() -> {
+      added.area().setCaretPosition(added.area().getLineStartOffset(1));
+      assertEquals(2, added.afterLine("gate.ae").orElseThrow());
+      return null;
+    });
+  }
+
+  @Test
   void changedWordsAreMarkedAndNothingElseIs() throws Exception {
     var view = view("plots/east.ae", BEFORE, AFTER);
 

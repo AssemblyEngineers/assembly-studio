@@ -294,7 +294,7 @@ class ReviewScreenshotTest {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitState(() -> view.proposals().proposal() != null, "the workspace proposal", 20);
       var turn = onEdt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
-      saveAgentEdits(site.root());
+      writeComparedFiles(site.root());
       cells.set(site.afterCells());
       onEdt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
 
@@ -304,6 +304,45 @@ class ReviewScreenshotTest {
       keepFirstFileAndRejectTheRest(view, theme);
       assertFalse(Files.exists(site.root().resolve("signal.ae")));
       assertTrue(Files.readString(site.root().resolve("gate.ae")).contains("[2, 2, 2]"));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void checkpointSourceInTheEditor(Theme theme) throws Exception {
+    var site = proposalSite();
+    var cells = new AtomicReference<>(site.beforeCells());
+    var view = openProposalWorkspace(theme, site.root(), cells);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitState(
+          () -> view.unavailableReason(ProposalController.SAVE_CHECKPOINT) == null,
+          "Save checkpoint",
+          20);
+      SwingUtilities.invokeAndWait(() -> view.run(ProposalController.SAVE_CHECKPOINT));
+      awaitState(
+          () -> view.unavailableReason(ProposalController.REVIEW) == null, "Review changes", 20);
+      shoot("checkpoint-ready", theme, view.proposals().pane(), new Dimension(380, 520));
+      writeComparedFiles(site.root());
+      SwingUtilities.invokeAndWait(() -> {
+        view.proposals()
+            .cellsForTest(() -> {
+              throw new IOException("No world snapshot is chosen for design checks.");
+            });
+        view.run(ProposalController.REVIEW);
+      });
+      awaitState(() -> view.proposals().pane().checkpointFile() != null, "the changed files", 20);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(1, view.proposals().pane().tabs().getSelectedIndex());
+        assertTrue(view.editorPanel().comparing());
+        var reason = view.proposals().pane().review().designNote();
+        assertFalse(reason.isBlank());
+        assertFalse(view.view3dPane().readoutText().contains(reason));
+        assertTrue(view.proposals().pane().diffView().nextChange());
+      });
+      shoot("checkpoint-source", theme, view, new Dimension(1320, 760));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -340,7 +379,7 @@ class ReviewScreenshotTest {
     });
   }
 
-  private static void saveAgentEdits(Path site) throws Exception {
+  private static void writeComparedFiles(Path site) throws Exception {
     Files.writeString(
         site.resolve("gate.ae"),
         "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [2, 2, 2]\n}\n",

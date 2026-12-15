@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -65,6 +66,7 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -190,6 +192,11 @@ final class EditorPanel extends ToolWindow {
   private final javax.swing.JButton comparisonSource =
       Buttons.quiet("Open source", Buttons.Height.COMPACT);
   private final javax.swing.JButton comparisonChat = Buttons.quiet("Chat", Buttons.Height.COMPACT);
+  private final javax.swing.JButton comparisonPause =
+      Buttons.quiet(
+          org.assemblyengine.studio.ui.Icons.get("close"),
+          "Pause comparison",
+          Buttons.Height.COMPACT);
   private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea comparisonText;
   private final EditorSearch comparisonSearch =
       new EditorSearch(() -> comparisonText, this::closeComparisonSearch);
@@ -198,17 +205,28 @@ final class EditorPanel extends ToolWindow {
 
   void reviewDiff(JComponent next) {
     if (comparison == next) return;
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    boolean replacingFocusedDiff =
+        next != null
+            && comparison != null
+            && focus != null
+            && SwingUtilities.isDescendingFrom(focus, comparison);
     if (comparison != null) comparisonCard.remove(comparison);
     comparison = next;
     comparisonText = textInComparison(next);
     comparisonFind.setEnabled(comparisonText != null);
-    if (next != null && comparisonText == null) comparisonSearch.setVisible(false);
+    boolean hidingSearch = next != null && comparisonText == null && comparisonSearch.isVisible();
+    if (hidingSearch) comparisonSearch.setVisible(false);
     comparisonSearch.documentChanged();
     if (next != null) comparisonCard.add(next, BorderLayout.CENTER);
     ((java.awt.CardLayout) editorCards.getLayout())
         .show(editorCards, next == null ? "authoring" : "comparison");
     editorCards.revalidate();
     editorCards.repaint();
+    if (replacingFocusedDiff
+        || hidingSearch
+            && focus != null
+            && SwingUtilities.isDescendingFrom(focus, comparisonSearch)) focusText();
   }
 
   private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea textInComparison(Component part) {
@@ -224,18 +242,15 @@ final class EditorPanel extends ToolWindow {
   void comparisonActions(ActionContext actions, Runnable openSource, Runnable pause) {
     pauseComparison = pause;
     comparisonFind.putClientProperty("studio.actionId", "edit.find");
+    comparisonSource.setName("openComparisonSource");
+    comparisonSearch.setName("comparisonSearch");
     comparisonFind.addActionListener(e -> showFind());
     comparisonSource.addActionListener(e -> openSource.run());
     comparisonChat.putClientProperty("studio.actionId", ProposalController.RETURN_TO_CHAT);
     comparisonChat.getAccessibleContext().setAccessibleName("Return to conversation");
     comparisonChat.addActionListener(e -> actions.run(ProposalController.RETURN_TO_CHAT));
-    var close =
-        Buttons.quiet(
-            org.assemblyengine.studio.ui.Icons.get("close"),
-            "Pause comparison",
-            Buttons.Height.COMPACT);
-    close.setName("pauseComparison");
-    close.addActionListener(e -> pause.run());
+    comparisonPause.setName("pauseComparison");
+    comparisonPause.addActionListener(e -> pause.run());
     var row =
         Ui.row(
             StudioTheme.px("space-4"),
@@ -243,7 +258,7 @@ final class EditorPanel extends ToolWindow {
             comparisonSource,
             comparisonChat,
             Box.createHorizontalGlue(),
-            close);
+            comparisonPause);
     comparisonCard.add(Ui.column(0, PaneContent.bar(row), comparisonSearch), BorderLayout.NORTH);
     comparisonCard
         .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -261,10 +276,11 @@ final class EditorPanel extends ToolWindow {
             });
   }
 
-  void comparisonAvailability(String source, String chat) {
+  void comparisonAvailability(String source, String chat, boolean hasConversation) {
     comparisonSource.setEnabled(source == null);
     comparisonSource.setToolTipText(source);
     comparisonSource.getAccessibleContext().setAccessibleDescription(source);
+    comparisonChat.setVisible(hasConversation);
     comparisonChat.setEnabled(chat == null);
     comparisonChat.setToolTipText(chat == null ? "Return to conversation" : chat);
     comparisonChat.getAccessibleContext().setAccessibleDescription(chat);
@@ -277,6 +293,16 @@ final class EditorPanel extends ToolWindow {
 
   boolean comparing() {
     return comparison != null;
+  }
+
+  OptionalInt comparisonAfterLine(String path) {
+    if (comparisonText == null) return OptionalInt.empty();
+    var diff = (DiffView) SwingUtilities.getAncestorOfClass(DiffView.class, comparisonText);
+    return diff == null ? OptionalInt.empty() : diff.afterLine(path);
+  }
+
+  boolean comparisonHasFocus(Component focus) {
+    return comparing() && focus != null && SwingUtilities.isDescendingFrom(focus, comparisonCard);
   }
 
   private void closeComparisonSearch() {
@@ -3086,7 +3112,9 @@ final class EditorPanel extends ToolWindow {
   void focusText() {
     if (comparison != null) {
       if (comparisonText != null) comparisonText.requestFocusInWindow();
-      else comparisonChat.requestFocusInWindow();
+      else if (comparisonChat.isVisible() && comparisonChat.isEnabled())
+        comparisonChat.requestFocusInWindow();
+      else comparisonPause.requestFocusInWindow();
       return;
     }
     var tab = current();
@@ -3274,7 +3302,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   private boolean canEdit(Tab tab) {
-    return !disposed && !isBusy() && tab != null && tab.editor.area().isEditable();
+    return !disposed && !comparing() && !isBusy() && tab != null && tab.editor.area().isEditable();
   }
 
   boolean canGoToLine() {

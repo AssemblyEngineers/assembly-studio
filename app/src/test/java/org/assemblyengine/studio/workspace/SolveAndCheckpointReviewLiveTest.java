@@ -29,6 +29,7 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -190,9 +191,7 @@ class SolveAndCheckpointReviewLiveTest {
     await(
         () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
         () -> "Solve was not accepted: " + state());
-    awaitQuiet();
-    runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
-    await(() -> edt(() -> !view.proposals().busy()), () -> "Checkpoint did not save: " + state());
+    saveCheckpointWithAddresses();
     var grade = site.resolve("grade.ae");
     var before = Files.readString(grade);
     var after =
@@ -252,6 +251,44 @@ class SolveAndCheckpointReviewLiveTest {
           () -> "Address changes: " + view.proposals().addressChangesForTest());
       return null;
     });
+    edt(this::revealGradeSourceInCheckpointComparison);
+  }
+
+  private void saveCheckpointWithAddresses() throws Exception {
+    awaitQuiet();
+    await(engine::designCurrent, () -> "The accepted design did not bind: " + state());
+    var id = edt(() -> view.proposals().proposal().nextNumber());
+    runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
+    await(
+        () -> edt(() -> !view.proposals().busy() && view.proposals().addressesCapturedForTest(id)),
+        () -> "The checkpoint's original addresses did not arrive: " + state());
+  }
+
+  private Void revealGradeSourceInCheckpointComparison() {
+    var pane = view.proposals().pane();
+    pane.showChangesTab();
+    pane.changeTree().select("grade");
+    assertGradeSourceComparison(pane);
+    assertTrue(view.editorPanel().closeCurrent(), "Close pauses the comparison.");
+    var address =
+        pane.addresses().changes().stream()
+            .filter(change -> change.sentence().contains("Area 1 moved 1 block east"))
+            .findFirst()
+            .orElseThrow();
+    var row = pane.addresses().row(address);
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      focus.pressReturn(row);
+    }
+    assertGradeSourceComparison(pane);
+    return null;
+  }
+
+  private void assertGradeSourceComparison(ReviewPane pane) {
+    assertEquals(0, pane.tabs().getSelectedIndex());
+    assertEquals("grade.ae", pane.checkpointFile().path());
+    var shown = (DiffView) ExtensionUiFixture.named(view.editorPanel(), "reviewDiff");
+    assertNotNull(shown);
+    assertEquals(1, shown.currentChange());
   }
 
   /// The design file edited after the solve, which Review reports at once, then Reject.
