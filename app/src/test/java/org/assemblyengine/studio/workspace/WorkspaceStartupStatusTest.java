@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -9,6 +10,12 @@ import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
@@ -24,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// What the status bar says while a trusted site starts its service on its own.
 class WorkspaceStartupStatusTest {
@@ -200,6 +208,118 @@ class WorkspaceStartupStatusTest {
       assertTrue(onEventThread(() -> view.unavailableReason("language.retry-saved-files") != null));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aToolbarRefusalDeliveredAfterEngineReplacementDoesNotBecomeItsProblem(boolean disconnect)
+      throws Exception {
+    var site = Files.createDirectories(temp.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var initial = "a".repeat(64);
+    var later = "b".repeat(64);
+    var store = Files.createDirectories(site.resolve(".ae/snapshots"));
+    Files.writeString(store.resolve(initial + ".json"), "{}");
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    var installed =
+        StandInServe.install(temp.resolve("engine"), temp, temp.resolve("received.jsonl"));
+    var local = DemoSite.openLocal(site);
+    var foreground = new PausedForeground();
+    var view = openWithForeground(local, preferences, WorkspaceEngine.fixed(installed), foreground);
+    try {
+      await(() -> uses(local.lsp(), initial));
+      var previous = local.lsp().connectionGeneration();
+      var laterReply =
+          onEventThread(() -> {
+            foreground.pause();
+            view.chooseSnapshot(new StoredInputs.Stored("e".repeat(64), "snapshot", Instant.EPOCH));
+            // The stand-in replies in request order. This reply fences the refusal, while the
+            // foreground queue keeps LanguageStartup from delivering it to the toolbar.
+            return local.lsp().request("ae/elements", Map.of());
+          });
+      laterReply.get(10, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        if (disconnect) view.run("language.disconnect");
+        view.run("language.restart");
+      });
+      await(() -> local.lsp().connectionGeneration() != previous && uses(local.lsp(), initial));
+
+      SwingUtilities.invokeAndWait(foreground::resume);
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(
+            view.unavailableReason("language.problem-details"),
+            "The replaced connection's refusal must not become the Engine problem");
+        assertFalse(view.statusBar().hasAction("language.problem-details"));
+        view.chooseSnapshot(new StoredInputs.Stored(later, "snapshot", Instant.EPOCH));
+      });
+      await(() ->
+          preferences.siteContext(site).map(input -> later.equals(input.snapshot())).orElse(false));
+      assertTrue(uses(local.lsp(), later));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        foreground.resume();
+        view.dispose();
+      });
+    }
+  }
+
+  private static WorkspaceView openWithForeground(
+      DemoSite local, StudioPreferences preferences, WorkspaceEngine engines, Executor foreground) {
+    return onEventThread(() -> {
+      StudioTheme.install(Theme.DARK);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          local,
+          ignored -> {},
+          StudioTheme::switchTo,
+          null,
+          preferences,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          new SessionOperations(),
+          (path, session, stored, chosen, parent, report) ->
+              new LanguageStartup(
+                  path,
+                  session,
+                  stored,
+                  chosen,
+                  (asked, reply) -> fail("a trusted site is not asked"),
+                  Runnable::run,
+                  foreground,
+                  report),
+          engines);
+    });
+  }
+
+  private static boolean uses(LanguageServer language, String digest) {
+    return language
+        .context()
+        .map(context -> context.snapshot())
+        .map(snapshot -> digest.equals(snapshot.selector()))
+        .orElse(false);
+  }
+
+  private static final class PausedForeground implements Executor {
+    private final Queue<Runnable> held = new ArrayDeque<>();
+    private boolean paused;
+
+    synchronized void pause() {
+      paused = true;
+    }
+
+    synchronized void resume() {
+      paused = false;
+      held.forEach(SwingUtilities::invokeLater);
+      held.clear();
+    }
+
+    @Override
+    public synchronized void execute(Runnable task) {
+      if (paused) held.add(task);
+      else SwingUtilities.invokeLater(task);
     }
   }
 

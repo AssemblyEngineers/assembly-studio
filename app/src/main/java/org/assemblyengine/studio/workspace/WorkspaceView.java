@@ -165,9 +165,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final DemoSite site;
   private final RecordedSite recording;
   private Path lastElementDesignFile;
-  private boolean snapshotSelectionPending;
-  private StoredInputs.Stored rejectedSnapshot;
-  private WorkspaceEngine.Problem snapshotSelectionProblem;
+  private final WorkspaceEngineIssues engineIssues;
   private final StudioPreferences preferences;
   private final MutationRuns mutationRuns;
   // Null for a demo site, which remembers nothing, and for a window with no preferences to keep it
@@ -469,7 +467,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.lsp = site.lsp();
     solves = createElementSolves();
     tasks = createTasksPopover();
-    status.setEngine(serverStatus.control());
     var prepared = prepareSiteMemory(siteMemory);
     memory =
         prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
@@ -477,6 +474,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     initializeRememberedChoices();
     this.engines = resolveWorkspaceEngine(engines);
     startup = createLanguageStartup(startups);
+    engineIssues = new WorkspaceEngineIssues(lsp, startup, this.engines, site.isDemo());
     this.engines.sessionState(() -> engineState().settingsState);
     banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
     editor = new EditorPanel(site, status::right, banners::bannerFor, operations);
@@ -1140,6 +1138,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     header.add(extensionNotices, BorderLayout.SOUTH);
     add(header, BorderLayout.NORTH);
     add(dock.component(), BorderLayout.CENTER);
+    status.setEngine(serverStatus.control());
     add(status, BorderLayout.SOUTH);
     fillStatus();
   }
@@ -2344,7 +2343,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String acceptedSnapshotSelector() {
-    return lsp.context().map(value -> ServerStatus.selector(value.snapshot())).orElse(null);
+    return engineIssues.acceptedSnapshotSelector();
   }
 
   private static final StudioPreferences.SiteContext NO_INPUTS =
@@ -2547,47 +2546,35 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 || startup != null && startup.choosingSnapshot());
     toolbar.snapshot(shown, toolbarSnapshot(shown), !commandFacts.snapshots().isEmpty(), loading);
     showPlanSnapshot();
-    if (rejectedSnapshot != null && rejectedSnapshot.digest().equals(selector)) {
-      rejectedSnapshot = null;
-      snapshotSelectionProblem = null;
-    }
   }
 
   /// Uses a snapshot the user picked from the toolbar.
   void chooseSnapshot(StoredInputs.Stored file) {
     if (!(lsp instanceof LanguageServerSession session)) return;
-    if (snapshotSelectionPending || !EngineReadiness.accepts(session.state())) return;
-    snapshotSelectionPending = true;
-    var snapshot = LanguageContext.Change.select(file.digest());
+    var request = engineIssues.beginSnapshot(file);
+    if (request == null) return;
+    var snapshot = LanguageContext.Change.select(request.file().digest());
     var registry = LanguageContext.Change.KEEP;
     // Through the startup, which remembers the choice for the site, also when the file is the one
     // already in use.
-    (startup != null ? startup.choose(snapshot, registry) : session.setContext(snapshot, registry))
-        .whenComplete((result, failure) ->
-            SwingUtilities.invokeLater(() -> {
-              if (disposed) return;
-              snapshotSelectionPending = false;
-              rejectedSnapshot = failure == null ? null : file;
-              if (failure == null) {
-                snapshotSelectionProblem = null;
-              } else {
-                var problem = SavedInputFailure.decode(failure);
-                boolean chooseAnother = problem.input() != null;
-                var chooseSnapshot =
-                    SavedInputFailure.changeAction(LanguageServer.SavedInput.SNAPSHOT);
-                snapshotSelectionProblem =
-                    new WorkspaceEngine.Problem(
-                        problem.description(),
-                        null,
-                        problem.details(),
-                        chooseAnother ? chooseSnapshot : SavedInputFailure.RETRY_SELECTION,
-                        chooseAnother
-                            ? Actions.get(chooseSnapshot).name()
-                            : problem.recoveryLabel());
-              }
-              fillStatus();
-              refreshCommandAvailability();
-            }));
+    CompletableFuture<LanguageContext> answer;
+    try {
+      answer =
+          startup == null
+              ? session.setContext(snapshot, registry)
+              : startup.choose(snapshot, registry);
+    } catch (RuntimeException failure) {
+      answer = CompletableFuture.failedFuture(failure);
+    }
+    answer.whenComplete((accepted, failure) ->
+        SwingUtilities.invokeLater(() -> finishSnapshotSelection(request, failure)));
+  }
+
+  private void finishSnapshotSelection(
+      WorkspaceEngineIssues.SnapshotRequest request, Throwable failure) {
+    if (disposed || !engineIssues.finishSnapshot(request, failure)) return;
+    fillStatus();
+    refreshCommandAvailability();
   }
 
   private void refreshCommandAvailability() {
@@ -3277,52 +3264,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     fillAgentStatus();
   }
 
-  private WorkspaceEngine.Problem engineProblem() {
-    if (site.isDemo()) return null;
-    if (lsp instanceof LanguageServerSession session) {
-      var notice = session.notice();
-      if (lsp.state() == LanguageServer.State.STOPPED && session.connected()) {
-        return new WorkspaceEngine.Problem(
-            notice.orElse("The engine stopped."),
-            null,
-            null,
-            "language.restart",
-            Actions.get("language.restart").name());
-      }
-      var selection = session.savedInputFailure().orElse(null);
-      if (selection != null) {
-        var problem = SavedInputFailure.decode(selection);
-        return new WorkspaceEngine.Problem(
-            problem.savedHeadline(),
-            null,
-            problem.details(),
-            problem.recoveryAction(SavedInputFailure.RETRY_SAVED),
-            problem.recoveryLabel());
-      }
-    }
-    if (snapshotSelectionProblem != null) return snapshotSelectionProblem;
-    if (startup != null && startup.problem() != null) return startup.problem();
-    if (engines.problem() != null) return engines.problem();
-    if (lsp instanceof LanguageServerSession session) {
-      var details = session.noticeDetails().orElse(null);
-      if (details != null && session.notice().isPresent()) {
-        boolean retry = session.canRetryDesignChecks();
-        return new WorkspaceEngine.Problem(
-            session.notice().orElseThrow(),
-            null,
-            details,
-            retry ? "language.retry-design-checks" : null,
-            retry ? "Retry" : null);
-      }
-    }
-    return null;
-  }
-
   private void refreshEngineProblem() {
-    var problem = engineProblem();
-    if (problem == null) {
+    var issue = engineIssues.current();
+    if (issue == null) {
       status.persistentProblem("engine", null, null, null, null);
-    } else if (problem.details() != null) {
+      return;
+    }
+    var problem = issue.problem();
+    if (problem.details() != null) {
       status.persistentProblem(
           "engine",
           problem.headline(),
@@ -3330,39 +3279,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "Details",
           () -> run("language.problem-details"));
     } else {
-      var id = problem.actionId();
       status.persistentProblem(
           "engine",
           problem.headline(),
-          id,
+          problem.actionId(),
           problem.actionLabel(),
-          id == null || unavailableReason(id) != null ? null : () -> run(id));
+          engineIssues.recovery(issue, this, this::chooseSnapshot));
     }
   }
 
   private void showEngineProblemDetails() {
-    var problem = engineProblem();
-    if (problem == null || problem.details() == null) return;
-    var action = problem.actionId();
+    var issue = engineIssues.current();
+    if (issue == null || issue.problem().details() == null) return;
+    var problem = issue.problem();
     var headline =
         problem.reason() == null ? problem.headline() : problem.headline() + " " + problem.reason();
-    Runnable recover = null;
-    if (action != null && unavailableReason(action) == null) {
-      if ("language.retry-selection".equals(action) && problem == snapshotSelectionProblem) {
-        var attempted = rejectedSnapshot;
-        if (!snapshotSelectionPending && attempted != null && EngineReadiness.accepts(lsp.state()))
-          recover = () -> chooseSnapshot(attempted);
-      } else {
-        recover = () -> run(action);
-      }
-    }
     problems.details(
         "Engine problem details",
         headline,
         problem.details(),
-        action,
+        problem.actionId(),
         problem.actionLabel(),
-        recover);
+        engineIssues.recovery(issue, this, this::chooseSnapshot));
   }
 
   private LanguageConnectionPanel engineSettingsPanel() {
@@ -4436,13 +4374,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         "language.problem-details", this::showEngineProblemDetails, this::languageProblemReason);
     commands.bind(
-        "language.retry-selection",
+        SavedInputFailure.RETRY_SELECTION,
         () -> {
-          var panel = engineSettingsPanel();
-          if (panel != null && panel.canRetrySelection()) panel.retrySelection();
-          else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
+          var retry = selectionRetry();
+          if (retry != null) retry.run();
         },
-        () -> retrySelectionReason("language.retry-selection"));
+        () -> selectionRetry() == null ? "No saved-file selection is ready to retry." : null);
     commands.bind(
         "engine.settings",
         () -> showSettings(SettingsDialog.Page.ENGINE),
@@ -4480,22 +4417,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         engines.searching());
   }
 
-  private String retrySelectionReason(String id) {
-
+  private Runnable selectionRetry() {
     var panel = engineSettingsPanel();
-    return (panel != null && panel.canRetrySelection()
-            || snapshotSelectionProblem != null
-                && !snapshotSelectionPending
-                && id.equals(snapshotSelectionProblem.actionId())
-                && EngineReadiness.accepts(lsp.state()))
-        ? null
-        : "No saved-file selection is ready to retry.";
+    if (panel != null && panel.canRetrySelection()) return panel::retrySelection;
+    var file = engineIssues.retrySnapshot();
+    return file == null ? null : () -> chooseSnapshot(file);
   }
 
   private String languageProblemReason() {
-
-    var problem = engineProblem();
-    return problem != null && problem.details() != null ? null : "No engine problem has details.";
+    var issue = engineIssues.current();
+    return issue != null && issue.problem().details() != null
+        ? null
+        : "No engine problem has details.";
   }
 
   private void bindSite() {
@@ -5127,6 +5060,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    engineIssues.close();
     if (startup != null) startup.close();
     solves.close();
     elementRename.close();

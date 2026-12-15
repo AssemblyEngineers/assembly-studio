@@ -254,7 +254,9 @@ public final class LiveLanguageServer implements LanguageServer {
   private long contextRequest;
   private boolean retryingSavedInputs;
 
-  private record Notice(String headline, String details, boolean retry, String reason) {}
+  /// One reported stop. The same report remains current until it is cleared or replaced. The retry
+  /// flag describes the report. Availability also depends on the running service.
+  public record Notice(String headline, String details, boolean retry, String reason) {}
 
   /// Keeps transport diagnostics separate from the explanation that belongs in the interface.
   public static final class RequestFailure extends IOException {
@@ -478,6 +480,10 @@ public final class LiveLanguageServer implements LanguageServer {
   Optional<String> noticeDetails() {
     var current = currentNotice();
     return current == null ? Optional.empty() : Optional.ofNullable(current.details());
+  }
+
+  Notice problemNotice() {
+    return startupNotice == null ? currentNotice() : null;
   }
 
   @Override

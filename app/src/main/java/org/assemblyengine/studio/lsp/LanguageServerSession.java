@@ -339,6 +339,13 @@ public final class LanguageServerSession implements LanguageServer {
     return delegate instanceof LiveLanguageServer live ? live.noticeDetails() : Optional.empty();
   }
 
+  /// The current worker or design check problem, as one report with stable identity.
+  public Optional<LiveLanguageServer.Notice> problemNotice() {
+    return delegate instanceof LiveLanguageServer live
+        ? Optional.ofNullable(live.problemNotice())
+        : Optional.empty();
+  }
+
   @Override
   public Optional<Throwable> savedInputFailure() {
     return delegate.savedInputFailure();
