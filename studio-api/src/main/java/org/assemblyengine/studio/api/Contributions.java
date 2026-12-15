@@ -214,7 +214,9 @@ public interface Contributions {
   /// Supplies reachability for level settings through [StudioContext#levelRanges(LevelRanges)].
   /// Studio can ask repeatedly on the EDT during a pick. Answer from prepared data and use
   /// [Background] for expensive checks. A level pick can wait briefly for a pending answer. Keep
-  /// outstanding work scoped to the request and release it on cancellation or teardown.
+  /// outstanding work scoped to the request and release it on cancellation or teardown. Each
+  /// registration replaces the previous one, even when it supplies the same provider instance.
+  /// Queries and cancellations from an existing pick belong to its original registration.
   @FunctionalInterface
   interface LevelRanges {
     /// Answers a reachability query when Studio has no settings snapshot to pass.
@@ -378,7 +380,9 @@ public interface Contributions {
 
   /// Pictures for element choices, registered through [StudioContext#pictures(ElementPictures)].
   /// Studio queries this provider on the EDT while preparing a form and its picker. Return prepared
-  /// answers promptly.
+  /// answers promptly. Each registration replaces the previous one, even when it supplies the same
+  /// provider instance. Closing an older handle leaves the current registration in place. Lookups
+  /// prepared for a retired registration stop using it.
   interface ElementPictures {
     /// Chooses how Studio presents the choices for a setting.
     ///
@@ -484,6 +488,15 @@ public interface Contributions {
   /// Translates between kit text and the grids in Studio's editor. Register a format through
   /// [StudioContext#kitFormat(KitFormat)]. Studio owns file access and saves the returned text to a
   /// local document. Implement these methods as in-memory operations on the EDT.
+  ///
+  /// Each registration replaces the previous one, even when it supplies the same format instance.
+  /// Closing an older handle leaves the current registration in place. Pending opens belong to the
+  /// registration that started them and are discarded when it is replaced or removed. Existing
+  /// editors close with that registration. Studio may ask to save their unsaved edits during
+  /// removal and serialize an explicitly accepted save on the EDT before finishing removal. A save
+  /// that already has its serialized text can finish writing the local file afterward. Each local
+  /// kit document has one editor in a workspace. Opening the document with another format leaves an
+  /// existing editor with its original registration.
   interface KitFormat {
     /// Identifies files Studio offers to open in the grid editor.
     ///

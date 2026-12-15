@@ -54,7 +54,7 @@ public final class KitEditor extends StudioPanel {
   private final StudioDocument document;
   private final Path file;
   private final String shownPath;
-  private final Contributions.KitFormat format;
+  private Contributions.KitFormat format;
   private final List<Contributions.Fill> fills;
   private final List<String[]> cells = new ArrayList<>();
   private final List<Contributions.Section> sections;
@@ -73,6 +73,8 @@ public final class KitEditor extends StudioPanel {
   private int row;
   private boolean changed;
   private SaveWrite pendingWrite;
+  // A format can trigger unload from inside serialization, before there is a pending disk write.
+  private boolean serializing;
   private boolean savedHere;
   // Counts paints, so a save that finishes after more painting leaves the kit unsaved.
   private long revision;
@@ -294,17 +296,36 @@ public final class KitEditor extends StudioPanel {
     return saveAfter(current);
   }
 
+  /// Releases the extension on the EDT after the host has handled the unload decision. Accepted
+  /// writes already own their serialized text and can finish independently.
+  public void releaseFormat() {
+    format = null;
+    save.setEnabled(false);
+  }
+
   private CompletableFuture<Optional<String>> saveAfter(SaveWrite previous) {
+    var source = format;
+    if (source == null) return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
+    if (serializing)
+      return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
     String text;
+    serializing = true;
     try {
       var kit = kit();
-      text = format.write(previous == null ? original : previous.text(), kit);
-      if (!format.read(text).equals(kit))
+      text = source.write(previous == null ? original : previous.text(), kit);
+      if (format == null)
+        return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
+      boolean roundTrips = source.read(text).equals(kit);
+      if (format == null)
+        return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
+      if (!roundTrips)
         return CompletableFuture.completedFuture(
             failed("The extension wrote a kit that doesn't read back as painted. Nothing saved."));
     } catch (RuntimeException | LinkageError failure) {
       return CompletableFuture.completedFuture(
           failed("The extension couldn't write this kit. Nothing saved."));
+    } finally {
+      serializing = false;
     }
     var next = new SaveWrite(text, revision, new CompletableFuture<>());
     if (previous == null) return startWrite(next);
@@ -461,7 +482,7 @@ public final class KitEditor extends StudioPanel {
     status.setText(saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
     status.setVisible(!status.getText().isEmpty());
     StudioTheme.fg(status, "text-secondary");
-    save.setEnabled(changed && !saving());
+    save.setEnabled(format != null && changed && !saving());
   }
 
   private Color fillColor(String id) {

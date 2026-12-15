@@ -651,37 +651,75 @@ public final class ModuleContext implements StudioContext {
     return solveStatus;
   }
 
-  private Contributions.LevelRanges levelRanges;
+  private final ProviderSlot<Contributions.LevelRanges> levelRanges = new ProviderSlot<>(() -> {});
+  private final ProviderSlot<Contributions.ElementPictures> pictures =
+      new ProviderSlot<>(this::contributionsChanged);
+  private final ProviderSlot<Contributions.KitFormat> kitFormat =
+      new ProviderSlot<>(this::contributionsChanged);
 
   @Override
   public Registration levelRanges(Contributions.LevelRanges ranges) {
-    requireActiveEdt();
-    var source = Objects.requireNonNull(ranges);
-    levelRanges = source;
-    return new CleanupRegistration(() -> {
-      if (levelRanges == source) levelRanges = null;
-    });
+    return levelRanges.publish(ranges);
   }
 
   public boolean hasLevelRanges() {
     requireEdt();
-    return levelRanges != null;
+    return !closed && levelRanges.current != null;
+  }
+
+  /// Binds a picker to the publication that owns its queries, including their cancellation.
+  public Optional<LevelRangeQuery> levelRangeQuery(Jobs.Subject address) {
+    requireEdt();
+    return hasLevelRanges()
+        ? Optional.of(new LevelRangeQuery(levelRanges.current, address))
+        : Optional.empty();
+  }
+
+  /// A picker can retain this query across EDT turns. A replacement can only answer new queries.
+  public final class LevelRangeQuery {
+    private final Publication<Contributions.LevelRanges> publication;
+    private final Jobs.Subject address;
+
+    private LevelRangeQuery(
+        Publication<Contributions.LevelRanges> publication, Jobs.Subject address) {
+      this.publication = publication;
+      this.address = Objects.requireNonNull(address);
+    }
+
+    /// Returns the range from this registration while it is active.
+    public Optional<Contributions.ReachableLevels> range(
+        Optional<Contributions.Footprint> footprint) {
+      return levelRange(publication, address, footprint);
+    }
+
+    /// Drops interest in the result while the same registration still owns it.
+    public void cancel(Optional<Contributions.Footprint> footprint) {
+      cancelLevelRange(publication, address, footprint);
+    }
   }
 
   /// The module's answer for a level setting, or empty when it gives none or cannot tell. A module
   /// that fails to answer is reported and treated as giving none, so a pick is never blocked by it.
   public Optional<Contributions.ReachableLevels> levelRange(
       Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
+    return levelRange(levelRanges.current, address, footprint);
+  }
+
+  private Optional<Contributions.ReachableLevels> levelRange(
+      Publication<Contributions.LevelRanges> publication,
+      Jobs.Subject address,
+      Optional<Contributions.Footprint> footprint) {
     requireEdt();
-    var source = levelRanges;
-    if (source == null) return Optional.empty();
+    if (closed || publication == null || publication.value == null) return Optional.empty();
     try {
       var settings = services.shapes().settings().apply(address);
+      var source = publication.value;
+      if (closed || source == null) return Optional.empty();
       var range =
           settings.isPresent()
               ? source.levelRange(address, footprint, settings.orElseThrow())
               : source.levelRange(address, footprint);
-      return range == null ? Optional.empty() : range;
+      return closed || publication.value == null || range == null ? Optional.empty() : range;
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
@@ -689,31 +727,25 @@ public final class ModuleContext implements StudioContext {
   }
 
   public void cancelLevelRange(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
+    cancelLevelRange(levelRanges.current, address, footprint);
+  }
+
+  private void cancelLevelRange(
+      Publication<Contributions.LevelRanges> publication,
+      Jobs.Subject address,
+      Optional<Contributions.Footprint> footprint) {
     requireEdt();
-    var source = levelRanges;
-    if (source == null) return;
+    if (closed || publication == null || publication.value == null) return;
     try {
-      source.cancelLevelRange(address, footprint);
+      publication.value.cancelLevelRange(address, footprint);
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
     }
   }
 
-  private Contributions.ElementPictures pictures;
-  private Contributions.KitFormat kitFormat;
-
   @Override
   public Registration pictures(Contributions.ElementPictures source) {
-    requireActiveEdt();
-    var next = Objects.requireNonNull(source);
-    pictures = next;
-    contributionsChanged();
-    return new CleanupRegistration(() -> {
-      if (pictures == next) {
-        pictures = null;
-        contributionsChanged();
-      }
-    });
+    return pictures.publish(source);
   }
 
   /// The module's pictures for the setting `member` of a `kind` element, or empty when it doesn't
@@ -722,24 +754,25 @@ public final class ModuleContext implements StudioContext {
   public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
       String kind, String member) {
     requireEdt();
-    var source = pictures;
-    if (source == null) return Optional.empty();
+    var publication = pictures.current;
+    if (closed || publication == null) return Optional.empty();
     try {
-      if (!source.pictures(kind, member)) return Optional.empty();
+      if (!publication.value.pictures(kind, member) || closed || publication.value == null)
+        return Optional.empty();
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
     }
-    return Optional.of(element -> picture(source, element));
+    return Optional.of(element -> picture(publication, element));
   }
 
   private Optional<Contributions.Picture> picture(
-      Contributions.ElementPictures source, String element) {
+      Publication<Contributions.ElementPictures> publication, String element) {
     requireEdt();
-    if (pictures != source) return Optional.empty();
+    if (closed || publication.value == null) return Optional.empty();
     try {
-      var picture = source.picture(element);
-      return picture == null ? Optional.empty() : picture;
+      var picture = publication.value.picture(element);
+      return closed || publication.value == null || picture == null ? Optional.empty() : picture;
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
@@ -748,22 +781,18 @@ public final class ModuleContext implements StudioContext {
 
   @Override
   public Registration kitFormat(Contributions.KitFormat format) {
-    requireActiveEdt();
-    var next = Objects.requireNonNull(format);
-    kitFormat = next;
-    contributionsChanged();
-    return new CleanupRegistration(() -> {
-      if (kitFormat == next) {
-        kitFormat = null;
-        contributionsChanged();
-      }
-    });
+    return kitFormat.publish(format);
   }
 
   /// The module's kit format, if it registered one.
   public Optional<Contributions.KitFormat> kitFormat() {
+    return kitFormatPublication().flatMap(Publication::value);
+  }
+
+  /// The exact publication from which to mount the kit open action.
+  public Optional<Publication<Contributions.KitFormat>> kitFormatPublication() {
     requireEdt();
-    return Optional.ofNullable(kitFormat);
+    return closed ? Optional.empty() : Optional.ofNullable(kitFormat.current);
   }
 
   private Map<Viewport.CellRole, String> cellRoleNames = Map.of();
@@ -938,9 +967,6 @@ public final class ModuleContext implements StudioContext {
       toolbarGroups.clear();
       overlays.clear();
       profiles.clear();
-      levelRanges = null;
-      pictures = null;
-      kitFormat = null;
       ids.clear();
       owned.clear();
       selectionSource = null;
@@ -1300,6 +1326,53 @@ public final class ModuleContext implements StudioContext {
       var remove = cleanup;
       cleanup = null;
       remove.run();
+    }
+  }
+
+  /// An EDT-owned view of one provider registration. Holding it across replacement or removal does
+  /// not retain the retired provider.
+  public static final class Publication<T> {
+    private T value;
+
+    private Publication(T value) {
+      this.value = value;
+    }
+
+    /// Returns the published value while its registration is active. Call on the EDT.
+    public Optional<T> value() {
+      requireEdt();
+      return Optional.ofNullable(value);
+    }
+  }
+
+  private final class ProviderSlot<T> {
+    private final Runnable changed;
+    private Publication<T> current;
+    private Registration handle;
+
+    ProviderSlot(Runnable changed) {
+      this.changed = changed;
+    }
+
+    Registration publish(T value) {
+      requireActiveEdt();
+      var next = new Publication<>(Objects.requireNonNull(value));
+      var previous = handle;
+      var registration =
+          new CleanupRegistration(() -> {
+            next.value = null;
+            if (current == next) {
+              current = null;
+              handle = null;
+              changed.run();
+            }
+          });
+      // Retire the old publication before listeners see the replacement, even for the same value.
+      current = next;
+      handle = registration;
+      if (previous != null) previous.close();
+      changed.run();
+      return registration;
     }
   }
 

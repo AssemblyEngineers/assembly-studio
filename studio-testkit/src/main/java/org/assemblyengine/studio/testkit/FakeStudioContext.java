@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -448,22 +449,16 @@ public final class FakeStudioContext implements StudioContext {
     return register("profile " + id, subscription::close);
   }
 
-  private Contributions.ElementPictures pictures;
-  private Contributions.KitFormat kitFormat;
+  private final ProviderSlot<Contributions.ElementPictures> pictures = new ProviderSlot<>();
+  private final ProviderSlot<Contributions.KitFormat> kitFormat = new ProviderSlot<>();
 
   /// Installs the source used by [#pictures(String, String)] and [#picture(String)].
   ///
   /// @param source provider for reference settings and pictures of their elements
-  /// @return the handle that clears this source if it is still current when closed
+  /// @return the handle that clears this publication if it is still current when closed
   @Override
   public Registration pictures(Contributions.ElementPictures source) {
-    requireOpen();
-    pictures = java.util.Objects.requireNonNull(source);
-    return register(
-        "pictures",
-        () -> {
-          if (pictures == source) pictures = null;
-        });
+    return pictures.publish("pictures", source);
   }
 
   /// Asks the current picture source whether a reference setting offers pictures. Exceptions from
@@ -473,7 +468,7 @@ public final class FakeStudioContext implements StudioContext {
   /// @param member name of the reference setting on that element
   /// @return whether a source is registered and supports that setting
   public boolean pictures(String kind, String member) {
-    return pictures != null && pictures.pictures(kind, member);
+    return pictures.value != null && pictures.value.pictures(kind, member);
   }
 
   /// Calls the current picture source directly, without checking a setting first. Exceptions from
@@ -482,27 +477,21 @@ public final class FakeStudioContext implements StudioContext {
   /// @param element ID of the referenced element to draw
   /// @return the source's result, or empty if no source is registered
   public Optional<Contributions.Picture> picture(String element) {
-    return pictures == null ? Optional.empty() : pictures.picture(element);
+    return pictures.value == null ? Optional.empty() : pictures.value.picture(element);
   }
 
   /// Installs the declaration returned by [#kitFormat()] without opening a kit editor.
   ///
   /// @param format module's format for reading and writing kit files
-  /// @return the handle that clears this format if it is still current when closed
+  /// @return the handle that clears this publication if it is still current when closed
   @Override
   public Registration kitFormat(Contributions.KitFormat format) {
-    requireOpen();
-    kitFormat = java.util.Objects.requireNonNull(format);
-    return register(
-        "kit format",
-        () -> {
-          if (kitFormat == format) kitFormat = null;
-        });
+    return kitFormat.publish("kit format", format);
   }
 
   /// {@return the current kit format declaration, or empty if none is registered}
   public Optional<Contributions.KitFormat> kitFormat() {
-    return Optional.ofNullable(kitFormat);
+    return Optional.ofNullable(kitFormat.value);
   }
 
   /// Tracks ownership of a checkpoint directory declaration without taking checkpoints.
@@ -817,6 +806,26 @@ public final class FakeStudioContext implements StudioContext {
           boolean pendingPick = picks.remove(request);
           if (pendingPick && !closed) request.cancelled().run();
         });
+  }
+
+  private final class ProviderSlot<T> {
+    private T value;
+    private Handle handle;
+
+    Registration publish(String description, T source) {
+      requireOpen();
+      Objects.requireNonNull(source);
+      if (handle != null) handle.close();
+      value = source;
+      handle =
+          register(
+              description,
+              () -> {
+                value = null;
+                handle = null;
+              });
+      return handle;
+    }
   }
 
   private final class Handle implements Registration {

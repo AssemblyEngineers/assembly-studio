@@ -9,10 +9,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The host side of the grid editor: a module's kit format offers an open action, the kit opens in
 /// its own pane, and Save kit writes it as a local document from the palette.
@@ -20,6 +31,271 @@ class KitWorkspaceTest {
   private static final String OPEN = "extension.fixture.kits.kit-open";
 
   @TempDir Path temporary;
+
+  @Test
+  void closingAnOlderRegistrationLeavesTheSameFormatOffered() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    copyKit(opened);
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    var format = new TestKitFormat();
+    try {
+      var older =
+          ExtensionUiFixture.edt(() -> {
+            var handle = extra.kitFormat(format);
+            view.siteActions().run(OPEN);
+            return handle;
+          });
+      awaitKit(view);
+      var current =
+          ExtensionUiFixture.edt(() -> {
+            var handle = extra.kitFormat(format);
+            assertTrue(
+                view.kitPanes().editors().isEmpty(), "replacement retires the previous editor");
+            older.close();
+            older.close();
+            assertTrue(view.siteActions().has(OPEN));
+            view.siteActions().run(OPEN);
+            return handle;
+          });
+      awaitKit(view);
+      ExtensionUiFixture.edt(() -> {
+        current.close();
+        current.close();
+        assertFalse(view.siteActions().has(OPEN));
+        assertTrue(view.kitPanes().editors().isEmpty());
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true, false", "false, false", "true, true", "false, true"})
+  void aPendingOpenCannotReachARetiredOffer(boolean searching, boolean disposing) throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var relative = opened.site().root().relativize(copyKit(opened));
+    var view = opened.view();
+    var reads = new AtomicInteger();
+    var format = new ObservedFormat(reads::incrementAndGet);
+    var offer =
+        ExtensionUiFixture.edt(
+            () -> view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format)));
+    try {
+      var pending =
+          ExtensionUiFixture.edt(() -> {
+            var dispatched = searching ? offer.choose() : offer.open(relative);
+            if (disposing) view.dispose();
+            else offer.close();
+            return dispatched;
+          });
+      pending.get(10, TimeUnit.SECONDS);
+      assertEquals(0, reads.get());
+      assertTrue(ExtensionUiFixture.edt(() -> view.kitPanes().editors().isEmpty()));
+      if (!disposing) {
+        var reopened =
+            ExtensionUiFixture.edt(() -> {
+              var replacement =
+                  view.kitPanes().offer("fixture.kits", "Kits", () -> Optional.of(format));
+              offer.close();
+              return replacement.choose();
+            });
+        reopened.get(10, TimeUnit.SECONDS);
+        assertEquals(1, reads.get());
+      }
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        offer.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aFormatThatReplacesItselfDuringReadCannotMountAnEditor() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    copyKit(opened);
+    var view = opened.view();
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    var replaced = new CompletableFuture<Registration>();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        extra.kitFormat(
+            new ObservedFormat(() -> replaced.complete(extra.kitFormat(new TestKitFormat()))));
+        view.siteActions().run(OPEN);
+        return null;
+      });
+      var current = replaced.get(10, TimeUnit.SECONDS);
+      ExtensionUiFixture.edt(() -> {
+        assertTrue(view.kitPanes().editors().isEmpty());
+        assertTrue(view.siteActions().has(OPEN));
+        view.siteActions().run(OPEN);
+        return null;
+      });
+      awaitKit(view);
+      ExtensionUiFixture.edt(() -> {
+        current.close();
+        assertFalse(view.siteActions().has(OPEN));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void removingOneOfferLeavesAnEditorFromAnotherOfferOfTheSameFormat() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var root = opened.site().root();
+    var first = copyKit(opened);
+    var second = Files.copy(first, first.resolveSibling("brick.testkit"));
+    var view = opened.view();
+    var format = new TestKitFormat();
+    var offers =
+        ExtensionUiFixture.edt(() ->
+            java.util.List.of(
+                view.kitPanes().offer("fixture.one", "One", () -> Optional.of(format)),
+                view.kitPanes().offer("fixture.two", "Two", () -> Optional.of(format))));
+    try {
+      ExtensionUiFixture.edt(() -> offers.getFirst().open(root.relativize(first)))
+          .get(10, TimeUnit.SECONDS);
+      ExtensionUiFixture.edt(() -> offers.getLast().open(root.relativize(second)))
+          .get(10, TimeUnit.SECONDS);
+      ExtensionUiFixture.edt(() -> {
+        assertEquals(2, view.kitPanes().editors().size());
+        offers.getFirst().close();
+        assertEquals(second, view.kitPanes().editors().getFirst().file());
+        assertEquals(1, view.kitPanes().editors().size());
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        offers.forEach(KitPanes.Offer::close);
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void aRegistrationMadeDuringTheUnloadPromptWins() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    copyKit(opened);
+    var view = opened.view();
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    var latest = new AtomicReference<Registration>();
+    var reads = new AtomicInteger();
+    try {
+      openAndPaint(view, extra);
+      ExtensionUiFixture.edt(() -> {
+        view.kitPanes()
+            .unsavedDecisionForTest(message -> {
+              latest.set(extra.kitFormat(new ObservedFormat(reads::incrementAndGet)));
+              return 1;
+            });
+        var superseded =
+            extra.kitFormat(
+                new ObservedFormat(() -> {
+                  throw new AssertionError(
+                      "The intermediate registration was superseded during unload");
+                }));
+        superseded.close();
+        assertTrue(view.kitPanes().editors().isEmpty());
+        view.siteActions().run(OPEN);
+        return null;
+      });
+      awaitKit(view);
+      assertEquals(1, reads.get());
+      ExtensionUiFixture.edt(() -> {
+        latest.get().close();
+        assertFalse(view.siteActions().has(OPEN));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void moduleDisposalDuringTheUnloadPromptRetiresTheEditor(boolean replacing) throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    copyKit(opened);
+    var view = opened.view();
+    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
+    var writes = new AtomicInteger();
+    try {
+      openAndPaint(view, extra, new ObservedFormat(() -> {}, writes::incrementAndGet));
+      ExtensionUiFixture.edt(() -> {
+        view.kitPanes()
+            .unsavedDecisionForTest(message -> {
+              if (replacing) extra.close();
+              else view.extensionPresentation().unmount("fixture.kits");
+              return 0;
+            });
+        if (replacing) extra.kitFormat(new TestKitFormat());
+        else extra.close();
+        assertTrue(view.kitPanes().editors().isEmpty());
+        assertFalse(view.siteActions().has(OPEN));
+        assertEquals(0, writes.get());
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  private record ObservedFormat(Runnable reading, Runnable writing)
+      implements Contributions.KitFormat {
+    private static final TestKitFormat FORMAT = new TestKitFormat();
+
+    ObservedFormat(Runnable reading) {
+      this(reading, () -> {});
+    }
+
+    @Override
+    public String extension() {
+      return FORMAT.extension();
+    }
+
+    @Override
+    public Contributions.Kit read(String text) {
+      reading.run();
+      return FORMAT.read(text);
+    }
+
+    @Override
+    public String write(String original, Contributions.Kit kit) {
+      writing.run();
+      return FORMAT.write(original, kit);
+    }
+  }
+
+  private static void awaitKit(WorkspaceView view) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (ExtensionUiFixture.edt(() -> view.kitPanes().editors().isEmpty())) {
+      assertTrue(System.nanoTime() < deadline, "the only kit file opens");
+      Thread.sleep(20);
+    }
+  }
 
   @Test
   void aKitFormatOffersOpenAndSaveThroughTheActionRegistry() throws Exception {
@@ -267,19 +543,18 @@ class KitWorkspaceTest {
     return kit;
   }
 
+  private static void openAndPaint(WorkspaceView view, ModuleContext extra) throws Exception {
+    openAndPaint(view, extra, new TestKitFormat());
+  }
+
   private static void openAndPaint(
-      WorkspaceView view, org.assemblyengine.studio.extensions.ModuleContext extra)
-      throws Exception {
+      WorkspaceView view, ModuleContext extra, Contributions.KitFormat format) throws Exception {
     ExtensionUiFixture.edt(() -> {
-      extra.kitFormat(new TestKitFormat());
+      extra.kitFormat(format);
       view.siteActions().run(OPEN);
       return null;
     });
-    long deadline = System.nanoTime() + 10_000_000_000L;
-    while (ExtensionUiFixture.edt(() -> view.kitPanes().editors().isEmpty())) {
-      assertTrue(System.nanoTime() < deadline, "the only kit file opens");
-      Thread.sleep(20);
-    }
+    awaitKit(view);
     ExtensionUiFixture.edt(() -> {
       var editor = view.kitPanes().editors().getFirst();
       editor.chooseFill("leg");

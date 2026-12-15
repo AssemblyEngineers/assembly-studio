@@ -2,6 +2,7 @@ package org.assemblyengine.studio.testkit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,78 @@ import org.assemblyengine.studio.api.Viewport;
 import org.junit.jupiter.api.Test;
 
 class FakeStudioContextTest {
+  @Test
+  void aFormatPublicationRetiresThePreviousHandleEvenForTheSameObject() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var format = new Format("stone");
+      var older = context.kitFormat(format);
+      var current = context.kitFormat(format);
+      older.close();
+      older.close();
+      assertSame(format, context.kitFormat().orElseThrow());
+      assertEquals(List.of("kit format"), context.outstandingRegistrations());
+
+      var replacement = new Format("brick");
+      var live = context.kitFormat(replacement);
+      current.close();
+      assertSame(replacement, context.kitFormat().orElseThrow());
+      live.close();
+      assertTrue(context.kitFormat().isEmpty());
+      context.kitFormat(format);
+      context.close();
+      assertTrue(context.kitFormat().isEmpty());
+      assertTrue(context.outstandingRegistrations().isEmpty());
+      return null;
+    });
+  }
+
+  @Test
+  void closingOlderPictureHandlesLeavesTheLatestProviderInPlace() {
+    Edt.call(() -> {
+      var context = new FakeStudioContext();
+      var source = new Pictures("stone");
+      var older = context.pictures(source);
+      var current = context.pictures(source);
+      older.close();
+      assertTrue(context.pictures("opening", "stone"));
+      assertEquals(List.of("pictures"), context.outstandingRegistrations());
+
+      context.pictures(new Pictures("brick"));
+      current.close();
+      assertFalse(context.pictures("opening", "stone"));
+      assertTrue(context.pictures("opening", "brick"));
+      context.close();
+      assertFalse(context.pictures("opening", "brick"));
+      assertTrue(context.outstandingRegistrations().isEmpty());
+      return null;
+    });
+  }
+
+  private record Format(String extension) implements Contributions.KitFormat {
+    @Override
+    public Contributions.Kit read(String text) {
+      throw new AssertionError("The fake only records the format");
+    }
+
+    @Override
+    public String write(String original, Contributions.Kit kit) {
+      throw new AssertionError("The fake only records the format");
+    }
+  }
+
+  private record Pictures(String setting) implements Contributions.ElementPictures {
+    @Override
+    public boolean pictures(String kind, String member) {
+      return setting.equals(member);
+    }
+
+    @Override
+    public Optional<Contributions.Picture> picture(String element) {
+      return Optional.empty();
+    }
+  }
+
   @Test
   void recordsAndReleasesEveryResourceKind() {
     Edt.call(() -> {

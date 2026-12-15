@@ -595,22 +595,22 @@ final class ExtensionWorkspace implements AutoCloseable {
   /// A range reader bound to one address, or null if its extension contributes no ranges.
   ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
     for (var module : session.loadedModules()) {
-      if (module.name().equals(component) && module.context().hasLevelRanges())
-        return new LevelPicker(module.context(), address);
+      if (module.name().equals(component))
+        return module.context().levelRangeQuery(address).map(LevelPicker::new).orElse(null);
     }
     return null;
   }
 
-  private record LevelPicker(ModuleContext context, Jobs.Subject address)
+  private record LevelPicker(ModuleContext.LevelRangeQuery query)
       implements ToolSession.LevelReach {
     @Override
     public Optional<Contributions.ReachableLevels> of(Optional<Contributions.Footprint> footprint) {
-      return context.levelRange(address, footprint);
+      return query.range(footprint);
     }
 
     @Override
     public void cancel(Optional<Contributions.Footprint> footprint) {
-      context.cancelLevelRange(address, footprint);
+      query.cancel(footprint);
     }
   }
 

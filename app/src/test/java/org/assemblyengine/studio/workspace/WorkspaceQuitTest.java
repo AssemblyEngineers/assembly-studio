@@ -12,6 +12,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -209,8 +210,6 @@ class WorkspaceQuitTest {
     try {
       var prepared = prepare(view);
       var format = new TestKitFormat();
-      var registration =
-          ExtensionUiFixture.edt(() -> view.kitPanes().offer("fixture", "Fixture", format));
       var kit = openKit(view, directory, format);
       var before = Files.readString(kit.editor().file());
       var close = new CompletableFuture<Boolean>();
@@ -229,7 +228,7 @@ class WorkspaceQuitTest {
             kit.editor().moveTo(1, 0);
             kit.editor().paintCell();
           }
-          registration.close();
+          kit.offer().close();
           assertTrue(view.kitPanes().editors().isEmpty());
           assertTrue(kit.editor().saving());
           assertFalse(prepared.valid().getAsBoolean());
@@ -504,7 +503,7 @@ class WorkspaceQuitTest {
     }
   }
 
-  private record OpenKit(KitEditor editor, StudioDocument document) {}
+  private record OpenKit(KitEditor editor, StudioDocument document, KitPanes.Offer offer) {}
 
   private static OpenKit openKit(WorkspaceView view, Path site, TestKitFormat format)
       throws Exception {
@@ -516,15 +515,14 @@ class WorkspaceQuitTest {
       Files.copy(source, site.resolve(relative));
     }
     var document = StudioDocument.openInSite(site, relative);
-    var editor =
-        ExtensionUiFixture.edt(() -> {
-          var dock = view.dockHost();
-          var sizes = dock.sizes();
-          dock.hideTaskSlot();
-          dock.sizes(sizes);
-          return view.kitPanes().show(format, relative, document);
-        });
-    return new OpenKit(editor, document);
+    return ExtensionUiFixture.edt(() -> {
+      var dock = view.dockHost();
+      var sizes = dock.sizes();
+      dock.hideTaskSlot();
+      dock.sizes(sizes);
+      var offer = view.kitPanes().offer("fixture", "Fixture", () -> Optional.of(format));
+      return new OpenKit(offer.show(relative, document), document, offer);
+    });
   }
 
   private WorkspaceView workspace() throws Exception {
