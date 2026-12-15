@@ -157,7 +157,7 @@ public final class MutationOutcome {
         switch (status) {
           case REVIEW_REFUSED -> "Local review refused the run; no process was launched.";
           case TERMINATION_UNCONFIRMED ->
-              "The command may still be running. Check and stop it and its child processes outside Studio before trying again. This site stays blocked in this Studio session. Its output cannot prove what changed in the world.";
+              "Studio could not confirm that the command had stopped when it collected the result. If it is still running, stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
           case STARTUP_FAILURE -> "Process startup did not complete; outcome is unknown.";
           case REPORTED_SUCCESS ->
               "The engine reported completion. This report does not prove the world's current state. Fetch a world snapshot and check the receipt.";

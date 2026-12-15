@@ -311,6 +311,76 @@ class MutationRunsTest {
   }
 
   @Test
+  void lateTreeExitReleasesTheLeaseAndStillRequiresResultHandoff() throws Exception {
+    var review = review();
+    try (var process = new LateProcess(false)) {
+      var runner = process.runner();
+      var ownership = new SiteCommandOwnership();
+      var runs =
+          new MutationRuns(
+              ownership,
+              () -> command(runner),
+              Duration.ofSeconds(5),
+              (ignored, outcome) -> MutationEvidence.unavailable());
+      var local = new LocalCommandRuns(ownership);
+      var view = openWorkspace(review.site(), runs);
+      var released = new CountDownLatch(1);
+      var unsubscribe =
+          ownership.onChange(
+              review.site(),
+              () -> {
+                if (!ownership.blocked(review.site())) released.countDown();
+              });
+      try {
+        var delivery = new LinkedBlockingQueue<Runnable>();
+        var run = runs.submit(review, delivery::add, ignored -> {});
+        var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertInstanceOf(ProcessRunner.IoFailure.class, observation.process());
+        var handoff = takeDelivery(delivery);
+        process.exitFirst();
+        assertTrue(process.awaitFirstExitObservation());
+        SwingUtilities.invokeAndWait(
+            () -> view.requestClose(() -> fail("Close accepted while a child lives"), () -> {}));
+        assertNull(prepareQuit(view));
+        assertFalse(local.prepareQuit());
+        assertTrue(run.ownershipUnresolved());
+
+        process.exitLast();
+        assertTrue(released.await(5, TimeUnit.SECONDS));
+        assertFalse(runs.active(review.site()));
+        assertFalse(run.ownershipUnresolved());
+        assertTrue(local.prepareQuit());
+        assertNull(prepareQuit(view));
+        SwingUtilities.invokeAndWait(handoff);
+        assertNotNull(prepareQuit(view));
+        SwingUtilities.invokeAndWait(
+            () -> view.requestClose(view::dispose, () -> fail("Close stayed blocked after exit")));
+        assertSame(observation, run.observation().orElseThrow());
+        assertEquals(
+            MutationOutcome.Status.TERMINATION_UNCONFIRMED,
+            MutationOutcome.interpret(
+                    observation, review.mode(), review.artifact(), review.server().name())
+                .status());
+      } finally {
+        unsubscribe.run();
+        SwingUtilities.invokeAndWait(view::dispose);
+      }
+    }
+  }
+
+  private static MutationRuns.Command command(ProcessRunner runner) {
+    return new MutationRuns.Command() {
+      public ProcessRunner.Result run(Invocation invocation) {
+        return runner.run(invocation);
+      }
+
+      public void cancel() {
+        runner.cancel();
+      }
+    };
+  }
+
+  @Test
   void changedReviewRetainsNotLaunchedFailure() throws Exception {
     var review = review();
     Files.writeString(review.config(), "changed");

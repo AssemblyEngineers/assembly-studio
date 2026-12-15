@@ -115,7 +115,7 @@ final class RecoveryPanel extends DialogScaffold {
               run.review().mode(),
               run.review().artifact(),
               run.review().server().name());
-      status = historyStatus(outcome.status());
+      status = historyStatus(run, outcome.status());
     }
     String operation =
         switch (run.review().mode()) {
@@ -159,6 +159,12 @@ final class RecoveryPanel extends DialogScaffold {
     };
   }
 
+  private static String historyStatus(MutationRuns.Run run, MutationOutcome.Status status) {
+    if (status == MutationOutcome.Status.TERMINATION_UNCONFIRMED && !run.ownershipUnresolved())
+      return "Stopped, outcome unknown";
+    return historyStatus(status);
+  }
+
   private void showSelected() {
     var run = list.getSelectedValue();
     if (run == null) {
@@ -196,7 +202,7 @@ final class RecoveryPanel extends DialogScaffold {
             observation, review.mode(), review.artifact(), review.server().name());
     boolean reportedSuccess = result.status() == MutationOutcome.Status.REPORTED_SUCCESS;
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
-    text.append("\nStatus: ").append(historyStatus(result.status()));
+    text.append("\nStatus: ").append(historyStatus(run, result.status()));
     if (result.completeness() == MutationOutcome.Completeness.PARTIAL)
       text.append("\nOnly part of the engine report could be used.");
     if (!reportedSuccess) text.append('\n').append(result.summary());

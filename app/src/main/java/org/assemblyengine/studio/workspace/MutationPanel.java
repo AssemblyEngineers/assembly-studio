@@ -1105,7 +1105,7 @@ final class MutationPanel extends DialogScaffold {
     fetch.setVisible(
         result && actions != null && !needsRecovery(shown) && !deferred.contains(shown));
     fetch.setText("Fetch world…");
-    output.setVisible(result && shown.ownershipUnresolved());
+    output.setVisible(result && shown.terminationWasUnconfirmed());
     receiptButton.setVisible(result && reportedReceipt != null && openReceipt != null);
   }
 
@@ -1528,7 +1528,7 @@ final class MutationPanel extends DialogScaffold {
 
   private static boolean needsRecovery(MutationRuns.Run run) {
     if (run == null || run.running()) return false;
-    if (run.ownershipUnresolved()) return true;
+    if (run.terminationWasUnconfirmed()) return true;
     var review = run.review();
     var outcome =
         MutationOutcome.interpret(
@@ -1938,7 +1938,11 @@ final class MutationPanel extends DialogScaffold {
             recover ? Banner.Kind.WARN : success ? Banner.Kind.INFO : Banner.Kind.ERROR,
             lost
                 ? "Studio lost track of this command"
-                : success ? "The engine reported completion" : name + " stopped before it finished",
+                : run.terminationWasUnconfirmed()
+                    ? "The command stopped. Its outcome is unknown."
+                    : success
+                        ? "The engine reported completion"
+                        : name + " stopped before it finished",
             null,
             null));
     if (success && recover) recorded = "Review the saved command results.";

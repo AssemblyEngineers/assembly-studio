@@ -7,9 +7,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,7 +54,7 @@ public final class ChildProcesses {
   /// A running child, for display and diagnosis.
   public record Running(String label, long pid) {}
 
-  private static final java.util.concurrent.ScheduledExecutorService TRACKER =
+  private static final ScheduledExecutorService TRACKER =
       Executors.newSingleThreadScheduledExecutor(
           Thread.ofPlatform().daemon().name("studio-child-tracker").factory());
   private static final ChildProcesses SHARED = new ChildProcesses(Waits.DEFAULT);
@@ -74,16 +76,81 @@ public final class ChildProcesses {
     // has finished and the graceful step runs once.
     final ReentrantLock stopLock = new ReentrantLock();
     final CompletableFuture<Void> ended = new CompletableFuture<>();
+    final int descendantLimit;
+    // Command scans and exit observations share a monitor so neither can miss a handle found
+    // by the other while deciding whether the tree ended.
+    boolean descendantLimitExceeded;
+    boolean descendantObservationLost;
+    boolean directObservationLost;
+    boolean parentExitScanned;
     // Set once a caller waits for the tree to end, so tracking outlives the entry's registration.
     volatile boolean watched;
 
     Entry(
-        String label, Process process, StopStrategy strategy, CompletableFuture<Void> exitWritten) {
+        String label,
+        Process process,
+        StopStrategy strategy,
+        CompletableFuture<Void> exitWritten,
+        int descendantLimit) {
       this.label = label;
       this.process = process;
       this.parent = processHandle(process);
       this.strategy = strategy;
       this.exitWritten = exitWritten;
+      this.descendantLimit = descendantLimit;
+    }
+  }
+
+  /// A bounded command tree shares the supervisor's observations from registration onward.
+  public static final class CommandTracking {
+    private final Entry entry;
+
+    private CommandTracking(Entry entry) {
+      this.entry = entry;
+    }
+
+    /// Refreshes the tree immediately. Exceeding the limit requires the runner to stop the command.
+    public boolean refreshDescendants() {
+      synchronized (entry) {
+        rememberCommandDescendants(entry);
+        return entry.descendantLimitExceeded;
+      }
+    }
+
+    /// A cancelled command signals descendants first while its launcher still identifies the tree.
+    public void killDescendantsFirst() {
+      for (var child : entry.descendants.get()) signal(child, true);
+      try {
+        entry.process.destroyForcibly();
+      } catch (RuntimeException ignored) {
+        // A signal attempt cannot establish whether the process has stopped.
+      }
+    }
+
+    public CommandLiveness liveness() {
+      return commandLiveness(entry);
+    }
+
+    /// Completes normally only when the launcher and every tracked descendant are confirmed dead.
+    /// Failed or incomplete observation is permanent for this command.
+    public CompletionStage<Void> termination() {
+      return entry.ended.minimalCompletionStage();
+    }
+  }
+
+  /// Liveness can change on a later scan. Lost observation remains sticky for the whole command.
+  public record CommandLiveness(
+      boolean directAlive,
+      boolean descendantsAlive,
+      boolean directUnknown,
+      boolean descendantsUnknown,
+      boolean trackedDescendants) {
+    private boolean observationLost() {
+      return directUnknown || descendantsUnknown;
+    }
+
+    private boolean alive() {
+      return directAlive || descendantsAlive;
     }
   }
 
@@ -118,13 +185,39 @@ public final class ChildProcesses {
       String label, Process process, StopStrategy strategy, CompletableFuture<Void> exitWritten) {
     var entry =
         new Entry(
-            Objects.requireNonNull(label), process, Objects.requireNonNull(strategy), exitWritten);
+            Objects.requireNonNull(label),
+            process,
+            Objects.requireNonNull(strategy),
+            exitWritten,
+            0);
+    register(entry);
+    return () -> {
+      // Do not forget a reparented descendant just because the direct child's consumer is done.
+      if (registry.get().entries().contains(entry) && (parentAlive(entry) || !alive(entry)))
+        remove(entry);
+    };
+  }
+
+  public CommandTracking trackCommand(String label, Process process, int descendantLimit) {
+    if (descendantLimit < 1) throw new IllegalArgumentException("limit must be positive");
+    var entry =
+        new Entry(
+            Objects.requireNonNull(label),
+            process,
+            StopStrategy.closeInput(),
+            null,
+            descendantLimit);
+    register(entry);
+    return new CommandTracking(entry);
+  }
+
+  private void register(Entry entry) {
     for (; ; ) {
       var before = registry.get();
       if (before.exiting()) {
         rememberDescendants(entry);
         kill(entry);
-        return () -> {};
+        return;
       }
       var entries = new ArrayList<>(before.entries());
       entries.add(entry);
@@ -133,10 +226,6 @@ public final class ChildProcesses {
     rememberDescendants(entry);
     if (registry.get().exiting()) kill(entry);
     observe(entry);
-    return () -> {
-      // Do not forget a reparented descendant just because the direct child's consumer is done.
-      if (parentAlive(entry) || !alive(entry)) remove(entry);
-    };
   }
 
   /// The children that are still alive.
@@ -185,7 +274,7 @@ public final class ChildProcesses {
     if (target == null) return process.onExit().thenApply(ignored -> null);
     target.watched = true;
     // The tracker may have seen the tree end before the flag was set and stopped looking.
-    if (!alive(target)) target.ended.complete(null);
+    if (!stillRunning(target)) target.ended.complete(null);
     return target.ended.copy();
   }
 
@@ -281,7 +370,7 @@ public final class ChildProcesses {
         () -> {
           if (find(entry.process) != entry && !entry.watched) return;
           rememberDescendants(entry);
-          if (alive(entry)) {
+          if (stillRunning(entry)) {
             observe(entry);
             return;
           }
@@ -290,6 +379,15 @@ public final class ChildProcesses {
         },
         100,
         TimeUnit.MILLISECONDS);
+  }
+
+  private static boolean stillRunning(Entry entry) {
+    if (entry.descendantLimit == 0) return alive(entry);
+    var state = commandLiveness(entry);
+    if (state.observationLost())
+      entry.ended.completeExceptionally(
+          new IllegalStateException("Process observation incomplete"));
+    return state.alive();
   }
 
   private void stop(Entry entry) {
@@ -350,6 +448,12 @@ public final class ChildProcesses {
   }
 
   private static void rememberDescendants(Entry entry) {
+    if (entry.descendantLimit > 0) {
+      synchronized (entry) {
+        rememberCommandDescendants(entry);
+      }
+      return;
+    }
     if (entry.parent == null || !entry.parent.isAlive()) return;
     try (var stream = entry.parent.descendants()) {
       var found = stream.toList();
@@ -362,6 +466,69 @@ public final class ChildProcesses {
       });
     } catch (RuntimeException e) {
       // Retain the previous observation if the process table cannot be read.
+    }
+  }
+
+  private static void rememberCommandDescendants(Entry entry) {
+    scanCommandDescendants(entry, commandParentAlive(entry));
+  }
+
+  private static void scanCommandDescendants(Entry entry, boolean parentAlive) {
+    // Take one last snapshot after observing launcher exit. A later scan cannot find more
+    // descendants through a launcher that is gone.
+    if (entry.parentExitScanned) return;
+    entry.parentExitScanned = !parentAlive;
+    var handles = new LinkedHashSet<>(entry.descendants.get());
+    try (var stream = entry.process.descendants()) {
+      var found = stream.iterator();
+      int scanned = 0;
+      while (found.hasNext()) {
+        if (scanned++ == entry.descendantLimit) {
+          entry.descendantLimitExceeded = true;
+          break;
+        }
+        var child = found.next();
+        if (handles.size() == entry.descendantLimit && !handles.contains(child)) {
+          entry.descendantLimitExceeded = true;
+          break;
+        }
+        handles.add(child);
+      }
+    } catch (RuntimeException failure) {
+      entry.descendantObservationLost = true;
+    }
+    entry.descendants.set(List.copyOf(handles));
+  }
+
+  private static CommandLiveness commandLiveness(Entry entry) {
+    synchronized (entry) {
+      boolean parentAlive = commandParentAlive(entry);
+      if (!parentAlive) scanCommandDescendants(entry, false);
+      boolean childAlive = false;
+      var descendants = entry.descendants.get();
+      for (var child : descendants) {
+        try {
+          childAlive |= child.isAlive();
+        } catch (RuntimeException failure) {
+          entry.descendantObservationLost = true;
+          childAlive = true;
+        }
+      }
+      return new CommandLiveness(
+          parentAlive,
+          childAlive,
+          entry.directObservationLost,
+          entry.descendantObservationLost || entry.descendantLimitExceeded,
+          !descendants.isEmpty());
+    }
+  }
+
+  private static boolean commandParentAlive(Entry entry) {
+    try {
+      return entry.process.isAlive();
+    } catch (RuntimeException failure) {
+      entry.directObservationLost = true;
+      return true;
     }
   }
 
@@ -382,6 +549,7 @@ public final class ChildProcesses {
   }
 
   private static boolean alive(Entry entry) {
+    if (entry.descendantLimit > 0) return commandLiveness(entry).alive();
     return parentAlive(entry) || entry.descendants.get().stream().anyMatch(ProcessHandle::isAlive);
   }
 

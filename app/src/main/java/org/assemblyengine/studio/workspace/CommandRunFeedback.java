@@ -8,6 +8,9 @@ import org.assemblyengine.studio.cli.RenderBatch;
 
 /// Interprets a local run for its result summary, details and follow-up.
 final class CommandRunFeedback {
+  static final String LATE_TERMINATION =
+      "Studio confirmed the tracked processes stopped. The command outcome is still unknown.";
+
   private CommandRunFeedback() {}
 
   /// Findings can accompany a created plan. Only a successful submission opens its result.
@@ -48,7 +51,11 @@ final class CommandRunFeedback {
     if (entry.reconciliationBlocked())
       return "The command finished, but Studio could not update open editors. Check the files and reopen the site before running another command.";
     if (entry.releaseBlocked())
-      return "The command may still be running. Check and stop it and its child processes before trying again. This site stays blocked in this Studio session.";
+      return "The command may still be running. Check and stop it and its child processes before trying again. "
+          + (entry.followingTermination()
+              ? "This site stays blocked until Studio confirms the tracked processes have stopped."
+              : "This site stays blocked in this Studio session.");
+    if (entry.terminationWasUnconfirmed()) return LATE_TERMINATION;
     return "Command finished.";
   }
 
@@ -59,6 +66,7 @@ final class CommandRunFeedback {
       return "The command finished, but open editors could not be updated. Check the files and reopen the site before running another command.";
     if (entry.releaseBlocked())
       return "The command may still be running. Check and stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
+    if (entry.terminationWasUnconfirmed()) return LATE_TERMINATION;
     return finishedSummary(operation, entry, snapshotInUse);
   }
 

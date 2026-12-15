@@ -373,13 +373,17 @@ public final class Screens {
             .intro(
                 "Check the command and stop it if it is running before quitting. If Studio cannot stop it, stop the process and its children. The output does not prove what changed in the world.");
     if (owner != null && owner.getContentPane() instanceof WorkspaceView view) {
-      var run = problem.primary("Open run");
-      run.putClientProperty("studio.actionId", "view.runs");
+      boolean worldCommand =
+          owner.getRootPane().getClientProperty(WORKSPACE_SITE) instanceof Path site
+              && mutationRuns.leaseHolder(site).isPresent();
+      String action = worldCommand ? "server.recovery" : "view.runs";
+      var run = problem.primary(worldCommand ? "Inspect saved command results" : "Open run");
+      run.putClientProperty("studio.actionId", action);
       run.setName("quitOpenRun");
       run.addActionListener(event -> {
         problem.dismiss();
         owner.toFront();
-        MenuBars.dispatch(view, "view.runs");
+        if (worldCommand || !view.showBlockingLocalRun()) MenuBars.dispatch(view, action);
       });
     }
     problem.showModal(owner, "Quit Studio");

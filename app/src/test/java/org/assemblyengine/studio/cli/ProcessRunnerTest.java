@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -442,6 +443,33 @@ class ProcessRunnerTest {
     assertEquals(ProcessRunner.Launch.LAUNCHED, result.lifecycle().launch());
     assertTrue(result.lifecycle().releaseBlocked());
     assertTrue(result.evidence().exitCode().isEmpty());
+  }
+
+  @Test
+  void theLauncherCanExitAfterCleanupWithoutChangingTheResult() throws Exception {
+    var alive = new AtomicBoolean(true);
+    var process =
+        new UnstoppableProcess(true) {
+          @Override
+          public boolean isAlive() {
+            return alive.get();
+          }
+        };
+    var runner = new ProcessRunner(1000, ignored -> process, 1);
+    try {
+      var result = assertInstanceOf(ProcessRunner.IoFailure.class, runner.run(fixture("exit")));
+      var lifecycle = result.lifecycle();
+      var confirmation = lifecycle.terminationConfirmation().orElseThrow().toCompletableFuture();
+      assertEquals(ProcessRunner.DirectTermination.UNKNOWN, lifecycle.direct());
+      assertFalse(confirmation.isDone());
+      alive.set(false);
+      confirmation.get(5, TimeUnit.SECONDS);
+      assertTrue(lifecycle.terminationConfirmed());
+      assertTrue(lifecycle.releaseBlocked());
+      assertTrue(result.evidence().exitCode().isEmpty());
+    } finally {
+      alive.set(false);
+    }
   }
 
   @Test

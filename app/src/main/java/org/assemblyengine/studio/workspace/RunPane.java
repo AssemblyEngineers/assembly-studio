@@ -511,7 +511,10 @@ final class RunPane extends ToolWindow {
   }
 
   private static String localResultText(LocalCommandRuns.Entry entry) {
-    if (!entry.processTerminationUnconfirmed()) return entry.resultText();
+    if (!entry.processTerminationUnconfirmed())
+      return entry.terminationWasUnconfirmed()
+          ? CommandRunFeedback.LATE_TERMINATION + "\n\n" + entry.resultText()
+          : entry.resultText();
     return "The command may still be running. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.\n\n"
         + entry.resultText();
   }

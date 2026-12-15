@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.LateProcess;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
@@ -219,6 +220,57 @@ class LocalCommandBatchRunsTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> other.submitBatch("batch", List.of(), run(() -> null, () -> {}), 10000, () -> null));
+  }
+
+  @Test
+  void releaseWaitsForEveryUnsettledBatchProcess() throws Exception {
+    var owner = owner(ownership());
+    try (var first = new LateProcess(false);
+        var last = new LateProcess(false)) {
+      var entry =
+          owner.submitBatch(
+              "batch",
+              INPUTS,
+              run(
+                  () ->
+                      new RenderBatch.Result(
+                          List.of(
+                              lateChild(INPUTS.getFirst(), first),
+                              lateChild(INPUTS.getLast(), last)),
+                          false,
+                          false),
+                  () -> {}),
+              10000,
+              () -> null);
+      CommandRunTestSignals.awaitCompletion(entry);
+      var report = entry.batchReport();
+      first.exitFirst();
+      first.exitLast();
+      report
+          .children()
+          .getFirst()
+          .report()
+          .lifecycle()
+          .terminationConfirmation()
+          .orElseThrow()
+          .toCompletableFuture()
+          .get(5, TimeUnit.SECONDS);
+      assertFalse(owner.prepareQuit());
+      last.exitFirst();
+      CommandRunTestSignals.awaitHistoryChange(
+          owner, () -> !owner.active(), last::exitLast, "the last batch process exit");
+      assertTrue(owner.prepareQuit());
+      assertTrue(report.releaseBlocked());
+      assertFalse(entry.succeeded());
+    }
+  }
+
+  private static RenderBatch.Child lateChild(Invocation invocation, LateProcess process) {
+    var lifecycle = process.runner().run(invocation).lifecycle();
+    return new RenderBatch.Child(
+        invocation,
+        RenderBatch.Status.STOPPED,
+        new CommandReport("Outcome unknown", "", "", lifecycle));
   }
 
   @Test

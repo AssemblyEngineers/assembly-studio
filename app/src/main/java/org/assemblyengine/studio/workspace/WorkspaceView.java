@@ -5260,8 +5260,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showWorldCloseBlock() {
+    var local = localCommandRuns.leaseHolder(site.root());
+    if (local != null) {
+      String text =
+          local.running()
+              ? "A local command is still running, so this site can’t close yet."
+              : "Studio can’t close this site until it can confirm the local command has stopped.";
+      status.problem(
+          "close-world", text, "view.runs", "Open run", () -> showBlockingLocalRun(local));
+      return;
+    }
+    var holder = mutationRuns.leaseHolder(site.root());
+    if (holder.isEmpty() && mutationRuns.ownership().blocked(site.root())) {
+      status.problem(
+          "close-world", "A command is using this site. Wait for it to finish.", null, null, null);
+      return;
+    }
     boolean running =
-        mutationRuns.history(site.root()).stream().anyMatch(MutationRuns.Run::running);
+        holder
+            .map(MutationRuns.Run::running)
+            .orElseGet(() ->
+                mutationRuns.history(site.root()).stream().anyMatch(MutationRuns.Run::running));
     String text =
         running
             ? "A world command is still running, so this site can’t close yet."
@@ -5277,6 +5296,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "Inspect saved command results",
           () -> run("server.recovery"));
     }
+  }
+
+  /// Opens the local command that owns the site when quit is unavailable.
+  public boolean showBlockingLocalRun() {
+    var entry = localCommandRuns.leaseHolder(site.root());
+    if (entry == null) return false;
+    showBlockingLocalRun(entry);
+    return true;
+  }
+
+  private void showBlockingLocalRun(LocalCommandRuns.Entry entry) {
+    entry.openInRun();
+    showFindingRun(entry);
   }
 
   int askUnsavedKit(String message) {

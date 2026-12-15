@@ -3,19 +3,31 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.LateProcess;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -301,6 +313,156 @@ class LocalCommandRunsTest {
     awaitDone(other);
     assertEquals(List.of(uncertain), owner.history(Path.of("/uncertain"), "format"));
     assertTrue(owner.active());
+  }
+
+  @Test
+  void closeOpensTheVerificationHoldingTheLeaseAndQuitRecoversAfterItsChildrenExit(
+      @TempDir Path directory) throws Exception {
+    var site = directory.toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var ownership = new SiteCommandOwnership();
+    var local = new LocalCommandRuns(ownership);
+    var view = openWorkspace(site, new MutationRuns(ownership), local);
+    try (var process = new LateProcess(false)) {
+      var run = local.submit("checkEvidence", invocation(site.toString()), command(process), 10000);
+      CommandRunTestSignals.awaitCompletion(run);
+      var report = run.report();
+      process.exitFirst();
+      assertTrue(process.awaitFirstExitObservation());
+      SwingUtilities.invokeAndWait(() -> {
+        view.requestClose(() -> fail("Close accepted while verification owns the site"), () -> {});
+        assertNull(view.statusBar().actionLabel("server.recovery"));
+        assertEquals("Open run", view.statusBar().actionLabel("view.runs"));
+        view.statusBar().runAction("view.runs");
+        assertSame(run, view.runLog().selected().localEntry());
+      });
+      assertFalse(local.prepareQuit());
+      CommandRunTestSignals.awaitHistoryChange(
+          local, () -> !local.blocked(site), process::exitLast, "the released verification lease");
+      assertTrue(local.prepareQuit());
+      assertSame(report, run.report());
+      assertTrue(report.lifecycle().releaseBlocked());
+      assertFalse(run.succeeded());
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(RunLog.summary(view.runLog().selected()).startsWith("Outcome unknown"));
+        view.requestClose(view::dispose, () -> fail("Close stayed blocked after verification"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void anUnreadableProcessTableRetainsOwnershipAfterExit(@TempDir Path directory) throws Exception {
+    var site = directory.toRealPath();
+    var local = new LocalCommandRuns();
+    try (var process = new LateProcess(true)) {
+      var run = local.submit("checkEvidence", invocation(site.toString()), command(process), 10000);
+      CommandRunTestSignals.awaitCompletion(run);
+      process.exitFirst();
+      process.exitLast();
+      assertFalse(process.isAlive());
+      assertTrue(run.report().lifecycle().terminationConfirmation().isEmpty());
+      assertTrue(run.releaseBlocked());
+      assertTrue(local.blocked(site));
+      assertFalse(local.prepareQuit());
+    }
+  }
+
+  @Test
+  void losingLivenessAfterLeavingCleanupKeepsTheLease(@TempDir Path directory) throws Exception {
+    var site = directory.toRealPath();
+    var local = new LocalCommandRuns();
+    try (var process = new LateProcess(false)) {
+      var run = local.submit("checkEvidence", invocation(site.toString()), command(process), 10000);
+      CommandRunTestSignals.awaitCompletion(run);
+      var confirmation = run.report().lifecycle().terminationConfirmation().orElseThrow();
+      process.loseLastObservation();
+      assertThrows(
+          ExecutionException.class,
+          () -> confirmation.toCompletableFuture().get(5, TimeUnit.SECONDS));
+      process.exitLast();
+      assertTrue(run.releaseBlocked());
+      assertTrue(local.blocked(site));
+      assertFalse(local.prepareQuit());
+    }
+  }
+
+  @Test
+  void lateExitRetainsTheTransferredLeaseUntilEditorsAreReconciled(@TempDir Path directory)
+      throws Exception {
+    var site = directory.toRealPath();
+    var ownership = new SiteCommandOwnership();
+    var local = new LocalCommandRuns(ownership);
+    var operations = new SessionOperations();
+    var admission = new CompletableFuture<FormatSession.Admission>();
+    SwingUtilities.invokeAndWait(
+        () -> operations.formatSession(ownership).reserve(site, admission::complete));
+    var reservation = admission.get(5, TimeUnit.SECONDS).reservation();
+    var lease = reservation.lease();
+    var reconciled = new CompletableFuture<CommandReport>();
+    var editorUpdate = new CompletableFuture<CommandReport>();
+    try (var process = new LateProcess(false)) {
+      var run =
+          local.submitReserved(
+              "formatRewrite",
+              invocation(site.toString()),
+              command(process),
+              10000,
+              site,
+              lease,
+              observed -> {
+                editorUpdate.complete(observed);
+                return reconciled.thenCompose(reservation::reconcile);
+              });
+      CommandRunTestSignals.awaitCompletion(run);
+      assertFalse(editorUpdate.isDone());
+      process.exitFirst();
+      process.exitLast();
+      var observed = editorUpdate.get(5, TimeUnit.SECONDS);
+      assertSame(run.report(), observed);
+      assertTrue(observed.lifecycle().terminationConfirmed());
+      assertTrue(ownership.owns(lease, site));
+      assertFalse(local.prepareQuit());
+      SwingUtilities.invokeAndWait(() -> assertTrue(operations.formatLocked()));
+      CommandRunTestSignals.awaitHistoryChange(
+          local,
+          () -> !local.blocked(site),
+          () -> reconciled.complete(observed),
+          "the reconciled lease release");
+      assertTrue(local.prepareQuit());
+      SwingUtilities.invokeAndWait(() -> assertFalse(operations.formatLocked()));
+    } finally {
+      reconciled.completeExceptionally(new IllegalStateException("Test finished"));
+    }
+  }
+
+  private static WorkspaceView openWorkspace(
+      Path site, MutationRuns mutation, LocalCommandRuns local) throws Exception {
+    var demo = DemoSite.openLocal(site);
+    var opened = new CompletableFuture<WorkspaceView>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      opened.complete(
+          new WorkspaceView(demo, ignored -> {}, ignored -> {}, null, null, mutation, local));
+    });
+    var view = opened.join();
+    WorkspaceTestSupport.awaitLoaded(view);
+    return view;
+  }
+
+  private static LocalCommandPanel.Run command(LateProcess process) {
+    var runner = process.runner();
+    return new LocalCommandPanel.Run() {
+      public CommandReport run(Invocation invocation) {
+        return new CommandReport(
+            "The command outcome is unknown.", "", "", runner.run(invocation).lifecycle());
+      }
+
+      public void cancel() {
+        runner.cancel();
+      }
+    };
   }
 
   @Test

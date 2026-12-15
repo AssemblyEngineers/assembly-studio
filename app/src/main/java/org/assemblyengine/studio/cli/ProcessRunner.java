@@ -9,14 +9,14 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Future.State;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
@@ -47,22 +47,37 @@ public final class ProcessRunner {
   }
 
   /**
-   * Observations cover the direct process and descendants seen by Studio, not reparented children.
+   * Records what was known when the runner returned. Termination confirmation can settle ownership
+   * later without changing this observation or establishing a command outcome.
    */
   public record Lifecycle(
       Launch launch,
       DirectTermination direct,
       Descendants descendants,
-      boolean unobservedDescendantsPossible) {
+      boolean unobservedDescendantsPossible,
+      Optional<CompletionStage<Void>> terminationConfirmation) {
     public Lifecycle {
       Objects.requireNonNull(launch);
       Objects.requireNonNull(direct);
       Objects.requireNonNull(descendants);
+      Objects.requireNonNull(terminationConfirmation);
       boolean notLaunched = launch == Launch.NOT_LAUNCHED;
       if (notLaunched != (direct == DirectTermination.NOT_APPLICABLE)
           || notLaunched != (descendants == Descendants.NOT_APPLICABLE)
           || unobservedDescendantsPossible == notLaunched)
         throw new IllegalArgumentException("Inconsistent process result");
+      if (terminationConfirmation.isPresent()
+          && direct != DirectTermination.UNKNOWN
+          && descendants != Descendants.OBSERVED_ALIVE_OR_UNKNOWN)
+        throw new IllegalArgumentException("Termination is already established");
+    }
+
+    public Lifecycle(
+        Launch launch,
+        DirectTermination direct,
+        Descendants descendants,
+        boolean unobservedDescendantsPossible) {
+      this(launch, direct, descendants, unobservedDescendantsPossible, Optional.empty());
     }
 
     public static Lifecycle notLaunched() {
@@ -75,10 +90,17 @@ public final class ProcessRunner {
           Launch.LAUNCHED, DirectTermination.UNKNOWN, Descendants.OBSERVED_ALIVE_OR_UNKNOWN, true);
     }
 
-    /** Whether the direct process or an observed descendant has not been confirmed stopped. */
+    /** Whether termination of the direct process or an observed descendant was unconfirmed. */
     public boolean releaseBlocked() {
       return direct == DirectTermination.UNKNOWN
           || descendants == Descendants.OBSERVED_ALIVE_OR_UNKNOWN;
+    }
+
+    /// Whether Studio has confirmed that the direct process and tracked descendants stopped.
+    public boolean terminationConfirmed() {
+      return !releaseBlocked()
+          || terminationConfirmation.stream()
+              .anyMatch(stage -> stage.toCompletableFuture().state() == State.SUCCESS);
     }
   }
 
@@ -176,11 +198,10 @@ public final class ProcessRunner {
   private final int limit;
   private final Bytes stdout = new Bytes();
   private final Bytes stderr = new Bytes();
-  private final Set<ProcessHandle> descendants = new HashSet<>();
   private Process process;
+  private ChildProcesses.CommandTracking tracking;
   private boolean cancelled;
   private boolean started;
-  private boolean descendantObservationFailed;
   private volatile boolean directObservationFailed;
   private boolean readerStop;
   private final Launcher launcher;
@@ -224,84 +245,38 @@ public final class ProcessRunner {
   }
 
   private synchronized void observeDescendants() {
-    if (process == null) return;
-    try {
-      try (var handles = process.descendants()) {
-        var iterator = handles.iterator();
-        int scanned = 0;
-        while (iterator.hasNext()) {
-          if (scanned++ == DESCENDANT_LIMIT) {
-            descendantObservationFailed = true;
-            readerStop = true;
-            break;
-          }
-          ProcessHandle handle = iterator.next();
-          if (!descendants.contains(handle) && descendants.size() == DESCENDANT_LIMIT) {
-            descendantObservationFailed = true;
-            readerStop = true;
-            break;
-          }
-          descendants.add(handle);
-        }
-      }
-    } catch (RuntimeException e) {
-      descendantObservationFailed = true;
-    }
+    if (tracking != null && tracking.refreshDescendants()) readerStop = true;
   }
 
   private void terminate() {
-    observeDescendants();
-    Process current;
-    List<ProcessHandle> children;
+    ChildProcesses.CommandTracking current;
     synchronized (this) {
-      current = process;
-      children = List.copyOf(descendants);
+      observeDescendants();
+      current = tracking;
     }
-    for (var child : children) {
-      try {
-        if (child.isAlive()) child.destroyForcibly();
-      } catch (RuntimeException e) {
-        synchronized (this) {
-          descendantObservationFailed = true;
-        }
-      }
-    }
-    if (current != null) {
-      try {
-        if (current.isAlive()) current.destroyForcibly();
-      } catch (RuntimeException e) {
-        synchronized (this) {
-          directObservationFailed = true;
-        }
-      }
-    }
+    if (current != null) current.killDescendantsFirst();
   }
 
-  private synchronized Lifecycle lifecycle() {
+  private synchronized Lifecycle lifecycle(boolean includeConfirmation) {
     if (process == null) return Lifecycle.notLaunched();
-    boolean alive = descendantObservationFailed;
-    for (var child : descendants) {
-      try {
-        alive |= child.isAlive();
-      } catch (RuntimeException e) {
-        alive = true;
-      }
-    }
-    boolean directAlive;
-    try {
-      directAlive = process.isAlive();
-    } catch (RuntimeException e) {
-      directAlive = true;
-    }
+    var tree = tracking.liveness();
+    boolean directUnknown = directObservationFailed || tree.directUnknown();
+    boolean descendantUnknown = tree.descendantsUnknown();
+    boolean canConfirm =
+        includeConfirmation
+            && !directUnknown
+            && !descendantUnknown
+            && (tree.directAlive() || tree.descendantsAlive());
     return new Lifecycle(
         Launch.LAUNCHED,
-        directAlive || directObservationFailed
+        tree.directAlive() || directUnknown
             ? DirectTermination.UNKNOWN
             : DirectTermination.EXIT_OBSERVED,
-        alive
+        tree.descendantsAlive() || descendantUnknown
             ? Descendants.OBSERVED_ALIVE_OR_UNKNOWN
-            : descendants.isEmpty() ? Descendants.NONE_OBSERVED : Descendants.OBSERVED_EXITED,
-        true);
+            : tree.trackedDescendants() ? Descendants.OBSERVED_EXITED : Descendants.NONE_OBSERVED,
+        true,
+        canConfirm ? Optional.of(tracking.termination()) : Optional.empty());
   }
 
   /** Runs once, draining both streams concurrently with a separate byte limit for each. */
@@ -315,16 +290,16 @@ public final class ProcessRunner {
    * limit, so what it has seen is a prefix of the captured stdout.
    */
   Result run(Invocation invocation, Consumer<byte[]> stdoutTap) {
-    if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), lifecycle());
+    if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
     var engine = invocation.engine();
     IOException setupFailure;
     // Once launch starts, cancellation waits for registration and the stdin close attempt.
     synchronized (this) {
-      if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), lifecycle());
+      if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), Lifecycle.notLaunched());
       try {
         startProcess(invocation, engine);
       } catch (IOException e) {
-        return new StartupFailure(e, lifecycle());
+        return new StartupFailure(e, Lifecycle.notLaunched());
       }
       setupFailure = closeStdin();
     }
@@ -365,12 +340,9 @@ public final class ProcessRunner {
       builder.environment().putAll(engine.environment());
     }
     process = launcher.start(builder);
-    // The registry owns deregistration on exit. If exit remains unconfirmed, quit can still
-    // try to stop the process.
-    children.register(
-        String.valueOf(invocation.executable().getFileName()),
-        process,
-        ChildProcesses.StopStrategy.closeInput());
+    tracking =
+        children.trackCommand(
+            String.valueOf(invocation.executable().getFileName()), process, DESCENDANT_LIMIT);
   }
 
   private IOException closeStdin() {
@@ -432,7 +404,8 @@ public final class ProcessRunner {
   private Result capturedResult(
       OptionalInt exit, Exception failure, boolean drainTimeout, CapturedStreams captures) {
     Evidence evidence = evidence(exit);
-    Lifecycle lifecycle = lifecycle();
+    observeDescendants();
+    Lifecycle lifecycle = lifecycle(true);
     // Interruption can leave either drain unobserved. Cancellation wins before using its result.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence, lifecycle);
@@ -488,7 +461,7 @@ public final class ProcessRunner {
         } catch (RuntimeException e) {
           directObservationFailed = true;
         }
-        if (!lifecycle().releaseBlocked()) return;
+        if (!lifecycle(false).releaseBlocked()) return;
       } while (System.nanoTime() < deadline);
     }
 

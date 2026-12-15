@@ -6,11 +6,15 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -107,6 +111,7 @@ public final class LocalCommandRuns {
     private final List<Runnable> progressListeners = new ArrayList<>();
     private TaskProgress progress;
     private boolean backgrounded;
+    private boolean openedInRun;
     private long endedAt;
     private CommandReport report;
     private boolean running = true;
@@ -115,7 +120,10 @@ public final class LocalCommandRuns {
     private boolean launched;
     private boolean reconciliationBlocked;
     private boolean reconciling;
+    private Optional<CompletableFuture<Void>> terminationConfirmation = Optional.empty();
+    private boolean terminationConfirmed;
     private volatile Path canonicalSite;
+    private volatile SiteCommandOwnership.Lease lease;
     private SiteCommandOwnership.Lease reservedLease;
     private SiteCommandOwnership.Claim reservedClaim;
     private java.util.function.Function<
@@ -171,10 +179,13 @@ public final class LocalCommandRuns {
       return backgrounded;
     }
 
-    /// An active command appears in Run after it detaches from its original controls. A settled
-    /// result is visible regardless of whether the command detached.
+    /// An active command appears in Run after detaching or when opened from close feedback.
     synchronized boolean visibleInRunHistory() {
-      return backgrounded || !running;
+      return openedInRun || backgrounded || !running;
+    }
+
+    synchronized void openInRun() {
+      openedInRun = true;
     }
 
     boolean retained() {
@@ -289,7 +300,7 @@ public final class LocalCommandRuns {
     }
 
     synchronized boolean succeeded() {
-      if (running || cancellation || releaseBlocked()) return false;
+      if (cancellation || !finishedWithUsableResult()) return false;
       if (batchReport != null)
         return batchReport.children().stream()
             .allMatch(child -> child.status() == RenderBatch.Status.RENDERED);
@@ -312,6 +323,7 @@ public final class LocalCommandRuns {
         case "formatCheck", "formatRewrite", "receiptNote" ->
             report != null
                 && report.observation() == null
+                && !terminationWasUnconfirmed()
                 && report.lifecycle().direct() == ProcessRunner.DirectTermination.EXIT_OBSERVED;
         default -> false;
       };
@@ -319,7 +331,7 @@ public final class LocalCommandRuns {
 
     synchronized boolean dryRunCanRetry() {
       return !cancellation
-          && !releaseBlocked()
+          && finishedWithUsableResult()
           && report != null
           && report.observation() instanceof CommandReport.DryRunFailure;
     }
@@ -333,8 +345,7 @@ public final class LocalCommandRuns {
 
     synchronized boolean renderFailure() {
       return operation.equals("renderAll")
-          && !running
-          && !releaseBlocked()
+          && finishedWithUsableResult()
           && !cancellation
           && !succeeded();
     }
@@ -359,7 +370,7 @@ public final class LocalCommandRuns {
     }
 
     synchronized String resultActionLabel() {
-      if (running || releaseBlocked()) return null;
+      if (!finishedWithUsableResult()) return null;
       if (operation.equals("planGeneration")
           && report != null
           && report.observation() instanceof CommandReport.Plan plan) {
@@ -384,8 +395,22 @@ public final class LocalCommandRuns {
     }
 
     synchronized boolean processTerminationUnconfirmed() {
-      return (report != null && report.lifecycle().releaseBlocked())
-          || (batchReport != null && batchReport.releaseBlocked());
+      return !terminationConfirmed && terminationWasUnconfirmed();
+    }
+
+    synchronized boolean terminationWasUnconfirmed() {
+      return requiresTermination(report) || (batchReport != null && batchReport.releaseBlocked());
+    }
+
+    private boolean finishedWithUsableResult() {
+      // Exit confirmed after capture permits new work. It cannot validate the saved result.
+      return !running && !reconciliationBlocked && !terminationWasUnconfirmed();
+    }
+
+    synchronized boolean followingTermination() {
+      return terminationConfirmation
+          .filter(future -> !future.isCompletedExceptionally())
+          .isPresent();
     }
 
     synchronized boolean reconciliationBlocked() {
@@ -526,7 +551,6 @@ public final class LocalCommandRuns {
       activityChanged();
       CommandReport value = null;
       RenderBatch.Result batchValue = null;
-      SiteCommandOwnership.Lease lease = null;
       boolean pending = reservedLease == null;
       boolean started = false;
       DesignFingerprint.Prepared plannedDesign = null;
@@ -568,19 +592,22 @@ public final class LocalCommandRuns {
         if (timer != null) timer.shutdownNow();
       }
 
-      finishExecution(lease, started, plannedDesign, value, batchValue);
+      finishExecution(started, plannedDesign, value, batchValue);
     }
 
     /// Reconcile editor content while the site is still owned. A command whose process may still be
     /// running must keep the lease even after its report reaches history.
     private void finishExecution(
-        SiteCommandOwnership.Lease lease,
         boolean started,
         DesignFingerprint.Prepared plannedDesign,
         CommandReport value,
         RenderBatch.Result batchValue) {
       var confirmed = confirmPlan(plannedDesign, value);
-      if (reconciliation != null) value = reconcile(value);
+      var confirmation = terminationConfirmation(value, batchValue);
+      if (reconciliation != null && confirmation.isEmpty()) {
+        value = reconcile(value);
+        if (!requiresTermination(value) && !reconciliationBlocked()) reservedClaim.release();
+      }
       if (batchCommand && batchValue == null && !started) {
         batchValue =
             new RenderBatch.Result(
@@ -591,9 +618,26 @@ public final class LocalCommandRuns {
                 false);
       }
       if (lease != null
-          && (value == null || !value.lifecycle().releaseBlocked())
+          && !requiresTermination(value)
           && (batchValue == null || !batchValue.releaseBlocked())) lease.release();
-      publishResult(value, batchValue, confirmed);
+      publishResult(value, batchValue, confirmed, confirmation);
+      confirmation.ifPresent(
+          stage -> stage.thenRunAsync(this::retireLateOwnership, Thread::startVirtualThread));
+    }
+
+    private void retireLateOwnership() {
+      var value = reconciliation == null ? report() : reconcile(report());
+      List<Runnable> callbacks;
+      synchronized (this) {
+        report = value;
+        reconciling = false;
+        terminationConfirmed = true;
+        callbacks = List.copyOf(listeners);
+      }
+      // The report is already settled. A transferred lease still requires editor reconciliation.
+      if (reservedClaim != null && !reconciliationBlocked()) reservedClaim.release();
+      if (lease != null) lease.release();
+      publishHistory(HistoryChange.RESULTS, callbacks);
     }
 
     private void prepareLaunch(Path canonical) throws IOException {
@@ -756,7 +800,6 @@ public final class LocalCommandRuns {
             || !value.stdout().equals(observed.stdout())
             || !value.stderr().equals(observed.stderr()))
           throw new IllegalStateException("Updating editors changed the saved command result.");
-        if (!value.lifecycle().releaseBlocked()) reservedClaim.release();
         return value;
       } catch (Throwable failure) {
         synchronized (this) {
@@ -773,12 +816,16 @@ public final class LocalCommandRuns {
     }
 
     private void publishResult(
-        CommandReport value, RenderBatch.Result batchValue, SiteState.Planned confirmed) {
+        CommandReport value,
+        RenderBatch.Result batchValue,
+        SiteState.Planned confirmed,
+        Optional<CompletableFuture<Void>> terminationConfirmation) {
       List<Runnable> callbacks;
       synchronized (this) {
         report = value;
         planConfirmation = confirmed;
         batchReport = batchValue;
+        this.terminationConfirmation = terminationConfirmation;
         reconciling = false;
         command = null;
         single = null;
@@ -788,6 +835,14 @@ public final class LocalCommandRuns {
         running = false;
         callbacks = List.copyOf(listeners);
       }
+      var change =
+          savedFilesMayHaveChanged(value, batchValue)
+              ? HistoryChange.POSSIBLE_WRITE
+              : HistoryChange.RESULTS;
+      publishHistory(change, callbacks);
+    }
+
+    private void publishHistory(HistoryChange change, List<Runnable> callbacks) {
       Set<Path> evicted;
       List<Runnable> historyCallbacks;
       synchronized (LocalCommandRuns.this) {
@@ -796,10 +851,6 @@ public final class LocalCommandRuns {
       }
       notifyListeners(callbacks);
       var site = historySite();
-      var change =
-          savedFilesMayHaveChanged(value, batchValue)
-              ? HistoryChange.POSSIBLE_WRITE
-              : HistoryChange.RESULTS;
       notifySiteHistory(site, change);
       for (var affected : evicted) {
         if (!affected.equals(site)) notifySiteHistory(affected, HistoryChange.RESULTS);
@@ -825,6 +876,31 @@ public final class LocalCommandRuns {
         default -> false;
       };
     }
+  }
+
+  private static boolean requiresTermination(CommandReport report) {
+    return report != null && report.lifecycle().releaseBlocked();
+  }
+
+  private static Optional<CompletableFuture<Void>> terminationConfirmation(
+      CommandReport report, RenderBatch.Result batch) {
+    var children =
+        batch == null
+            ? Stream.<CommandReport>empty()
+            : batch.children().stream().map(RenderBatch.Child::report);
+    var confirmations =
+        Stream.concat(Stream.ofNullable(report), children)
+            .filter(LocalCommandRuns::requiresTermination)
+            .map(value -> value.lifecycle().terminationConfirmation())
+            .toList();
+    if (confirmations.isEmpty() || confirmations.stream().anyMatch(Optional::isEmpty))
+      return Optional.empty();
+    return Optional.of(
+        CompletableFuture.allOf(
+            confirmations.stream()
+                .map(Optional::orElseThrow)
+                .map(CompletionStage::toCompletableFuture)
+                .toArray(CompletableFuture<?>[]::new)));
   }
 
   private static boolean reportsPossibleWrite(CommandReport report) {
@@ -960,6 +1036,14 @@ public final class LocalCommandRuns {
             .anyMatch(e ->
                 e.releaseBlocked()
                     && e.invocation.directory().toAbsolutePath().normalize().equals(normalized));
+  }
+
+  synchronized Entry leaseHolder(Path site) {
+    return entries.stream()
+        .filter(entry ->
+            ownership.owns(entry.reservedLease == null ? entry.lease : entry.reservedLease, site))
+        .findFirst()
+        .orElse(null);
   }
 
   private void notifyHistoryListeners() {

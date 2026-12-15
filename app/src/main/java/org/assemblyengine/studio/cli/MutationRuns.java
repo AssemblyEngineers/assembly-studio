@@ -67,7 +67,8 @@ public final class MutationRuns {
     private long settlementOrder;
     private volatile MutationEvidence.Result evidence;
     private volatile boolean collectingEvidence;
-    private SiteCommandOwnership.Lease lease;
+    private volatile boolean ownershipRetired;
+    private volatile SiteCommandOwnership.Lease lease;
     private volatile Path canonicalSite;
     private final StageProgress stages;
 
@@ -91,6 +92,11 @@ public final class MutationRuns {
     }
 
     public boolean ownershipUnresolved() {
+      return !ownershipRetired && terminationWasUnconfirmed();
+    }
+
+    /// The saved result continues to lack termination evidence even if the lease later retires.
+    public boolean terminationWasUnconfirmed() {
       var observation = finalObservation;
       return observation != null
           && (observation.unexpectedFailure()
@@ -277,14 +283,36 @@ public final class MutationRuns {
         settlementOrder = settlements.incrementAndGet();
         finalObservation = observation;
       }
-      if (lease != null && !ownershipUnresolved()) lease.release();
-      synchronized (MutationRuns.this) {
-        if (!ownershipUnresolved()) active.remove(review.site(), this);
-        trimHistory();
-      }
+      boolean retained = ownershipUnresolved();
+      if (!retained) retireOwnership();
       // Listeners may submit another run or touch Swing. Never invoke them under the owner lock.
       completion.complete(observation);
+      if (retained
+          && lease != null
+          && !observation.unexpectedFailure()
+          && observation.process() != null)
+        observation
+            .process()
+            .lifecycle()
+            .terminationConfirmation()
+            .ifPresent(confirmation ->
+                confirmation.thenRunAsync(this::retireOwnership, Thread::startVirtualThread));
       notifyCompletion(this);
+    }
+
+    private void retireOwnership() {
+      // Close also checks the shared lease. Mark the run before releasing it so lease listeners
+      // see that both blockers have cleared. Admission keeps the active entry until release.
+      ownershipRetired = true;
+      if (lease != null) lease.release();
+      synchronized (MutationRuns.this) {
+        active.remove(review.site(), this);
+        trimHistory();
+      }
+    }
+
+    private boolean blocksAdmission() {
+      return !ownershipRetired || ownership.owns(lease, canonicalSite);
     }
   }
 
@@ -371,7 +399,8 @@ public final class MutationRuns {
 
   private synchronized Run submit(MutationReview review, boolean handoff) {
     Objects.requireNonNull(review);
-    if (active.containsKey(review.site()))
+    var previous = active.get(review.site());
+    if (previous != null && previous.blocksAdmission())
       throw new IllegalStateException(
           "An Apply or Roll back command may still be running for this site. Check and stop it and its child processes before trying again.");
     ownership.begin();
@@ -416,11 +445,18 @@ public final class MutationRuns {
   }
 
   public boolean active() {
-    return !active.isEmpty();
+    return active.values().stream().anyMatch(Run::blocksAdmission);
   }
 
   public boolean active(Path site) {
-    return active.containsKey(site) || ownership.blocked(site);
+    var run = active.get(site);
+    return (run != null && run.blocksAdmission()) || ownership.blocked(site);
+  }
+
+  /// The mutation holding this site's command lease, if any. A local command can hold the same kind
+  /// of lease, and a preparing mutation may be waiting for it.
+  public Optional<Run> leaseHolder(Path site) {
+    return active.values().stream().filter(run -> ownership.owns(run.lease, site)).findFirst();
   }
 
   public SiteCommandOwnership ownership() {

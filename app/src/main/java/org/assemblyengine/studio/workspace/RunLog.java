@@ -501,8 +501,8 @@ public final class RunLog {
   private static String stateLabel(Run run) {
     if (run.waitingToStart() && !run.cancelRequested()) return "Waiting to start";
     if (run.reportOnly()) return "Result available";
-    if (run.local != null && !run.local.running() && run.local.processTerminationUnconfirmed())
-      return "May still be running";
+    if (run.local != null && !run.local.running() && run.local.terminationWasUnconfirmed())
+      return run.local.processTerminationUnconfirmed() ? "May still be running" : "Outcome unknown";
     return run.state().label();
   }
 }

@@ -233,7 +233,7 @@ public final class FormatSession {
           new java.util.concurrent.CompletableFuture<org.assemblyengine.studio.cli.CommandReport>();
       SwingUtilities.invokeLater(() -> {
         try {
-          if (report.lifecycle().releaseBlocked()) {
+          if (!report.lifecycle().terminationConfirmed()) {
             retainUnconfirmed();
             completion.complete(report);
             return;
