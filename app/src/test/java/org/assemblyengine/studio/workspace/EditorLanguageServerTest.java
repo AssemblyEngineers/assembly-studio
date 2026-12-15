@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -9,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Point;
 import java.awt.event.ActionEvent;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +35,8 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SavedDocumentWrites;
+import org.assemblyengine.studio.lsp.SiteWatchTestSupport;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -63,7 +68,7 @@ class EditorLanguageServerTest {
       scenario.rejectStaleAndInvalidDefinitions(other, outside);
       scenario.chooseReferencesOnTheOriginalConnection(other);
       scenario.useTheContextMenusReplyAtTheClickedPosition(other);
-      scenario.saveAndReportTheBuffer(root);
+      scenario.saveAndReportTheBuffer(root, root.relativize(other));
     } finally {
       editor.close();
     }
@@ -415,13 +420,56 @@ class EditorLanguageServerTest {
       });
     }
 
-    void saveAndReportTheBuffer(Path root) throws Exception {
+    void saveAndReportTheBuffer(Path root, Path otherTab) throws Exception {
+      var opened = new CompletableFuture<Void>();
+      SwingUtilities.invokeAndWait(
+          () -> panel.openForDrawing(otherTab, () -> opened.complete(null)));
+      opened.get(5, TimeUnit.SECONDS);
+
+      var target = root.resolve(SITE);
+      var edit = "# Café\n";
+      var laterEdit = "# Later edit\n";
+      var snapshot = TYPED + edit;
+      var newerText = snapshot + laterEdit;
+      var delivery = new CompletableFuture<Runnable>();
       var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
-      SwingUtilities.invokeAndWait(() -> panel.saveCurrent(saved::complete));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(panel.selectPath(SITE));
+        panel.saveDeliveryForTest(delivery::complete);
+        source.append(edit);
+        panel.saveCurrent(saved::complete);
+      });
+      var publish = delivery.get(5, TimeUnit.SECONDS);
+      try {
+        assertTrue(
+            SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
+            "the watcher can recognize the write before the editor publishes it");
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(server.saves.isEmpty(), "the editor has yet to publish the save");
+          source.append(laterEdit);
+          assertTrue(panel.selectPath(otherTab));
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(publish);
+      }
       var outcome = saved.get(5, TimeUnit.SECONDS);
       assertEquals(SaveResult.SAVED, outcome.result(), outcome.toString());
-      assertTrue(server.saw("saveDocument", SITE, TYPED), "the saved buffer reached the server");
-      assertEquals(TYPED, Files.readString(root.resolve(SITE)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            List.of(new DocumentSave(SITE, snapshot)),
+            server.saves,
+            "the service received the original path and saved snapshot once");
+        assertEquals(otherTab, panel.currentFile(), "save completion preserves tab selection");
+        assertTrue(panel.selectPath(SITE));
+        assertEquals(newerText, source.getText(), "save completion preserves later typing");
+        assertTrue(panel.currentDirty(), "the later typing is unsaved");
+      });
+      assertArrayEquals(snapshot.getBytes(UTF_8), Files.readAllBytes(target));
+      assertTrue(SiteWatchTestSupport.isOwnWrite(server.writes, root, target));
+      Files.writeString(target, newerText);
+      assertFalse(
+          SiteWatchTestSupport.isOwnWrite(server.writes, root, target),
+          "the watcher recognizes different bytes as an outside write");
     }
 
     private void assertText(String expected, String reason) throws Exception {
@@ -459,6 +507,8 @@ class EditorLanguageServerTest {
         .orElseThrow();
   }
 
+  private record DocumentSave(Path file, String text) {}
+
   /// Records the editor's traffic on the EDT so replies can be delivered in a deliberate order.
   private static final class ManualLanguageReplies {
     private record DocumentEvent(String method, Path file, String text) {}
@@ -466,6 +516,8 @@ class EditorLanguageServerTest {
     private record Request(String method, Map<?, ?> params, CompletableFuture<Object> reply) {}
 
     private final List<DocumentEvent> documents = new ArrayList<>();
+    private final List<DocumentSave> saves = new ArrayList<>();
+    private final SavedDocumentWrites writes = SiteWatchTestSupport.trackSavedWrites();
     private final ArrayDeque<Request> pending = new ArrayDeque<>();
     private final Map<String, Integer> versions = new HashMap<>();
     private Consumer<Path> opened = file -> {};
@@ -479,7 +531,7 @@ class EditorLanguageServerTest {
               new Class<?>[] {LanguageServer.class},
               (proxy, method, args) ->
                   switch (method.getName()) {
-                    case "openDocument", "changeDocument", "saveDocument", "closeDocument" -> {
+                    case "openDocument", "changeDocument", "closeDocument" -> {
                       var file = (Path) args[0];
                       documents.add(
                           new DocumentEvent(
@@ -487,6 +539,11 @@ class EditorLanguageServerTest {
                       trackVersion(method.getName(), file);
                       yield null;
                     }
+                    case "saveDocument" -> {
+                      saves.add(new DocumentSave((Path) args[0], (String) args[1]));
+                      yield null;
+                    }
+                    case "savedDocumentWrites" -> writes;
                     case "fileVersions" -> Map.copyOf(versions);
                     case "connectionGeneration" -> generation;
                     case "request" -> {
@@ -496,7 +553,11 @@ class EditorLanguageServerTest {
                       pending.add(new Request((String) args[0], (Map<?, ?>) args[1], reply));
                       yield reply;
                     }
-                    default -> method.invoke(fallback, args);
+                    // Composed defaults must dispatch back through this service's overrides.
+                    default ->
+                        method.isDefault()
+                            ? InvocationHandler.invokeDefault(proxy, method, args)
+                            : method.invoke(fallback, args);
                   });
     }
 

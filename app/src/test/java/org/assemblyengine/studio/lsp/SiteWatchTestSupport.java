@@ -10,6 +10,15 @@ import java.util.concurrent.TimeUnit;
 public final class SiteWatchTestSupport {
   private SiteWatchTestSupport() {}
 
+  public static SavedDocumentWrites trackSavedWrites() {
+    return new SavedDocumentWrites();
+  }
+
+  /// Asks the watcher's write record to classify the current bytes at the canonical disk target.
+  public static boolean isOwnWrite(SavedDocumentWrites writes, Path site, Path target) {
+    return writes.isEcho(site, target, false);
+  }
+
   /// Completes after the watcher sees this path. The result says whether it queued a notification.
   public static CompletableFuture<Boolean> nextObservation(LanguageServerSession session, Path file)
       throws Exception {
