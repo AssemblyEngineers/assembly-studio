@@ -229,6 +229,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ServerBanners banners;
   private final SiteTree tree;
   private final AllFindings findings;
+  private final FindingFixPresenter findingFixes;
   private Findings.Finding inlineFinding;
   private FindingCard inlineCard;
   private AeEditor inlineEditor;
@@ -481,7 +482,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     engineIssues = new WorkspaceEngineIssues(lsp, startup, this.engines, site.isDemo());
     this.engines.sessionState(() -> engineState().settingsState);
     banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
-    editor = new EditorPanel(site, status::right, banners::bannerFor, operations);
+    editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
     documents = createDocumentActions();
     closing = createClosing();
     configureEditorActions();
@@ -518,9 +519,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     messages = createDesignMessages();
     connectInspectorMessagesAndSelection();
     proposals = createReview();
-    connectSolverJobReporting();
     agent = createAgent(mode);
     dock = createDock();
+    findingFixes = createFindingFixes();
     workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
     previewCommands = new PreviewCommands(view3d, dock, memory);
     drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
@@ -574,6 +575,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     bindSite();
     bindPreviewCommands();
     bindMessages();
+    findingFixes.bind(commands);
     bindSolve();
     ReviewCommands.bind(commands, proposals, agent);
     bindPlans();
@@ -645,6 +647,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void configureEditorActions() {
+    editor.reportCaretPositionTo(status::right);
     if (preferences != null) {
       var loaded = preferences.loaded();
       if (loaded.isDone()) {
@@ -1055,6 +1058,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private AgentPanel createAgent(WorkspaceToolbar.Mode mode) {
+    connectSolverJobReporting();
     var panel =
         new AgentPanel(
             mode,
@@ -1076,6 +1080,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var scene = new ReviewScene(view3d, layers, marks);
     return new ProposalController(
         site, preferences, lsp, editor, status, selection, scene, new ProposalLinks());
+  }
+
+  private FindingFixPresenter createFindingFixes() {
+    return new FindingFixPresenter(site, findings, editor, dock, this, this::goToFindingSource);
   }
 
   private DockHost createDock() {
@@ -1603,12 +1611,29 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inlineFinding = f;
     inlineEditor = active;
     inlineLine = active.area().getCaretLineNumber();
-    var card = new FindingCard(messages.finding(f), () -> run("finding.close"));
+    var card = new FindingCard(inlineMessage(f), () -> run("finding.close"));
     inlineCard = card;
     card.bindFindingKeys(this::run);
     active.showCard(inlineLine, card, false);
     card.scrollRectToVisible(new Rectangle(card.getSize()));
     return card;
+  }
+
+  private DesignMessage inlineMessage(Findings.Finding finding) {
+    var message = messages.finding(finding);
+    if (finding.diagnostic().fixTitle().isBlank()
+        || message.action() != null && !DesignMessages.GO_TO_SOURCE.equals(message.action().id()))
+      return message;
+    var fix =
+        new DesignMessage.Action(
+            "finding.fix",
+            "Apply fix",
+            () -> {
+              if (inlineFinding == finding) run("finding.fix");
+            },
+            "Apply the engine’s fix to the working file.");
+    return new DesignMessage(
+        message.kind(), message.text(), message.details(), fix, message.secondary());
   }
 
   private void openFinding(Findings.Finding f) {
@@ -4152,6 +4177,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void dispatch(String id, String plan, String receipt) {
     if (disposed) return;
+    findingFixes.commandStarted();
     if (siteActions.has(id)) {
       var reason = siteActions.unavailableReason(id);
       if (reason == null) siteActions.run(id);
@@ -4160,6 +4186,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     var reason = commands.dispatch(id, plan, receipt);
     if (reason != null) explainRefusal(id, reason);
+    findingFixes.placementChanged();
   }
 
   private void explainRefusal(String id, String reason) {
@@ -4246,6 +4273,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var reason = inlineFindingReason();
     if (reason != null) return reason;
     if (inlineFinding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
+    if (editor.comparing()) return "Open the working file to use its inline fix.";
     return editor.isBusy() ? "Wait for the current file operation." : null;
   }
 
@@ -4420,11 +4448,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> siteArtifacts.receipts().isEmpty() ? "No saved receipts in this site." : null);
     commands.bind(
         "go.next-finding",
-        () -> findings.navigate(1, inlineFinding),
+        () -> findingFixes.navigate(1, inlineFinding),
         this::findingNavigationReason);
     commands.bind(
         "go.prev-finding",
-        () -> findings.navigate(-1, inlineFinding),
+        () -> findingFixes.navigate(-1, inlineFinding),
         this::findingNavigationReason);
     commands.bind("go.file", () -> filePicker().show(this));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
@@ -5199,14 +5227,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private String lastWork = "editor";
 
   private final java.beans.PropertyChangeListener noteWorkFocus =
-      event -> {
-        if (!(event.getNewValue() instanceof Component owner)) return;
-        for (var id : List.of("editor", "view3d")) {
-          var spec = panes.find(id);
-          if (spec != null && SwingUtilities.isDescendingFrom(owner, spec.component()))
-            lastWork = id;
-        }
-      };
+      event -> noteWorkFocus(event.getNewValue());
+
+  private void noteWorkFocus(Object focus) {
+    if (!(focus instanceof Component owner)) return;
+    findingFixes.focusChanged(owner);
+    for (var id : List.of("editor", "view3d")) {
+      var spec = panes.find(id);
+      if (spec != null && SwingUtilities.isDescendingFrom(owner, spec.component())) lastWork = id;
+    }
+  }
 
   /// A control in the drawer can handle Escape first, for example to clear its filter. Otherwise
   /// focus returns to the last editor or preview pane, with the editor as a fallback. The drawer
@@ -5233,6 +5263,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    findingFixes.close();
     engineIssues.close();
     if (startup != null) startup.close();
     solves.close();

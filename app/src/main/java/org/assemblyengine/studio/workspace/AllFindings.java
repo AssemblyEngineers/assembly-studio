@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
@@ -12,11 +13,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.Box;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JList;
@@ -38,11 +41,13 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.WrapRow;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
 final class AllFindings {
@@ -63,6 +68,8 @@ final class AllFindings {
       return finding.diagnostic().file() + ":" + (range.line() + 1);
     }
   }
+
+  record Filter(int sources, String words) {}
 
   private final DemoSite site;
   private final LocalCommandRuns runs;
@@ -86,6 +93,9 @@ final class AllFindings {
   // Narrows the rows by message, code, element, path or source. Next and Previous finding walk
   // what it leaves, so a builder fixing one kind of mistake is not sent to the others.
   private final JTextField query = new org.assemblyengine.studio.forms.ValueField("", 14);
+  private final JButton reviewFixes = Buttons.secondary("Review fixes", Buttons.Height.COMPACT);
+  private final JButton closeFixes = Buttons.quiet("Close fix review", Buttons.Height.COMPACT);
+  private final JPanel fixActions = new StudioPanel(new CardLayout());
   private final JList<Row> list =
       new JList<>() {
         @Override
@@ -100,6 +110,7 @@ final class AllFindings {
   private Consumer<Finding> selection = f -> {};
   private Consumer<Finding> showInView = f -> {};
   private Consumer<List<Finding>> shown = f -> {};
+  private Runnable reviewChanged = () -> {};
   private boolean updating;
   private JComponent shownAt;
   // The drawer tab the findings live in once a workspace docks them; null keeps the popover.
@@ -127,11 +138,7 @@ final class AllFindings {
     panel = new StudioPanel(new BorderLayout(gap, gap));
     panel.setOpaque(false);
     panel.setBorder(Ui.pad(pad, pad, pad, pad));
-    filter.getAccessibleContext().setAccessibleName("Finding sources");
-    filter.setMaximumSize(filter.getPreferredSize());
-    panel.add(
-        Ui.row(gap, heading, counts, Box.createHorizontalGlue(), query, filter),
-        BorderLayout.NORTH);
+    panel.add(filterBar(gap), BorderLayout.NORTH);
     scroll = createListScroll();
     // The list sits above the detail at the popover's full width, so a row has room for its title
     // and place, and the explanation wraps across the whole popover instead of a narrow column.
@@ -145,6 +152,40 @@ final class AllFindings {
     installFiltering();
     installRowActions();
     refresh();
+  }
+
+  private JComponent filterBar(int gap) {
+    filter.getAccessibleContext().setAccessibleName("Finding sources");
+    // Both commands occupy the same slot, so progress never adds a row to the filter bar.
+    fixActions.setOpaque(false);
+    fixActions.add(reviewFixes, "review");
+    fixActions.add(closeFixes, "close");
+    fixActions.setVisible(false);
+    return new WrapRow(gap, heading, query, filter, fixActions, counts);
+  }
+
+  void reviewActions(Consumer<String> run, Runnable changed) {
+    reviewChanged = changed;
+    configureReviewAction(reviewFixes, FindingFixPresenter.REVIEW, run);
+    configureReviewAction(closeFixes, FindingFixPresenter.CLOSE, run);
+    fixActions.setVisible(!site.isDemo());
+  }
+
+  private static void configureReviewAction(JButton button, String id, Consumer<String> run) {
+    button.setActionCommand(id);
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(e -> run.accept(id));
+  }
+
+  void reviewControls(String unavailable, boolean deciding) {
+    reviewFixes.setEnabled(unavailable == null);
+    var description =
+        unavailable == null ? "Review fixes for the filtered live findings." : unavailable;
+    reviewFixes.setToolTipText(description);
+    reviewFixes.getAccessibleContext().setAccessibleDescription(description);
+    boolean returnFocus = !deciding && closeFixes.isFocusOwner();
+    ((CardLayout) fixActions.getLayout()).show(fixActions, deciding ? "close" : "review");
+    if (returnFocus) focusList();
   }
 
   private JScrollPane createListScroll() {
@@ -208,6 +249,7 @@ final class AllFindings {
           selection.accept(selected);
         }
         renderDetail(row);
+        reviewChanged.run();
       }
     });
     list.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "open-finding");
@@ -344,12 +386,11 @@ final class AllFindings {
   private void filterRows() {
     updating = true;
     var old = list.getSelectedValue();
-    int mode = filter.getSelectedIndex();
-    String words = query.getText().strip().toLowerCase(java.util.Locale.ROOT);
+    var scope = filter();
     var visible =
         rows.stream()
-            .filter(r -> mode == 0 || r.live() == (mode == 1))
-            .filter(r -> words.isEmpty() || matches(r, words))
+            .filter(r -> scope.sources() == 0 || r.live() == (scope.sources() == 1))
+            .filter(r -> scope.words().isEmpty() || matches(r, scope.words()))
             .toList();
     list.setListData(visible.toArray(Row[]::new));
     if (docked == null) list.setVisibleRowCount(Math.clamp(visible.size(), 1, MAX_ROWS));
@@ -384,6 +425,7 @@ final class AllFindings {
       ((java.awt.CardLayout) docBody.getLayout())
           .show(docBody, visible.isEmpty() ? "empty" : "rows");
     }
+    reviewChanged.run();
   }
 
   private boolean matches(Row row, String words) {
@@ -398,7 +440,7 @@ final class AllFindings {
                 f.code() == null ? "" : f.code(),
                 f.name(),
                 f.message() == null ? "" : f.message())
-            .toLowerCase(java.util.Locale.ROOT);
+            .toLowerCase(Locale.ROOT);
     return text.contains(words);
   }
 
@@ -429,9 +471,18 @@ final class AllFindings {
     return out;
   }
 
+  Finding selectedLiveFinding() {
+    var row = list.getSelectedValue();
+    return row != null && row.live() ? row.finding() : null;
+  }
+
   /// What the filter is, for the empty-state message, or empty with no filter.
   String filterText() {
     return query.getText().strip();
+  }
+
+  Filter filter() {
+    return new Filter(filter.getSelectedIndex(), filterText().toLowerCase(Locale.ROOT));
   }
 
   void clearFilter() {
@@ -599,8 +650,13 @@ final class AllFindings {
   }
 
   void navigate(int direction, Finding current) {
+    var next = step(direction, current);
+    if (next != null) open.accept(next);
+  }
+
+  Finding step(int direction, Finding current) {
     var walk = navigable();
-    if (walk.isEmpty()) return;
+    if (walk.isEmpty()) return null;
     int i = walk.indexOf(current);
     var f =
         walk.get(
@@ -608,7 +664,15 @@ final class AllFindings {
                 ? (direction > 0 ? 0 : walk.size() - 1)
                 : Math.floorMod(i + direction, walk.size()));
     select(f);
-    open.accept(f);
+    return f;
+  }
+
+  void focusList() {
+    FocusReturn.request(listFocusTarget());
+  }
+
+  JComponent listFocusTarget() {
+    return list.isSelectionEmpty() ? query : list;
   }
 
   static boolean dismissIfOpen(boolean open, Runnable dismiss) {

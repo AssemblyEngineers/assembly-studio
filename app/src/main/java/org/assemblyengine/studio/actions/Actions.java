@@ -156,6 +156,10 @@ public final class Actions {
     addKeyedLocal("go.prev-finding", "Previous finding", "shift F8", "shift F8");
     addLocal("finding.open-line", "Open finding on current line");
     addLocal("finding.fix", "Apply finding fix");
+    addKeyedLocal("finding.review-fixes", "Review fixes", "alt shift F8", "alt shift F8");
+    addLocal("finding.apply-reviewed-fix", "Apply reviewed fix to working file");
+    addLocal("finding.open-reviewed-source", "Open reviewed finding source");
+    addLocal("finding.close-fix-review", "Close fix review");
     addLocal("finding.close", "Close finding");
     addLocal("finding.open-element", "Open finding for selected element");
     // Move through the changes of a text diff. The diff binds these keys itself while it has focus.
@@ -605,6 +609,10 @@ public final class Actions {
       case "file.open-plan",
           "file.new-design",
           "finding.move-block",
+          "finding.review-fixes",
+          "finding.apply-reviewed-fix",
+          "finding.open-reviewed-source",
+          "finding.close-fix-review",
           "file.refresh-site",
           "edit.check-format",
           "edit.format",

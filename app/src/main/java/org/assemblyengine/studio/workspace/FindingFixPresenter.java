@@ -1,0 +1,416 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.CommandPalette;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.ui.FocusReturn;
+
+/// Findings owns selection and filtering. This presenter holds the editor comparison and the
+/// published row objects for one invocation. FindingFixReview owns every request and decision.
+final class FindingFixPresenter implements AutoCloseable {
+  static final String REVIEW = "finding.review-fixes";
+  static final String APPLY = "finding.apply-reviewed-fix";
+  static final String SOURCE = "finding.open-reviewed-source";
+  static final String CLOSE = "finding.close-fix-review";
+  private static final int FOCUS_WAIT_MILLIS = 1000;
+
+  private final AllFindings findings;
+  private final EditorPanel editor;
+  private final DockHost dock;
+  private final ActionContext actions;
+  private final Consumer<Finding> openSource;
+  private final LanguageServer server;
+  private final FindingFixReview review;
+  private final FindingFixComparison comparison;
+  private final boolean demo;
+  private final Runnable unsubscribe;
+  private final Timer focusWait = new Timer(FOCUS_WAIT_MILLIS, event -> focusTimedOut());
+  private Session session;
+
+  FindingFixPresenter(
+      DemoSite site,
+      AllFindings findings,
+      EditorPanel editor,
+      DockHost dock,
+      ActionContext actions,
+      Consumer<Finding> openSource) {
+    this.findings = findings;
+    this.editor = editor;
+    this.dock = dock;
+    this.actions = actions;
+    this.openSource = openSource;
+    server = site.lsp();
+    demo = site.isDemo();
+    comparison = new FindingFixComparison(actions::run);
+    focusWait.setRepeats(false);
+    review = new FindingFixReview(server, editor, site.root(), this::eligible, this::updated);
+    findings.reviewActions(actions::run, this::findingsChanged);
+    unsubscribe = actions.onAvailabilityChanged(this::placementChanged);
+  }
+
+  void bind(CommandBindings commands) {
+    commands.bind(REVIEW, this::start, this::startReason);
+    commands.bind(APPLY, this::apply, this::applyReason);
+    commands.bind(SOURCE, this::openSource, this::sourceReason);
+    commands.bind(CLOSE, this::closeToSource, this::closedReason);
+    refreshControls();
+  }
+
+  private String startReason() {
+    if (demo) return "Recorded findings have no live fixes.";
+    // Choosing the Live source still leaves every live finding in the site in scope.
+    if (findings.filter().words().isEmpty()) return "Enter a filter to narrow the live findings.";
+    if (findings.navigable().isEmpty()) return "No live findings match the filter.";
+    if (session != null && session.deciding) return "The selected fix is being rechecked.";
+    if (session == null && editor.comparing()) return "Pause the open comparison to review fixes.";
+    if (dock.bottomExpanded()) return "Restore the Findings drawer to see the editor.";
+    var maximized = dock.maximizedPane();
+    if (maximized != null && !maximized.equals("editor"))
+      return "Restore the expanded pane to see the editor.";
+    if (editor.isBusy()) return "Wait for the current file operation.";
+    if (waitingForCheck()) return "Wait for the engine to finish checking the design.";
+    return null;
+  }
+
+  private boolean waitingForCheck() {
+    var state = server.state();
+    return (state != LanguageServer.State.READY && state != LanguageServer.State.PAUSED)
+        || server.checkingDesign()
+        || server.holdingBackErrors()
+        || !server.checkedWithChosenInputs()
+        || server.checkStop().isPresent();
+  }
+
+  private void start() {
+    if (session != null && !session.terminal()) {
+      comparison.focusControls();
+      return;
+    }
+    end(null);
+    if (!drawerVisible()) dock.showPane("findings");
+    if (!dock.isOpen("editor")) dock.showPane("editor");
+    boolean fromReview = reviewSelected();
+    session = new Session(findings.filter(), editor.findingFixSelection(), fromReview);
+    if (!editor.showFindingComparison(comparison, this::yieldComparison)) {
+      end("Pause the open comparison to review fixes.");
+      return;
+    }
+    review.refresh();
+    comparison.focusControls();
+  }
+
+  private boolean drawerVisible() {
+    return "findings".equals(dock.selectedDrawerPane()) || dock.isFloating("findings");
+  }
+
+  private boolean reviewSelected() {
+    return "review".equals(dock.selectedTaskPane());
+  }
+
+  private boolean placementCurrent() {
+    return session != null
+        && drawerVisible()
+        && !dock.bottomExpanded()
+        && dock.isOpen("editor")
+        && (dock.maximizedPane() == null || "editor".equals(dock.maximizedPane()))
+        && (!session.deciding || !editor.comparing())
+        && (session.fromReview || !reviewSelected());
+  }
+
+  private List<Diagnostic> eligible() {
+    if (!placementCurrent() || !session.filter.equals(findings.filter())) return List.of();
+    // Once accepted, the model can mount the target file as part of that decision.
+    if (!session.deciding && !session.source.equals(editor.findingFixSelection())) return List.of();
+    return findings.navigable().stream().map(Finding::diagnostic).toList();
+  }
+
+  private void findingsChanged() {
+    if (session != null && !session.filter.equals(findings.filter()))
+      end("The filter changed. Review fixes again.");
+    else if (session != null && !session.deciding) {
+      var handoff = session.handoff;
+      if (handoff != null && !Objects.equals(handoff.finding(), findings.selectedLiveFinding()))
+        retireHandoff();
+      showSelection();
+    }
+    refreshControls();
+  }
+
+  void commandStarted() {
+    retireHandoff();
+  }
+
+  void placementChanged() {
+    if (session != null && !placementCurrent()) end(null);
+    if (session != null
+        && session.handoff != null
+        && !session.handoff.source().equals(editor.findingFixSelection())) retireHandoff();
+    refreshControls();
+  }
+
+  void focusChanged(Component focus) {
+    var current = session;
+    if (current == null) return;
+    var handoff = current.handoff;
+    if (handoff != null && focus == handoff.target()) {
+      SwingUtilities.invokeLater(() -> finishHandoff(current, handoff));
+      return;
+    }
+    if (handoff != null && focus != handoff.paletteOrigin()) retireHandoff();
+    var pane = dock.paneContaining(focus);
+    if (pane != null && !pane.equals("findings") && !pane.equals("editor"))
+      end(current.deciding ? "The fix review closed when you switched panes." : null);
+  }
+
+  private void updated(FindingFixReview.Update update) {
+    if (session == null) return;
+    if (!placementCurrent()) {
+      end(null);
+      return;
+    }
+    session.update = update;
+    if (session.deciding) {
+      if (update.busy()) actions.status(update.message());
+      else end(update.message());
+    } else showSelection();
+    refreshControls();
+  }
+
+  private void showSelection() {
+    var finding = findings.selectedLiveFinding();
+    comparison.show(finding, selectedRow(), session.update, applyReason(), sourceReason());
+  }
+
+  private FindingFixReview.Row selectedRow() {
+    var selected = findings.selectedLiveFinding();
+    if (session == null || selected == null) return null;
+    return session.update.rows().stream()
+        .filter(row -> row.diagnostic().equals(selected.diagnostic()))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private String closedReason() {
+    return session == null ? "Open a fix review first." : null;
+  }
+
+  private String applyReason() {
+    if (session == null) return closedReason();
+    if (session.update.busy() || session.deciding) return "Wait for the fix check to finish.";
+    if (eligible().isEmpty()) return "The findings or design text changed. Review fixes again.";
+    if (editor.isBusy()) return "Wait for the current file operation.";
+    var row = selectedRow();
+    return row == null ? "Select a finding with a proposed fix." : row.reason();
+  }
+
+  private String sourceReason() {
+    if (session == null || session.deciding) return "Open a fix comparison first.";
+    if (editor.isBusy()) return "Wait for the current file operation.";
+    var finding = findings.selectedLiveFinding();
+    if (finding == null) return "Select a live finding in the drawer.";
+    return DiagnosticLocation.fromFinding(finding).isEmpty()
+        ? "This finding has no usable source location."
+        : null;
+  }
+
+  private void apply() {
+    var row = selectedRow();
+    afterComparisonFocus(() -> apply(row));
+  }
+
+  private void apply(FindingFixReview.Row row) {
+    var reason = applyReason();
+    if (reason != null || selectedRow() != row) {
+      actions.status(reason == null ? "The selected fix changed. Review it again." : reason);
+      return;
+    }
+    var accepted = session;
+    // A decision that needs an unopened file returns through the normal source workflow.
+    // Keep the decision in Findings while that workflow owns the editor.
+    editor.closeFindingComparison(comparison);
+    if (session != accepted) return;
+    accepted.deciding = true;
+    if (placementCurrent()) review.accept(row);
+    else end("The workspace changed. Review fixes again.");
+  }
+
+  private void openSource() {
+    var selected = findings.selectedLiveFinding();
+    afterComparisonFocus(() -> {
+      var reason = sourceReason();
+      if (reason != null || !Objects.equals(findings.selectedLiveFinding(), selected)) {
+        actions.status(
+            reason == null ? "The selected finding changed. Choose its source again." : reason);
+        return;
+      }
+      end(null);
+      openSource.accept(selected);
+    });
+  }
+
+  /// Removing a focused Swing card can queue traversal to another pane. Give focus to the drawer
+  /// first, so both the decision and a source jump start from a stable work surface.
+  private void afterComparisonFocus(Runnable action) {
+    retireHandoff();
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var focused = keys.getPermanentFocusOwner();
+    var origin = CommandPalette.focusBeforePalette(focused);
+    if (!editor.comparisonHasFocus(origin) && !editor.comparisonHasFocus(keys.getFocusOwner())) {
+      action.run();
+      return;
+    }
+    var current = session;
+    var handoff =
+        new Handoff(
+            findings.listFocusTarget(),
+            origin == focused ? null : origin,
+            findings.selectedLiveFinding(),
+            editor.findingFixSelection(),
+            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FOCUS_WAIT_MILLIS),
+            action);
+    current.handoff = handoff;
+    focusWait.start();
+    if (origin == focused) requestHandoff(current, handoff);
+    else SwingUtilities.invokeLater(() -> requestHandoff(current, handoff));
+  }
+
+  private void requestHandoff(Session current, Handoff handoff) {
+    if (session != current || current.handoff != handoff) return;
+    if (handoff.expired()) {
+      focusTimedOut();
+      return;
+    }
+    var target = handoff.target();
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    if (keys.getPermanentFocusOwner() == target && keys.getFocusOwner() == target) {
+      finishHandoff(current, handoff);
+      return;
+    }
+    var window = SwingUtilities.getWindowAncestor(target);
+    if (window != null && window != SwingUtilities.getWindowAncestor(comparison)) {
+      // A floating drawer belongs to another window and requires a cross-window request.
+      target.requestFocus();
+    } else FocusReturn.request(target);
+  }
+
+  private void finishHandoff(Session current, Handoff handoff) {
+    if (session != current || current.handoff != handoff) return;
+    if (handoff.expired()) {
+      focusTimedOut();
+      return;
+    }
+    retireHandoff();
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    if (placementCurrent()
+        && handoff.source().equals(editor.findingFixSelection())
+        && keys.getPermanentFocusOwner() == handoff.target()
+        && keys.getFocusOwner() == handoff.target()) handoff.action().run();
+  }
+
+  private void focusTimedOut() {
+    if (session == null || session.handoff == null) return;
+    if (!session.handoff.expired()) {
+      focusWait.restart();
+      return;
+    }
+    retireHandoff();
+    actions.status("Studio couldn’t focus Findings. Run the command again.");
+  }
+
+  private void retireHandoff() {
+    if (session != null) session.handoff = null;
+    focusWait.stop();
+  }
+
+  private void closeToSource() {
+    boolean moveFocus = placementCurrent();
+    end(null);
+    if (moveFocus) editor.focusText();
+  }
+
+  private void yieldComparison() {
+    boolean focused =
+        editor.comparisonHasFocus(
+            java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
+    end(null);
+    if (focused && !reviewSelected()) editor.focusText();
+  }
+
+  void navigate(int direction, Finding current) {
+    if (session != null && !session.deciding) {
+      findings.step(direction, findings.selectedLiveFinding());
+      return;
+    }
+    if (session != null) end(null);
+    var origin = "findings".equals(dock.focusedPane()) ? findings.selectedLiveFinding() : current;
+    findings.navigate(direction, origin);
+  }
+
+  private void end(String message) {
+    retireHandoff();
+    if (session != null) {
+      session = null;
+      review.clear();
+      editor.closeFindingComparison(comparison);
+    }
+    if (message != null) actions.status(message);
+    refreshControls();
+  }
+
+  private void refreshControls() {
+    findings.reviewControls(startReason(), session != null && session.deciding);
+    comparison.availability(applyReason(), sourceReason());
+  }
+
+  @Override
+  public void close() {
+    unsubscribe.run();
+    retireHandoff();
+    session = null;
+    review.close();
+    editor.closeFindingComparison(comparison);
+  }
+
+  private static final class Session {
+    private final AllFindings.Filter filter;
+    private final EditorPanel.FindingFixSelection source;
+    private final boolean fromReview;
+    private FindingFixReview.Update update = new FindingFixReview.Update(List.of(), true, null);
+    private Handoff handoff;
+    private boolean deciding;
+
+    Session(AllFindings.Filter filter, EditorPanel.FindingFixSelection source, boolean fromReview) {
+      this.filter = filter;
+      this.source = source;
+      this.fromReview = fromReview;
+    }
+
+    boolean terminal() {
+      return !update.busy() && update.rows().isEmpty();
+    }
+  }
+
+  private record Handoff(
+      JComponent target,
+      Component paletteOrigin,
+      Finding finding,
+      EditorPanel.FindingFixSelection source,
+      long deadline,
+      Runnable action) {
+    boolean expired() {
+      return System.nanoTime() - deadline >= 0;
+    }
+  }
+}

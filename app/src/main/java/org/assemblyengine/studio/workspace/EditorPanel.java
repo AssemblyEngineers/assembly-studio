@@ -165,6 +165,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   private final Consumer<String> caretStatus;
+  private Consumer<String> caretPosition;
   private final Function<Path, JComponent> bannerFor;
   private Consumer<String> elementAtCaret = name -> {};
   private Consumer<Path> selectedFileChanged = file -> {};
@@ -189,6 +190,7 @@ final class EditorPanel extends ToolWindow {
   private final JPanel editorCards = new StudioPanel(new java.awt.CardLayout());
   private final JPanel authoring = new StudioPanel(new BorderLayout());
   private final JPanel comparisonCard = new StudioPanel(new BorderLayout());
+  private final JPanel comparisonTools = new StudioPanel(new BorderLayout());
   private final javax.swing.JButton comparisonFind = Buttons.quiet("Find", Buttons.Height.COMPACT);
   private final javax.swing.JButton comparisonSource =
       Buttons.quiet("Open source", Buttons.Height.COMPACT);
@@ -203,9 +205,40 @@ final class EditorPanel extends ToolWindow {
       new EditorSearch(() -> comparisonText, this::closeComparisonSearch);
   private JComponent comparison;
   private Runnable pauseComparison = () -> {};
+  private Runnable leaveFindingComparison;
+  private long comparisonRevision;
 
   void reviewDiff(JComponent next) {
+    if (leaveFindingComparison != null) {
+      if (next == null) return;
+      leaveFindingComparison.run();
+    }
+    showComparison(next);
+  }
+
+  /// Both reviews share the editor's comparison card. A finding can claim only the source card, and
+  /// its close cannot clear a comparison now belonging to Review.
+  boolean showFindingComparison(JComponent owner, Runnable leave) {
+    if (comparing()) return false;
+    leaveFindingComparison = leave;
+    showComparison(owner);
+    return true;
+  }
+
+  void closeFindingComparison(JComponent owner) {
+    if (leaveFindingComparison == null || comparison != owner) return;
+    leaveFindingComparison = null;
+    showComparison(null);
+  }
+
+  private void leaveComparison() {
+    if (leaveFindingComparison != null) leaveFindingComparison.run();
+    else pauseComparison.run();
+  }
+
+  private void showComparison(JComponent next) {
     if (comparison == next) return;
+    long revision = ++comparisonRevision;
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     boolean replacingFocusedDiff =
         next != null
@@ -214,21 +247,66 @@ final class EditorPanel extends ToolWindow {
             && SwingUtilities.isDescendingFrom(focus, comparison);
     if (comparison != null) comparisonCard.remove(comparison);
     comparison = next;
-    comparisonText = textInComparison(next);
-    comparisonFind.setEnabled(comparisonText != null);
-    boolean hidingSearch = next != null && comparisonText == null && comparisonSearch.isVisible();
-    if (hidingSearch) comparisonSearch.setVisible(false);
-    comparisonSearch.documentChanged();
+    boolean finding = leaveFindingComparison != null;
+    boolean hidingSearch = !finding && updateComparisonTools(next);
+    comparisonTools.setVisible(!finding);
     if (next != null) comparisonCard.add(next, BorderLayout.CENTER);
     ((java.awt.CardLayout) editorCards.getLayout())
         .show(editorCards, next == null ? "authoring" : "comparison");
     editorCards.revalidate();
     editorCards.repaint();
+    if (next == null) returnToSource(revision);
+    else caretPosition.accept("");
     if (replacingFocusedDiff
         || hidingSearch
             && focus != null
             && SwingUtilities.isDescendingFrom(focus, comparisonSearch)) focusText();
   }
+
+  private boolean updateComparisonTools(JComponent next) {
+    comparisonText = textInComparison(next);
+    comparisonFind.setEnabled(comparisonText != null);
+    boolean hidingSearch = next != null && comparisonText == null && comparisonSearch.isVisible();
+    if (hidingSearch) comparisonSearch.setVisible(false);
+    comparisonSearch.documentChanged();
+    return hidingSearch;
+  }
+
+  /// CardLayout can expose the source before its resized viewport has been laid out. The queued
+  /// reveal belongs to this return and caret, even if another comparison opens first.
+  private void returnToSource(long revision) {
+    publishCaretPosition();
+    var tab = current();
+    if (tab == null) return;
+    var location =
+        new ComparisonReturn(
+            tab,
+            navigation.generation(),
+            navigation.selectionRevision(),
+            tab.buffer.caretRevision(),
+            tab.buffer.editRevision());
+    SwingUtilities.invokeLater(() -> {
+      if (!sourceReturnCurrent(revision, location)) return;
+      var window = SwingUtilities.getWindowAncestor(this);
+      if (window != null) window.validate();
+      if (sourceReturnCurrent(revision, location)
+          && (window == null || tab.editor.area().isShowing())) revealDiagnosticCaret();
+    });
+  }
+
+  private boolean sourceReturnCurrent(long revision, ComparisonReturn location) {
+    var tab = current();
+    return !disposed
+        && revision == comparisonRevision
+        && tab == location.tab()
+        && navigation.generation() == location.navigation()
+        && navigation.selectionRevision() == location.selection()
+        && tab.buffer.caretRevision() == location.caret()
+        && tab.buffer.editRevision() == location.edit();
+  }
+
+  private record ComparisonReturn(
+      Tab tab, long navigation, long selection, long caret, long edit) {}
 
   private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea textInComparison(Component part) {
     if (part instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area) return area;
@@ -260,7 +338,7 @@ final class EditorPanel extends ToolWindow {
             comparisonChat,
             Box.createHorizontalGlue(),
             comparisonPause);
-    comparisonCard.add(Ui.column(0, PaneContent.bar(row), comparisonSearch), BorderLayout.NORTH);
+    comparisonTools.add(Ui.column(0, PaneContent.bar(row), comparisonSearch));
     comparisonCard
         .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(KeyStroke.getKeyStroke("ESCAPE"), "pauseComparison");
@@ -271,8 +349,9 @@ final class EditorPanel extends ToolWindow {
             new javax.swing.AbstractAction() {
               @Override
               public void actionPerformed(ActionEvent event) {
-                if (comparisonSearch.isVisible()) closeComparisonSearch();
-                else pause.run();
+                if (leaveFindingComparison != null) actions.run(FindingFixPresenter.CLOSE);
+                else if (comparisonSearch.isVisible()) closeComparisonSearch();
+                else leaveComparison();
               }
             });
   }
@@ -321,7 +400,7 @@ final class EditorPanel extends ToolWindow {
     return tabs;
   }
 
-  /// @param caretStatus receives the caret position, such as `Ln 3, Col 9`, whenever it moves
+  /// @param caretStatus receives editor outcomes and positions until a position sink is set
   /// @param bannerFor gives the banner a file's tab shows for the server's state, or null for none
   EditorPanel(DemoSite site, Consumer<String> caretStatus, Function<Path, JComponent> bannerFor) {
     this(site, caretStatus, bannerFor, new SessionOperations());
@@ -364,6 +443,7 @@ final class EditorPanel extends ToolWindow {
     language =
         new EditorLanguageActions(site.root(), site.isDemo(), languageServer, new LanguageView());
     this.caretStatus = caretStatus;
+    this.caretPosition = caretStatus;
     this.bannerFor = bannerFor;
     StudioTheme.bg(this, "surface-editor");
     tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
@@ -413,6 +493,7 @@ final class EditorPanel extends ToolWindow {
     contentCards.show(content, "empty");
     authoring.add(content, BorderLayout.CENTER);
     editorCards.add(authoring, "authoring");
+    comparisonCard.add(comparisonTools, BorderLayout.NORTH);
     editorCards.add(comparisonCard, "comparison");
     body().add(editorCards, BorderLayout.CENTER);
     OPEN_EDITORS.add(this);
@@ -2583,7 +2664,7 @@ final class EditorPanel extends ToolWindow {
     if (destination == null) return null;
     if (comparing() && attempt.intent().takesFocus()) {
       long selection = navigation.selectionRevision();
-      pauseComparison.run();
+      leaveComparison();
       if (selection != navigation.selectionRevision()) {
         refuseOpen(attempt.request(), Outcome.SUPERSEDED);
         return null;
@@ -3091,7 +3172,7 @@ final class EditorPanel extends ToolWindow {
 
   boolean closeCurrent() {
     if (comparing()) {
-      pauseComparison.run();
+      leaveComparison();
       return true;
     }
     Tab tab = current();
@@ -3172,7 +3253,8 @@ final class EditorPanel extends ToolWindow {
   /// Gives the current file's text keyboard focus, as a window opening on the editor does.
   void focusText() {
     if (comparison != null) {
-      if (comparisonText != null) comparisonText.requestFocusInWindow();
+      if (leaveFindingComparison != null) DockHost.focusIn(comparison);
+      else if (comparisonText != null) comparisonText.requestFocusInWindow();
       else if (comparisonChat.isVisible() && comparisonChat.isEnabled())
         comparisonChat.requestFocusInWindow();
       else comparisonPause.requestFocusInWindow();
@@ -3334,7 +3416,7 @@ final class EditorPanel extends ToolWindow {
   boolean nextTab() {
     if (!canNextTab()) return false;
     if (comparing()) {
-      pauseComparison.run();
+      leaveComparison();
       return true;
     }
     tabs.setSelectedIndex((tabs.getSelectedIndex() + 1) % tabs.getTabCount());
@@ -3533,6 +3615,18 @@ final class EditorPanel extends ToolWindow {
                         && d.file().equals(tab.editor.file().toString())));
   }
 
+  /// Coordinates have a separate status slot from editor outcomes and refusals.
+  void reportCaretPositionTo(Consumer<String> position) {
+    caretPosition = position;
+    publishCaretPosition();
+  }
+
+  private void publishCaretPosition() {
+    if (comparing()) return;
+    int line = caretLine();
+    caretPosition.accept(line == 0 ? "" : "Line " + line + ", column " + caretColumn());
+  }
+
   /// Reports the caret position and the element under it for the selected tab.
   private void caretMoved() {
     caretMoved(true);
@@ -3540,9 +3634,9 @@ final class EditorPanel extends ToolWindow {
 
   private void caretMoved(boolean select) {
     if (!disposed) placeChanged.run();
+    publishCaretPosition();
     var tab = current();
     if (tab == null) {
-      caretStatus.accept("");
       elementAtCaret.accept(null);
       return;
     }
@@ -3551,9 +3645,6 @@ final class EditorPanel extends ToolWindow {
     var root = area.getDocument().getDefaultRootElement();
     int offset = area.getCaretPosition();
     int line = root.getElementIndex(offset);
-    int column = offset - root.getElement(line).getStartOffset();
-    caretStatus.accept("Line " + (line + 1) + ", column " + (column + 1));
-
     var file = tab.editor.file().toString();
     // While the engine starts, the caret stays in the element the last engine listed there.
     var element =
