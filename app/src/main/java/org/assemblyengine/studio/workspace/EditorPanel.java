@@ -365,21 +365,26 @@ final class EditorPanel extends ToolWindow {
     return openTabs.stream().filter(tab -> paths.contains(tab.editor.file())).toList();
   }
 
-  /// Admit all reviewed revisions together at the front of the file queue. The commit reads saved
-  /// files while the queue excludes editor saves and reloads. Later typing stays a draft.
-  boolean reserveReviewedRevisions(ReviewedFiles approved, BooleanSupplier active) {
-    boolean admitted =
+  /// Admit all reviewed revisions together at the front of the file queue and seal the typing
+  /// covered by the acceptance in the same event-thread turn. A null result refuses admission.
+  DesignHistory.KeepAdmission reserveReviewedRevisions(
+      ReviewedFiles approved, BooleanSupplier active, Set<Path> historyFiles) {
+    var admission =
         onEventThread(() -> {
-          if (disposed || disposeRequested || !active.getAsBoolean()) return false;
+          if (disposed || disposeRequested || !active.getAsBoolean()) return null;
           var tabs = reviewTabs(approved.paths());
-          return approved.revisions().matchesOpenTabs(tabs)
-              && tabs.stream().allMatch(EditorPanel::cleanForReview);
+          if (!approved.revisions().matchesOpenTabs(tabs)
+              || !tabs.stream().allMatch(EditorPanel::cleanForReview)) return null;
+          var boundaries = new HashMap<Path, AeEditor.AcceptanceMark>();
+          for (var tab : reviewTabs(historyFiles))
+            boundaries.put(tab.editor.file(), tab.editor.admitHistoryAcceptance());
+          return new DesignHistory.KeepAdmission(boundaries);
         });
-    if (admitted) {
+    if (admission != null) {
       var observe = nextReviewAdmission.getAndSet(null);
       if (observe != null) observe.run();
     }
-    return admitted;
+    return admission;
   }
 
   /// Pauses the next admitted decision on the file worker without holding up the event thread.
@@ -1276,6 +1281,13 @@ final class EditorPanel extends ToolWindow {
     designHistory.remember(step, alreadyUndone);
   }
 
+  void rememberAcceptance(
+      DesignHistory.Step step,
+      Map<Path, AeEditor.DraftMark> draft,
+      DesignHistory.KeepAdmission admission) {
+    designHistory.rememberAcceptance(step, draft, admission);
+  }
+
   String historyReason(DesignHistory.Step step, boolean redo) {
     return designHistory.blocked(step, redo);
   }
@@ -1289,16 +1301,17 @@ final class EditorPanel extends ToolWindow {
     designHistory.forget(step);
   }
 
-  Map<Path, Object> historyBoundaries() {
-    var marks = new HashMap<Path, Object>();
+  Map<Path, AeEditor.DraftMark> historyBoundaries() {
+    var marks = new HashMap<Path, AeEditor.DraftMark>();
     for (var tab : openTabs) marks.put(tab.editor.file(), tab.editor.historyBoundary());
-    return marks;
+    return Map.copyOf(marks);
   }
 
-  void coalesceAcceptedDraft(java.util.Collection<Path> changed, Map<Path, Object> boundaries) {
+  void coalesceAcceptedDraft(
+      java.util.Collection<Path> changed, Map<Path, AeEditor.DraftMark> boundaries) {
     for (var path : changed) {
       var current = openEditor(path);
-      Object mark = boundaries.get(path);
+      var mark = boundaries.get(path);
       if (current == null || mark == null) continue;
       for (Object replaced : current.coalesceHistoryAfter(mark)) {
         if (replaced instanceof DesignHistory.Step old) designHistory.forget(old);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,6 +38,7 @@ import org.fife.ui.rtextarea.SearchEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class InlineSourceAreaTest {
   private static final int ANCHOR = 16;
@@ -110,6 +112,102 @@ class InlineSourceAreaTest {
       assertEquals("before after", area.getText());
       assertFalse(area.canUndo());
     });
+  }
+
+  @Test
+  void publishingKeepPreservesAppliedAndUndoneLateTypingAfterHistoryEviction() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var undo = area.linkedUndo();
+      undo.setLimit(3);
+      var draft = undo.boundary();
+      typeGroup(area, " A");
+      typeGroup(area, " B");
+      var admission = undo.admitAcceptance();
+      typeGroup(area, " C");
+      typeGroup(area, " D");
+      area.undoLastAction();
+
+      var keep = new Object();
+      undo.publishAcceptance(keep, "Keep", undo::complete, draft, admission);
+      assertEquals("base A B C", area.getText());
+      assertEquals("Typing", undo.name(false));
+      assertEquals("Typing", undo.name(true));
+      area.undoLastAction();
+      assertEquals("base A B", area.getText());
+      assertSame(keep, undo.linkedEdit(false));
+      area.undoLastAction();
+      assertSame(keep, undo.linkedEdit(true));
+      area.redoLastAction();
+      area.redoLastAction();
+      area.redoLastAction();
+      assertEquals("base A B C D", area.getText());
+    });
+  }
+
+  @Test
+  void onlySuccessfulPublicationDropsRedoThatExistedAtAdmission() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var undo = area.linkedUndo();
+      typeGroup(area, " draft");
+      area.undoLastAction();
+      undo.admitAcceptance();
+      assertEquals("Typing", undo.name(true));
+      area.redoLastAction();
+      assertEquals("base draft", area.getText());
+      area.undoLastAction();
+
+      var admitted = undo.admitAcceptance();
+      undo.publishAcceptance(new Object(), "Keep", undo::complete, null, admitted);
+      assertFalse(area.canRedo());
+      assertEquals("Keep", undo.name(false));
+      assertEquals("base", area.getText());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aTabOpenedAfterAdmissionPlacesItsTypingAboveKeep(boolean replacesAdmittedTab)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var original = historyArea();
+      var admission = replacesAdmittedTab ? original.linkedUndo().admitAcceptance() : null;
+      var area = historyArea();
+      var undo = area.linkedUndo();
+      undo.append(new Object(), "Earlier operation", undo::complete);
+      typeGroup(area, " late");
+
+      var keep = new Object();
+      undo.publishAcceptance(keep, "Keep", undo::complete, null, admission);
+      assertEquals("Typing", undo.name(false));
+      area.undoLastAction();
+      assertEquals("base", area.getText());
+      assertSame(keep, undo.linkedEdit(false));
+      area.undoLastAction();
+      assertEquals("Earlier operation", undo.name(false));
+      assertSame(keep, undo.linkedEdit(true));
+      area.redoLastAction();
+      area.redoLastAction();
+      assertEquals("base late", area.getText());
+      assertNull(undo.name(true));
+    });
+  }
+
+  private static InlineSourceArea historyArea() {
+    StudioTheme.install(Theme.DARK);
+    var area = new InlineSourceArea("base");
+    area.discardAllEdits();
+    return area;
+  }
+
+  private static void typeGroup(InlineSourceArea area, String text) {
+    area.beginAtomicEdit();
+    try {
+      area.append(text);
+    } finally {
+      area.endAtomicEdit();
+    }
   }
 
   private static void inputMethodDraft(InlineSourceArea area, String draft) {

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
@@ -43,7 +44,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
-import org.assemblyengine.studio.proposal.Proposal.KeepApproval;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Proposal.RedoKeep;
 import org.assemblyengine.studio.proposal.ProposalView;
 import org.assemblyengine.studio.proposal.Review;
@@ -67,6 +68,8 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
+import org.assemblyengine.studio.workspace.ProposalWork.EditorApproval;
+import org.assemblyengine.studio.workspace.ProposalWork.EditorCommit;
 import org.assemblyengine.studio.workspace.ProposalWork.PreparedKeep;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Block;
@@ -2240,9 +2243,8 @@ final class ProposalController implements AutoCloseable {
 
   private void finishKeptReview(Decision decision) {
     var owner = proposal;
-    var paths = decision.files().stream().map(file -> Path.of(file.path())).toList();
     keepFileStep(
-        paths,
+        decision,
         () -> {
           if (owner.view() != decision.view())
             throw new CheckpointStore.StaleReview(
@@ -2250,7 +2252,6 @@ final class ProposalController implements AutoCloseable {
           return approval ->
               owner.finishKeptReview(decision.view(), decision.comparison(), approval);
         },
-        kept -> finishKeepingFiles(owner, decision, kept),
         problem -> finishAgentReviewFailed(problem, "Studio couldn’t finish keeping the changes."));
   }
 
@@ -2322,21 +2323,42 @@ final class ProposalController implements AutoCloseable {
 
   private void keepFiles(Decision decision) {
     var owner = proposal;
+    keepFileStep(
+        decision, () -> checkpoints.prepareFileKeep(owner, decision), this::keepFilesFailed);
+  }
+
+  private void keepFileStep(
+      Decision decision,
+      ProposalWork.Operation<PreparedKeep<Proposal.Acceptance>> prepare,
+      Consumer<Throwable> failed) {
+    var owner = proposal;
     var paths = decision.files().stream().map(file -> Path.of(file.path())).toList();
+    var historyFiles = new LinkedHashSet<>(paths);
+    // Ordinary Keep approves the pending selection. If it finishes the review, its history
+    // also covers files that were kept by an earlier decision.
+    decision
+        .view()
+        .decidedFiles()
+        .forEach((file, state) -> {
+          if (state == FileDecision.KEPT) historyFiles.add(Path.of(file));
+        });
+    for (var file : decision.comparison().compared().referencedData().keySet())
+      historyFiles.add(Path.of(file));
     keepFileStep(
         paths,
-        () -> checkpoints.prepareFileKeep(owner, decision),
-        acceptance -> finishKeepingFiles(owner, decision, acceptance),
-        this::keepFilesFailed);
+        Set.copyOf(historyFiles),
+        prepare,
+        kept -> finishKeepingFiles(owner, decision, kept),
+        failed);
   }
 
   private void finishKeepingFiles(
-      Proposal owner, Decision decision, Proposal.Acceptance acceptance) {
+      Proposal owner, Decision decision, EditorCommit<Proposal.Acceptance> kept) {
     if (isOpen()) {
       endReviewDecision();
       refresh();
     } else {
-      if (acceptance != null) history.remember(owner, acceptance, List.of());
+      if (kept.value() != null) history.remember(owner, kept.value(), List.of(), kept.admission());
       closeReview();
     }
     var says =
@@ -2358,25 +2380,30 @@ final class ProposalController implements AutoCloseable {
     var owner = proposal;
     keepFileStep(
         List.of(Path.of(decision.file().path())),
+        Set.of(),
         () -> prepareKeepChange(owner, decision)::commit,
-        token -> finishKeepChange(decision, token),
+        kept -> finishKeepChange(decision, kept.value()),
         failure -> keepChangeFailed(decision, failure));
   }
 
   private <T> void keepFileStep(
       List<Path> paths,
+      Set<Path> historyFiles,
       ProposalWork.Operation<PreparedKeep<T>> prepare,
-      Consumer<T> done,
+      Consumer<EditorCommit<T>> done,
       Consumer<Throwable> failed) {
     var revision = editor.captureReviewedFiles(paths);
     var compared = review();
     long generation = agentReviewGeneration;
-    KeepApproval approval =
+    EditorApproval approval =
         () -> {
-          if (!editor.reserveReviewedRevisions(
-              revision,
-              () -> !closed && generation == agentReviewGeneration && compared == review()))
-            throw new KeepEditorChanged(paths);
+          var admitted =
+              editor.reserveReviewedRevisions(
+                  revision,
+                  () -> !closed && generation == agentReviewGeneration && compared == review(),
+                  historyFiles);
+          if (admitted == null) throw new KeepEditorChanged(paths);
+          return admitted;
         };
     status.clearProblem(REVIEW_PROBLEM);
     work.prepareEditorWrite(

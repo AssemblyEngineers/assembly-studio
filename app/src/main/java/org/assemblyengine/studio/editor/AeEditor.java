@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
@@ -145,8 +146,7 @@ public final class AeEditor {
   }
 
   /// A workspace step changes its files itself; the editor stores only its chronological place.
-  public void appendHistoryStep(
-      Object step, String name, java.util.function.Consumer<Boolean> replay) {
+  public void appendHistoryStep(Object step, String name, Consumer<Boolean> replay) {
     area.linkedUndo().append(step, name, replay);
   }
 
@@ -174,12 +174,34 @@ public final class AeEditor {
     area.linkedUndo().typed = callback;
   }
 
-  public Object historyBoundary() {
+  /// Marks native history before a proposal starts, without retaining its editor.
+  public sealed interface DraftMark permits InlineSourceArea.LinkedUndo.Boundary {}
+
+  public DraftMark historyBoundary() {
     return area.linkedUndo().boundary();
   }
 
-  public java.util.List<Object> coalesceHistoryAfter(Object boundary) {
+  public List<Object> coalesceHistoryAfter(Object boundary) {
     return area.linkedUndo().coalesceAfter(boundary);
+  }
+
+  /// Marks where a Keep can be published in one tab, without retaining its document.
+  public sealed interface AcceptanceMark permits InlineSourceArea.LinkedUndo.Admission {}
+
+  /// Seals the typing covered by a Keep at the point when the file worker admits it.
+  public AcceptanceMark admitHistoryAcceptance() {
+    return area.linkedUndo().admitAcceptance();
+  }
+
+  /// Installs the acceptance below typing recorded after admission and returns the shared history
+  /// keys it replaced. Both boundaries belong to the editor that captured them.
+  public List<Object> publishHistoryAcceptance(
+      Object step,
+      String name,
+      Consumer<Boolean> replay,
+      DraftMark draft,
+      AcceptanceMark admission) {
+    return area.linkedUndo().publishAcceptance(step, name, replay, draft, admission);
   }
 
   public void contextMenu(BiFunction<Integer, Point, JPopupMenu> build) {

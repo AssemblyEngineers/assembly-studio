@@ -14,6 +14,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.editor.AeEditor;
+import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
+import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 
 /// One shared operation occupies a place in the native undo history of every file it affects. A
 /// preview action chooses the latest shared step, not the typing in an unrelated editor.
@@ -84,6 +86,17 @@ final class DesignHistory {
 
   record Inverse(Step step) {}
 
+  /// The same admission accompanies the commit result even if its original tabs have closed.
+  record KeepAdmission(Map<Path, AcceptanceMark> marks) {
+    KeepAdmission {
+      marks = Map.copyOf(marks);
+    }
+
+    AcceptanceMark mark(Path file) {
+      return marks.get(file);
+    }
+  }
+
   private record Typing(String before, String after) {
     void apply(AeEditor editor, boolean redo) {
       var changes = TextPatch.between(redo ? before : after, redo ? after : before);
@@ -152,16 +165,36 @@ final class DesignHistory {
 
   /// A review restored from disk already occupies the redo side of each source history.
   void remember(Step step, boolean alreadyUndone) {
+    remember(step, alreadyUndone, Map.of(), null);
+  }
+
+  void rememberAcceptance(Step step, Map<Path, DraftMark> draft, KeepAdmission admission) {
+    remember(step, false, draft, admission);
+  }
+
+  private void remember(
+      Step step, boolean alreadyUndone, Map<Path, DraftMark> draft, KeepAdmission admission) {
     if (step.files.isEmpty()) return;
     if (!alreadyUndone) invalidateRedo(step.files);
     order.add(step);
     (alreadyUndone ? undone : applied).add(step);
     captureSaved(step);
+    var replaced = new LinkedHashSet<Object>();
     for (Path file : step.files) {
       var editor = open.apply(file);
       if (editor == null) continue;
-      append(editor, step);
+      if (admission == null) append(editor, step);
+      else
+        replaced.addAll(
+            editor.publishHistoryAcceptance(
+                step, step.name, replayLink(step, false), draft.get(file), admission.mark(file)));
       if (alreadyUndone) editor.completeLinkedEdit(false);
+    }
+    // One coalesced link may also live in another affected tab. Resolve each tab's draft range
+    // before removing those links from the other histories.
+    for (var mark : replaced) {
+      if (mark instanceof Step old) forget(old);
+      else if (mark instanceof Inverse inverse) forget(inverse.step());
     }
     changed.run();
   }
@@ -211,15 +244,17 @@ final class DesignHistory {
   private void append(AeEditor editor, Object mark) {
     boolean inverse = mark instanceof Inverse;
     var step = inverse ? ((Inverse) mark).step() : (Step) mark;
-    editor.appendHistoryStep(
-        mark,
-        inverse ? "Undo " + step.name : step.name,
-        redo ->
-            replay(step, redo != inverse)
-                .thenAccept(refusal ->
-                    refusal
-                        .or(() -> Optional.ofNullable(step.outcome(redo != inverse)))
-                        .ifPresent(report)));
+    var name = inverse ? "Undo " + step.name : step.name;
+    editor.appendHistoryStep(mark, name, replayLink(step, inverse));
+  }
+
+  private Consumer<Boolean> replayLink(Step step, boolean inverse) {
+    return redo ->
+        replay(step, redo != inverse)
+            .thenAccept(refusal ->
+                refusal
+                    .or(() -> Optional.ofNullable(step.outcome(redo != inverse)))
+                    .ifPresent(report));
   }
 
   void invalidateRedo(Collection<Path> changedFiles) {

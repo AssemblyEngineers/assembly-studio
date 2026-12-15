@@ -15,6 +15,10 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -40,7 +44,10 @@ import javax.swing.text.Segment;
 import javax.swing.text.StyleConstants;
 import javax.swing.text.TabExpander;
 import javax.swing.text.View;
+import javax.swing.undo.AbstractUndoableEdit;
 import javax.swing.undo.UndoableEdit;
+import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
+import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
@@ -289,9 +296,10 @@ class InlineSourceArea extends OffscreenTextArea {
     private record Link(Object key, Consumer<Boolean> replay) {}
 
     private boolean suppress;
+    private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
     Runnable typed = () -> {};
 
-    private static final class Step extends javax.swing.undo.AbstractUndoableEdit {
+    private static final class Step extends AbstractUndoableEdit {
       private final Link link;
       private final String name;
 
@@ -323,41 +331,139 @@ class InlineSourceArea extends OffscreenTextArea {
       });
     }
 
-    private record Boundary(
-        java.lang.ref.WeakReference<LinkedUndo> owner,
-        java.lang.ref.WeakReference<UndoableEdit> preceding,
-        boolean empty) {}
+    record Boundary(
+        WeakReference<LinkedUndo> owner, WeakReference<UndoableEdit> preceding, boolean empty)
+        implements DraftMark {}
 
-    Object boundary() {
+    // A Keep runs alone. Track its insertion point through branch changes and history eviction
+    // without holding on to an edit or the text it can restore.
+    static final class Admission implements AcceptanceMark {
+      private int position;
+      private int redoEnd;
+
+      Admission(int position, int redoEnd) {
+        this.position = position;
+        this.redoEnd = redoEnd;
+      }
+
+      void trimmed(int from, int to) {
+        position = afterTrim(position, from, to);
+        redoEnd = afterTrim(redoEnd, from, to);
+      }
+
+      private static int afterTrim(int position, int from, int to) {
+        return position - Math.max(0, Math.min(position, to + 1) - from);
+      }
+    }
+
+    DraftMark boundary() {
       sealTyping();
       var preceding = editToBeUndone();
       return new Boundary(
-          new java.lang.ref.WeakReference<>(this),
-          new java.lang.ref.WeakReference<>(preceding),
-          preceding == null);
+          new WeakReference<>(this), new WeakReference<>(preceding), preceding == null);
+    }
+
+    AcceptanceMark admitAcceptance() {
+      sealTyping();
+      var admission = new Admission(cursor(), edits.size());
+      pendingAdmission = new WeakReference<>(admission);
+      return admission;
+    }
+
+    @Override
+    protected void trimEdits(int from, int to) {
+      var admission = pendingAdmission.get();
+      if (admission != null) admission.trimmed(from, to);
+      super.trimEdits(from, to);
+    }
+
+    @Override
+    public void discardAllEdits() {
+      var admission = pendingAdmission.get();
+      if (admission != null) admission.trimmed(0, edits.size() - 1);
+      super.discardAllEdits();
     }
 
     /// Once a draft is accepted, its checkpoint owns the file changes. Native edits that
     /// implemented those changes must not also appear below the single acceptance step.
-    java.util.List<Object> coalesceAfter(Object token) {
-      if (!(token instanceof Boundary boundary) || boundary.owner().get() != this)
-        return java.util.List.of();
-      int first = 0;
-      if (!boundary.empty()) {
-        var preceding = boundary.preceding().get();
-        if (preceding == null) return java.util.List.of();
-        int index = edits.lastIndexOf(preceding);
-        if (index < 0) return java.util.List.of();
-        first = index + 1;
-      }
+    List<Object> coalesceAfter(Object token) {
+      int first = firstAfter(token);
+      if (first < 0) return List.of();
       sealTyping();
-      if (first == edits.size()) return java.util.List.of();
-      var shared = new java.util.ArrayList<Object>();
-      for (int i = first; i < edits.size(); i++)
-        if (edits.get(i) instanceof Step step) shared.add(step.link.key());
-      trimEdits(first, edits.size() - 1);
+      var shared = new ArrayList<Object>();
+      trimHistory(first, edits.size(), shared);
       updateActions();
       return shared;
+    }
+
+    private int firstAfter(Object token) {
+      if (!(token instanceof Boundary boundary) || boundary.owner().get() != this) return -1;
+      if (boundary.empty()) return 0;
+      int index = edits.lastIndexOf(boundary.preceding().get());
+      return index < 0 ? -1 : index + 1;
+    }
+
+    List<Object> publishAcceptance(
+        Object key,
+        String name,
+        Consumer<Boolean> replay,
+        DraftMark draft,
+        AcceptanceMark admitted) {
+      sealTyping();
+      var admission = pendingAdmission.get();
+      var step = new Step(key, name, replay);
+      if (admission == null || admission != admitted) {
+        // A tab opened since admission has the shared links it opened with, then its own
+        // typing. None of that typing was part of the accepted revision.
+        insertApplied(firstNativeEdit(), step);
+        updateActions();
+        return List.of();
+      }
+      pendingAdmission.clear();
+      int cursor = cursor();
+      int boundary = Math.min(cursor, admission.position);
+      var shared = new ArrayList<Object>();
+      // As with a new edit, retire redo that already existed at admission. A redo created
+      // while Keep was in flight can still restore the builder's later typing.
+      if (cursor >= admission.position) trimHistory(cursor, admission.redoEnd, shared);
+      int first = firstAfter(draft);
+      if (first >= 0 && first < boundary) {
+        trimHistory(first, boundary, shared);
+        boundary = first;
+      }
+      insertApplied(boundary, step);
+      updateActions();
+      return shared;
+    }
+
+    private void trimHistory(int from, int to, List<Object> shared) {
+      if (from >= to) return;
+      for (int i = from; i < to; i++)
+        if (edits.get(i) instanceof Step step) shared.add(step.link.key());
+      trimEdits(from, to - 1);
+    }
+
+    private int cursor() {
+      var next = editToBeRedone();
+      return next == null ? edits.size() : edits.indexOf(next);
+    }
+
+    private int firstNativeEdit() {
+      int position = 0;
+      int cursor = cursor();
+      while (position < cursor && edits.get(position) instanceof Step) position++;
+      return position;
+    }
+
+    private void insertApplied(int position, Step step) {
+      // Redo the text-free link at Swing's cursor to advance it without replaying typing or
+      // dropping redo. Then move the link below the applied typing in the same history.
+      int cursor = cursor();
+      step.undo();
+      edits.add(cursor, step);
+      redoTo(step);
+      Collections.rotate(edits.subList(position, cursor + 1), 1);
+      trimForLimit();
     }
 
     void forget(Object key) {

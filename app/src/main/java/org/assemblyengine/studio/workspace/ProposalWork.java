@@ -33,6 +33,13 @@ final class ProposalWork implements AutoCloseable {
   }
 
   @FunctionalInterface
+  interface EditorApproval {
+    DesignHistory.KeepAdmission reserve() throws IOException;
+  }
+
+  record EditorCommit<T>(T value, DesignHistory.KeepAdmission admission) {}
+
+  @FunctionalInterface
   private interface WriteSubmission<P, T> {
     void submit(P write, BiConsumer<T, Throwable> completed);
   }
@@ -158,19 +165,19 @@ final class ProposalWork implements AutoCloseable {
   /// the step through delivery, so an intervening refresh cannot observe an incomplete decision.
   <T> void prepareEditorWrite(
       Operation<PreparedKeep<T>> prepare,
-      KeepApproval approval,
+      EditorApproval approval,
       Executor editorWrites,
       Runnable started,
-      BiConsumer<T, Throwable> completed) {
+      BiConsumer<EditorCommit<T>, Throwable> completed) {
     var afterCommit = afterNextEditorCommit;
     afterNextEditorCommit = null;
     prepareWrite(
         prepare,
         (write, done) ->
             editorWrites.execute(() -> {
-              Operation<T> commit =
+              Operation<EditorCommit<T>> commit =
                   () -> {
-                    var result = write.commit(approval);
+                    var result = commitEditorWrite(write, approval);
                     if (afterCommit != null) afterCommit.run();
                     return result;
                   };
@@ -178,6 +185,23 @@ final class ProposalWork implements AutoCloseable {
             }),
         started,
         completed);
+  }
+
+  private static <T> EditorCommit<T> commitEditorWrite(
+      PreparedKeep<T> write, EditorApproval approval) throws IOException, InterruptedException {
+    // The commit chooses when to ask for approval. Carry the history marks from that same
+    // admission with its successful result rather than recapturing them on publication.
+    class Admission implements KeepApproval {
+      private DesignHistory.KeepAdmission history;
+
+      @Override
+      public void reserve() throws IOException {
+        history = approval.reserve();
+      }
+    }
+    var admission = new Admission();
+    var value = write.commit(admission);
+    return new EditorCommit<>(value, admission.history);
   }
 
   private <P, T> void prepareWrite(

@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
 
@@ -21,7 +22,7 @@ final class ProposalHistory {
     void replayFinished(Proposal.Acceptance decision, boolean redo, String problem);
   }
 
-  private record Draft(long checkpoint, Map<Path, Object> boundaries) {}
+  private record Draft(long checkpoint, Map<Path, DraftMark> boundaries) {}
 
   private final EditorPanel editor;
   private final LanguageServer lsp;
@@ -59,24 +60,35 @@ final class ProposalHistory {
     return standings.get(reopened);
   }
 
-  void markDraft(long checkpoint, Map<Path, Object> boundaries) {
+  void markDraft(long checkpoint, Map<Path, DraftMark> boundaries) {
     draft = new Draft(checkpoint, boundaries);
   }
 
   void remember(Proposal owner, Proposal.Acceptance decision, List<Path> designFiles) {
+    remember(owner, decision, designFiles, null);
+  }
+
+  void remember(
+      Proposal owner,
+      Proposal.Acceptance decision,
+      List<Path> designFiles,
+      DesignHistory.KeepAdmission admission) {
     var files = filesChangedBy(decision, designFiles);
     if (files.isEmpty()) {
       editor.releaseCheckpointHistory(owner, decision);
       return;
     }
+    Map<Path, DraftMark> draftBoundaries = Map.of();
     if (!decision.solve()
         && draft != null
         && decision.files().before().id() == draft.checkpoint()) {
-      editor.coalesceAcceptedDraft(files, draft.boundaries());
+      if (admission == null) editor.coalesceAcceptedDraft(files, draft.boundaries());
+      else draftBoundaries = draft.boundaries();
       draft = null;
     }
 
-    var step = new RetainedAcceptance(owner, decision, files).remember(false);
+    var step =
+        new RetainedAcceptance(owner, decision, files).remember(false, draftBoundaries, admission);
     last = step;
     review.keep(step, addresses::snapshot);
     if (!decision.solve() && !decision.agent() && review.review() != null && lsp.designCurrent())
@@ -89,7 +101,9 @@ final class ProposalHistory {
         .ifPresent(decision -> {
           var files = filesChangedBy(decision, List.of());
           if (files.isEmpty()) editor.releaseCheckpointHistory(owner, decision);
-          else reopened = new RetainedAcceptance(owner, decision, files).remember(true);
+          else
+            reopened =
+                new RetainedAcceptance(owner, decision, files).remember(true, Map.of(), null);
         });
   }
 
@@ -111,7 +125,8 @@ final class ProposalHistory {
       this.files = files;
     }
 
-    DesignHistory.Step remember(boolean alreadyUndone) {
+    DesignHistory.Step remember(
+        boolean alreadyUndone, Map<Path, DraftMark> draft, DesignHistory.KeepAdmission admission) {
       // Editor history creates the step before it can replay or release this acceptance.
       String title =
           decision.solve()
@@ -120,7 +135,8 @@ final class ProposalHistory {
       step =
           new DesignHistory.Step(
               title, files, this::replay, this::release, false, this::checkDiscard);
-      editor.rememberHistory(step, alreadyUndone);
+      if (admission == null) editor.rememberHistory(step, alreadyUndone);
+      else editor.rememberAcceptance(step, draft, admission);
       return step;
     }
 

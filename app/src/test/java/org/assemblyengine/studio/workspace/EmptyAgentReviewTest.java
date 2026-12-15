@@ -47,6 +47,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class EmptyAgentReviewTest {
   private static final String FINISH = "review.close-unchanged";
@@ -377,12 +379,120 @@ class EmptyAgentReviewTest {
     assertSaved(GATE, 2);
     assertSaved(RAIL, 2);
     assertSaved(SHED, 1);
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    assertTrue(onEdt(() -> view.editorPanel().dirtyFiles()).isEmpty());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void typingAfterFinishAdmissionStaysAboveTheAcceptanceInHistory(boolean openBeforeTurn)
+      throws Exception {
+    if (openBeforeTurn) openEditor(GATE, "checkpoint.save");
+    var gate = onEdt(() -> view.editorPanel().selectedEditor());
+    openKeptOnlyReview();
+    if (openBeforeTurn) assertSame(gate, onEdt(() -> view.editorPanel().selectedEditor()));
+    else openEditor(GATE, KEEP);
+
+    keepWhileTyping(GATE);
+    awaitClosed();
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
+    assertSaved(GATE, 2);
+
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    assertTrue(onEdt(() -> view.editorPanel().dirtyFiles()).isEmpty());
+    assertFalse(onEdt(review::isOpen));
+    assertSaved(GATE, 2);
+
+    undoAcceptance();
+    assertSaved(GATE, 1);
+    assertEquals(source(GATE, 1), onEdt(() -> view.editorPanel().currentText()));
+    redoAcceptance();
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
+    assertSaved(GATE, 2);
   }
 
   @Test
-  void typingAfterTheKeptFilesAreAdmittedRemainsAnUnsavedDraft() throws Exception {
-    openKeptOnlyReview();
-    openEditor(GATE, KEEP);
+  void ordinaryKeepPreservesEarlierTypingAndLateDraftsAcrossBothAcceptedFiles() throws Exception {
+    var earlier = "# Saved before the turn\n";
+    openEditor(GATE, "checkpoint.save");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(earlier));
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveAll(saved::complete));
+    assertNull(saved.get(10, TimeUnit.SECONDS).error());
+    openEditor(RAIL, "checkpoint.save");
+    openReviewWithGate(source(GATE, 2) + earlier);
+    run(KEEP_FILE);
+    awaitPending(RAIL);
+
+    keepWhileTyping(GATE, RAIL);
+    awaitClosed();
+    for (var file : List.of(RAIL, GATE)) {
+      selectEditor(file);
+      var accepted = source(file, 2) + (file.equals(GATE) ? earlier : "");
+      assertEquals(accepted + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+      pressSourceHistory("edit.undo", "Undo Typing");
+      assertEquals(accepted, onEdt(() -> view.editorPanel().currentText()));
+    }
+    assertTrue(onEdt(() -> view.editorPanel().dirtyFiles()).isEmpty());
+    undoAcceptance();
+    assertSaved(RAIL, 1);
+    assertEquals(source(GATE, 1) + earlier, Files.readString(site.resolve(GATE)));
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(source(GATE, 1), onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 1) + earlier, onEdt(() -> view.editorPanel().currentText()));
+    redoAcceptance();
+    for (var file : List.of(GATE, RAIL)) {
+      selectEditor(file);
+      pressSourceHistory("edit.redo", "Redo Typing");
+      var accepted = source(file, 2) + (file.equals(GATE) ? earlier : "");
+      assertEquals(accepted + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+      assertEquals(accepted, Files.readString(site.resolve(file)));
+    }
+  }
+
+  @Test
+  void lateTypingCanRedoInsideALineRestoredByAcceptance() throws Exception {
+    var acceptedLine = "# Added by the agent\n";
+    var accepted = source(GATE, 2) + acceptedLine;
+    openEditor(GATE, "checkpoint.save");
+    openReviewWithGate(accepted);
+    run(KEEP_FILE);
+    awaitPending(RAIL);
+    keepOnlyGateOnDisk();
+
+    keepAtAdmission(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      int start = area.getText().indexOf(acceptedLine);
+      area.replaceRange(DRAFT, start, start + acceptedLine.length());
+    });
+    awaitClosed();
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(accepted, onEdt(() -> view.editorPanel().currentText()));
+    undoAcceptance();
+    redoAcceptance();
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+  }
+
+  private void keepWhileTyping(String... files) throws Exception {
+    keepAtAdmission(() -> {
+      for (var file : files) {
+        assertTrue(view.editorPanel().selectPath(Path.of(file)));
+        view.editorPanel().selectedEditor().area().append(DRAFT);
+      }
+    });
+  }
+
+  private void keepAtAdmission(Runnable typing) throws Exception {
     var admitted = new CompletableFuture<Void>();
     var release = new CompletableFuture<Void>();
     try {
@@ -394,14 +504,38 @@ class EmptyAgentReviewTest {
               }));
       run(KEEP);
       admitted.get(10, TimeUnit.SECONDS);
-      typeDraft();
+      SwingUtilities.invokeAndWait(typing);
     } finally {
       release.complete(null);
     }
+  }
+
+  private void selectEditor(String file) throws Exception {
+    SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().selectPath(Path.of(file))));
+  }
+
+  private void pressSourceHistory(String action, String title) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      assertEquals(title, view.historyActionName(action.equals("edit.redo"), area));
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, action);
+      }
+    });
+  }
+
+  private void undoAcceptance() throws Exception {
+    awaitState(() -> view.editorPanel().designHistoryReason(false) == null, "Keep to be undoable");
+    pressSourceHistory("edit.undo", "Undo Keep agent changes");
+    awaitState(
+        () -> review.proposal().reopened() && review.pane().showingAgent() && !review.busy(),
+        "the acceptance to reopen Review");
+  }
+
+  private void redoAcceptance() throws Exception {
+    awaitState(() -> view.editorPanel().designHistoryReason(true) == null, "Keep to be redoable");
+    pressSourceHistory("edit.redo", "Redo Keep agent changes");
     awaitClosed();
-    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
-    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
-    assertSaved(GATE, 2);
   }
 
   @Test
@@ -519,9 +653,13 @@ class EmptyAgentReviewTest {
   }
 
   private void openReview(String... companion) throws Exception {
+    openReviewWithGate(source(GATE, 2), companion);
+  }
+
+  private void openReviewWithGate(String gate, String... companion) throws Exception {
     for (var file : companion) write(file, 1);
     var turn = onEdt(review::prepareAgentTurn).get(10, TimeUnit.SECONDS);
-    write(GATE, 2);
+    Files.writeString(site.resolve(GATE), gate);
     write(RAIL, 2);
     for (var file : companion) write(file, 2);
     onEdt(() -> review.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
