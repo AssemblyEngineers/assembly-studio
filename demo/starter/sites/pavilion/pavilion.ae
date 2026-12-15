@@ -1,0 +1,79 @@
+cells platform {
+  box = { min = [3, 0, 4] max = [12, 0, 11] }
+  block = "minecraft:polished_andesite"
+}
+
+cells west_tiles {
+  box = { min = [3, 1, 4] max = [4, 1, 11] }
+  block = "minecraft:smooth_sandstone"
+}
+
+cells west_inlay {
+  box = { min = [5, 1, 4] max = [5, 1, 11] }
+  block = "minecraft:polished_granite"
+}
+
+cells center_tiles {
+  box = { min = [6, 1, 4] max = [9, 1, 11] }
+  block = "minecraft:smooth_sandstone"
+}
+
+cells east_inlay {
+  box = { min = [10, 1, 4] max = [10, 1, 11] }
+  block = "minecraft:polished_granite"
+}
+
+cells east_tiles {
+  box = { min = [11, 1, 4] max = [12, 1, 11] }
+  block = "minecraft:smooth_sandstone"
+}
+
+cells lower_step {
+  box = { min = [6, 0, 13] max = [9, 0, 13] }
+  block = "minecraft:polished_andesite"
+}
+
+cells upper_step {
+  box = { min = [6, 0, 12] max = [9, 1, 12] }
+  block = "minecraft:smooth_sandstone"
+}
+
+cells northwest_pillar {
+  box = { min = [4, 2, 5] max = [4, 5, 5] }
+  block = "minecraft:dark_oak_planks"
+}
+
+cells northeast_pillar {
+  box = { min = [11, 2, 5] max = [11, 5, 5] }
+  block = "minecraft:dark_oak_planks"
+}
+
+cells southwest_pillar {
+  box = { min = [4, 2, 10] max = [4, 5, 10] }
+  block = "minecraft:dark_oak_planks"
+}
+
+cells southeast_pillar {
+  box = { min = [11, 2, 10] max = [11, 5, 10] }
+  block = "minecraft:dark_oak_planks"
+}
+
+cells eaves {
+  box = { min = [2, 6, 3] max = [13, 6, 12] }
+  block = "minecraft:dark_prismarine"
+}
+
+cells roof_trim {
+  box = { min = [3, 7, 4] max = [12, 7, 11] }
+  block = "minecraft:prismarine_bricks"
+}
+
+cells roof {
+  box = { min = [4, 8, 5] max = [11, 8, 10] }
+  block = "minecraft:dark_prismarine"
+}
+
+cells ridge {
+  box = { min = [5, 9, 7] max = [10, 9, 8] }
+  block = "minecraft:prismarine_bricks"
+}
