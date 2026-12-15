@@ -7,6 +7,13 @@ import org.assemblyengine.studio.view3d.SliceSource.Extent;
 /// Projects inclusive cell extents into the part of the pane unobstructed by controls. The area
 /// uses full viewport coordinates, so the lens stays centered even when one side is covered.
 record SceneProjection(Camera camera, int width, int height, Rectangle area) {
+  static Ray rayAt(Camera camera, int width, int height, int x, int y) {
+    // Pixel centres make the middle of a one pixel wide view the middle of the view.
+    double ndcX = 2 * (x + 0.5) / width - 1;
+    double ndcY = 1 - 2 * (y + 0.5) / height;
+    return camera.rayThrough(ndcX, ndcY, (double) width / height);
+  }
+
   enum Sight {
     UNKNOWN,
     IN,

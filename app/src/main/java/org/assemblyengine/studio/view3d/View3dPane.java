@@ -30,9 +30,6 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -462,7 +459,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           boolean scene = mode == ViewMode.SCENE;
           // The cell under the pointer is what the builder asked for by pointing, so its
           // coordinates keep their place and the notes take what is left.
-          boolean pointing = scene && pointed != null && drawingPointer == null;
+          boolean pointing = scene && pointer.shown() != null && drawingPointer == null;
           int gap = ((BorderLayout) getLayout()).getHgap();
           int noteWidth = firstReadoutWidth(gap);
           int available = pointing ? getWidth() : getWidth() - noteWidth;
@@ -527,15 +524,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Why Copy position has nothing to copy, or null when it has a cell.
   public String copyPositionUnavailable() {
-    if (lastPointed != null) return null;
-    return farPointed
-        ? "Point at nearer ground to copy a position. Far ground is drawn without its height."
-        : "Point at a cell in the 3D, Top or Side view first.";
+    var last = pointer.lastPointed();
+    if (last == null) return "Point at a cell in the 3D, Top or Side view first.";
+    return last.exact()
+        ? null
+        : "Point at nearer ground to copy a position. Far ground is drawn without its height.";
   }
-
-  // How long the pointer rests before the 3D view works out what is under it. A pointer on its way
-  // across the view costs nothing.
-  static final int POINTER_REST_MILLIS = 80;
 
   /// A search for the cell under a ray. It is made on the event thread, where the scene's tiles and
   /// design are read, and run on a worker, so it must hold what it needs.
@@ -544,38 +538,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     Optional<Pointed> find(BooleanSupplier cancelled);
   }
 
-  private Function<Ray, PointerPick> sceneCellAt;
-  // One thread, so picks never pile up beside each other. A pick that is no longer wanted is
-  // cancelled, and ends at its next tile.
-  private final ExecutorService pointerPickWorker =
-      Executors.newSingleThreadExecutor(task -> {
-        var thread = new Thread(task, "studio-pointer-pick");
-        thread.setDaemon(true);
-        return thread;
-      });
-  // The pick whose answer is still wanted, or null. Only the event thread replaces it.
-  private AtomicBoolean pointerPickCancelled;
-  // Where the pointer is in the 3D view, or null when it is elsewhere or the camera is being moved.
-  private java.awt.Point scenePointer;
-  // Where the pointer was when the cell now shown was looked for.
-  private java.awt.Point restedAt;
-  // How far the pointer moves from there before the cell is taken to be another's. The same as
-  // the travel that turns a click into a drag.
-  static final int POINTER_TRAVEL_PIXELS = 4;
-  private Pointed pointed;
-  // The face of the cell last found under the resting pointer, where a scroll zooms to, with the
-  // pointer and camera it was found for. A zoom at the pointer keeps it under the pointer, so it
-  // holds while the pointer stays and only those zooms move the camera.
-  private double[] zoomAnchor;
-  private java.awt.Point zoomAnchorPointer;
-  private Camera zoomAnchorCamera;
-  // Keep the copy position on exit. Its view identifies which scene changes can retire it.
-  private org.assemblyengine.studio.serve.Point lastPointed;
-  private ViewMode lastPointedMode;
-  // Whether the last thing pointed at was far ground, whose level is not known.
-  private boolean farPointed;
-  private final Timer pointerRest =
-      new Timer(POINTER_REST_MILLIS, event -> pointerRested(pointerPickWorker));
+  static final int POINTER_TRAVEL_PIXELS = PreviewPointer.TRAVEL_PIXELS;
+  private final PreviewPointer pointer =
+      new PreviewPointer(this::sceneProjection, this::showReadout);
   private Runnable cameraControlsUsed = () -> {};
   private final JLabel legendTooltip = new JLabel();
   private final JLabel pickPromptText = Ui.small("", "text-primary");
@@ -619,6 +584,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
           layoutHint(left, top, gap);
           layoutDrawingInset(promptHeight, gap);
+          if (pointer.clipChanged()) showReadout();
         }
       };
   private org.assemblyengine.studio.serve.Point drawingPointer;
@@ -671,9 +637,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private String pickNote = "";
   // What the plan and finding layers say, after the design's.
   private String layerNote = "";
-  // What the slices say: that a slice is cut short, and what is under the pointer.
+  // What the slices say when a slice is cut short.
   private String sliceNote = "";
-  private String hoverNote = "";
   private ViewMode mode = ViewMode.SCENE;
   private boolean seeThrough;
   private int cutLevel = RenderThread.NO_CUT;
@@ -1295,7 +1260,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // footer's height, so a row appearing over the bottom of Top or Side never shifts the grid.
     sliceView().overlaidBottom(footer::getHeight);
     sliceView().drawingInsetBottom(this::drawingPromptInset);
-    sliceView().onPan(this::refreshOutOfView);
+    sliceView()
+        .onPan(() -> {
+          pointer.slicePanned();
+          refreshOutOfView();
+          showReadout();
+        });
     showEmpty(
         "No scene yet",
         "Switch to Top to inspect the design without 3D graphics.",
@@ -1451,6 +1421,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         .view()
         .onViewChange(() -> {
           if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) elementPicker.clearTarget();
+          pointer.sliceViewChanged(sliceView().layerY(), sliceView().sectionZ());
           refreshOutOfView();
           showReadout();
           syncTerrain();
@@ -1469,11 +1440,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       cellDetails.setVisible(cell != null);
       refreshPlanStateBar();
     });
-    pointerRest.setRepeats(false);
     slices.onPointer((text, cell) -> {
-      hoverNote = text;
-      if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) point(cell);
-      else showReadout();
+      pointer.slicePointed(cell == null ? null : new PreviewPointer.SlicePoint(cell, text));
+      showReadout();
     });
 
     slices.onElementHover(elementPicker::hoverSlice);
@@ -1574,6 +1543,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void sceneSourceChanged() {
     if (closed) return;
+    pointer.scenePublished();
     if (SwingUtilities.isEventDispatchThread()) groundPaths.refresh();
     var pair = comparison;
     if (pair != null) pair.worldChanged();
@@ -1581,6 +1551,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       SwingUtilities.invokeLater(() -> {
         captionQueued.set(false);
         if (!closed) {
+          if (pointer.refreshPublication()) showReadout();
           groundPaths.refresh();
           elementPicker.sceneCellsChanged();
           refreshSceneCaption();
@@ -1599,6 +1570,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       if (comparison != null) {
         var old = comparison;
         comparison = null;
+        pointer.comparisonChanged(false);
         remove(old);
         old.close();
         add(canvas, BorderLayout.CENTER);
@@ -1614,8 +1586,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (comparison == null) {
       comparison = new ReviewComparison(source, camera);
       elementPicker.clearTarget();
-      discardCopyPosition();
-      invalidateScenePointer();
+      pointer.comparisonChanged(true);
+      showReadout();
       comparison.onRetry(() -> {
         if (actions != null) MenuBars.dispatch(actions, "proposal.refresh");
       });
@@ -1694,10 +1666,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     groundPaths.close();
     sightRecheck.stop();
     heldFrameDeadline.stop();
-    pointerRest.stop();
-    cancelPointerPick();
-    sceneCellAt = null;
-    pointerPickWorker.shutdownNow();
+    pointer.close();
     previewNotices.close();
     leadingNoticeTimer.stop();
     elementPicker.close();
@@ -1942,14 +1911,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void place(Camera next) {
-    if (mode == ViewMode.SCENE && !next.equals(camera)) elementPicker.clearTarget();
+    place(next, null);
+  }
+
+  private void place(Camera next, PreviewPointer.ZoomAnchor anchor) {
+    boolean changed = !next.equals(camera);
+    if (mode == ViewMode.SCENE && changed) elementPicker.clearTarget();
     camera = next;
-    // The view moved under a pointer that did not, so what it is over is read again once it rests.
-    if (mode == ViewMode.SCENE && (pointed != null || pointerPickCancelled != null)) {
-      pointed = null;
-      cancelPointerPick();
-      if (scenePointer != null) pointerRest.restart();
-    }
+    if (changed) pointer.cameraMoved(anchor);
     refreshOutOfView();
     extensionOverlays.invalidate();
     showReadout();
@@ -2218,23 +2187,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       zoom(factor);
       return;
     }
-    double depth = Double.NaN;
-    boolean anchored =
-        zoomAnchor != null
-            && camera.equals(zoomAnchorCamera)
-            && Math.abs(x - zoomAnchorPointer.x) <= POINTER_TRAVEL_PIXELS
-            && Math.abs(y - zoomAnchorPointer.y) <= POINTER_TRAVEL_PIXELS;
-    if (anchored) {
-      double[] eye = camera.eye();
-      double[] forward = camera.forwardVector();
-      depth = 0;
-      for (int i = 0; i < 3; i++) depth += (zoomAnchor[i] - eye[i]) * forward[i];
-    }
+    var anchor = pointer.zoomAnchorAt(new PreviewPointer.Pixel(x, y));
+    double depth = anchor == null ? Double.NaN : anchor.depth();
     double ndcX = 2 * (x + 0.5) / getWidth() - 1;
     double ndcY = 1 - 2 * (y + 0.5) / getHeight();
-    setCamera(camera.zoomToward(factor, ndcX, ndcY, (double) getWidth() / getHeight(), depth));
-    if (anchored) zoomAnchorCamera = camera;
-    else zoomAnchor = null;
+    cameraMoved = true;
+    place(camera.zoomToward(factor, ndcX, ndcY, (double) getWidth() / getHeight(), depth), anchor);
     cameraControlUsed();
   }
 
@@ -2318,8 +2276,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     int next = level == null ? RenderThread.NO_CUT : level;
     if (next != cutLevel) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
-      discardScenePosition();
-      invalidateScenePointer();
+      pointer.sceneInputsChanged();
     }
     cutLevel = next;
     outlines.cutAbove(next);
@@ -2418,11 +2375,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
     if (mode == ViewMode.SCENE && cameraFramed && getWidth() > 0) seenCameraFrame = true;
     mode = next;
-    // The cell under the pointer belonged to the view that is going away.
-    scenePointer = null;
-    pointerRest.stop();
-    cancelPointerPick();
-    pointed = null;
+    pointer.modeChanged(next);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     boolean focusInView =
         owner == this || (owner != null && SwingUtilities.isDescendingFrom(owner, center));
@@ -2457,6 +2410,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
     mode = next;
+    pointer.modeChanged(next);
     modeChanged();
   }
 
@@ -2832,8 +2786,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// section at a time, and the view reads them again whenever the source says they changed.
   public void useSlices(SliceSource cells) {
     if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) elementPicker.clearTarget();
-    if (lastPointedMode == ViewMode.PLAN || lastPointedMode == ViewMode.ELEVATION)
-      discardCopyPosition();
+    pointer.sliceSourceChanged();
     slices.useSource(cells);
   }
 
@@ -3055,6 +3008,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Draws a selected plan's cells in Top and Side in place of the design's.
   public void showPlanCells(List<PlanCells.Cell> cells) {
+    pointer.sliceSourceChanged();
     slices.showPlan(cells);
     syncBadge();
     refreshNoticeSlot();
@@ -3062,6 +3016,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Goes back to the design's cells in Top and Side.
   public void clearPlanCells() {
+    if (slices.isPlanShowing()) pointer.sliceSourceChanged();
     slices.clearPlan();
     syncBadge();
     refreshNoticeSlot();
@@ -3150,13 +3105,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     requirePickEdt();
     Objects.requireNonNull(atRay);
     if (closed) return;
-    sceneCellAt = atRay;
+    pointer.sceneCells(atRay);
     pointerSceneChanged();
   }
 
   /// The cell the pointer was last over in 3D, Top or Side, which Copy position copies.
   public Optional<org.assemblyengine.studio.serve.Point> pointedCell() {
-    return Optional.ofNullable(lastPointed);
+    return Optional.ofNullable(pointer.lastPointed()).filter(Pointed::exact).map(Pointed::cell);
   }
 
   /// A position as a design file writes one, such as `[14, 70, 99]`.
@@ -3165,83 +3120,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void trackScenePointer(MouseEvent event) {
-    if (closed || mode != ViewMode.SCENE) return;
-    switch (event.getID()) {
-      case MouseEvent.MOUSE_MOVED -> {
-        if (!editBounds().contains(event.getPoint())) {
-          clearScenePointer();
-          return;
-        }
-        // A pointer on its way somewhere else is no longer over the cell the row names. A hand
-        // that only trembles keeps it.
-        if (pointed != null
-            && restedAt != null
-            && (Math.abs(event.getX() - restedAt.x) > POINTER_TRAVEL_PIXELS
-                || Math.abs(event.getY() - restedAt.y) > POINTER_TRAVEL_PIXELS)) point(null);
-        scenePointer = event.getPoint();
-        cancelPointerPick();
-        pointerRest.restart();
-      }
-      // A drag moves the camera, and the cell that was under the pointer is no longer.
-      case MouseEvent.MOUSE_DRAGGED, MouseEvent.MOUSE_EXITED -> clearScenePointer();
-      default -> {}
-    }
-  }
-
-  private void clearScenePointer() {
-    scenePointer = null;
-    cancelPointerPick();
-    pointerRest.stop();
-    point(null);
+    boolean expired =
+        switch (event.getID()) {
+          case MouseEvent.MOUSE_MOVED ->
+              pointer.moved(new PreviewPointer.Pixel(event.getX(), event.getY()));
+          case MouseEvent.MOUSE_DRAGGED, MouseEvent.MOUSE_EXITED -> pointer.leftScene();
+          default -> false;
+        };
+    if (expired) showReadout();
   }
 
   /// Ends the pointer's rest at once and finds the cell before returning, so a test does not wait
   /// on the clock or the worker.
   public void restPointerForTest() {
-    pointerRest.stop();
-    pointerRested(Runnable::run);
-  }
-
-  private void pointerRested(Executor worker) {
-    if (closed || mode != ViewMode.SCENE || sceneCellAt == null) return;
-    if (scenePointer == null || comparison != null || !editBounds().contains(scenePointer)) return;
-    cancelPointerPick();
-    var cancelled = new AtomicBoolean();
-    pointerPickCancelled = cancelled;
-    restedAt = scenePointer;
-    var pick = sceneCellAt.apply(rayAt(scenePointer.x, scenePointer.y));
-    if (cancelled.get()) return;
-    worker.execute(() -> {
-      if (cancelled.get()) return;
-      var found = pick.find(cancelled::get);
-      if (cancelled.get()) return;
-      if (SwingUtilities.isEventDispatchThread()) picked(cancelled, found);
-      else SwingUtilities.invokeLater(() -> picked(cancelled, found));
-    });
-  }
-
-  /// Only the current request may update the readout, Copy position and the zoom anchor.
-  private void picked(AtomicBoolean request, Optional<Pointed> found) {
-    if (closed || request != pointerPickCancelled || request.get()) return;
-    pointerPickCancelled = null;
-    var cell = found.orElse(null);
-    anchorZoom(cell);
-    point(cell);
-  }
-
-  /// Keeps where the ray under the resting pointer enters the cell found there, for a scroll to
-  /// zoom to. The camera has not moved since the ray was cast: a move cancels the pick.
-  private void anchorZoom(Pointed found) {
-    zoomAnchor = null;
-    if (found == null || restedAt == null || getWidth() <= 0 || getHeight() <= 0) return;
-    var ray = rayAt(restedAt.x, restedAt.y);
-    var cell = found.cell();
-    double along = WorldCellPick.distance(ray, cell.x(), cell.y(), cell.z());
-    if (!Double.isFinite(along)) return;
-    zoomAnchor = new double[3];
-    for (int i = 0; i < 3; i++) zoomAnchor[i] = ray.origin()[i] + ray.direction()[i] * along;
-    zoomAnchorPointer = restedAt;
-    zoomAnchorCamera = camera;
+    pointer.restNow();
   }
 
   /// Retires positions from a replaced scene source or changed layers. Call on the event thread as
@@ -3252,65 +3144,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (handles != null) handles.cancelPathDrag();
     groundPaths.refresh();
     elementPicker.clearTarget();
-    discardScenePosition();
-    pointerGeometryChanged();
+    pointer.sceneInputsChanged();
+    showReadout();
   }
 
   private void pointerGeometryChanged() {
     if (closed) return;
     var target = elementPicker.target();
     if (target != null && target.cell() != null) elementPicker.clearTarget();
-    invalidateScenePointer();
-    showReadout();
-  }
-
-  private void discardScenePosition() {
-    if (lastPointedMode == ViewMode.SCENE) discardCopyPosition();
-  }
-
-  private void discardCopyPosition() {
-    lastPointed = null;
-    farPointed = false;
-    lastPointedMode = null;
-  }
-
-  private void invalidateScenePointer() {
-    if (closed) return;
-    zoomAnchor = null;
-    if (mode != ViewMode.SCENE) return;
-    cancelPointerPick();
-    boolean inside =
-        scenePointer != null && comparison == null && editBounds().contains(scenePointer);
-    if (inside) {
-      // Even a previous miss needs another look if the scene has changed under the pointer.
-      pointerRest.restart();
-    } else {
-      scenePointer = null;
-      pointerRest.stop();
-    }
-    pointed = null;
-  }
-
-  private void cancelPointerPick() {
-    if (pointerPickCancelled != null) pointerPickCancelled.set(true);
-    pointerPickCancelled = null;
-  }
-
-  private void point(Pointed next) {
-    pointed = next;
-    if (next != null) {
-      // An older cell is not kept behind far ground: the builder would paste a place they did
-      // not point at.
-      lastPointed = next.exact() ? next.cell() : null;
-      farPointed = !next.exact();
-      lastPointedMode = mode;
-    }
+    pointer.viewportChanged();
     showReadout();
   }
 
   /// What the readout adds to the coordinates. The world's cell has nothing to add: its block is
   /// the engine's to say, and `ae serve` has no request for it yet.
   private String pointedNote() {
+    var pointed = pointer.shown();
     if (pointed == null) return "";
     if (!pointed.exact()) return "Height shows on nearer ground";
     return pointed.element() == null ? "" : "Design cell of " + pointed.element();
@@ -4069,10 +3918,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   Ray rayAt(int x, int y) {
-    // Pixel centres make the middle of a one pixel wide view the middle of the view.
-    double ndcX = 2 * (x + 0.5) / getWidth() - 1;
-    double ndcY = 1 - 2 * (y + 0.5) / getHeight();
-    return camera.rayThrough(ndcX, ndcY, (double) getWidth() / getHeight());
+    return SceneProjection.rayAt(camera, getWidth(), getHeight(), x, y);
   }
 
   // ---- render thread hand-off ----
@@ -4261,14 +4107,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                 || (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)
                     && drawingPointer != null));
     coordinateMode.setVisible(scene);
-    boolean pointing = scene && pointed != null && drawingPointer == null;
+    var pointed = drawingPointer == null && scene ? pointer.shown() : null;
+    boolean pointing = pointed != null;
     if (!pointing) showLevel(true);
     String coordinateName = pointing ? "Pointer" : "3D";
     if (!coordinateName.equals(coordinateMode.getText())) coordinateMode.setText(coordinateName);
     syncReadoutVisibility();
     readoutParts = readoutParts(leads);
     String note = join(readoutParts);
-    updateReadoutCoordinates(scene, pointing);
+    updateReadoutCoordinates(scene, pointed);
     readoutText =
         showGrip
             ? join(grip, note)
@@ -4345,13 +4192,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return footprintStatus != null && !noticeLeads();
   }
 
-  private void updateReadoutCoordinates(boolean scene, boolean pointing) {
+  private void updateReadoutCoordinates(boolean scene, Pointed pointed) {
     if (drawingPointer != null && (scene || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)) {
       xValue.setText(Long.toString(drawingPointer.x()));
       yValue.setText(Long.toString(drawingPointer.y()));
       zValue.setText(Long.toString(drawingPointer.z()));
       readoutCamera = null;
-    } else if (pointing) {
+    } else if (pointed != null) {
       showLevel(pointed.exact());
       xValue.setText(Long.toString(pointed.cell().x()));
       yValue.setText(Long.toString(pointed.cell().y()));
@@ -4422,7 +4269,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return new String[] {
       gripEditingGuidance(),
       plannedCell ? pickNote : "",
-      drawingPointer == null ? hoverNote : "",
+      drawingPointer == null ? pointer.sliceCoordinates() : "",
       drawingPointer == null ? pointedNote() : "",
       sliceNote,
       notice,
