@@ -15,21 +15,26 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -96,6 +101,83 @@ class EditorLanguageServerTest {
         var waiting = server.takeRequest().reply();
         assertTrue(panel.closeCurrent());
         assertTrue(waiting.isCancelled(), "closing the source tab cancels its outstanding query");
+      });
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void aBlockedDefinitionReportsUnavailabilityWhileItsSourceStillMatches() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var destination = Files.writeString(root.resolve("target.ae"), "target\n");
+    var server = new ManualLanguageReplies();
+    var operations = new SessionOperations();
+    var site = DemoSite.openLocal(root);
+    var status = new ArrayList<String>();
+    var opened = new CompletableFuture<EditorPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var panel = new EditorPanel(site, status::add, ignored -> null, operations, server.service());
+      panel.openForDrawing(SITE, () -> opened.complete(panel));
+    });
+    var panel = opened.get(5, TimeUnit.SECONDS);
+    try {
+      var source = onEdt(() -> panel.selectedEditor().area());
+      var scenario = new LanguageScenario(panel, source, operations, server);
+      var result = location(destination, range(0, 1, 0, 2));
+      var delayed = scenario.requestDefinitionLoad(result);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.setFileOperationBusy(true);
+        delayed.run();
+        assertEquals("target.ae:1:2 is no longer available.", status.getLast());
+        assertEquals(SITE, panel.currentFile());
+        assertFalse(panel.opening());
+        panel.setFileOperationBusy(false);
+      });
+      var invalid = scenario.requestDefinitionLoad(location(destination, range(0, 1, 0, 30)));
+      SwingUtilities.invokeAndWait(() -> {
+        status.clear();
+        invalid.run();
+        assertEquals(List.of("target.ae:1:2 is no longer available."), status);
+        assertEquals(SITE, panel.currentFile());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+    }
+  }
+
+  @Test
+  void aSourceEditDuringDestinationRegistrationRetiresTheDefinition() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var destination = Files.writeString(root.resolve("target.ae"), "target\n");
+    var target = Path.of("target.ae");
+    var server = new ManualLanguageReplies();
+    var operations = new SessionOperations();
+    var editor = StandaloneEditorFixture.open(root, SITE, operations, server.service());
+    try {
+      var panel = editor.panel();
+      var scenario = new LanguageScenario(panel, editor.source(), operations, server);
+      var result = location(destination, range(0, 1, 0, 2));
+      var delayed = scenario.requestDefinitionLoad(result);
+      SwingUtilities.invokeAndWait(() -> {
+        server.opened =
+            file -> {
+              if (file.equals(target)) editor.source().insert("x", 0);
+            };
+        delayed.run();
+        assertEquals(SITE, panel.currentFile());
+        assertFalse(panel.hasTab(target));
+        assertFalse(panel.canGoBack());
+        server.opened = file -> {};
+      });
+      var current = scenario.requestDefinitionLoad(result);
+      SwingUtilities.invokeAndWait(() -> {
+        current.run();
+        assertEquals(target, panel.currentFile(), "the jump may add its own destination overlay");
+        assertEquals(2, panel.caretColumn());
       });
     } finally {
       editor.close();
@@ -385,6 +467,8 @@ class EditorLanguageServerTest {
 
     private final List<DocumentEvent> documents = new ArrayList<>();
     private final ArrayDeque<Request> pending = new ArrayDeque<>();
+    private final Map<String, Integer> versions = new HashMap<>();
+    private Consumer<Path> opened = file -> {};
     private long generation;
 
     LanguageServer service() {
@@ -396,13 +480,14 @@ class EditorLanguageServerTest {
               (proxy, method, args) ->
                   switch (method.getName()) {
                     case "openDocument", "changeDocument", "saveDocument", "closeDocument" -> {
+                      var file = (Path) args[0];
                       documents.add(
                           new DocumentEvent(
-                              method.getName(),
-                              (Path) args[0],
-                              args.length == 2 ? (String) args[1] : null));
+                              method.getName(), file, args.length == 2 ? (String) args[1] : null));
+                      trackVersion(method.getName(), file);
                       yield null;
                     }
+                    case "fileVersions" -> Map.copyOf(versions);
                     case "connectionGeneration" -> generation;
                     case "request" -> {
                       if (args.length == 3)
@@ -413,6 +498,19 @@ class EditorLanguageServerTest {
                     }
                     default -> method.invoke(fallback, args);
                   });
+    }
+
+    private void trackVersion(String method, Path file) {
+      var key = file.toString();
+      switch (method) {
+        case "openDocument" -> {
+          versions.put(key, 1);
+          opened.accept(file);
+        }
+        case "changeDocument" -> versions.merge(key, 1, Integer::sum);
+        case "closeDocument" -> versions.remove(key);
+        default -> {}
+      }
     }
 
     void restartConnection() {

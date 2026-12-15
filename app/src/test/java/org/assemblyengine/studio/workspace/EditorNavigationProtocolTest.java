@@ -1,0 +1,362 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.workspace.EditorPanel.DiagnosticNavigation;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class EditorNavigationProtocolTest {
+  private static final Path SITE = Path.of("site.ae");
+  private static final Path TARGET = Path.of("target.ae");
+  private static final Path OTHER = Path.of("other.ae");
+  private static final String DESIGN = "cells original {\n}\n";
+
+  @TempDir Path root;
+  private EditorPanel editor;
+  private final SessionOperations operations = new SessionOperations();
+  private final HeldOpenDelivery delivery = new HeldOpenDelivery();
+
+  @BeforeEach
+  void openSite() throws Exception {
+    for (Path file : List.of(SITE, TARGET, OTHER)) Files.writeString(root.resolve(file), DESIGN);
+    var site = DemoSite.openLocal(root);
+    editor =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new EditorPanel(
+              site,
+              ignored -> {},
+              ignored -> null,
+              operations,
+              new UnavailableLanguageServer(),
+              delivery);
+        });
+    openTab(SITE);
+  }
+
+  @AfterEach
+  void closeSite() throws Exception {
+    if (editor != null) SwingUtilities.invokeAndWait(editor::dispose);
+  }
+
+  @Test
+  void pausingAComparisonCannotLetAnOlderDiagnosticOverrideAReentrantOpen() throws Exception {
+    openTab(TARGET);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(editor.selectPath(SITE));
+      var results = new ArrayList<DiagnosticNavigation>();
+      editor.comparisonActions(
+          null,
+          () -> {},
+          () -> {
+            editor.reviewDiff(null);
+            editor.open(SITE, 1, 3);
+          });
+      editor.reviewDiff(new JPanel());
+      editor.openDiagnostic(place(TARGET, 4), results::add);
+      assertEquals(SITE, editor.currentFile());
+      assertEquals(3, editor.caretColumn());
+      assertEquals(List.of(DiagnosticNavigation.SUPERSEDED), results);
+    });
+  }
+
+  @Test
+  void settingTheDestinationCaretCannotOverrideASelectionMadeByItsListener() throws Exception {
+    var destination = openTab(TARGET);
+    openTab(OTHER);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(editor.selectPath(SITE));
+      var results = new ArrayList<DiagnosticNavigation>();
+      destination.editor.area().addCaretListener(event -> editor.selectPath(OTHER));
+      editor.openFindingLocation(Optional.of(place(TARGET, 4)), () -> true, results::add);
+      assertEquals(OTHER, editor.currentFile());
+      assertTrue(results.isEmpty(), "a superseded finding cannot drive workspace focus");
+    });
+  }
+
+  @Test
+  void findingReplacesTheDiagnosticReadWithoutStrandingItsConsumer() throws Exception {
+    var results = new ArrayList<DiagnosticNavigation>();
+    var diagnostic = new CompletableFuture<DiagnosticNavigation>();
+    SwingUtilities.invokeAndWait(
+        () -> editor.openDiagnostic(place(TARGET, 3), diagnostic::complete));
+    var older = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.openFindingLocation(Optional.of(place(TARGET, 5)), () -> true, results::add);
+      editor.openDiagnostic(place(TARGET, 2), results::add);
+      assertEquals(List.of(DiagnosticNavigation.UNAVAILABLE), results);
+    });
+    var latest = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      older.run();
+      assertEquals(DiagnosticNavigation.SUPERSEDED, diagnostic.getNow(null));
+      assertTrue(editor.opening());
+      assertEquals(SITE, editor.currentFile());
+      latest.run();
+      assertEquals(List.of(DiagnosticNavigation.UNAVAILABLE, DiagnosticNavigation.OPENED), results);
+      assertEquals(TARGET, editor.currentFile());
+      assertEquals(5, editor.caretColumn());
+      assertEquals(2, editor.openTabs().size());
+    });
+  }
+
+  @Test
+  void changedFindingEvidenceRetiresBothOpenAndLoadingDestinations() throws Exception {
+    var results = new ArrayList<DiagnosticNavigation>();
+    var live = new AtomicBoolean(true);
+    SwingUtilities.invokeAndWait(
+        () -> editor.openFindingLocation(Optional.of(place(TARGET, 4)), live::get, results::add));
+    var delayed = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      live.set(false);
+      delayed.run();
+      assertFalse(editor.hasTab(TARGET));
+    });
+    openTab(TARGET);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(editor.selectPath(SITE));
+      editor.openFindingLocation(Optional.of(place(TARGET, 4)), live::get, results::add);
+      assertEquals(SITE, editor.currentFile());
+      assertTrue(results.isEmpty());
+    });
+  }
+
+  @Test
+  void supersedingTheOpenForARenameCompletesTheWaitingOperation() throws Exception {
+    var result = new CompletableFuture<Refused>();
+    var element =
+        new LanguageServer.Element("original", "cells", "kernel", "target.ae", 0, 1, null);
+    SwingUtilities.invokeAndWait(
+        () -> editor.renameElement(element, "replacement", (name, file) -> {}, result::complete));
+    var delayed = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.open(SITE, 1, 4);
+      delayed.run();
+      assertEquals(SITE, editor.currentFile());
+      assertFalse(editor.hasTab(TARGET));
+      assertTrue(result.isDone(), "the rename is waiting for the open result");
+    });
+    assertTrue(result.get(5, TimeUnit.SECONDS).message().contains("couldn't open target.ae"));
+    assertEquals(DESIGN, Files.readString(root.resolve(TARGET)));
+  }
+
+  @Test
+  void aFileOperationStartedByTheOpeningNotificationRefusesTheDiagnosticBeforeReading()
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var results = new ArrayList<DiagnosticNavigation>();
+      editor.onStateChanged(() -> {
+        if (editor.opening()) editor.setFileOperationBusy(true);
+      });
+      editor.openDiagnostic(place(TARGET, 4), results::add);
+      assertEquals(List.of(DiagnosticNavigation.UNAVAILABLE), results);
+      assertFalse(editor.opening());
+      assertFalse(operations.pending());
+      editor.setFileOperationBusy(false);
+    });
+  }
+
+  @Test
+  void focusThatSelectsAnotherTabCannotPublishTheLoadedDiagnostic() throws Exception {
+    openTab(OTHER);
+    var results = new ArrayList<DiagnosticNavigation>();
+    SwingUtilities.invokeAndWait(() -> editor.openDiagnostic(place(TARGET, 4), results::add));
+    var loaded = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(
+          new GrantedFocus(component -> {
+            assertEquals(TARGET, editor.currentFile());
+            assertTrue(editor.selectPath(SITE));
+          }));
+      try {
+        loaded.run();
+        assertEquals(SITE, editor.currentFile());
+        assertEquals(List.of(DiagnosticNavigation.SUPERSEDED), results);
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void aTabClosedFromItsSelectionListenerCannotPublishTheFinding() throws Exception {
+    var results = new ArrayList<DiagnosticNavigation>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.onSelectedFileChanged(file -> {
+        if (TARGET.equals(file)) assertTrue(editor.closeCurrent());
+      });
+      editor.openFindingLocation(Optional.of(place(TARGET, 4)), () -> true, results::add);
+    });
+    SwingUtilities.invokeAndWait(delivery());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(SITE, editor.currentFile());
+      assertFalse(editor.hasTab(TARGET));
+      assertTrue(results.isEmpty());
+    });
+  }
+
+  @Test
+  void ordinaryOpenCompletesInTheBackgroundWithoutTakingFocusOrAddingHistory() throws Exception {
+    var completed = new CompletableFuture<Path>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.withoutFocus(
+          () -> editor.openForDrawing(TARGET, () -> completed.complete(editor.currentFile())));
+      editor.open(TARGET, 2, 1);
+      editor.open(OTHER, 2, 1);
+    });
+    var target = delivery();
+    var other = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      List<Path> focused = new ArrayList<>();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(
+          new GrantedFocus(component -> focused.add(editor.currentFile())));
+      try {
+        other.run();
+        target.run();
+        assertEquals(OTHER, completed.getNow(null));
+        assertEquals(List.of(OTHER), focused);
+        assertEquals(
+            List.of(SITE, OTHER, TARGET),
+            editor.openTabs().stream().map(tab -> tab.editor.file()).toList());
+        assertTrue(editor.goBack());
+        assertEquals(SITE, editor.currentFile());
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void aRestoreRetryResumesTheSavedOrderAndSelectsTheSavedTab() throws Exception {
+    Files.delete(root.resolve(TARGET));
+    var done = new CompletableFuture<SiteState.Tabs>();
+    var saved =
+        new SiteState.Tabs(
+            List.of(
+                new SiteState.OpenTab("target.ae", 2, 1), new SiteState.OpenTab("other.ae", 1, 4)),
+            "target.ae");
+    SwingUtilities.invokeAndWait(() -> editor.restore(saved, () -> done.complete(editor.places())));
+    SwingUtilities.invokeAndWait(delivery());
+    var failure = delivery.failure.get(5, TimeUnit.SECONDS);
+    assertEquals("Studio couldn't open target.ae.", failure.headline());
+    onEdt(() -> {
+      assertFalse(done.isDone());
+      assertFalse(editor.restoring());
+      assertEquals(saved, editor.rememberedPlaces(saved));
+      return null;
+    });
+    Files.writeString(root.resolve(TARGET), DESIGN);
+    SwingUtilities.invokeAndWait(failure.retry());
+    SwingUtilities.invokeAndWait(delivery());
+    SwingUtilities.invokeAndWait(delivery());
+    var restored = done.get(5, TimeUnit.SECONDS);
+    assertEquals(
+        List.of(
+            new SiteState.OpenTab("site.ae", 1, 1),
+            saved.open().getFirst(),
+            saved.open().getLast()),
+        restored.open());
+    assertEquals(saved.active(), restored.active());
+  }
+
+  @Test
+  void historyRetryCommitsTheOriginalMoveOnlyWhileItOwnsTheDestination() throws Exception {
+    openTab(TARGET);
+    SwingUtilities.invokeAndWait(() -> assertTrue(editor.closeCurrent()));
+    Files.delete(root.resolve(TARGET));
+    SwingUtilities.invokeAndWait(() -> assertTrue(editor.goForward()));
+    SwingUtilities.invokeAndWait(delivery());
+    var failure = delivery.failure.get(5, TimeUnit.SECONDS);
+    Files.writeString(root.resolve(TARGET), DESIGN);
+    SwingUtilities.invokeAndWait(failure.retry());
+    SwingUtilities.invokeAndWait(delivery());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(TARGET, editor.currentFile());
+      assertFalse(editor.canGoForward());
+      assertTrue(editor.goBack());
+      failure.retry().run();
+      assertEquals(SITE, editor.currentFile());
+      assertFalse(editor.opening());
+      assertTrue(editor.canGoForward());
+    });
+  }
+
+  private static final class GrantedFocus extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants {
+    private final Consumer<Component> onGrant;
+
+    GrantedFocus(Consumer<Component> onGrant) {
+      this.onGrant = onGrant;
+    }
+
+    @Override
+    public void grant(Component target) {
+      onGrant.accept(target);
+    }
+  }
+
+  private EditorPanel.Tab openTab(Path file) throws Exception {
+    var opened = new CompletableFuture<EditorPanel.Tab>();
+    SwingUtilities.invokeAndWait(
+        () -> editor.openForDrawing(file, () -> opened.complete(editor.current())));
+    SwingUtilities.invokeAndWait(delivery());
+    return opened.get(5, TimeUnit.SECONDS);
+  }
+
+  private Runnable delivery() throws Exception {
+    var next = delivery.results.poll(5, TimeUnit.SECONDS);
+    assertNotNull(next, "the file worker did not reach delivery");
+    return next;
+  }
+
+  private static DiagnosticLocation place(Path file, int column) {
+    return new DiagnosticLocation(file, 1, column, column);
+  }
+
+  private static final class HeldOpenDelivery extends EditorOpenDelivery {
+    private final LinkedBlockingQueue<Runnable> results = new LinkedBlockingQueue<>();
+    private final CompletableFuture<Failure> failure = new CompletableFuture<>();
+
+    @Override
+    void post(Runnable delivery) {
+      results.add(delivery);
+    }
+
+    @Override
+    void failed(Component parent, Consumer<String> status, Failure problem) {
+      failure.complete(problem);
+    }
+  }
+}

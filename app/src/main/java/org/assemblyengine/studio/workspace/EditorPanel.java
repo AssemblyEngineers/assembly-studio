@@ -89,7 +89,17 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadState;
 import org.assemblyengine.studio.workspace.EditorLanguageActions.PositionalAction;
+import org.assemblyengine.studio.workspace.EditorNavigation.Destination;
+import org.assemblyengine.studio.workspace.EditorNavigation.LoadMode;
 import org.assemblyengine.studio.workspace.EditorNavigation.Location;
+import org.assemblyengine.studio.workspace.EditorOpen.History;
+import org.assemblyengine.studio.workspace.EditorOpen.Jump;
+import org.assemblyengine.studio.workspace.EditorOpen.Outcome;
+import org.assemblyengine.studio.workspace.EditorOpen.Rename;
+import org.assemblyengine.studio.workspace.EditorOpen.Request;
+import org.assemblyengine.studio.workspace.EditorOpen.Restoration;
+import org.assemblyengine.studio.workspace.EditorOpen.Restore;
+import org.assemblyengine.studio.workspace.EditorOpen.Visit;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 
 /// The editor area: one tab per open design file.
@@ -124,11 +134,12 @@ final class EditorPanel extends ToolWindow {
   private final EditorNavigation navigation = new EditorNavigation();
   private Runnable stateChanged = () -> {};
   private Runnable placeChanged = () -> {};
-  private TabRestoration tabRestoration;
+  private Restoration tabRestoration;
   private ActionContext actionContext;
   private SourceMenu actionSource;
   private Tab selectedTab;
-  private Consumer<Runnable> diagnosticDelivery = SwingUtilities::invokeLater;
+  private final EditorOpenDelivery openDelivery;
+  private Consumer<Runnable> diagnosticDelivery;
   private java.awt.Window focusWindow;
   private final java.awt.event.WindowFocusListener followDiskOnFocus =
       new java.awt.event.WindowAdapter() {
@@ -303,8 +314,20 @@ final class EditorPanel extends ToolWindow {
       Function<Path, JComponent> bannerFor,
       SessionOperations operations,
       LanguageServer languageServer) {
+    this(site, caretStatus, bannerFor, operations, languageServer, new EditorOpenDelivery());
+  }
+
+  EditorPanel(
+      DemoSite site,
+      Consumer<String> caretStatus,
+      Function<Path, JComponent> bannerFor,
+      SessionOperations operations,
+      LanguageServer languageServer,
+      EditorOpenDelivery openDelivery) {
     super("editor", null, "design-file");
     this.operations = java.util.Objects.requireNonNull(operations);
+    this.openDelivery = openDelivery;
+    diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
     fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
     this.site = site;
@@ -328,10 +351,13 @@ final class EditorPanel extends ToolWindow {
           }
         });
     tabs.addChangeListener(e -> {
-      if (selectedTab != current()) language.sourceChanged();
+      if (selectedTab != current()) {
+        navigation.tabChanged();
+        language.sourceChanged();
+      }
       if (!navigation.changingSelection() && !disposed) {
         stopRestoringTabs();
-        navigation.selectTab();
+        navigation.advance();
         rememberCurrentPosition(selectedTab);
         selectedTab = current();
         recordLocation(location(selectedTab));
@@ -509,7 +535,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Whether files are still being opened by [#restore].
   boolean restoring() {
-    return tabRestoration != null && tabRestoration.current() && !tabRestoration.failed;
+    return restoring(tabRestoration) && !tabRestoration.failed();
   }
 
   /// Whether a file is being read for a tab that is not open yet.
@@ -520,75 +546,52 @@ final class EditorPanel extends ToolWindow {
   /// Until the restore succeeds or the builder navigates, a partial tab list cannot replace the
   /// last complete state. A failed read remains eligible for retry without losing the other tabs.
   SiteState.Tabs rememberedPlaces(SiteState.Tabs previous) {
-    return opening() || tabRestoration != null && tabRestoration.current() ? previous : places();
+    return opening() || restoring(tabRestoration) ? previous : places();
   }
 
-  /// Opens the files of a remembered window one after another, each with its caret, and selects the
-  /// one that was selected. A file that cannot be opened ends the restoring, with what was opened
-  /// until then left open, and `done` is not called.
-  ///
-  /// @param saved the tabs to open, which the caller has checked exist
-  /// @param done called on the event thread when every file is open
+  /// Opens the saved tabs one at a time and selects the saved active tab when they are all open. A
+  /// failed open pauses the sequence so Retry can resume it at the same tab.
   void restore(SiteState.Tabs saved, Runnable done) {
     if (saved.open().isEmpty() || disposed) {
       done.run();
       return;
     }
-    tabRestoration = new TabRestoration(saved, done);
-    tabRestoration.openNext();
+    stopRestoringTabs();
+    tabRestoration = new Restoration(saved, navigation.intent(), done);
+    restoreNext(tabRestoration);
+  }
+
+  private boolean restoring(Restoration restoration) {
+    return restoration != null
+        && tabRestoration == restoration
+        && !disposed
+        && !disposeRequested
+        && navigation.current(restoration.intent());
   }
 
   private void stopRestoringTabs() {
     var restore = tabRestoration;
     if (restore == null) return;
     tabRestoration = null;
-    if (restore.loading != null) navigation.finishLoading(restore.loading);
+    if (restore.loading() != null) navigation.finishLoading(restore.loading());
     placeChanged.run();
   }
 
-  /// Owns the chain of reads, including the final selection of the saved tab. An explicit source
-  /// action can retire the chain even if its current file is still on the way back from disk.
-  private final class TabRestoration {
-    private final SiteState.Tabs saved;
-    private final Runnable done;
-    private final long generation = navigation.generation();
-    private int next;
-    private EditorNavigation.PendingOpen loading;
-    private boolean failed;
-
-    TabRestoration(SiteState.Tabs saved, Runnable done) {
-      this.saved = saved;
-      this.done = done;
+  private void restoreNext(Restoration restoration) {
+    if (!restoring(restoration)) return;
+    if (!restoration.complete()) {
+      openLocation(new OpenAttempt(restoration.next(), restoration.intent()));
+      return;
     }
-
-    boolean current() {
-      return !disposed
-          && !disposeRequested
-          && tabRestoration == this
-          && generation == navigation.generation();
-    }
-
-    void openNext() {
-      if (!current()) return;
-      if (next == saved.open().size()) {
-        if (saved.active() != null)
-          navigation.changeSelection(() -> selectPath(Path.of(saved.active())));
-        stopRestoringTabs();
-        done.run();
-        return;
-      }
-      var tab = saved.open().get(next++);
-      openLocation(
-          new LocationRequest(
-              new Location(Path.of(tab.file()), tab.line(), tab.column()),
-              false,
-              this::openNext,
-              null,
-              ignored -> {},
-              null,
-              false,
-              this));
-    }
+    var tab = restoration.active().map(this::openTab).orElse(null);
+    long selection = tab == null ? navigation.selectionRevision() : selectLocationTab(tab);
+    boolean arrived = restoring(restoration) && selection == navigation.selectionRevision();
+    if (tabRestoration == restoration) stopRestoringTabs();
+    if (arrived
+        && tabRestoration == null
+        && !disposed
+        && navigation.current(restoration.intent())
+        && selection == navigation.selectionRevision()) restoration.done();
   }
 
   int usableHeight() {
@@ -775,13 +778,13 @@ final class EditorPanel extends ToolWindow {
     @Override
     public EditorLanguageActions.Source source() {
       var tab = current();
-      if (fileOperationBlocked() || tab == null || !tab.editor.isDesignFile()) return null;
+      if (disposed || disposeRequested || tab == null || !tab.editor.isDesignFile()) return null;
       return new EditorLanguageActions.Source(
           tab.editor,
           tab.buffer.editRevision(),
           tab.buffer.caretRevision(),
           navigation.generation(),
-          navigation.opening());
+          !navigation.opening() && !fileOperationBlocked());
     }
 
     @Override
@@ -796,7 +799,8 @@ final class EditorPanel extends ToolWindow {
 
     @Override
     public void open(EditorLanguageActions.Jump jump) {
-      openLanguageLocation(jump);
+      navigation.advance();
+      openLocation(new EditorOpen.Language(jump));
     }
 
     @Override
@@ -1785,19 +1789,14 @@ final class EditorPanel extends ToolWindow {
     }
     var file = Path.of(element.path());
     if (indexOf(file) < 0) {
-      openLocation(
-          new Location(file, element.first() + 1, element.firstCharacter() + 1),
-          true,
-          () -> {},
-          text -> true,
-          result -> {
-            if (result == DiagnosticNavigation.OPENED)
-              operations.whenIdle(() -> renameElement(element, name, select, done));
-            else
-              done.accept(
-                  new WorkspaceEditApplier.Refused(
-                      "Studio couldn't open " + file + " to rename " + element.name() + "."));
-          });
+      beginLocation(
+          new Rename(
+              new Location(file, element.first() + 1, element.firstCharacter() + 1),
+              () -> operations.whenIdle(() -> renameElement(element, name, select, done)),
+              () ->
+                  done.accept(
+                      new WorkspaceEditApplier.Refused(
+                          "Studio couldn't open " + file + " to rename " + element.name() + "."))));
       return;
     }
     var connection = lsp.connectionGeneration();
@@ -2360,289 +2359,408 @@ final class EditorPanel extends ToolWindow {
   }
 
   void openForDrawing(Path file, Runnable completed) {
-    open(new Location(file, 1, 1), completed);
+    openDocument(new EditorOpen.Document(new Location(file, 1, 1), completed));
   }
 
   void open(Path file, int line, int column) {
-    open(new Location(file, line, column), () -> {});
+    openDocument(new EditorOpen.Document(new Location(file, line, column), () -> {}));
   }
 
-  private void open(Location destination, Runnable completed) {
+  private void openDocument(Visit visit) {
     if (fileOperationBlocked()) return;
     stopRestoringTabs();
-    if (navigation.loading(destination.file())) return;
+    if (navigation.loading(visit.destination().file())) return;
     rememberCurrentPosition(current());
-    language.sourceChanged();
-    navigation.advance();
-    openLocation(destination, true, completed);
+    beginLocation(visit);
   }
 
-  /// Runs `navigation`, whose opens show their place while focus stays where the builder is, as a
-  /// Site tree row does when it is clicked or reached with the arrow keys.
+  /// Lets focus stay with the builder, as when a Site tree row opens its source.
   void withoutFocus(Runnable action) {
     navigation.withoutFocus(action);
   }
 
-  private void pauseForSourceNavigation(long generation) {
-    if (comparing() && navigation.takesFocus(generation)) pauseComparison.run();
-  }
-
+  /// A live diagnostic caller receives a terminal result, including supersession. The workspace
+  /// presentation callback for a finding never receives an obsolete result.
   enum DiagnosticNavigation {
     OPENED,
     INVALID,
-    UNAVAILABLE
+    UNAVAILABLE,
+    SUPERSEDED
   }
 
   void openDiagnostic(DiagnosticLocation target, Consumer<DiagnosticNavigation> completed) {
-    if (operations.formatLocked() || busy || disposed || navigation.loading(target.file())) {
+    if (fileOperationBlocked() || navigation.loading(target.file())) {
       completed.accept(DiagnosticNavigation.UNAVAILABLE);
       return;
     }
-    language.sourceChanged();
-    navigation.advance();
-    openLocation(
-        new Location(target.file(), target.line(), target.column()),
-        true,
-        () -> {},
-        target::fits,
-        completed);
+    beginLocation(
+        new EditorOpen.Diagnostic(target, outcome -> completed.accept(diagnostic(outcome))));
   }
 
-  /// The workspace owns focus for a finding, since it may have to expose the editor first. Check
-  /// that its origin still applies before a file read can change the tab, caret or history.
+  /// The workspace presents a finding only while its source and focused pane still match. Even an
+  /// unavailable finding retires the older finding on its way back from disk.
   void openFindingLocation(
       Optional<DiagnosticLocation> target,
       BooleanSupplier current,
       Consumer<DiagnosticNavigation> completed) {
-    if (fileOperationBlocked()) {
-      completed.accept(DiagnosticNavigation.UNAVAILABLE);
-      return;
-    }
-    // A refused request also supersedes an earlier finding on its way back from disk.
     language.sourceChanged();
     navigation.advance();
-    if (target.isEmpty()) {
-      completed.accept(DiagnosticNavigation.INVALID);
-    } else {
-      var place = target.orElseThrow();
+    if (fileOperationBlocked()) completed.accept(DiagnosticNavigation.UNAVAILABLE);
+    else if (target.isEmpty()) completed.accept(DiagnosticNavigation.INVALID);
+    else
       openLocation(
-          new LocationRequest(
-              new Location(place.file(), place.line(), place.column()),
-              true,
-              () -> {},
-              place::fits,
-              completed,
-              current,
-              true,
-              null));
-    }
+          new EditorOpen.Finding(
+              target.orElseThrow(), current, outcome -> completed.accept(diagnostic(outcome))));
   }
 
-  private void openLanguageLocation(EditorLanguageActions.Jump jump) {
+  private static DiagnosticNavigation diagnostic(Outcome outcome) {
+    return switch (outcome) {
+      case OPENED -> DiagnosticNavigation.OPENED;
+      case INVALID -> DiagnosticNavigation.INVALID;
+      case UNAVAILABLE -> DiagnosticNavigation.UNAVAILABLE;
+      case SUPERSEDED -> DiagnosticNavigation.SUPERSEDED;
+    };
+  }
+
+  private void beginLocation(Request request) {
+    language.sourceChanged();
     navigation.advance();
-    long generation = navigation.generation();
-    openLocation(
-        new LocationRequest(
-            jump.location().destination(),
-            true,
-            () -> {},
-            jump.location().range()::fits,
-            result -> {
-              if (result != DiagnosticNavigation.OPENED) jump.unavailable().run();
-            },
-            () -> navigation.generation() == generation && jump.current().getAsBoolean(),
-            false,
-            null));
+    openLocation(request);
   }
 
-  private void openLocation(Location destination, boolean record, Runnable completed) {
-    openLocation(destination, record, completed, null, ignored -> {});
+  private record OpenAttempt(Request request, EditorNavigation.Intent intent) {}
+
+  private boolean owns(OpenAttempt attempt) {
+    return !disposed
+        && !disposeRequested
+        && navigation.current(attempt.intent())
+        && (!(attempt.request() instanceof Restore restore) || restoring(restore.sequence()));
   }
 
-  /// The text validation and result callback travel together for finding and LSP navigation.
-  private record LocationRequest(
-      Location destination,
-      boolean recordHistory,
-      Runnable completed,
-      Predicate<String> diagnostic,
-      Consumer<DiagnosticNavigation> diagnosticDone,
-      BooleanSupplier originCurrent,
-      boolean workspaceFinding,
-      TabRestoration restoration) {
-    boolean applies() {
-      return (restoration == null || restoration.current())
-          && (originCurrent == null || originCurrent.getAsBoolean());
-    }
-
-    boolean languageJump() {
-      return originCurrent != null && !workspaceFinding;
-    }
+  private void openLocation(Request request) {
+    openLocation(new OpenAttempt(request, navigation.intent()));
   }
 
-  private void openLocation(
-      Location destination,
-      boolean record,
-      Runnable completed,
-      Predicate<String> diagnostic,
-      Consumer<DiagnosticNavigation> diagnosticDone) {
-    openLocation(
-        new LocationRequest(
-            destination, record, completed, diagnostic, diagnosticDone, null, false, null));
-  }
-
-  private void openLocation(LocationRequest request) {
-    Path file = request.destination().file();
-    int at = indexOf(file);
-    if (at >= 0) {
-      openExistingLocation(at, request);
+  private void openLocation(OpenAttempt attempt) {
+    var request = attempt.request();
+    if (!owns(attempt) || !request.originMatches()) {
+      refuseOpen(request, Outcome.SUPERSEDED);
       return;
     }
     if (fileOperationBlocked()) {
-      markRestoreFailed(request);
+      refuseOpen(request, Outcome.UNAVAILABLE);
       return;
     }
-    var pending =
-        request.workspaceFinding()
-            ? navigation.loadForFinding(file)
-            : navigation.startLoading(
-                file, request.recordHistory() && request.diagnostic() == null);
+    var file = request.destination().file();
+    var tab = openTab(file);
+    if (tab != null) {
+      openExistingLocation(attempt, tab);
+      stateChanged.run();
+      return;
+    }
+    var pending = navigation.startLoading(file, attempt.intent(), request.loadMode());
     if (pending == null) {
-      markRestoreFailed(request);
+      refuseOpen(request, Outcome.UNAVAILABLE);
       return;
     }
-    if (request.restoration() != null) request.restoration().loading = pending;
+    if (request instanceof Restore restore) restore.sequence().reading(pending);
     stateChanged.run();
+    startLocationRead(attempt, pending);
+  }
+
+  /// Publishing availability can retire this reservation, including by starting a newer finding.
+  private void startLocationRead(OpenAttempt attempt, EditorNavigation.PendingOpen pending) {
+    var request = attempt.request();
+    boolean retired =
+        !navigation.loading(pending)
+            || disposed
+            || disposeRequested
+            || pending.mode() != LoadMode.OPEN_IN_BACKGROUND
+                && (!owns(attempt) || !request.originMatches());
+    if (retired || fileOperationBlocked()) {
+      navigation.finishLoading(pending);
+      refuseOpen(request, retired ? Outcome.SUPERSEDED : Outcome.UNAVAILABLE);
+      if (!disposed) stateChanged.run();
+      return;
+    }
+    Consumer<Runnable> delivery =
+        request.needsAvailableEditor() ? diagnosticDelivery : openDelivery::post;
     fileOperations.open(
-        site.root(),
-        file,
-        request.diagnostic() == null ? SwingUtilities::invokeLater : diagnosticDelivery,
-        result -> deliverLocation(request, pending, result));
+        site.root(), pending.file(), delivery, result -> deliverLocation(attempt, pending, result));
   }
 
-  private void stopIfRestoring(LocationRequest request) {
-    if (request.restoration() != null && request.restoration() == tabRestoration)
-      stopRestoringTabs();
+  private Tab openTab(Path file) {
+    int index = indexOf(file);
+    return index < 0 ? null : openTabs.get(index);
   }
 
-  private void markRestoreFailed(LocationRequest request) {
-    if (request.restoration() != null && request.restoration() == tabRestoration) {
-      tabRestoration.loading = null;
-      tabRestoration.failed = true;
+  /// Validate before pausing a comparison. Its pause can dispatch another source action, so recheck
+  /// ownership and range before moving the caret or mounting a tab.
+  private boolean prepareLocation(OpenAttempt attempt, Supplier<String> text) {
+    if (!checkLocation(attempt, text)) return false;
+    if (comparing() && attempt.intent().takesFocus()) {
+      long selection = navigation.selectionRevision();
+      pauseComparison.run();
+      if (selection != navigation.selectionRevision()) {
+        refuseOpen(attempt.request(), Outcome.SUPERSEDED);
+        return false;
+      }
+      if (!checkLocation(attempt, text)) return false;
     }
+    if (attempt.request().needsAvailableEditor()) rememberCurrentPosition(current());
+    return true;
   }
 
-  /// The tab change reports the caret, so it must see the destination before selection changes.
-  private void openExistingLocation(int index, LocationRequest request) {
-    if (request.languageJump() && !request.applies()) return;
-    var diagnostic = request.diagnostic();
-    var tab = openTabs.get(index);
-    var area = tab.editor.area();
-    if (diagnostic != null && !diagnostic.test(area.getText())) {
-      request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
+  private boolean checkLocation(OpenAttempt attempt, Supplier<String> text) {
+    var request = attempt.request();
+    if (!owns(attempt) || !request.originMatches()) {
+      refuseOpen(request, Outcome.SUPERSEDED);
+      return false;
+    }
+    if (request.needsAvailableEditor() && fileOperationBlocked()) {
+      refuseOpen(request, Outcome.UNAVAILABLE);
+      return false;
+    }
+    if (request instanceof Jump jump && !jump.fits(text.get())) {
+      refuseOpen(request, Outcome.INVALID);
+      return false;
+    }
+    return true;
+  }
+
+  private void openExistingLocation(OpenAttempt attempt, Tab tab) {
+    if (!prepareLocation(attempt, tab.buffer::liveText)) return;
+    var request = attempt.request();
+    if (!hasOpenTab(tab)) {
+      refuseOpen(request, Outcome.SUPERSEDED);
       return;
     }
-    if (diagnostic != null) rememberCurrentPosition(current());
-    long generation = navigation.generation();
-    pauseForSourceNavigation(generation);
-    if (request.languageJump() && !request.applies()) return;
-    navigation.changeSelection(() -> {
-      var destination = request.destination();
-      positionCaret(area, destination.line(), destination.column());
-      tabs.setSelectedIndex(index);
-      if (focusLocation(
-          request, request.languageJump() ? generation : navigation.generation(), tab))
-        FocusReturn.request(area);
-    });
-    if (request.recordHistory()) recordLocation(location(current()));
-    completeLocation(request, generation);
-    stateChanged.run();
+    var before = current();
+    long selection = navigation.selectionRevision();
+    var destination = new CaretDestination(tab, request.destination());
+    navigation.changeSelection(destination::place);
+    // Setting the caret can call out to listeners before we are ready to select the target.
+    // Its origin is still observable unless we just moved the source caret itself.
+    if (!canSelect(attempt, destination, selection) || before != tab && !request.originMatches()) {
+      finishUnselected(request, tab);
+      return;
+    }
+    if (request.needsAvailableEditor() && fileOperationBlocked())
+      refuseOpen(request, Outcome.UNAVAILABLE);
+    else publishLocation(attempt, destination, selectLocationTab(tab));
   }
 
-  /// A superseded plain open can finish in the background, but a jump cannot move the caret.
+  /// Delivery releases only its own reservation. A newer finding can already own the same path.
   private void deliverLocation(
-      LocationRequest request,
+      OpenAttempt attempt,
       EditorNavigation.PendingOpen pending,
-      EditorFileOperations.OpenResult result) {
-    if (disposed) return;
+      EditorFileOperations.OpenResult read) {
     var disposition = navigation.finishLoading(pending);
-    if (disposition != EditorNavigation.Destination.ABANDON && request.applies())
-      applyLocationResult(
-          request,
-          pending.generation(),
-          disposition == EditorNavigation.Destination.BACKGROUND,
-          result);
-    else stopIfRestoring(request);
-    stateChanged.run();
+    var request = attempt.request();
+    if (disposed || disposeRequested || disposition == Destination.ABANDON) {
+      refuseOpen(request, Outcome.SUPERSEDED);
+    } else if (disposition == Destination.BACKGROUND) {
+      backgroundOpen(attempt, read);
+    } else if (owns(attempt) && request.originMatches()) {
+      applyLocationRead(attempt, read);
+    } else refuseOpen(request, Outcome.SUPERSEDED);
+    if (!disposed) stateChanged.run();
   }
 
-  private void applyLocationResult(
-      LocationRequest request,
-      long generation,
-      boolean superseded,
-      EditorFileOperations.OpenResult result) {
-    var destination = request.destination();
-    Path file = destination.file();
-    var diagnostic = request.diagnostic();
-    var error = result.error();
-    var loaded = result.document();
-    if (diagnostic != null
-        && (error != null || request.workspaceFinding() && fileOperationBlocked())) {
-      request.diagnosticDone().accept(DiagnosticNavigation.UNAVAILABLE);
-    } else if (error != null) {
-      markRestoreFailed(request);
-      showEditorProblem(
-          this,
-          "Open file",
-          "Studio couldn't open " + file + ".",
-          openFailureReason(error),
-          error.toString(),
-          "file.open-design",
-          () -> retryLocation(request));
-    } else if (diagnostic != null && !diagnostic.test(loaded.text())) {
-      request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
-    } else {
-      if (diagnostic != null) rememberCurrentPosition(current());
-      if (!superseded) pauseForSourceNavigation(generation);
-      if (request.languageJump() && !request.applies()) return;
-      var tab = createLocationTab(destination, loaded, superseded);
-      mountLocationTab(tab, superseded, () -> focusLocation(request, generation, tab));
-      if (request.recordHistory() && !superseded) recordLocation(location(current()));
-      completeLocation(request, generation);
+  private void applyLocationRead(OpenAttempt attempt, EditorFileOperations.OpenResult read) {
+    var request = attempt.request();
+    var existing = openTab(request.destination().file());
+    if (existing != null) openExistingLocation(attempt, existing);
+    else if (read.error() != null) failedOpen(attempt, read.error());
+    else if (prepareLocation(attempt, read.document()::text))
+      mountLocation(attempt, read.document());
+    else if (!disposed && !disposeRequested && request instanceof Visit)
+      backgroundOpen(attempt, read);
+  }
+
+  private void backgroundOpen(OpenAttempt attempt, EditorFileOperations.OpenResult read) {
+    if (read.error() != null) {
+      failedOpen(attempt, read.error());
+      return;
+    }
+    var request = attempt.request();
+    var file = request.destination().file();
+    var tab = openTab(file);
+    if (tab != null) request.finish(Outcome.OPENED);
+    else mountInBackground(request, createLocationTab(file, read.document()));
+  }
+
+  private void failedOpen(OpenAttempt attempt, IOException error) {
+    var request = attempt.request();
+    refuseOpen(request, Outcome.UNAVAILABLE);
+    if (!request.needsAvailableEditor()) {
+      var failure =
+          new EditorOpenDelivery.Failure(
+              "Studio couldn't open " + request.destination().file() + ".",
+              openFailureReason(error),
+              error.toString(),
+              () -> retryLocation(attempt));
+      openDelivery.failed(this, caretStatus, failure);
     }
   }
 
-  private void retryLocation(LocationRequest request) {
-    var restoration = request.restoration();
-    if (restoration == null) {
-      openLocation(request.destination(), request.recordHistory(), request.completed());
-    } else if (restoration.current()) {
-      restoration.failed = false;
-      openLocation(request);
+  private void retryLocation(OpenAttempt attempt) {
+    switch (attempt.request()) {
+      case Visit visit -> openDocument(visit);
+      case Restore restore -> {
+        if (restoring(restore.sequence()) && restore.sequence().retry(restore))
+          openLocation(attempt);
+      }
+      case History ignored -> {
+        if (owns(attempt)) openLocation(attempt);
+      }
+      default -> throw new IllegalStateException("This source action owns its own retry.");
     }
   }
 
-  private boolean focusLocation(LocationRequest request, long generation, Tab tab) {
-    if (request.restoration() != null) {
-      var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
-      return request.applies()
-          && (focused == null || SwingUtilities.isDescendingFrom(focused, this));
+  private void refuseOpen(Request request, Outcome outcome) {
+    if (request instanceof Restore restore) {
+      if (tabRestoration != restore.sequence()) return;
+      if (outcome == Outcome.SUPERSEDED) stopRestoringTabs();
     }
-    return !request.workspaceFinding()
-        && navigation.takesFocus(generation)
-        && (!request.languageJump()
-            || !disposed && navigation.generation() == generation && current() == tab);
+    if (request instanceof Rename || !disposed && !disposeRequested) request.finish(outcome);
   }
 
-  private void completeLocation(LocationRequest request, long generation) {
-    // Selecting the destination can notify listeners before the workspace presents it.
-    if (request.workspaceFinding() && (disposed || generation != navigation.generation())) return;
-    request.completed().run();
-    if (request.diagnostic() != null) request.diagnosticDone().accept(DiagnosticNavigation.OPENED);
+  private void mountLocation(OpenAttempt attempt, StudioDocument loaded) {
+    var request = attempt.request();
+    long selection = navigation.selectionRevision();
+    var tab = createLocationTab(request.destination().file(), loaded);
+    if (!owns(attempt)
+        || selection != navigation.selectionRevision()
+        || !request.originMatchesAfterOpen()) {
+      if (request instanceof Visit) mountInBackground(request, tab);
+      else discardUnpublishedTab(tab, request, Outcome.SUPERSEDED);
+      return;
+    }
+    if (request.needsAvailableEditor() && fileOperationBlocked()) {
+      discardUnpublishedTab(tab, request, Outcome.UNAVAILABLE);
+      return;
+    }
+    var destination = new CaretDestination(tab, request.destination());
+    destination.place();
+    long mounted = selection + (current() == null ? 1 : 0);
+    navigation.changeSelection(() -> appendTab(tab));
+    if (!canSelect(attempt, destination, mounted)) {
+      if (hasOpenTab(tab)) refreshTab(tab);
+      finishUnselected(request, tab);
+      return;
+    }
+    long selected = selectLocationTab(tab);
+    if (hasOpenTab(tab)) refreshTab(tab);
+    publishLocation(attempt, destination, selected);
+  }
+
+  private void mountInBackground(Request request, Tab tab) {
+    if (disposed || disposeRequested) {
+      discardUnpublishedTab(tab, request, Outcome.SUPERSEDED);
+      return;
+    }
+    navigation.changeSelection(() -> appendTab(tab));
+    if (hasOpenTab(tab)) {
+      refreshTab(tab);
+      finishUnselected(request, tab);
+    }
+  }
+
+  private void discardUnpublishedTab(Tab tab, Request request, Outcome outcome) {
+    tab.elementView.clear();
+    if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
+    tab.editor.dispose();
+    refuseOpen(request, outcome);
+  }
+
+  private boolean canSelect(OpenAttempt attempt, CaretDestination destination, long selection) {
+    return owns(attempt)
+        && selection == navigation.selectionRevision()
+        && hasOpenTab(destination.tab())
+        && destination.matches();
+  }
+
+  private long selectLocationTab(Tab tab) {
+    long selection = navigation.selectionRevision();
+    if (current() != tab) {
+      selection++;
+      navigation.changeSelection(() -> tabs.setSelectedComponent(tab));
+    }
+    return selection;
+  }
+
+  /// Swing can reenter during selection and focus. Only a still-selected destination may publish
+  /// history or ask the workspace to present a finding.
+  private void publishLocation(OpenAttempt attempt, CaretDestination destination, long selection) {
+    var request = attempt.request();
+    var tab = destination.tab();
+    if (!canSelect(attempt, destination, selection) || current() != tab) {
+      finishUnselected(request, tab);
+      return;
+    }
+    if (request.needsAvailableEditor() && fileOperationBlocked()) {
+      refuseOpen(request, Outcome.UNAVAILABLE);
+      return;
+    }
+    if (focusLocation(attempt)) FocusReturn.request(tab.editor.area());
+    if (canSelect(attempt, destination, selection) && current() == tab)
+      finishLocation(request, tab);
+    else finishUnselected(request, tab);
+  }
+
+  private void finishUnselected(Request request, Tab tab) {
+    if (request instanceof Visit && !disposeRequested && hasOpenTab(tab))
+      request.finish(Outcome.OPENED);
+    else refuseOpen(request, Outcome.SUPERSEDED);
+  }
+
+  private boolean focusLocation(OpenAttempt attempt) {
+    return switch (attempt.request()) {
+      case EditorOpen.Finding ignored -> false;
+      case Restore ignored -> {
+        var focused =
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+        yield focused == null || SwingUtilities.isDescendingFrom(focused, this);
+      }
+      default -> attempt.intent().takesFocus();
+    };
+  }
+
+  private void finishLocation(Request request, Tab tab) {
+    switch (request) {
+      case History history -> navigation.arrived(history.move());
+      case Restore ignored -> {}
+      default -> navigation.record(location(tab));
+    }
+    if (request instanceof EditorOpen.Element element) tab.elementView.reveal(element.lastLine());
+    request.finish(Outcome.OPENED);
+    if (request instanceof Restore restore) restoreNext(restore.sequence());
+  }
+
+  private record CaretDestination(Tab tab, int offset, long editRevision) {
+    CaretDestination(Tab tab, Location destination) {
+      this(
+          tab,
+          caretOffset(tab.editor.area(), destination.line(), destination.column()),
+          tab.buffer.editRevision());
+    }
+
+    void place() {
+      tab.elementView.clear();
+      tab.editor.area().setCaretPosition(offset);
+    }
+
+    boolean matches() {
+      var caret = tab.editor.area().getCaret();
+      return tab.buffer.editRevision() == editRevision
+          && caret.getDot() == offset
+          && caret.getMark() == offset;
+    }
   }
 
   /// Registers the server buffer before attaching listeners that forward edits or caret changes.
-  private Tab createLocationTab(Location destination, StudioDocument loaded, boolean superseded) {
-    Path file = destination.file();
+  private Tab createLocationTab(Path file, StudioDocument loaded) {
     boolean design =
         file.toString().endsWith(".ae")
             && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
@@ -2660,7 +2778,6 @@ final class EditorPanel extends ToolWindow {
       if (design) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
       designHistory.invalidateRedo(List.of(tab.editor.file()));
     });
-    if (!superseded) positionCaret(tab.editor.area(), destination.line(), destination.column());
     if (design) {
       lsp.openDocument(file, loaded.text());
       tab.editor.setAutomaticCompletion(site.isDemo());
@@ -2726,21 +2843,13 @@ final class EditorPanel extends ToolWindow {
             });
   }
 
-  private void mountLocationTab(Tab tab, boolean superseded, BooleanSupplier focus) {
-    navigation.changeSelection(() -> {
-      appendTab(tab);
-      if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
-      refreshTab(tab);
-      if (!superseded && focus.getAsBoolean()) FocusReturn.request(tab.editor.area());
-    });
-  }
-
   /// Adds to the source model before Swing can publish selection of the first tab.
   private void appendTab(Tab tab) {
     openTabs.add(tab);
     var file = tab.editor.file();
     tabs.addTab(SitePath.slashed(file), null, tab, file.toString());
-    tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
+    int index = tabs.indexOfComponent(tab);
+    if (index >= 0) tabs.setTabComponentAt(index, tab.title);
   }
 
   private void showEditorProblem(
@@ -2791,7 +2900,7 @@ final class EditorPanel extends ToolWindow {
     rememberCurrentPosition(current());
     language.sourceChanged();
     var move = navigation.move(direction);
-    openLocation(move.location(), false, () -> navigation.arrived(move));
+    openLocation(new History(move));
     return true;
   }
 
@@ -2916,7 +3025,9 @@ final class EditorPanel extends ToolWindow {
     int index = openTabs.indexOf(tab);
     if (index < 0) return;
     designHistory.tabClosed(tab.editor.file(), tab.buffer.savedText());
+    tab.elementView.clear();
     rememberCurrentPosition(current());
+    if (current() == tab) navigation.advance();
     navigation.changeSelection(() -> {
       openTabs.remove(index);
       editing.removeRecovery(tab.editor.file());
@@ -2946,6 +3057,7 @@ final class EditorPanel extends ToolWindow {
     search.disposeSearch();
     comparisonSearch.disposeSearch();
     openTabs.forEach(tab -> {
+      tab.elementView.clear();
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
       tab.editor.dispose();
     });
@@ -3196,6 +3308,7 @@ final class EditorPanel extends ToolWindow {
   /// focuses the editor. Does nothing when no file is open.
   void caret(int line, int column) {
     language.sourceChanged();
+    navigation.advance();
     placeCaret(line, column, true);
   }
 
@@ -3219,17 +3332,20 @@ final class EditorPanel extends ToolWindow {
   }
 
   private static void positionCaret(JTextComponent area, int line, int column) {
+    area.setCaretPosition(caretOffset(area, line, column));
+  }
+
+  private static int caretOffset(JTextComponent area, int line, int column) {
     var root = area.getDocument().getDefaultRootElement();
     int clampedLine = Math.max(1, Math.min(line, root.getElementCount()));
     int lineStart = root.getElement(clampedLine - 1).getStartOffset();
-    area.setCaretPosition(
-        Math.max(
-            lineStart,
+    return Math.max(
+        lineStart,
+        Math.min(
+            lineStart + Math.max(1, column) - 1,
             Math.min(
-                lineStart + Math.max(1, column) - 1,
-                Math.min(
-                    root.getElement(clampedLine - 1).getEndOffset() - 1,
-                    area.getDocument().getLength()))));
+                root.getElement(clampedLine - 1).getEndOffset() - 1,
+                area.getDocument().getLength())));
   }
 
   /// The 1-based line of the caret in the current file, or 0 when no file is open.
@@ -3280,7 +3396,10 @@ final class EditorPanel extends ToolWindow {
 
   boolean reveal(LanguageServer.Element element) {
     var location = ElementLocation.from(element, site.designFiles());
-    location.ifPresent(value -> open(value.file(), value.line(), 1));
+    location.ifPresent(value ->
+        openDocument(
+            new EditorOpen.Element(
+                new Location(value.file(), value.line(), 1), element.last() + 1)));
     return location.isPresent();
   }
 
@@ -3387,6 +3506,7 @@ final class EditorPanel extends ToolWindow {
     final JLabel crumb = Ui.small("", "text-secondary");
     final TabBanners bannerSlot = new TabBanners();
     private final TabTitle title;
+    private final ElementSourceView elementView;
 
     void saving(boolean saving) {
       title.saving(saving);
@@ -3395,6 +3515,7 @@ final class EditorPanel extends ToolWindow {
     Tab(AeEditor editor, StudioDocument document, Runnable revealChange, Runnable softWrap) {
       super(new TabLayout());
       this.editor = editor;
+      elementView = new ElementSourceView(editor.area(), editor.component().getViewport());
       buffer = new EditorBuffer(document, editor.area()::getText);
       title = new TabTitle(editor.file());
 

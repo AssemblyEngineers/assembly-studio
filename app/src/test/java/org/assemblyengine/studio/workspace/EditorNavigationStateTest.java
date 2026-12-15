@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import org.assemblyengine.studio.workspace.EditorNavigation.Destination;
+import org.assemblyengine.studio.workspace.EditorNavigation.LoadMode;
 import org.assemblyengine.studio.workspace.EditorNavigation.Location;
 import org.junit.jupiter.api.Test;
 
@@ -18,13 +19,13 @@ class EditorNavigationStateTest {
     var source = Path.of("source.ae");
     var target = Path.of("target.ae");
     navigation.advance();
-    var open = navigation.startLoading(source, true);
-    var jump = navigation.startLoading(target, false);
+    var open = navigation.startLoading(source, navigation.intent(), LoadMode.OPEN_IN_BACKGROUND);
+    var jump = navigation.startLoading(target, navigation.intent(), LoadMode.CURRENT_ONLY);
     assertNotNull(open);
     assertNotNull(jump);
-    assertNull(navigation.startLoading(source, true));
+    assertNull(navigation.startLoading(source, navigation.intent(), LoadMode.OPEN_IN_BACKGROUND));
 
-    navigation.selectTab();
+    navigation.advance();
 
     assertEquals(Destination.BACKGROUND, navigation.finishLoading(open));
     assertEquals(Destination.ABANDON, navigation.finishLoading(jump));
@@ -36,11 +37,12 @@ class EditorNavigationStateTest {
     var navigation = new EditorNavigation();
     var target = Path.of("target.ae");
     navigation.advance();
-    var jump = navigation.startLoading(target, false);
+    var jump = navigation.startLoading(target, navigation.intent(), LoadMode.CURRENT_ONLY);
     assertNotNull(jump);
 
     navigation.advance();
-    var next = navigation.startLoading(Path.of("next.ae"), false);
+    var next =
+        navigation.startLoading(Path.of("next.ae"), navigation.intent(), LoadMode.CURRENT_ONLY);
 
     assertEquals(Destination.ABANDON, navigation.finishLoading(jump));
     assertNotNull(next);
@@ -70,15 +72,18 @@ class EditorNavigationStateTest {
   @Test
   void nestedQuietNavigationRetainsFocusThroughDelayedDelivery() {
     var navigation = new EditorNavigation();
+    var file = Path.of("target.ae");
     navigation.withoutFocus(() -> {
-      navigation.advance();
-      navigation.withoutFocus(navigation::advance);
-      navigation.advance();
-      assertFalse(navigation.takesFocus(navigation.generation()));
+      assertFalse(navigation.intent().takesFocus());
+      navigation.withoutFocus(() -> assertFalse(navigation.intent().takesFocus()));
+      assertFalse(navigation.intent().takesFocus());
     });
 
-    assertFalse(navigation.takesFocus(navigation.generation()));
-    navigation.advance();
-    assertTrue(navigation.takesFocus(navigation.generation()));
+    var read = new java.util.concurrent.atomic.AtomicReference<EditorNavigation.PendingOpen>();
+    navigation.withoutFocus(
+        () -> read.set(navigation.startLoading(file, navigation.intent(), LoadMode.CURRENT_ONLY)));
+    assertTrue(navigation.intent().takesFocus());
+    assertEquals(Destination.SELECT, navigation.finishLoading(read.get()));
+    assertFalse(read.get().intent().takesFocus());
   }
 }

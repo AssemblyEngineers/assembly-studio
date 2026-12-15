@@ -8,12 +8,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JMenuItem;
 import javax.swing.SwingUtilities;
 import javax.swing.text.Document;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.AeEditor.HoverRequest;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -36,7 +36,11 @@ final class EditorLanguageActions {
   }
 
   record Source(
-      AeEditor editor, long editRevision, long caretRevision, long navigation, boolean opening) {
+      AeEditor editor,
+      long editRevision,
+      long caretRevision,
+      long navigation,
+      boolean acceptsQuery) {
     boolean sameBuffer(Source other) {
       return other != null
           && editor == other.editor
@@ -45,7 +49,15 @@ final class EditorLanguageActions {
     }
   }
 
-  record Jump(LanguageLocation location, BooleanSupplier current, Runnable unavailable) {}
+  record Jump(LanguageLocation location, Request request, Runnable unavailable) {
+    boolean current() {
+      return request.atOrigin();
+    }
+
+    boolean currentAfterOpen() {
+      return request.atOriginWithOpenBuffer(location.file());
+    }
+  }
 
   record Problem(String actionId, String title, String headline, String details, Runnable retry) {}
 
@@ -106,7 +118,7 @@ final class EditorLanguageActions {
 
   private Source querySource() {
     var source = view.source();
-    return source != null && !source.opening() ? source : null;
+    return source != null && source.acceptsQuery() ? source : null;
   }
 
   Request begin() {
@@ -177,14 +189,31 @@ final class EditorLanguageActions {
     }
 
     private boolean at(Source source) {
+      return matchesSource(source) && server.fileVersions().equals(origin.versions());
+    }
+
+    private boolean atOrigin() {
+      return at(view.source());
+    }
+
+    /// Opening the destination registers its own overlay. Allow that one version to appear while
+    /// checking that the source, connection and all other overlays still match the query.
+    private boolean atOriginWithOpenBuffer(Path opened) {
+      if (!matchesSource(view.source())) return false;
+      var versions = new HashMap<>(server.fileVersions());
+      var file = SitePath.slashed(opened);
+      if (!origin.versions().containsKey(file)) versions.remove(file);
+      return versions.equals(origin.versions());
+    }
+
+    private boolean matchesSource(Source source) {
       if (cancelled || !origin.source().sameBuffer(source)) return false;
       var area = editor().area();
       return area.getDocument() == origin.document()
           && editor().file().equals(origin.file())
           && area.getCaretPosition() == origin.caret()
           && area.getText().equals(origin.text())
-          && server.connectionGeneration() == origin.connection()
-          && server.fileVersions().equals(origin.versions());
+          && server.connectionGeneration() == origin.connection();
     }
 
     private void cancel() {
@@ -335,18 +364,19 @@ final class EditorLanguageActions {
             : view.chooseLocation(action.title(), locations);
     // A modal picker can dispatch input and connection events while it is open.
     if (chosen == null || !request.current()) return;
-    view.open(
-        new Jump(
-            chosen, () -> request.at(view.source()), () -> unavailable(action, request, chosen)));
+    view.open(new Jump(chosen, request, () -> unavailable(action, request, chosen)));
   }
 
   private void unavailable(PositionalAction action, Request request, LanguageLocation location) {
-    var source = querySource();
+    // A file operation can refuse a jump without changing the source that requested it.
+    var source = view.source();
     if (!request.at(source)) return;
     // A language jump advances navigation itself. A retry can only start at that new revision.
     Runnable retry =
         () -> {
-          if (source.equals(querySource()) && request.at(source)) navigate(action, null);
+          var current = querySource();
+          if (current != null && source.navigation() == current.navigation() && request.at(current))
+            navigate(action, null);
         };
     view.showProblem(
         new Problem(

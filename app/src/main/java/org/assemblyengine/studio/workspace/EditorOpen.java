@@ -1,0 +1,227 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.EditorNavigation.HistoryMove;
+import org.assemblyengine.studio.workspace.EditorNavigation.Intent;
+import org.assemblyengine.studio.workspace.EditorNavigation.LoadMode;
+import org.assemblyengine.studio.workspace.EditorNavigation.Location;
+import org.assemblyengine.studio.workspace.EditorNavigation.PendingOpen;
+
+/// The interaction owns its evidence, load policy and result. The editor decides when a result can
+/// be committed to Swing, and a tab restoration owns its sequence independently of Swing.
+final class EditorOpen {
+  private EditorOpen() {}
+
+  enum Outcome {
+    OPENED,
+    INVALID,
+    UNAVAILABLE,
+    SUPERSEDED
+  }
+
+  sealed interface Request permits Visit, Jump, History, Restore, Rename {
+    Location destination();
+
+    default LoadMode loadMode() {
+      return LoadMode.CURRENT_ONLY;
+    }
+
+    default boolean originMatches() {
+      return true;
+    }
+
+    default boolean originMatchesAfterOpen() {
+      return originMatches();
+    }
+
+    default boolean needsAvailableEditor() {
+      return false;
+    }
+
+    default void finish(Outcome outcome) {}
+  }
+
+  sealed interface Visit extends Request permits Document, Element {
+    @Override
+    default LoadMode loadMode() {
+      return LoadMode.OPEN_IN_BACKGROUND;
+    }
+  }
+
+  record Document(Location destination, Runnable completed) implements Visit {
+    @Override
+    public void finish(Outcome outcome) {
+      if (outcome == Outcome.OPENED) completed.run();
+    }
+  }
+
+  record Element(Location destination, int lastLine) implements Visit {}
+
+  record History(HistoryMove move) implements Request {
+    @Override
+    public Location destination() {
+      return move.location();
+    }
+  }
+
+  sealed interface Jump extends Request permits DiagnosticJump, Language {
+    boolean fits(String text);
+
+    @Override
+    default boolean needsAvailableEditor() {
+      return true;
+    }
+  }
+
+  sealed interface DiagnosticJump extends Jump permits Diagnostic, Finding {
+    DiagnosticLocation target();
+
+    @Override
+    default Location destination() {
+      var target = target();
+      return new Location(target.file(), target.line(), target.column());
+    }
+
+    @Override
+    default boolean fits(String text) {
+      return target().fits(text);
+    }
+  }
+
+  /// A caller can wait for any terminal result while its editor is alive.
+  record Diagnostic(DiagnosticLocation target, Consumer<Outcome> completed)
+      implements DiagnosticJump {
+    @Override
+    public void finish(Outcome outcome) {
+      completed.accept(outcome);
+    }
+  }
+
+  /// The workspace callback presents a live finding. A superseded presentation has no UI result.
+  record Finding(DiagnosticLocation target, BooleanSupplier current, Consumer<Outcome> present)
+      implements DiagnosticJump {
+    @Override
+    public LoadMode loadMode() {
+      return LoadMode.REPLACE_PENDING;
+    }
+
+    @Override
+    public boolean originMatches() {
+      return current.getAsBoolean();
+    }
+
+    @Override
+    public void finish(Outcome outcome) {
+      if (outcome != Outcome.SUPERSEDED) present.accept(outcome);
+    }
+  }
+
+  record Language(EditorLanguageActions.Jump jump) implements Jump {
+    @Override
+    public Location destination() {
+      return jump.location().destination();
+    }
+
+    @Override
+    public boolean fits(String text) {
+      return jump.location().range().fits(text);
+    }
+
+    @Override
+    public boolean originMatches() {
+      return jump.current();
+    }
+
+    @Override
+    public boolean originMatchesAfterOpen() {
+      return jump.currentAfterOpen();
+    }
+
+    @Override
+    public void finish(Outcome outcome) {
+      if (outcome == Outcome.INVALID || outcome == Outcome.UNAVAILABLE) jump.unavailable().run();
+    }
+  }
+
+  /// The rename is already waiting for this open and must settle even if navigation is superseded.
+  record Rename(Location destination, Runnable opened, Runnable refused) implements Request {
+    @Override
+    public boolean needsAvailableEditor() {
+      return true;
+    }
+
+    @Override
+    public void finish(Outcome outcome) {
+      if (outcome == Outcome.OPENED) opened.run();
+      else refused.run();
+    }
+  }
+
+  record Restore(Location destination, Restoration sequence) implements Request {
+    @Override
+    public void finish(Outcome outcome) {
+      sequence.loading = null;
+      if (outcome == Outcome.UNAVAILABLE) sequence.failed = this;
+    }
+  }
+
+  /// Each retry belongs to one saved tab. Retrying it leaves the next saved tab and active tab
+  /// unchanged, and a retry left over from another failure cannot move the sequence.
+  static final class Restoration {
+    private final SiteState.Tabs saved;
+    private final Intent intent;
+    private final Runnable done;
+    private int next;
+    private PendingOpen loading;
+    private Restore failed;
+
+    Restoration(SiteState.Tabs saved, Intent intent, Runnable done) {
+      this.saved = saved;
+      this.intent = intent;
+      this.done = done;
+    }
+
+    Intent intent() {
+      return intent;
+    }
+
+    PendingOpen loading() {
+      return loading;
+    }
+
+    void reading(PendingOpen pending) {
+      loading = pending;
+    }
+
+    boolean failed() {
+      return failed != null;
+    }
+
+    boolean retry(Restore request) {
+      if (failed != request) return false;
+      failed = null;
+      return true;
+    }
+
+    boolean complete() {
+      return next == saved.open().size();
+    }
+
+    Restore next() {
+      var tab = saved.open().get(next++);
+      return new Restore(new Location(Path.of(tab.file()), tab.line(), tab.column()), this);
+    }
+
+    Optional<Path> active() {
+      return Optional.ofNullable(saved.active()).map(Path::of);
+    }
+
+    void done() {
+      done.run();
+    }
+  }
+}

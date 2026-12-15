@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
@@ -336,15 +335,13 @@ class EditorNavigationTest {
     Files.writeString(directory.resolve("third.ae"), "third\n");
     var panel = panel();
     var queue = new LinkedBlockingQueue<Runnable>();
-    var callbacks = new AtomicInteger();
+    var result = new AtomicReference<EditorPanel.DiagnosticNavigation>();
     try {
       open(panel, Path.of("site.ae"));
       open(panel, Path.of("other.ae"));
       SwingUtilities.invokeAndWait(() -> {
         panel.diagnosticDeliveryForTest(queue::add);
-        panel.openDiagnostic(
-            new DiagnosticLocation(Path.of("third.ae"), 1, 1, 1),
-            ignored -> callbacks.incrementAndGet());
+        panel.openDiagnostic(new DiagnosticLocation(Path.of("third.ae"), 1, 1, 1), result::set);
       });
       var delivery = queue.poll(5, TimeUnit.SECONDS);
       assertNotNull(delivery);
@@ -353,17 +350,16 @@ class EditorNavigationTest {
         delivery.run();
         assertEquals(Path.of("site.ae"), panel.currentFile());
         assertEquals(2, find(panel, JTabbedPane.class).getTabCount());
-        assertEquals(0, callbacks.get());
-        panel.openDiagnostic(
-            new DiagnosticLocation(Path.of("third.ae"), 1, 1, 1),
-            ignored -> callbacks.incrementAndGet());
+        assertEquals(EditorPanel.DiagnosticNavigation.SUPERSEDED, result.get());
+        result.set(null);
+        panel.openDiagnostic(new DiagnosticLocation(Path.of("third.ae"), 1, 1, 1), result::set);
       });
       var afterDispose = queue.poll(5, TimeUnit.SECONDS);
       assertNotNull(afterDispose);
       SwingUtilities.invokeAndWait(() -> {
         panel.dispose();
         afterDispose.run();
-        assertEquals(0, callbacks.get());
+        assertNull(result.get());
         assertEquals(0, find(panel, JTabbedPane.class).getTabCount());
       });
     } finally {

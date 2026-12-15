@@ -19,7 +19,16 @@ final class EditorNavigation {
     ABANDON
   }
 
-  record PendingOpen(Path file, long generation, boolean allowBackground) {}
+  enum LoadMode {
+    OPEN_IN_BACKGROUND,
+    CURRENT_ONLY,
+    REPLACE_PENDING
+  }
+
+  /// Focus belongs to the initiating interaction, including when delivery leaves its quiet scope.
+  record Intent(long generation, boolean takesFocus) {}
+
+  record PendingOpen(Path file, Intent intent, LoadMode mode) {}
 
   private static final int HISTORY_LIMIT = 100;
   private static final Pattern LINE_AND_COLUMN = Pattern.compile("(\\d+)(?:\\s*:\\s*(\\d*))?");
@@ -27,11 +36,9 @@ final class EditorNavigation {
   private final Map<Path, PendingOpen> loading = new HashMap<>();
   private int index = -1;
   private long generation;
+  private long selectionRevision;
   private int selecting;
   private int quietScopes;
-  // A callback may finish after the quiet scope has returned.
-  private long firstQuiet = 1;
-  private long lastQuiet;
 
   long generation() {
     return generation;
@@ -41,8 +48,22 @@ final class EditorNavigation {
     generation++;
   }
 
-  void selectTab() {
-    advance();
+  Intent intent() {
+    return new Intent(generation, quietScopes == 0);
+  }
+
+  boolean current(Intent intent) {
+    return intent.generation() == generation;
+  }
+
+  long selectionRevision() {
+    return selectionRevision;
+  }
+
+  /// An intent can account for its own selection. Counting every change still lets it detect a
+  /// second selection made by a synchronous Swing listener in that same scope.
+  void tabChanged() {
+    selectionRevision++;
   }
 
   /// Swing notifies listeners synchronously while a tab is selected, added or removed. The caller
@@ -68,39 +89,37 @@ final class EditorNavigation {
     return loading.containsKey(file);
   }
 
-  PendingOpen startLoading(Path file, boolean allowBackground) {
-    var pending = new PendingOpen(file, generation, allowBackground);
-    return loading.putIfAbsent(file, pending) == null ? pending : null;
+  boolean loading(PendingOpen request) {
+    return loading.get(request.file()) == request;
   }
 
   /// A second finding in the same file can name a different range. Only the latest read may open
   /// the file, and finishing the earlier read must leave the later one pending.
-  PendingOpen loadForFinding(Path file) {
-    var pending = new PendingOpen(file, generation, false);
-    loading.put(file, pending);
-    return pending;
+  PendingOpen startLoading(Path file, Intent intent, LoadMode mode) {
+    var pending = new PendingOpen(file, intent, mode);
+    if (mode == LoadMode.REPLACE_PENDING) {
+      loading.put(file, pending);
+      return pending;
+    }
+    return loading.putIfAbsent(file, pending) == null ? pending : null;
   }
 
   Destination finishLoading(PendingOpen request) {
-    if (!loading.remove(request.file(), request)) return Destination.ABANDON;
-    if (request.generation() == generation) return Destination.SELECT;
-    return request.allowBackground() ? Destination.BACKGROUND : Destination.ABANDON;
+    if (!loading(request)) return Destination.ABANDON;
+    loading.remove(request.file());
+    if (current(request.intent())) return Destination.SELECT;
+    return request.mode() == LoadMode.OPEN_IN_BACKGROUND
+        ? Destination.BACKGROUND
+        : Destination.ABANDON;
   }
 
   void withoutFocus(Runnable action) {
-    if (quietScopes++ == 0) {
-      firstQuiet = generation + 1;
-      lastQuiet = Long.MAX_VALUE;
-    }
+    quietScopes++;
     try {
       action.run();
     } finally {
-      if (--quietScopes == 0) lastQuiet = generation;
+      quietScopes--;
     }
-  }
-
-  boolean takesFocus(long requested) {
-    return requested < firstQuiet || requested > lastQuiet;
   }
 
   boolean canGoBack() {
