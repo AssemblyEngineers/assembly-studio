@@ -101,6 +101,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 /// The GPU side of a scene: the shader, the atlas texture and one vertex buffer per tile.
@@ -422,7 +423,7 @@ final class GlScene {
   private int timerSet;
 
   private final Map<String, GpuTile> tiles = new HashMap<>();
-  private int atlasTexture;
+  private final int atlasTexture;
   private String atlasFingerprint;
   // What the atlas texture holds, to send a grown atlas as the rows that changed.
   private String atlasLineage;
@@ -451,6 +452,7 @@ final class GlScene {
     annotation = glGetUniformLocation(program, "uAnnotation");
     annotationPixels = glGetUniformLocation(program, "uAnnotationPixels");
     skins = new SkinArena(origin);
+    atlasTexture = createAtlasTexture();
   }
 
   private static int link(String vertexSource, String fragmentSource) {
@@ -728,11 +730,27 @@ final class GlScene {
     glDeleteBuffers(buffer);
   }
 
+  private static int createAtlasTexture() {
+    int texture = glGenTextures();
+    glBindTexture(GL_TEXTURE_2D, texture);
+    // The linked shader has an active sampler even during warmup and flat-only draws. Start with
+    // a complete texture whose opaque black texel preserves the sample before an atlas arrives.
+    try (var stack = MemoryStack.stackPush()) {
+      var pixel = stack.bytes((byte) 0, (byte) 0, (byte) 0, (byte) 255);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    }
+    // Nearest, since a block texture is meant to be seen as square pixels.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return texture;
+  }
+
   /// Sends the atlas. An atlas that is the one the texture holds with more textures in it sends
   /// only the rows from the last settled one, which a tile that names a few new textures changes.
-  /// Any other atlas replaces the texture.
+  /// Any other atlas replaces the texture's storage.
   private void uploadAtlas(TextureAtlas atlas) {
-    if (atlasTexture == 0) atlasTexture = glGenTextures();
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     boolean grown =
@@ -771,11 +789,6 @@ final class GlScene {
     atlasWidth = atlas.width();
     atlasHeight = atlas.height();
     atlasSettled = grown ? Math.max(atlasSettled, atlas.settled()) : atlas.settled();
-    // Nearest, since a block texture is meant to be seen as square pixels.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     atlasFingerprint = atlas.fingerprint();
   }
 
@@ -1193,10 +1206,9 @@ final class GlScene {
     toFree.clear();
     if (partial != null) freeBuffers(partial.array, partial.buffer);
     partial = null;
-    if (atlasTexture != 0) glDeleteTextures(atlasTexture);
+    glDeleteTextures(atlasTexture);
     if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
     glDeleteProgram(program);
-    atlasTexture = 0;
     indexBuffer = 0;
     atlasFingerprint = null;
     indexedQuads = 0;
