@@ -27,13 +27,26 @@ def send(request_id, **body):
     sys.stdout.buffer.flush()
 
 
-def answer(params):
+def placement_column(column, obstructed):
+    if column["minY"] != column["maxY"]:
+        return dict(column, status="sturdy", y=63, block="minecraft:stone")
+    if obstructed and (column["x"], column["z"]) == (-3, -3):
+        return dict(column, status="blocked", y=column["maxY"], block="minecraft:oak_log")
+    return dict(column, status="clear")
+
+
+def answer(params, mode):
+    if mode.startswith("placement-"):
+        obstructed = mode != "placement-clear"
+        columns = [placement_column(column, obstructed) for column in params["columns"]]
+    else:
+        columns = [dict(column, status="sturdy", y=column["maxY"], block="minecraft:stone")
+                   for column in params["columns"]]
     return {
         "snapshot": params["snapshot"],
         "registry": params["registry"],
         "dimension": "minecraft:overworld",
-        "columns": [dict(column, status="sturdy", y=column["maxY"], block="minecraft:stone")
-                    for column in params["columns"]],
+        "columns": columns,
         "blocks": [dict(id=block, listed=True) for block in params["blockIds"]],
     }
 
@@ -60,7 +73,9 @@ def serve(mode, log, first):
                 continue
             if mode == "slow-both":
                 time.sleep(1.8)
-            result = answer(message["params"])
+            if mode == "placement-change-site":
+                Path("site.ae").write_text("# Edited\n")
+            result = answer(message["params"], mode)
             if mode == "malformed":
                 result["snapshot"] = "sha256:" + "0" * 64
             send(request_id, result=result)

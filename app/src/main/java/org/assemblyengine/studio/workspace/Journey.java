@@ -28,8 +28,6 @@ import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
-import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
-import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.FilePickers;
@@ -280,13 +278,15 @@ final class Journey {
         });
   }
 
-  /// Close sees the registered reader, or the reader sees that close already withdrew it. Clear the
-  /// reader before the caller checks whether it can proceed with file writes.
-  Result readStarter(StarterProbe probe, Engine engine, Path site, Query query) throws IOException {
+  /// Keep the worker registered across both batches so closing can interrupt the whole attempt.
+  /// Close sees the registered worker, or the worker sees that close already withdrew permission.
+  /// The session ends before the caller checks whether it can proceed with file writes.
+  <T> T readStarter(StarterProbe probe, Engine engine, Path site, StarterProbe.SessionWork<T> work)
+      throws IOException {
     starterReader = Thread.currentThread();
     try {
       if (closed) throw new InterruptedIOException("The wizard closed.");
-      return probe.read(engine, site, query);
+      return probe.withSession(engine, site, work);
     } finally {
       starterReader = null;
     }

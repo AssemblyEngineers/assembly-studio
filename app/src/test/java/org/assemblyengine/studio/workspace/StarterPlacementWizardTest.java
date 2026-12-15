@@ -11,11 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import org.assemblyengine.studio.TestEngine;
@@ -26,9 +27,12 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class StarterPlacementWizardTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
@@ -62,30 +66,49 @@ class StarterPlacementWizardTest {
     visit(new Terrain(-64, 384, true), -6, -3, 88);
   }
 
-  @Test
-  void aSiteChangeAfterAnObstructionStopsTheNextRead() throws Exception {
-    assumeTrue(Files.isExecutable(AE), "The packaged Engine is required");
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({"placement-clear, 1", "placement-obstructed, 2", "placement-change-site, 1"})
+  void theWizardProbesAgainOnTheSameConnectionOnlyIfTheSiteIsUnchanged(String mode, int probes)
+      throws Exception {
+    boolean changeSite = mode.equals("placement-change-site");
     var wizard = new StartHarness(temporary, true);
     try {
-      fetch(wizard, new Terrain(-64, 384, true));
-      var reads = new AtomicInteger();
-      var local = StarterProbe.local();
-      StartHarness.onEdt(() ->
-          wizard.journey.starterProbe =
-              (engine, site, query) -> {
-                var result = local.read(Engine.of(AE), site, query);
-                if (reads.incrementAndGet() == 1)
-                  Files.writeString(site.resolve("site.ae"), "# Edited\n");
-                return result;
-              });
+      fetch(wizard, new Terrain(-64, 384, !mode.equals("placement-clear")));
+      var wire = useProbeFixture(wizard, mode);
       wizard.click("startAddExample");
-      wizard.await(
-          "the site change", () -> wizard.shown("startExampleNote").contains("site changed"));
-      assertEquals(1, reads.get());
-      assertTrue(Files.notExists(wizard.site().resolve("plots")));
+      var note = changeSite ? "site changed" : "Added plots/post.ae";
+      wizard.await("the placement decision", () -> wizard.shown("startExampleNote").contains(note));
+      assertTrue(LiveLanguageServer.awaitClosed(Duration.ofSeconds(8)));
+      var methods =
+          Files.readAllLines(wire).stream()
+              .map(Json::parse)
+              .map(Json::object)
+              .map(entry -> entry.get("method"))
+              .filter(String.class::isInstance)
+              .map(String.class::cast)
+              .filter(method -> !method.equals("ae/elements"))
+              .toList();
+      var expected = new ArrayList<>(List.of("initialize", "initialized"));
+      expected.addAll(Collections.nCopies(probes, "ae/scene/probeColumns"));
+      expected.addAll(List.of("shutdown", "exit"));
+      assertEquals(expected, methods);
+      if (changeSite) assertTrue(Files.notExists(wizard.site().resolve("plots")));
+      else assertTrue(Files.isRegularFile(wizard.site().resolve(CANOPY)));
     } finally {
       wizard.close();
     }
+  }
+
+  private Path useProbeFixture(StartHarness wizard, String mode) throws Exception {
+    var folder = Files.createDirectory(temporary.resolve("probe"));
+    var executable = folder.resolve("ae");
+    try (var fixture = getClass().getResourceAsStream("starter-probe-ae.py")) {
+      Files.copy(fixture, executable);
+    }
+    assertTrue(executable.toFile().setExecutable(true));
+    Files.writeString(folder.resolve("mode"), mode);
+    StartHarness.onEdt(() -> wizard.journey.engine = Engine.of(executable));
+    return folder.resolve("wire.jsonl");
   }
 
   @Test
@@ -116,14 +139,7 @@ class StarterPlacementWizardTest {
     Inputs inputs;
     try {
       inputs = fetch(wizard, terrain);
-      var reads = new AtomicInteger();
-      var local = StarterProbe.local();
-      StartHarness.onEdt(() ->
-          wizard.journey.starterProbe =
-              (engine, site, query) -> {
-                reads.incrementAndGet();
-                return local.read(Engine.of(AE), site, query);
-              });
+      StartHarness.onEdt(() -> wizard.journey.engine = Engine.of(AE));
       var offered = wizard.text("startExampleNote");
       assertTrue(
           StartHarness.onEdt(() -> wizard.find(JButton.class, "startAddExample").isVisible()),
@@ -134,7 +150,6 @@ class StarterPlacementWizardTest {
       var site = wizard.site();
       var note = wizard.text("startExampleNote");
       assertTrue(note.contains("Added plots/post.ae"), note);
-      assertEquals(terrain.obstructed() ? 2 : 1, reads.get());
       assertTrue(
           Files.readString(site.resolve(POST))
               .contains("min = [%d, 64, %d] max = [%d, %d, %d]".formatted(x, z, x, roof - 1, z)));

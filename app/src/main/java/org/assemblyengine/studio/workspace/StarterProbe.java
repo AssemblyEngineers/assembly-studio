@@ -15,6 +15,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.serve.ColumnProbeClient;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
+import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeChannel;
 
 /// Reads the ground of a newly created, trusted site using its already selected engine.
@@ -25,8 +27,23 @@ interface StarterProbe {
   ///
   /// An older engine's method-not-found refusal keeps JSON-RPC code `-32601` in the
   /// [org.assemblyengine.studio.serve.ServeError] from the typed client.
-  ColumnProbeClient.Result read(Engine engine, Path site, ColumnProbeClient.Query query)
-      throws IOException;
+  Result read(Engine engine, Path site, Query query) throws IOException;
+
+  @FunctionalInterface
+  interface Reader {
+    Result read(Query query) throws IOException;
+  }
+
+  @FunctionalInterface
+  interface SessionWork<T> {
+    T run(Reader reader) throws IOException;
+  }
+
+  /// The borrowed reader belongs to one attempt. Use it on the calling thread during `work`. The
+  /// local implementation pins all batches to the first connection and retires it on return.
+  default <T> T withSession(Engine engine, Path site, SessionWork<T> work) throws IOException {
+    return work.run(query -> read(engine, site, query));
+  }
 
   static StarterProbe local() {
     return local(Duration.ofSeconds(30));
@@ -36,33 +53,81 @@ interface StarterProbe {
     long budget = timeout.toNanos();
     if (budget <= 0)
       throw new IllegalArgumentException("The ground read must have a positive timeout.");
-    return (engine, site, query) -> readLocal(engine, site, query, budget);
+    return new StarterProbe() {
+      @Override
+      public Result read(Engine engine, Path site, Query query) throws IOException {
+        return withSession(engine, site, reader -> reader.read(query));
+      }
+
+      @Override
+      public <T> T withSession(Engine engine, Path site, SessionWork<T> work) throws IOException {
+        if (SwingUtilities.isEventDispatchThread())
+          throw new IllegalStateException("Read the ground off the event thread.");
+        if (!site.isAbsolute())
+          throw new IllegalArgumentException("The site path must be absolute.");
+        try (var session = new LocalSession(engine, site, budget)) {
+          return work.run(session);
+        }
+      }
+    };
   }
 
-  private static ColumnProbeClient.Result readLocal(
-      Engine engine, Path site, ColumnProbeClient.Query query, long budget) throws IOException {
-    if (SwingUtilities.isEventDispatchThread())
-      throw new IllegalStateException("Read the ground off the event thread.");
-    if (!site.isAbsolute()) throw new IllegalArgumentException("The site path must be absolute.");
-    Objects.requireNonNull(query);
-    long deadline = System.nanoTime() + budget;
-    try {
-      remaining(deadline);
-      var command = List.of(engine.executable().toString(), "serve");
-      try (var server = new LiveLanguageServer(command, site, engine.environment(), null)) {
-        long generation = server.connectionGeneration();
-        awaitReady(server, generation, deadline);
-        // Recovery belongs to the managed connection. A ground read never follows a replacement.
-        var channel = ServeChannel.pinned(ServeChannel.over(server), generation, () -> {});
-        return await(new ColumnProbeClient(channel).probe(query), deadline);
+  final class LocalSession implements Reader, AutoCloseable {
+    private final Engine engine;
+    private final Path site;
+    private final long budget;
+    private LiveLanguageServer server;
+    private long generation;
+    private ColumnProbeClient client;
+    private boolean closed;
+
+    private LocalSession(Engine engine, Path site, long budget) {
+      this.engine = engine;
+      this.site = site;
+      this.budget = budget;
+    }
+
+    @Override
+    public Result read(Query query) throws IOException {
+      if (closed) throw new IllegalStateException("The ground read session has ended.");
+      Objects.requireNonNull(query);
+      // Each batch has a read deadline. The first also spends it on the handshake.
+      long deadline = System.nanoTime() + budget;
+      try {
+        remaining(deadline);
+        var ready = readyClient(deadline);
+        remaining(deadline);
+        return await(ready.probe(query), deadline);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        var cancelled = new InterruptedIOException("Reading the ground was cancelled.");
+        cancelled.initCause(interrupted);
+        throw cancelled;
+      } catch (TimeoutException late) {
+        throw new IOException("The engine took too long to read the ground.", late);
       }
-    } catch (InterruptedException interrupted) {
-      Thread.currentThread().interrupt();
-      var cancelled = new InterruptedIOException("Reading the ground was cancelled.");
-      cancelled.initCause(interrupted);
-      throw cancelled;
-    } catch (TimeoutException late) {
-      throw new IOException("The engine took too long to read the ground.", late);
+    }
+
+    private ColumnProbeClient readyClient(long deadline)
+        throws IOException, InterruptedException, TimeoutException {
+      if (server == null) {
+        var command = List.of(engine.executable().toString(), "serve");
+        server = new LiveLanguageServer(command, site, engine.environment(), null);
+        generation = server.connectionGeneration();
+      }
+      if (client == null) {
+        awaitReady(server, generation, deadline);
+        // Recovery belongs to the managed connection. An attempt keeps its first generation.
+        var channel = ServeChannel.pinned(ServeChannel.over(server), generation, () -> {});
+        client = new ColumnProbeClient(channel);
+      }
+      return client;
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+      if (server != null) server.close();
     }
   }
 

@@ -530,7 +530,8 @@ final class FetchStep implements WizardStep {
       var starter =
           query == null
               ? Optional.of(fit.fixedHeight())
-              : readExample(fit, query, engine, site, probe);
+              : journey.readStarter(
+                  probe, engine, site.real(), reader -> readExample(fit, query, site, reader));
       // The site may have changed or the wizard may have closed while the Engine was reading.
       if (query != null && !canContinueExample(site, true)) return;
       if (starter.isEmpty()) {
@@ -564,11 +565,11 @@ final class FetchStep implements WizardStep {
 
   /// An empty result means this Engine explicitly reported that the check is unavailable.
   private Optional<StarterExample> readExample(
-      StarterFit fit, Query query, Engine engine, Journey.MadeSite site, StarterProbe probe)
+      StarterFit fit, Query query, Journey.MadeSite site, StarterProbe.Reader reader)
       throws IOException {
     Result answer;
     try {
-      answer = journey.readStarter(probe, engine, site.real(), query);
+      answer = reader.read(query);
     } catch (IOException failure) {
       if (failure instanceof ServeError refusal && refusal.code() == -32601)
         return Optional.empty();
@@ -582,7 +583,7 @@ final class FetchStep implements WizardStep {
               if (!canContinueExample(site, true))
                 throw new InterruptedIOException("The wizard closed.");
               try {
-                return journey.readStarter(probe, engine, site.real(), retry);
+                return reader.read(retry);
               } catch (IOException failure) {
                 throw unreadableGround(failure);
               }
