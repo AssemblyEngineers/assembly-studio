@@ -31,6 +31,15 @@ class CheckEvidenceTest {
             "Receipt matches world snapshot:"
           },
           {
+            "{"
+                + BASE
+                + PLAN
+                + "\"verdict\":\"landed\",\"not_checked\":[],\"cells_claimed\":2,\"cells_judged\":1}",
+            "The world snapshot matches the checked cells of receipt "
+                + RECEIPT
+                + ", plan p-1234567890abcdef (cells checked: 1, cells set aside by later claims: 2)."
+          },
+          {
             "{" + BASE + PLAN + "\"verdict\":\"differs\",\"cells_differing\":1}",
             "World snapshot differs from receipt:"
           },

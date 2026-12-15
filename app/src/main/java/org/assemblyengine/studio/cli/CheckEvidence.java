@@ -54,14 +54,7 @@ public final class CheckEvidence {
           var parsed = CheckEvents.parse(stdout, exit, receipt, snapshot);
           String summary;
           if (parsed instanceof CheckEvents.Landed landed) {
-            summary = "Receipt matches world snapshot: " + receipt + ", plan " + landed.planId();
-            if (landed.cellsClaimed() != null)
-              summary +=
-                  "; receipt cells: "
-                      + landed.cellsClaimed()
-                      + ", cells checked: "
-                      + landed.cellsJudged();
-            summary += ". The server may have changed since this world snapshot was fetched.";
+            summary = landedSummary(receipt, landed);
           } else if (parsed instanceof CheckEvents.Differs differs) {
             summary =
                 "World snapshot differs from receipt: "
@@ -97,6 +90,30 @@ public final class CheckEvidence {
               ProcessRunner.Lifecycle.notLaunched(),
               new CommandReport.Check(parsed));
         });
+  }
+
+  private static String landedSummary(String receipt, CheckEvents.Landed landed) {
+    var coverage = landed.coverage();
+    String subject = receipt + ", plan " + landed.planId();
+    String summary =
+        switch (coverage) {
+          case FULL -> "Receipt matches world snapshot: " + subject;
+          case PARTIAL -> "The world snapshot matches the checked cells of receipt " + subject;
+          case NONE -> "No cells were checked for receipt " + subject;
+        };
+    if (coverage != CheckEvents.Coverage.FULL) {
+      summary +=
+          " (cells checked: "
+              + landed.cellsJudged()
+              + ", cells set aside by later claims: "
+              + landed.cellsClaimed()
+              + ")";
+    }
+    return summary
+        + "."
+        + (coverage == CheckEvents.Coverage.NONE
+            ? ""
+            : " The server may have changed since this world snapshot was fetched.");
   }
 
   private static CommandReport invalid(String message) {

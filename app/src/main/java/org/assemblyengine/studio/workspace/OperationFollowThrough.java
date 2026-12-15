@@ -536,8 +536,8 @@ final class OperationFollowThrough {
               };
           if (!didFail && result instanceof CheckEvents.Differs) differences.add(id);
           else if (didFail
-              || !(result instanceof CheckEvents.Landed landed && landed.cellsClaimed() == null))
-            unchecked.add(id);
+              || !(result instanceof CheckEvents.Landed landed
+                  && landed.coverage() == CheckEvents.Coverage.FULL)) unchecked.add(id);
           verify(operation, snapshot, receipts, at + 1, unchecked, differences, failed || didFail);
         });
   }

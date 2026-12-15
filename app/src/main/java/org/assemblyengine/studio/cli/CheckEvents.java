@@ -21,7 +21,23 @@ public final class CheckEvents {
   public sealed interface Result
       permits Landed, Differs, NotChecked, EngineFailure, IoFailure, Invalid {}
 
-  public record Landed(String planId, Long cellsClaimed, Long cellsJudged) implements Result {}
+  /** How much of the receipt's written-cell scope a landed verdict covers. */
+  public enum Coverage {
+    FULL,
+    PARTIAL,
+    NONE
+  }
+
+  public record Landed(String planId, Long cellsClaimed, Long cellsJudged) implements Result {
+    /**
+     * Engine supplies both counts only when a later scoped claim excludes writes. With no counts
+     * the whole write scope was covered, including receipts that recorded no writes.
+     */
+    public Coverage coverage() {
+      if (cellsClaimed == null) return Coverage.FULL;
+      return cellsJudged == 0 ? Coverage.NONE : Coverage.PARTIAL;
+    }
+  }
 
   public record Differs(String planId, String measure, long count) implements Result {}
 

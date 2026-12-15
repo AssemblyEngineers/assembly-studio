@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -13,6 +15,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -167,6 +170,65 @@ class CheckEvidencePanelTest {
       release.countDown();
       SwingUtilities.invokeAndWait(() -> panel.get().close());
     }
+  }
+
+  @Test
+  void allClaimedReceiptShowsNoMatchInTheCheckFormOrRun() throws Exception {
+    Path site = temporary.toRealPath();
+    new ApplyReceiptFixture(RECEIPT, CommandFixture.PLAN_A, "sandbox").save(site);
+    String stdout =
+        """
+        {"command":"check","event":"started","receipt_id":"%s","snapshot":"abc"}
+        {"cells_claimed":2,"cells_judged":0,"event":"finished","not_checked":[],"plan_id":"%s","receipt_id":"%s","verdict":"landed"}
+        """
+            .formatted(RECEIPT, CommandFixture.PLAN_A, RECEIPT);
+    Path executable =
+        Files.writeString(
+            site.resolve("ae"), "#!/bin/sh\ncat <<'END'\n" + stdout + "END\nprintf warning >&2\n");
+    assertTrue(executable.toFile().setExecutable(true));
+    var owner = new LocalCommandRuns();
+    var panel = new AtomicReference<CheckEvidencePanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      var check = new CheckEvidencePanel(site, () -> {});
+      panel.set(check);
+      LocalCommandPanel.withOwner(check, owner);
+      LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(executable)));
+      field(check, "Receipt").setText(RECEIPT);
+      field(check, "Snapshot").setText("abc");
+      assertTrue(button(check, "Run").isEnabled());
+      button(check, "Run").doClick(0);
+    });
+    try {
+      waitFor(() -> area(panel.get(), "Result").getText().contains(stdout));
+      SwingUtilities.invokeAndWait(() -> {
+        var entry = owner.history(site, "checkEvidence").getFirst();
+        assertEquals(stdout, entry.report().stdout());
+        assertEquals("warning", entry.report().stderr());
+        var log = new RunLog();
+        log.refreshLocalRuns(owner.runHistoryForCanonical(site));
+        log.selectLocal(entry);
+        assertSame(entry, log.selected().localEntry());
+        var run = new RunPane(log);
+        try {
+          String output = ((JTextArea) find(run, "runLocalOutput")).getText();
+          assertAll(
+              () -> assertNoReceiptMatch(area(panel.get(), "Summary").getText()),
+              () -> assertNoReceiptMatch(area(panel.get(), "Result").getText()),
+              () -> assertNoReceiptMatch(output));
+          assertTrue(output.contains(stdout));
+          assertTrue(output.contains("warning"));
+        } finally {
+          run.close();
+        }
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> panel.get().close());
+    }
+  }
+
+  private static void assertNoReceiptMatch(String text) {
+    assertFalse(text.toLowerCase(Locale.ROOT).contains("match"), text);
+    assertTrue(text.contains("No cells were checked"), text);
   }
 
   @Test

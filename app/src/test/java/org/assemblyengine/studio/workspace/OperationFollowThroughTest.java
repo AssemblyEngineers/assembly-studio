@@ -274,6 +274,22 @@ class OperationFollowThroughTest {
     assertTrue(follow.state().differences().isEmpty());
   }
 
+  @ParameterizedTest
+  @ValueSource(longs = {0, 1})
+  void claimedWritesLeaveAnApplyUncheckedEvenWhenTheEngineReportsLanded(long judged) {
+    var runner = new Scripted();
+    var follow = new OperationFollowThrough(runner, state -> {});
+    var operation = apply("r-000000000001");
+    runner.snapshots.add(SNAPSHOT);
+    runner.checks.add(new CheckEvents.Landed("p-1234567890abcdef", 2L, judged));
+
+    follow.completed(operation, true);
+
+    assertEquals(OperationFollowThrough.Phase.INCOMPLETE, follow.state().phase());
+    assertEquals(operation.receipts(), follow.state().unchecked());
+    assertTrue(follow.state().differences().isEmpty());
+  }
+
   @Test
   void aDeferredReadWaitsForTheBuilderAndARollBackIsNeverSentToCheck() {
     var runner = new Scripted();

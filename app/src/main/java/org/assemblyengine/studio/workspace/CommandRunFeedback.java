@@ -101,8 +101,15 @@ final class CommandRunFeedback {
           };
       case CommandReport.Check check ->
           switch (check.result()) {
-            case CheckEvents.Landed ignored ->
-                "The world snapshot matches this receipt. The server may have changed since it was fetched.";
+            case CheckEvents.Landed landed ->
+                switch (landed.coverage()) {
+                  case FULL ->
+                      "The world snapshot matches this receipt. The server may have changed since it was fetched.";
+                  case PARTIAL ->
+                      "The world snapshot matches the checked cells of this receipt. Later claims cover the other written cells. The server may have changed since it was fetched.";
+                  case NONE ->
+                      "No cells were checked because later claims cover every written cell.";
+                };
             case CheckEvents.Differs ignored ->
                 "The world snapshot differs from this receipt. Open the raw result for details.";
             case CheckEvents.NotChecked ignored ->
