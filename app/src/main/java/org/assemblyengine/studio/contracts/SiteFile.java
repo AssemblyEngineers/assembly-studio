@@ -7,10 +7,13 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /// The `site.ae` of a site Studio creates, and the folder it lives in.
@@ -26,7 +29,7 @@ public final class SiteFile {
   private static final Pattern BLOCK_NAME = Pattern.compile("[a-z][a-z0-9_]*");
   private static final int MAX_FOLDER_NAME = 100;
   private static final int CHUNK_BLOCKS = 16;
-  private static final java.util.Set<PosixFilePermission> FOLDER_MODE =
+  private static final Set<PosixFilePermission> FOLDER_MODE =
       PosixFilePermissions.fromString("rwxr-xr-x");
 
   private SiteFile() {}
@@ -114,71 +117,206 @@ public final class SiteFile {
   ///
   /// @param folder the site's folder; it may exist only when it is empty
   /// @return whether the folder was made here, so a caller that undoes the creation knows whether
-  ///   the folder is its to remove
-  /// @throws IOException if the folder is not empty or the file cannot be written
+  ///   it can also remove the folder
+  /// @throws IOException if the folder cannot be identified, is not empty, or the file cannot be
+  ///   written
   public static boolean create(Path folder, String text) throws IOException {
-    return make(folder, text, () -> {}).made();
+    var made = make(folder, text, () -> {});
+    made.identity().close();
+    return made.made();
   }
 
-  /// A folder by its real path and its file key, which together say it is the same folder.
-  public record FolderIdentity(Path real, Object key) {
-    /// The folder's identity now, or null when it cannot be read or the file system gives no key.
+  /// A directory entry by its real path and filesystem identity. A link in place of the directory
+  /// is a replacement even if the link leads to the original directory.
+  public record FolderIdentity(Path real, Object key) implements AutoCloseable {
+    /// Returns null for a link, a missing or unreadable directory, or a filesystem with no key.
     public static FolderIdentity of(Path folder) {
       try {
-        var real = folder.toRealPath();
-        var key =
-            Files.readAttributes(real, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
-                .fileKey();
-        return key == null ? null : new FolderIdentity(real, key);
+        var attributes =
+            Files.readAttributes(folder, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        var key = attributes.fileKey();
+        return attributes.isDirectory() && key != null
+            ? new FolderIdentity(folder.toRealPath(), key)
+            : null;
       } catch (IOException | RuntimeException unreadable) {
         return null;
       }
+    }
+
+    private static FolderIdentity capture(Path folder) throws UnverifiableFolderException {
+      var identity = of(folder);
+      if (identity != null) return identity;
+      try {
+        var real = directDirectory(folder);
+        if (WindowsDirectoryWatch.availableFor(real))
+          return new FolderIdentity(real, WindowsDirectoryWatch.open(real));
+      } catch (IOException | RuntimeException failure) {
+        throw new UnverifiableFolderException(folder, failure);
+      }
+      throw new UnverifiableFolderException(folder, null);
+    }
+
+    private static Path directDirectory(Path folder) throws IOException {
+      var path = folder.toAbsolutePath().normalize();
+      var real = path.toRealPath();
+      var parent = path.getParent();
+      // A Windows junction can look like a directory to the basic attribute view.
+      if (parent == null
+          || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+          || !real.equals(parent.toRealPath().resolve(path.getFileName())))
+        throw new IOException("The site must be a directory entry at " + folder);
+      return real;
+    }
+
+    /// Checks the original entry again before an operation uses its path.
+    public boolean matches(Path folder) {
+      if (key instanceof WindowsDirectoryWatch watch) {
+        try {
+          return real.equals(directDirectory(folder)) && watch.matches(real);
+        } catch (IOException | RuntimeException unreadable) {
+          return false;
+        }
+      }
+      return equals(of(folder));
+    }
+
+    /// Releases any directory handle held for the wizard's lifetime.
+    @Override
+    public void close() {
+      if (key instanceof WindowsDirectoryWatch watch) {
+        try {
+          watch.close();
+        } catch (IOException failure) {
+          System.getLogger(SiteFile.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not close the site folder handle.", failure);
+        }
+      }
+    }
+  }
+
+  /// There is no stable identity for the folder at the path Studio was asked to use.
+  public static final class UnverifiableFolderException extends IOException {
+    private UnverifiableFolderException(Path folder, Throwable cause) {
+      super("No stable directory identity at " + folder, cause);
     }
   }
 
   /// What [#make] did.
   ///
   /// @param made whether the folder was made here
-  /// @param identity the folder just after it was made, or null when it was not made here or could
-  ///   not be read
+  /// @param identity the folder accepted for use, whether created or already empty. The caller
+  ///   closes it when it no longer needs to recheck the folder.
   public record Made(boolean made, FolderIdentity identity) {}
 
-  /// [#create(Path, String)], saying also which folder it made, read straight after making it, and
-  /// with `beforeFolder` run just before the folder is made, so a test can make the folder appear
-  /// in between, as another user can.
+  /// [#create(Path, String)], returning the identity of the folder before writing its site file. A
+  /// test can supply `beforeFolder` to make the folder appear before the attempt to create it.
   public static Made make(Path folder, String text, Runnable beforeFolder) throws IOException {
     var parent = folder.toAbsolutePath().getParent();
     if (parent != null) Files.createDirectories(parent);
     beforeFolder.run();
     boolean posix = folder.getFileSystem().supportedFileAttributeViews().contains("posix");
-    boolean made;
-    FolderIdentity identity = null;
+    boolean made = createFolder(folder, posix);
+    // Without an identity, there is no basis to remove whatever now occupies the path.
+    var identity = FolderIdentity.capture(folder);
     try {
-      // Made in one step that fails if the folder is there, so a folder someone else made after
-      // any earlier check is never reported as made here. The caller trusts only a folder it made.
-      if (posix) Files.createDirectory(folder, PosixFilePermissions.asFileAttribute(FOLDER_MODE));
-      else Files.createDirectory(folder);
-      made = true;
-    } catch (FileAlreadyExistsException existing) {
-      made = false;
-      if (!Files.isDirectory(folder)) throw new IOException(folder + " is not a folder.");
-      try (var entries = Files.list(folder)) {
-        if (entries.findAny().isPresent()) throw new IOException(folder + " is not empty.");
-      }
-    }
-    try {
-      if (made) {
+      if (made && posix) {
         // The umask may take bits away from the mode asked for; set it whole, so only the owner
         // can write in the folder, whatever the umask.
-        if (posix) Files.setPosixFilePermissions(folder, FOLDER_MODE);
-        identity = FolderIdentity.of(folder);
+        Files.setPosixFilePermissions(folder, FOLDER_MODE);
       }
-      replace(folder.resolve(NAME), text);
+      if (!made) requireEmpty(folder);
+      requireSameFolder(folder, identity);
+      writeNewSiteFile(folder, identity, text);
     } catch (IOException | RuntimeException failure) {
-      remove(folder, made);
+      try {
+        if (made && identity.matches(folder)) removeEmptyFolder(folder);
+      } catch (IOException cleanup) {
+        failure.addSuppressed(cleanup);
+      } finally {
+        identity.close();
+      }
       throw failure;
     }
     return new Made(made, identity);
+  }
+
+  private static boolean createFolder(Path folder, boolean posix) throws IOException {
+    try {
+      // Only a successful create gives the caller grounds to trust this folder automatically.
+      if (posix) Files.createDirectory(folder, PosixFilePermissions.asFileAttribute(FOLDER_MODE));
+      else Files.createDirectory(folder);
+      return true;
+    } catch (FileAlreadyExistsException existing) {
+      if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS))
+        throw new IOException(folder + " is not a folder.", existing);
+      return false;
+    }
+  }
+
+  private static void requireEmpty(Path folder) throws IOException {
+    try (var entries = Files.list(folder)) {
+      if (entries.findAny().isPresent()) throw new IOException(folder + " is not empty.");
+    }
+  }
+
+  private static void writeNewSiteFile(Path folder, FolderIdentity identity, String text)
+      throws IOException {
+    var prepared = DesignFiles.temporaryBeside(folder.resolve(NAME), ".site-");
+    try {
+      Files.writeString(
+          prepared,
+          text,
+          StandardCharsets.UTF_8,
+          StandardOpenOption.WRITE,
+          StandardOpenOption.TRUNCATE_EXISTING,
+          LinkOption.NOFOLLOW_LINKS);
+      publishNewSiteFile(prepared, identity);
+    } finally {
+      if (identity.matches(folder)) Files.deleteIfExists(prepared);
+    }
+  }
+
+  /// Publishes a complete file beside its temporary name. An atomic move can replace an existing
+  /// target even when REPLACE_EXISTING was omitted. A new hard link claims the name exclusively.
+  static void publishNewSiteFile(Path prepared, FolderIdentity identity) throws IOException {
+    var folder = prepared.getParent();
+    var file = folder.resolve(NAME);
+    requireSameFolder(folder, identity);
+    try {
+      Files.createLink(file, prepared);
+    } catch (FileAlreadyExistsException existing) {
+      throw existing;
+    } catch (IOException | UnsupportedOperationException linkUnavailable) {
+      requireSameFolder(folder, identity);
+      copyToNewSiteFile(prepared, file, linkUnavailable);
+    }
+  }
+
+  private static void copyToNewSiteFile(Path prepared, Path file, Exception linkUnavailable)
+      throws IOException {
+    // On volumes without hard links, CREATE_NEW still protects a name someone else took. A
+    // partially written file can remain after an I/O failure, since that name may have been reused.
+    try (var input = Files.newInputStream(prepared, LinkOption.NOFOLLOW_LINKS);
+        var output =
+            Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+      input.transferTo(output);
+    } catch (IOException failure) {
+      failure.addSuppressed(linkUnavailable);
+      throw failure;
+    }
+  }
+
+  private static void requireSameFolder(Path folder, FolderIdentity identity) throws IOException {
+    if (!identity.matches(folder)) throw new IOException("The site folder changed.");
+  }
+
+  /// Checks the bytes of a regular site file before granting trust or rewriting it.
+  public static boolean hasText(Path file, String text) throws IOException {
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
+    var expected = text.getBytes(StandardCharsets.UTF_8);
+    try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+      return Arrays.equals(expected, input.readNBytes(expected.length + 1));
+    }
   }
 
   /// Replaces the contents of `site.ae` whole, through a temporary file and an atomic move. A new
@@ -201,7 +339,10 @@ public final class SiteFile {
   /// @param folderToo whether [#create] made the folder, which it reports
   public static void remove(Path folder, boolean folderToo) throws IOException {
     Files.deleteIfExists(folder.resolve(NAME));
-    if (!folderToo) return;
+    if (folderToo) removeEmptyFolder(folder);
+  }
+
+  private static void removeEmptyFolder(Path folder) throws IOException {
     try (var entries = Files.list(folder)) {
       if (entries.findAny().isPresent()) return;
     }

@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,8 +18,11 @@ import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.FetchRegistry;
 import org.assemblyengine.studio.cli.FetchTiles;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.ServerInfo.Dimension;
 import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
+import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeError;
@@ -31,6 +33,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.Journey.FetchedSnapshot;
 
 /// Fetch the region: show the commands, run them in the Run pane with their progress, and when they
 /// have finished, put away what the site needs to open on its world.
@@ -47,10 +50,12 @@ import org.assemblyengine.studio.ui.Ui;
 /// trust question. A fetch that fails or is cancelled records nothing, and the workspace window
 /// asks when that site opens.
 ///
-/// It does not remember the manifest and the dump as the site's context. Only a choice the user
-/// makes is remembered, so the site keeps following later fetches. The folder was empty, so they
-/// are the only manifest and dump it holds and the window opens on them as the newest stored.
+/// The workspace follows the newest stored context until the person pins a choice. Files already
+/// fetched stay in the site when a retry changes the region or dimension.
 final class FetchStep implements WizardStep {
+  private static final String SITE_FOLDER_CHANGED =
+      "The site folder changed. Restore the original folder or start again with a different folder.";
+
   private final Journey journey;
   private final JPanel panel;
   private final CommandBlock commands = new CommandBlock("startFetch").whole();
@@ -118,68 +123,82 @@ final class FetchStep implements WizardStep {
     return true;
   }
 
-  private Invocation shownSnapshot;
-  private Invocation shownRegistry;
+  /// The commands and bounds accepted by one confirmation. Back can change the next review, but its
+  /// snapshot result must still describe exactly this invocation.
+  private record FetchReview(
+      FolderIdentity folder,
+      SiteState.Region region,
+      Dimension dimension,
+      Invocation snapshot,
+      Invocation registry,
+      FetchedSnapshot reusable) {
+    List<Invocation> commands() {
+      return reusable == null ? List.of(snapshot, registry) : List.of(registry);
+    }
 
-  private Invocation snapshot() {
+    boolean sameFolder() {
+      return folder != null && folder.matches(snapshot.directory());
+    }
+  }
+
+  private FetchReview shown;
+
+  private FetchReview review() {
     var engine = journey.engine;
     if (engine == null) return null;
+    var site = journey.siteFolder;
+    var servers = journey.serversPath;
+    var server = journey.serverName;
     var region = journey.region;
-    var regions = List.of(argument(region));
-    return FetchTiles.snapshot(
-        engine,
-        journey.siteFolder,
-        journey.serversPath,
-        journey.serverName,
-        region.dimension(),
-        regions);
-  }
-
-  private Invocation registry() {
-    var engine = journey.engine;
-    if (engine == null) return null;
-    return FetchRegistry.invocation(
-        engine, journey.siteFolder, journey.serversPath, journey.serverName);
-  }
-
-  private static String argument(SiteState.Region region) {
-    return org.assemblyengine.studio.contracts.TileGrid.argument(
-        region.chunkX(), region.chunkZ(), region.countX(), region.countZ());
+    var argument =
+        TileGrid.argument(region.chunkX(), region.chunkZ(), region.countX(), region.countZ());
+    var snapshot =
+        FetchTiles.snapshot(engine, site, servers, server, region.dimension(), List.of(argument));
+    var registry = FetchRegistry.invocation(engine, site, servers, server);
+    var saved = journey.fetchedSnapshot;
+    return new FetchReview(
+        journey.siteIdentity,
+        region,
+        journey.dimension,
+        snapshot,
+        registry,
+        saved != null && saved.invocation().equals(snapshot) ? saved : null);
   }
 
   @Override
   public void enter() {
-    shownSnapshot = journey.manifest == null ? snapshot() : null;
-    shownRegistry = registry();
     showCommands();
     journey.changed.run();
   }
 
   private void showCommands() {
-    if (shownRegistry == null) {
+    shown = review();
+    if (shown == null) {
       commands.show("Choose an engine to see the commands.", "");
     } else {
-      var invocations =
-          shownSnapshot == null ? List.of(shownRegistry) : List.of(shownSnapshot, shownRegistry);
-      var exact = CommandConfirmation.commands(invocations);
-      commands.show(exact + "\n\nRuns in " + shownRegistry.directory(), exact);
+      var exact = CommandConfirmation.commands(shown.commands());
+      commands.show(exact + "\n\nRuns in " + shown.registry().directory(), exact);
     }
   }
 
   @Override
   public boolean ready() {
-    return !journey.running() && !makingExample && shownRegistry != null;
+    return !journey.running() && !makingExample && shown != null;
   }
 
   @Override
   public String nextLabel() {
     if (done) return "Open the site";
-    return journey.manifest != null || !problem.getText().isEmpty() ? "Retry fetch" : "Fetch world";
+    return journey.fetchedSnapshot != null || !problem.getText().isEmpty()
+        ? "Retry fetch"
+        : "Fetch world";
   }
 
   @Override
   public void next() {
     if (journey.closed() || !ready()) return;
+    var reviewed = shown;
+    if (!checkFolder(reviewed)) return;
     if (done) {
       journey.open();
       return;
@@ -188,11 +207,11 @@ final class FetchStep implements WizardStep {
     tooOld.setText("");
     StartProblems.showDetails(problemDetails, "startFetchDetails", null);
     result.setText("");
-    if (shownSnapshot == null) fetchRegistry(shownRegistry);
-    else fetchSnapshot(shownSnapshot, shownRegistry);
+    if (reviewed.reusable() == null) fetchSnapshot(reviewed);
+    else fetchRegistry(reviewed, reviewed.reusable());
   }
 
-  private void fetchSnapshot(Invocation invocation, Invocation registry) {
+  private void fetchSnapshot(FetchReview reviewed) {
     progress.setVisible(true);
     progress.setIndeterminate(true);
     progressText.setText("Waiting for the first tile");
@@ -200,10 +219,13 @@ final class FetchStep implements WizardStep {
     var tiles = new FetchTiles();
     journey.run(
         "Fetch world snapshot",
-        invocation,
+        reviewed.snapshot(),
         tiles::cancel,
-        listener -> tiles.runSnapshot(invocation, listener),
-        outcome -> snapshotFinished(outcome, registry),
+        listener ->
+            reviewed.sameFolder()
+                ? tiles.runSnapshot(reviewed.snapshot(), listener)
+                : new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED),
+        outcome -> snapshotFinished(reviewed, outcome),
         this::tileProgress);
   }
 
@@ -218,16 +240,14 @@ final class FetchStep implements WizardStep {
     progressText.setText("Tile " + finished + " of " + total);
   }
 
-  private void snapshotFinished(Journey.CommandResult<String> completion, Invocation registry) {
+  private void snapshotFinished(FetchReview reviewed, Journey.CommandResult<String> completion) {
+    if (!checkFolder(reviewed)) return;
     if (completion.outcome() instanceof EngineOutcome.Done<String> stored) {
-      journey.manifest = FetchTiles.digest(stored.value());
-      // A retry now fetches only the block list, but the box goes on showing both commands of
-      // this fetch: they are what ran. It shows the retry's one command if the block list fails.
-      shownSnapshot = null;
-      shownRegistry = registry;
+      var fetched = new FetchedSnapshot(reviewed.snapshot(), FetchTiles.digest(stored.value()));
+      journey.fetchedSnapshot = fetched;
       if (!completion.cancelled()) {
         progressText.setText("Tiles stored");
-        fetchRegistry(registry);
+        fetchRegistry(reviewed, fetched);
         return;
       }
     }
@@ -236,7 +256,7 @@ final class FetchStep implements WizardStep {
         "Nothing past the tiles already stored was fetched. The tiles stored stay in the site.");
   }
 
-  private void fetchRegistry(Invocation invocation) {
+  private void fetchRegistry(FetchReview reviewed, FetchedSnapshot snapshot) {
     stop.setVisible(true);
     progress.setVisible(true);
     progress.setIndeterminate(true);
@@ -244,22 +264,28 @@ final class FetchStep implements WizardStep {
     var tiles = new FetchTiles();
     journey.run(
         "Fetch block list",
-        invocation,
+        reviewed.registry(),
         tiles::cancel,
-        listener -> tiles.runRegistry(invocation, listener),
-        completion -> registryFinished(completion.acceptedOutcome()),
+        listener ->
+            reviewed.sameFolder()
+                ? tiles.runRegistry(reviewed.registry(), listener)
+                : new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED),
+        completion -> registryFinished(reviewed, snapshot, completion.acceptedOutcome()),
         null);
   }
 
-  private void registryFinished(EngineOutcome<String> outcome) {
+  private void registryFinished(
+      FetchReview reviewed, FetchedSnapshot snapshot, EngineOutcome<String> outcome) {
+    if (!checkFolder(reviewed)) return;
     if (outcome instanceof EngineOutcome.Done<String> stored) {
-      journey.registry = FetchTiles.digest(stored.value());
+      var registry = FetchTiles.digest(stored.value());
+      if (!finishFetchSetup(reviewed, snapshot.digest(), registry)) return;
+      journey.registry = registry;
       progress.setIndeterminate(false);
       progress.setMaximum(1);
       progress.setValue(1);
       progressText.setText("Done");
       stop.setVisible(false);
-      finishFetchSetup();
       done = true;
       journey.changed.run();
       return;
@@ -269,34 +295,49 @@ final class FetchStep implements WizardStep {
         "The world snapshot was saved, but the block list was not. Fetch again to finish setting up the preview.");
   }
 
+  private boolean checkFolder(FetchReview reviewed) {
+    if (reviewed.sameFolder()) return true;
+    result.setText("");
+    example.setVisible(false);
+    exampleNote.setText("");
+    stopped(new EngineOutcome.NotRun<>(SITE_FOLDER_CHANGED), "");
+    return false;
+  }
+
   private void stopped(EngineOutcome<String> outcome, String consequence) {
-    showCommands();
+    if (!done) showCommands();
     progress.setVisible(false);
     progressText.setText("");
     stop.setVisible(false);
     if (StartProblems.tooOld(outcome)) tooOld.setText(StartProblems.tooOldText());
-    else problem.setText(StartProblems.describe(outcome) + "\n" + consequence);
+    else
+      problem.setText(
+          StartProblems.describe(outcome) + (consequence.isEmpty() ? "" : "\n" + consequence));
     StartProblems.showDetails(problemDetails, "startFetchDetails", StartProblems.details(outcome));
     journey.changed.run();
   }
 
   /// Does what the finished fetch lets Studio do for the site it made, and says what it did.
-  private void finishFetchSetup() {
+  private boolean finishFetchSetup(FetchReview reviewed, String snapshot, String registry) {
     var report = new SetupReport();
-    var region = journey.region;
-    var site = journey.siteFolder;
+    var site = reviewed.registry().directory();
     // Trust and the starter design both require the site file Studio wrote for this region.
-    boolean siteFinished = writeFetchedRegion(site, region, report);
-    rememberRegion(site, region);
+    boolean siteFinished = writeFetchedRegion(reviewed, report);
+    if (!checkFolder(reviewed)) return false;
+    rememberRegion(site, reviewed.region());
     rememberArchive(site, report);
     boolean trusted = siteFinished && journey.trustMadeSite();
+    if (!checkFolder(reviewed)) return false;
     showSetupResult(site, trusted, report);
+    offerExample(trusted, reviewed, snapshot, registry);
+    return true;
   }
 
-  private boolean writeFetchedRegion(Path site, SiteState.Region region, SetupReport report) {
+  private boolean writeFetchedRegion(FetchReview reviewed, SetupReport report) {
     try {
-      var real = site.toRealPath();
-      var dimension = journey.dimension;
+      var real = reviewed.folder().real();
+      var dimension = reviewed.dimension();
+      var region = reviewed.region();
       var file = real.resolve(SiteFile.NAME);
       var wanted =
           SiteFile.forRegion(
@@ -308,11 +349,12 @@ final class FetchStep implements WizardStep {
               region.chunkZ(),
               region.countX(),
               region.countZ());
-      if (!Files.readString(file).equals(journey.siteText)) {
+      if (!SiteFile.hasText(file, journey.siteText)) {
         report.notes.add("site.ae was changed since Studio made it, so Studio left it as it is.");
         return false;
       }
-      SiteFile.replace(file, wanted);
+      if (!reviewed.sameFolder()) return false;
+      if (!wanted.equals(journey.siteText)) SiteFile.replace(file, wanted);
       journey.siteText = wanted;
       report.notes.add("site.ae now has the dimension and the bounds of the region.");
       return true;
@@ -363,19 +405,19 @@ final class FetchStep implements WizardStep {
             + (trusted ? "" : " Studio asks whether to run the engine first.");
     result.setText(
         summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));
-    offerExample(trusted);
     problem.setText(report.failureSummary());
     StartProblems.showDetails(problemDetails, "startFetchDetails", report.failureDetails());
   }
 
-  private void offerExample(boolean trusted) {
+  private void offerExample(
+      boolean trusted, FetchReview reviewed, String snapshot, String registry) {
     if (!trusted) {
       exampleNote.setText("Open the site and check its settings before adding a design.");
       return;
     }
     try {
-      var fit = StarterFit.in(journey.region, journey.dimension);
-      starterQuery = fit.query(journey.manifest, journey.registry);
+      var fit = StarterFit.in(reviewed.region(), reviewed.dimension());
+      starterQuery = fit.query(snapshot, registry);
       starterFit = fit;
       exampleNote.setText(
           "Fit a stone post and glass canopy to the fetched terrain in "

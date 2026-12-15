@@ -295,6 +295,7 @@ class StartFromServerScreenshotTest {
     assertTrue(h.text("startSiteOutcome").contains("already lists this folder"));
     h.click("startSiteDetails");
     assertTrue(h.text("startSiteDetailsOutput").contains("is not a folder"));
+    assertEquals("in the way", Files.readString(occupied));
     shoot("2-site-create-failed", theme, h.wizard);
 
     Files.delete(occupied);

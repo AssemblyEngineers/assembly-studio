@@ -66,7 +66,9 @@ class StartFromServerLifecycleTest {
     h.click("startNext");
     h.await("fetch completion after dismissal", () -> h.closed && !h.journey.running());
 
-    assertEquals(command == FetchCommand.SNAPSHOT ? null : FakeAe.MANIFEST, h.journey.manifest);
+    assertEquals(
+        command == FetchCommand.SNAPSHOT ? null : FakeAe.MANIFEST,
+        h.journey.fetchedSnapshot == null ? null : h.journey.fetchedSnapshot.digest());
     assertNull(h.journey.registry);
     assertEquals(
         command == FetchCommand.SNAPSHOT
@@ -127,7 +129,7 @@ class StartFromServerLifecycleTest {
 
     h.click("startNext");
     h.await("the cancelled fetch", () -> !h.journey.running());
-    assertEquals(FakeAe.MANIFEST, h.journey.manifest);
+    assertEquals(FakeAe.MANIFEST, h.journey.fetchedSnapshot.digest());
     assertEquals(List.of("info", "fetch snapshot"), commands(h));
     assertEquals("Retry fetch", h.wizardNextLabel());
 

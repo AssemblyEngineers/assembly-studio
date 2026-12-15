@@ -605,22 +605,6 @@ class StartFromServerTest {
     assertFalse(h.enabled("startNext"));
   }
 
-  /// When the block list fails after the snapshot is stored, a retry fetches only the block list,
-  /// and the box shows that one command, which is what Retry fetch runs.
-  @Test
-  void aRetryAfterTheBlockListFailsShowsOnlyTheCommandItRuns() throws Exception {
-    var h = start();
-    h.goTo(5);
-    assertTrue(h.text("startFetchPreview").contains("fetch snapshot "));
-    h.ae.refuse("registry", "fetch registry", "AE6017", "unfinished", "The stream did not finish.");
-    h.click("startNext");
-    h.await("the answer", () -> !h.shown("startFetchProblem").isEmpty() && !h.journey.running());
-    assertEquals("Retry fetch", h.wizardNextLabel());
-    var retry = h.text("startFetchPreview");
-    assertFalse(retry.contains("fetch snapshot "), retry);
-    assertTrue(retry.contains("fetch registry "), retry);
-  }
-
   @Test
   void aFetchThatEndsEarlyKeepsItsTilesAndOffersAnotherTry() throws Exception {
     var h = start();

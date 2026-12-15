@@ -109,8 +109,8 @@ final class Journey {
   // Whether the folder did not exist before the site step made it. An empty folder that was already
   // there is someone else's, so the site in it is not trusted without asking.
   boolean siteFolderMade;
-  // The folder the site step made, as it was just after it was made, so trust is never given to a
-  // folder that was replaced, moved or reached through a changed link since.
+  // Capture the folder even when adopted. Fetch and setup still belong to that directory, while
+  // automatic trust also requires siteFolderMade.
   SiteFile.FolderIdentity siteIdentity;
   // Run just before the site's folder is made. A test makes the folder appear there.
   Runnable beforeSiteFolder = () -> {};
@@ -129,7 +129,10 @@ final class Journey {
 
   Path archive;
 
-  String manifest;
+  /// A stored manifest can satisfy a retry only for the command that produced it.
+  record FetchedSnapshot(Invocation invocation, String digest) {}
+
+  FetchedSnapshot fetchedSnapshot;
   String registry;
 
   private volatile boolean closed;
@@ -167,6 +170,15 @@ final class Journey {
   /// window. Saves the site state that was already accepted.
   void close() {
     if (closed) return;
+    var identity = siteIdentity;
+    try {
+      finishClosing();
+    } finally {
+      if (identity != null) identity.close();
+    }
+  }
+
+  private void finishClosing() {
     closed = true;
     var reader = starterReader;
     if (reader != null) reader.interrupt();
@@ -182,8 +194,13 @@ final class Journey {
   void open() {
     if (closed) return;
     var site = siteFolder;
-    close();
-    openSite.accept(site);
+    var identity = siteIdentity;
+    if (identity == null || !identity.matches(site)) return;
+    try (identity) {
+      finishClosing();
+      // Closing can deliver callbacks before Studio hands the path to the workspace.
+      if (identity.matches(site)) openSite.accept(site);
+    }
   }
 
   /// Admits background work only while the wizard is open. Work already admitted may finish.
@@ -271,7 +288,7 @@ final class Journey {
 
     private boolean unchanged(boolean afterProbe) {
       try {
-        return identity.equals(SiteFile.FolderIdentity.of(folder))
+        return identity.matches(folder)
             && Files.getOwner(real(), LinkOption.NOFOLLOW_LINKS).getName().equals(user)
             && safelyHeld(real(), user)
             && hasOnlyWizardFiles(real(), text, user, afterProbe);
@@ -284,8 +301,7 @@ final class Journey {
   private static boolean hasOnlyWizardFiles(Path real, String text, String user, boolean afterProbe)
       throws IOException {
     var file = real.resolve(SiteFile.NAME);
-    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-        || !Files.readString(file).equals(text)) return false;
+    if (!SiteFile.hasText(file, text)) return false;
     var stores = real.resolve(".ae");
     try (var entries = Files.list(real)) {
       if (!entries.allMatch(

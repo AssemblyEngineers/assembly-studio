@@ -164,6 +164,10 @@ class StarterExampleTest {
   }
 
   static Result flatGround(Query query, long y) {
+    return flatGround(query, y, OVERWORLD);
+  }
+
+  static Result flatGround(Query query, long y, String dimension) {
     var columns =
         query.columns().stream()
             .map(column ->
@@ -175,7 +179,7 @@ class StarterExampleTest {
     return new Result(
         query.snapshot(),
         query.registry(),
-        OVERWORLD,
+        dimension,
         columns,
         query.blockIds().stream().map(id -> new Block(id, true)).toList());
   }

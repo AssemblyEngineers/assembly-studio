@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -139,7 +140,8 @@ final class SiteStep implements WizardStep {
               + " a space, and not starting with a dot.");
     } else if (found.isEmpty()) {
       var target = folder.resolve(text);
-      if (Files.exists(target) && !(Files.isDirectory(target) && isEmpty(target))) {
+      if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+          && !(Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS) && isEmpty(target))) {
         found.add(target + " already exists and is not an empty folder.");
       }
     }
@@ -261,6 +263,11 @@ final class SiteStep implements WizardStep {
   public void next() {
     if (journey.closed()) return;
     if (journey.siteCreated) {
+      if (!journey.siteIdentity.matches(journey.siteFolder)) {
+        problem.setText("The site folder changed. Restore the original folder before continuing.");
+        return;
+      }
+      problem.setText("");
       journey.advance.run();
       return;
     }
@@ -346,6 +353,14 @@ final class SiteStep implements WizardStep {
     SiteFile.Made made;
     try {
       made = SiteFile.make(site, text, journey.beforeSiteFolder);
+    } catch (SiteFile.UnverifiableFolderException failure) {
+      siteCreationFailed = true;
+      outcome.setText(
+          "Studio could not verify the site folder on this drive, so it did not write site.ae."
+              + " Choose a folder on another local drive.");
+      StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
+      journey.changed.run();
+      return;
     } catch (IOException failure) {
       siteCreationFailed = true;
       outcome.setText(

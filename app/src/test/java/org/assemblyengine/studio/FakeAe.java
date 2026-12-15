@@ -95,6 +95,10 @@ public final class FakeAe {
 
   /// A fetch that stores `tiles` tiles and then the manifest.
   public FakeAe snapshot(int tiles) throws IOException {
+    return snapshot(tiles, MANIFEST);
+  }
+
+  public FakeAe snapshot(int tiles, String manifest) throws IOException {
     var out = new StringBuilder("{\"command\":\"fetch snapshot\",\"event\":\"started\"");
     out.append(",\"server\":\"main\"}\n");
     for (int i = 1; i <= tiles; i++) {
@@ -107,7 +111,7 @@ public final class FakeAe {
           .append("}\n");
     }
     out.append("{\"event\":\"finished\",\"path\":\".ae/manifests/")
-        .append(MANIFEST)
+        .append(manifest)
         .append(".json\"}\n");
     write("snapshot", out.toString(), 0);
     return this;

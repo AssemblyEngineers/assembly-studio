@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -106,11 +107,19 @@ class StartFromServerTrustTest {
   void aFolderThatWasAlreadyThereIsAskedAboutEvenWhenEmpty() throws Exception {
     var h = new StartHarness(temp, true);
     Files.createDirectories(h.sites.resolve("harbor"));
+    h.goTo(3);
+    h.set("startRegionCountX", "1");
+    h.set("startRegionCountZ", "1");
     fetch(h);
 
+    assertEquals(
+        SiteFile.forRegion("harbor", "minecraft:overworld", -64, 384, 0, 0, 1, 1),
+        Files.readString(h.site().resolve(SiteFile.NAME)));
     assertEquals(StudioPreferences.SiteTrust.UNASKED, h.preferences.siteTrust(h.site()));
     assertTrue(h.text("startFetchResult").contains("Studio asks whether to run the engine first."));
-    assertEquals(1, questionsWhenOpened(h, h.site()));
+    h.click("startNext");
+    assertEquals(List.of(h.site()), h.opened);
+    assertEquals(1, questionsWhenOpened(h, h.opened.getFirst()));
   }
 
   @Test
@@ -129,20 +138,6 @@ class StartFromServerTrustTest {
     h.goTo(5);
     assertTrue(h.journey.siteCreated, "an empty folder is still used for the site");
     assertFalse(h.journey.siteFolderMade);
-
-    assertFalse(fetchedAndTrusted(h));
-    assertEquals(1, questionsWhenOpened(h, h.site()));
-  }
-
-  @Test
-  void aFolderReplacedDuringTheWizardIsNotTrusted() throws Exception {
-    var h = new StartHarness(temp, true);
-    h.goTo(5);
-    // The same path and the same site.ae, but not the folder Studio made.
-    Files.move(h.site(), h.sites.resolve("harbor-made"));
-    Files.createDirectory(h.site());
-    Files.copy(
-        h.sites.resolve("harbor-made").resolve(SiteFile.NAME), h.site().resolve(SiteFile.NAME));
 
     assertFalse(fetchedAndTrusted(h));
     assertEquals(1, questionsWhenOpened(h, h.site()));
@@ -302,6 +297,7 @@ class StartFromServerTrustTest {
     var there = Files.createDirectory(temp.resolve("there"));
     var reused = SiteFile.make(there, SiteFile.starter("there"), () -> {});
     assertFalse(reused.made());
-    assertEquals(null, reused.identity(), "a folder that was there is not known as made");
+    assertNotNull(reused.identity());
+    assertEquals(SiteFile.FolderIdentity.of(there), reused.identity());
   }
 }
