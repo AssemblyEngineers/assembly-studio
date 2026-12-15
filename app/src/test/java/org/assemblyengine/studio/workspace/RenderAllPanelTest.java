@@ -599,7 +599,7 @@ class RenderAllPanelTest {
   }
 
   private static void assertCompactControls(RenderAllPanel panel) {
-    for (String name : List.of("Plan", "Assets", "Image", "Load", "Run")) {
+    for (String name : List.of("Plan", "AssetsDisplay", "Image", "Load", "Run")) {
       var child = find(panel, "renderAll" + name);
       assertNotNull(child, name);
       Point point = SwingUtilities.convertPoint(child.getParent(), child.getLocation(), panel);

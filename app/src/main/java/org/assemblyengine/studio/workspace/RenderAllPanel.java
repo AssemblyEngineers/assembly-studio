@@ -53,6 +53,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   private JComboBox<String> image;
   private JComboBox<String> view;
   private boolean archivePickerInstalled;
+  private Journey.Browser archiveBrowser = Journey.CHOOSERS;
   private boolean autoLoad;
   private CommandDefaults defaults;
   private JButton load;
@@ -127,7 +128,8 @@ final class RenderAllPanel extends LocalCommandPanel {
   protected void addFields(FormLayout.Form form) {
     plan = targetField(form, "Plan", "renderAllPlan");
     assets = newField("renderAllAssets");
-    form.field("Asset archive", CommandPickers.fileField(assets), "");
+    var archiveLabel = "Asset archive";
+    form.field(archiveLabel, CommandPickers.fileField(assets, archiveLabel), "");
     archiveHint = form.hintAt(1, 0);
     archiveHint.setName("renderAllArchiveHint");
     view = new JComboBox<>(new String[] {ALL_VIEWS});
@@ -277,8 +279,8 @@ final class RenderAllPanel extends LocalCommandPanel {
         archiveHint,
         assets,
         missing
-            ? "Render draws the plan with the game's textures, so it needs that version's asset"
-                + " archive (.zip). Choose one here; the 3D view can go on without it."
+            ? "Choose the game's asset archive (.zip) to use its textures in the render."
+                + " The 3D view works without it."
             : invalid ? "Choose a valid path to the asset archive." : null,
         invalid);
     if (missing || invalid) return "Choose an asset archive before rendering.";
@@ -410,6 +412,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     super.close();
   }
 
+  void archiveBrowser(Journey.Browser browser) {
+    archiveBrowser = Objects.requireNonNull(browser);
+  }
+
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
@@ -424,6 +430,7 @@ final class RenderAllPanel extends LocalCommandPanel {
               "Choose asset archive",
               "Use asset archive",
               "zip",
+              () -> archiveBrowser,
               path -> {
                 try {
                   this.defaults.files().archives().save(path);

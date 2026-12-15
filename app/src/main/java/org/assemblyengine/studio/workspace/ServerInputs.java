@@ -86,7 +86,8 @@ final class ServerInputs {
     this.register = register;
     this.editable = editable;
     this.changed = changed;
-    pathRow = CommandPickers.fileField(path);
+    var fileLabel = "Servers file";
+    pathRow = CommandPickers.fileField(path, fileLabel);
     serverRow = FormLayout.slot(server);
     offers = new StudioPanel();
     offers.setOpaque(false);
@@ -102,7 +103,7 @@ final class ServerInputs {
     });
     register.accept(chooseFile);
     register.accept(recover);
-    form.field("Servers file", pathRow).field("Server", serverRow).full(message).full(offers);
+    form.field(fileLabel, pathRow).field("Server", serverRow).full(message).full(offers);
   }
 
   void onRecovery(Consumer<Recovery> recovery) {

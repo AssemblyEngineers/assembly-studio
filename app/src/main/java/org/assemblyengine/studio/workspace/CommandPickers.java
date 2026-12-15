@@ -1,5 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Container;
+import java.awt.event.KeyEvent;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Consumer;
@@ -11,6 +14,7 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicComboBoxEditor;
@@ -18,8 +22,10 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Ui;
 
-/// Preserves full values in the backing document while identity choices stay noneditable.
+/// Keeps the exact command input in the document behind each picker.
 final class CommandPickers {
   private static final String LOST_SELECTION = "lostCommandSelection";
   private static final String INSPECTED_TARGET = "inspectedCommandTarget";
@@ -166,13 +172,8 @@ final class CommandPickers {
     return picker;
   }
 
-  /// Makes a servers file field a read only path with a Choose button beside it. The field must
-  /// come from [#fileField].
-  static JButton file(
-      JTextField field, String title, String result, String extension, Consumer<Path> selected) {
-    return file(field, title, result, extension, () -> Journey.CHOOSERS, selected);
-  }
-
+  /// Connects the Choose button for a row built by [#fileField].
+  ///
   /// @param browser what asks for the file, read at each press so a test can replace it
   static JButton file(
       JTextField field,
@@ -181,36 +182,75 @@ final class CommandPickers {
       String extension,
       Supplier<Journey.Browser> browser,
       Consumer<Path> selected) {
-    if (!(field.getClientProperty(CHOOSE) instanceof JButton button)
-        || !(field.getParent() instanceof FormLayout.Slot slot)) {
+    if (!(field.getClientProperty(CHOOSE) instanceof JButton button)) {
       throw new IllegalStateException("A file field must be built with CommandPickers.fileField.");
     }
+    button.getAccessibleContext().setAccessibleName(title);
+    button.addActionListener(event ->
+        browser
+            .get()
+            .file(button, title, result, chooserFolder(field.getText()), extension)
+            .ifPresent(path -> {
+              // A modal chooser can return after the form has locked its inputs.
+              if (!button.isEnabled()) return;
+              field.setText(path.toString());
+              selected.accept(path);
+            }));
+    button.setVisible(true);
+    DialogScaffold.refit(button);
+    return button;
+  }
+
+  /// Summarizes the document's file value. Only Choose is an interactive control in the row.
+  static FormLayout.Inline fileField(JTextField field, String caption) {
+    var button = Buttons.secondary("Choose…");
+    button.setName(field.getName() + "Choose");
+    button.setVisible(false);
+    button.setDefaultCapable(false);
+    // Return on Choose must open the chooser, even when Render is the dialog's default button.
+    button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "pressed");
+    button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "released");
+    field.putClientProperty(CHOOSE, button);
+
     field.setEditable(false);
-    field.putClientProperty("commandFilePicker", Boolean.TRUE);
-    var label = field.getAccessibleContext().getAccessibleName();
-    var display = new JTextField();
-    display.setEditable(false);
-    display.setName(field.getName() + "Display");
-    slot.set(display);
+    field.setFocusable(false);
     field.setVisible(false);
-    slot.add(field);
+    field.putClientProperty("commandFilePicker", Boolean.TRUE);
+    // The single-line editor's newline conversion would change a valid file name.
+    field.getDocument().putProperty("filterNewlines", Boolean.FALSE);
+    var display = Ui.label("", "text-primary");
+    display.setName(field.getName() + "Display");
+    display.setFocusable(false);
+    display.putClientProperty("html.disable", Boolean.TRUE);
     field.putClientProperty("commandFileDisplay", display);
+    var slot = FormLayout.slot(display);
+    // The form still observes and locates its document field. A plain Container keeps that field
+    // off the accessibility tree, including for readers that ask for invisible children.
+    var backing = new Container();
+    backing.setVisible(false);
+    backing.add(field);
+    slot.add(backing);
+    button.setEnabled(field.isEnabled());
+    field.addPropertyChangeListener("enabled", event -> button.setEnabled(field.isEnabled()));
+    bindFileName(field, caption, display, button);
+    var row = FormLayout.inline(slot, button);
+    // The row makes room for the button's focus ring. Align the label with the form column.
+    int bleed = row.bleed();
+    display.setBorder(Ui.pad(0, bleed, 0, bleed));
+    return row;
+  }
+
+  private static void bindFileName(
+      JTextField field, String caption, JLabel display, JButton button) {
     Runnable showFileName =
         () -> {
           String value = field.getText();
-          String name = value;
-          try {
-            var basename = Path.of(value).getFileName();
-            if (basename != null) name = basename.toString();
-          } catch (java.nio.file.InvalidPathException invalid) {
-            // Keep the exact unrecognized value accessible until another file is chosen.
-          }
-          display.setText(name);
-          display.setCaretPosition(0);
-          display.setToolTipText(value.isBlank() ? null : value);
-          display
-              .getAccessibleContext()
-              .setAccessibleName(value.isBlank() ? label : label + ": " + value);
+          boolean empty = value.isBlank();
+          String spoken = empty ? "No file chosen" : value;
+          display.setText(empty ? spoken : fileName(value));
+          display.setToolTipText(empty ? null : Html.literal(value));
+          display.getAccessibleContext().setAccessibleName(caption + ": " + spoken);
+          button.getAccessibleContext().setAccessibleDescription(spoken);
         };
     field
         .getDocument()
@@ -229,36 +269,24 @@ final class CommandPickers {
               }
             });
     showFileName.run();
-    button.getAccessibleContext().setAccessibleName(title);
-    button.addActionListener(event -> {
-      Path start = null;
-      if (!field.getText().isBlank()) {
-        try {
-          start = Path.of(field.getText()).toAbsolutePath().getParent();
-        } catch (java.nio.file.InvalidPathException invalid) {
-          // A partly edited path is not a chooser location.
-        }
-      }
-      browser
-          .get()
-          .file(display, title, result, start, extension)
-          .ifPresent(path -> {
-            field.setText(path.toString());
-            selected.accept(path);
-          });
-    });
-    button.setVisible(true);
-    DialogScaffold.refit(button);
-    return button;
   }
 
-  /// A path field with its Choose button beside it, for a form row. The button stays hidden until
-  /// [#file] turns the field into a chooser, so a field without saved choices is a plain field.
-  static FormLayout.Inline fileField(JTextField field) {
-    var button = Buttons.secondary("Choose…");
-    button.setName(field.getName() + "Choose");
-    button.setVisible(false);
-    field.putClientProperty(CHOOSE, button);
-    return FormLayout.inline(FormLayout.slot(field), button);
+  private static String fileName(String value) {
+    try {
+      Path name = Path.of(value).getFileName();
+      return name == null ? value : name.toString();
+    } catch (InvalidPathException invalid) {
+      // Keep the exact value available while the form explains the refusal.
+      return value;
+    }
+  }
+
+  private static Path chooserFolder(String value) {
+    if (value.isBlank()) return null;
+    try {
+      return Path.of(value).toAbsolutePath().getParent();
+    } catch (InvalidPathException invalid) {
+      return null;
+    }
   }
 }
