@@ -88,6 +88,7 @@ class ReviewDecisionsTest {
     }
     assertEquals(saved, savedFiles(site));
     assertRecoveryRemains(checkpoints, site, backup);
+    assertEquals(saved, savedFiles(site));
   }
 
   private static JButton reviewedFinish(WorkspaceView view, boolean kept, long backup) {
