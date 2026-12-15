@@ -10,14 +10,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCells;
@@ -168,9 +175,10 @@ class SnowfieldTest {
     var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
     var defaults = CommandDefaults.load(site, preferences, null, plan, null, SiteState.empty());
     var top = ".ae/plans/" + plan + "/renders/top.change.png";
-    var attempts = new java.util.concurrent.atomic.AtomicInteger();
+    var attempts = new AtomicInteger();
+    var owner = new LocalCommandRuns();
     var dialog =
-        new java.util.concurrent.FutureTask<>(() -> {
+        new FutureTask<>(() -> {
           StudioTheme.install(Theme.DARK);
           var panel =
               new ReceiptNotePanel(
@@ -180,6 +188,7 @@ class SnowfieldTest {
                     throw new IllegalStateException("Unexpected inspection submission");
                   },
                   () -> {});
+          LocalCommandPanel.withOwner(panel, owner);
           LocalCommandPanel.withEngine(
               panel, WorkspaceEngine.fixed(new Engine(executable.toAbsolutePath())));
           LocalCommandPanel.withDefaults(panel, defaults);
@@ -188,37 +197,89 @@ class SnowfieldTest {
     SwingUtilities.invokeAndWait(dialog);
     var panel = dialog.get();
     try {
-      SwingUtilities.invokeAndWait(() -> {
-        var available = StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders");
-        var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
-        assertEquals(2, available.getModel().getSize());
-        assertTrue(available.isSelectionEmpty());
-        assertFalse(run.isEnabled());
-        assertEquals("Select at least one render you inspected.", panel.inputProblem());
-        available.setSelectedIndex(defaults.planDetails().renders().get(plan).indexOf(top));
-        assertTrue(run.isEnabled());
-        assertEquals(List.of(top), available.getSelectedValuesList());
-      });
+      var renders = defaults.planDetails().renders().get(plan);
+      SwingUtilities.invokeAndWait(() -> selectTopRender(panel, renders, top));
+
       // The local file changes while the panel is open. The earlier selection is no longer proof.
       var image = site.resolve(top);
       var changed = Files.getLastModifiedTime(image).toMillis() + 2000;
       Files.copy(
-          image.resolveSibling("iso.change.png"),
-          image,
-          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      Files.setLastModifiedTime(image, java.nio.file.attribute.FileTime.fromMillis(changed));
+          image.resolveSibling("iso.change.png"), image, StandardCopyOption.REPLACE_EXISTING);
+      Files.setLastModifiedTime(image, FileTime.fromMillis(changed));
+      SwingUtilities.invokeAndWait(
+          () -> StudioDeskTest.find(panel, JButton.class, "receiptNoteRun").doClick(0));
+
+      var entry = owner.history(site, "receiptNote").getFirst();
+      awaitPreflight(entry);
+      var problem =
+          "top.change.png changed after you selected it. Look at it again, then select it.";
+      assertEquals(0, attempts.get(), entry::resultText);
+      assertFalse(entry.launched(), entry::resultText);
+      assertTrue(entry.resultText().contains(problem), entry::resultText);
+
+      // Preflight queues the selection update on the event thread before publishing its result.
       SwingUtilities.invokeAndWait(() -> {
         var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
-        run.doClick(0);
-        assertEquals(0, attempts.get());
         assertTrue(
             StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders")
                 .isSelectionEmpty());
         assertFalse(run.isEnabled());
-        assertTrue(panel.inputProblem().contains("top.change.png changed"));
+        assertEquals(problem, panel.inputProblem());
       });
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static void selectTopRender(
+      ReceiptNotePanel panel, List<SavedRender> renders, String top) {
+    JList<?> available = StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders");
+    var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
+    assertNotNull(available, "The render picker should be visible.");
+    assertEquals(2, available.getModel().getSize());
+    assertTrue(available.isSelectionEmpty());
+    assertFalse(run.isEnabled());
+    assertEquals("Select at least one render you inspected.", panel.inputProblem());
+
+    var selected =
+        renders.stream()
+            .filter(render -> render.path().equals(top))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Missing saved render: " + top));
+    int index = renders.indexOf(selected);
+    assertRenderRow(available, index, selected);
+    available.setSelectedIndex(index);
+    assertTrue(run.isEnabled());
+    assertEquals(List.of(selected), available.getSelectedValuesList());
+  }
+
+  private static <T> void assertRenderRow(JList<T> available, int index, SavedRender expected) {
+    var value = available.getModel().getElementAt(index);
+    assertEquals(expected, value);
+    var label =
+        assertInstanceOf(
+            JLabel.class,
+            available
+                .getCellRenderer()
+                .getListCellRendererComponent(available, value, index, false, false));
+    assertEquals(expected.entry().filename(), label.getText());
+    assertEquals(expected.path(), label.getToolTipText());
+    assertEquals(expected.path(), label.getAccessibleContext().getAccessibleDescription());
+  }
+
+  private static void awaitPreflight(LocalCommandRuns.Entry entry) throws InterruptedException {
+    var finished = new CountDownLatch(1);
+    Runnable observe =
+        () -> {
+          if (!entry.running()) finished.countDown();
+        };
+    entry.subscribe(observe);
+    try {
+      // The worker can finish before the click returns to the test thread.
+      observe.run();
+      assertTrue(finished.await(10, TimeUnit.SECONDS), "The inspection preflight did not finish.");
+    } finally {
+      entry.unsubscribe(observe);
     }
   }
 
