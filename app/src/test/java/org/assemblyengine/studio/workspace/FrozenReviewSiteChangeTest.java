@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.JButton;
@@ -359,7 +360,39 @@ class FrozenReviewSiteChangeTest {
   }
 
   @Test
-  void aSupersededCheckCannotEndOrReleaseTheNewReview() throws Exception {
+  void pathsTheReviewLeavesOutDoNotRequireACheckAfterPreparation() throws Exception {
+    var captured = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var checks = new AtomicInteger();
+    var panel =
+        form((mode, engine, folder, config, name, id) -> {
+          var frozen = MutationReview.capture(mode, engine, folder, config, name, id);
+          captured.countDown();
+          waitFor(release);
+          return frozen;
+        });
+    try {
+      assertTrue(captured.await(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        panel.inputCheckForTest(frozen -> {
+          checks.incrementAndGet();
+          return MutationReview.Part.SITE;
+        });
+        panel.siteFilesMayHaveChanged(List.of(site.resolve(".git/HEAD")));
+        panel.siteFilesWritten(List.of(site.resolve(".ae/plans/" + PLAN + "/renders/top.png")));
+      });
+      release.countDown();
+      await("the review to be ready", () -> find(panel, "mutationDryRun").isEnabled());
+      assertEquals(0, checks.get());
+    } finally {
+      release.countDown();
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aSupersededCheckCannotEndOrReleaseTheNewReview(boolean oldFoundChange) throws Exception {
     var panel = reviewed();
     var oldCheck = new AtomicReference<Thread>();
     var oldStarted = new CountDownLatch(1);
@@ -372,7 +405,7 @@ class FrozenReviewSiteChangeTest {
           oldCheck.set(Thread.currentThread());
           oldStarted.countDown();
           waitFor(finishOld);
-          return MutationReview.Part.SITE;
+          return oldFoundChange ? MutationReview.Part.SITE : null;
         });
         panel.siteFilesMayHaveChanged(null);
       });

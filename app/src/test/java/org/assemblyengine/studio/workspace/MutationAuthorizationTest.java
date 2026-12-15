@@ -12,17 +12,23 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -214,6 +220,54 @@ class MutationAuthorizationTest {
   }
 
   @Test
+  void anEngineNoticeKeepsAPreparationThatAlreadyUsesTheNewEngine() throws Exception {
+    var replacement =
+        Files.writeString(site.resolveSibling("replacement-ae"), "#!/bin/sh\nexit 1\n");
+    assertTrue(replacement.toFile().setExecutable(true));
+    var captured = new AtomicReference<Path>();
+    SwingUtilities.invokeAndWait(() -> {
+      open((mode, engine, folder, servers, name, id) -> {
+        captured.set(engine.executable());
+        return MutationReview.capture(mode, engine, folder, servers, name, id);
+      });
+      engines.use(new Engine(replacement));
+      dispatch(button("mutationReview"));
+    });
+    awaitReview();
+    assertEquals(replacement, captured.get());
+  }
+
+  @Test
+  void aSuccessfulCheckEndsAnExpiredReviewBeforeRetryingAQueuedRead() throws Exception {
+    prepare();
+    var checking = new CountDownLatch(1);
+    var finish = new CountDownLatch(1);
+    var checks = new AtomicInteger();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        panel.inputCheckForTest(frozen -> {
+          checks.incrementAndGet();
+          checking.countDown();
+          await(finish);
+          return null;
+        });
+        panel.siteFilesMayHaveChanged(null);
+      });
+      assertTrue(checking.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        panel.siteFilesMayHaveChanged(null);
+        memory.update(state -> state.withRegion(OTHER_REGION));
+      });
+    } finally {
+      finish.countDown();
+    }
+    SwingTestSignals.awaitState(
+        () -> button("mutationReview").isEnabled(), "the expired review to return to the inputs");
+    assertEquals(1, checks.get());
+    SwingUtilities.invokeAndWait(() -> assertEnded(REGION_CHANGED));
+  }
+
+  @Test
   void aLateSiteOwnerBlocksBothActionsUntilItReleasesTheSite() throws Exception {
     prepare();
     SwingUtilities.invokeAndWait(() -> {
@@ -278,6 +332,120 @@ class MutationAuthorizationTest {
     SwingTestSignals.awaitState(
         () -> button("mutationDryRun").isEnabled() && button("mutationSubmit").isEnabled(),
         "both actions to return after a successful check");
+  }
+
+  @Test
+  void acknowledgementAttemptedDuringACheckDoesNotAuthorizeTheWriteAfterIt() throws Exception {
+    prepare();
+    var checking = new CountDownLatch(1);
+    var finish = new CountDownLatch(1);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        panel.inputCheckForTest(frozen -> {
+          checking.countDown();
+          await(finish);
+          return null;
+        });
+        panel.siteFilesMayHaveChanged(null);
+      });
+      assertTrue(checking.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(acknowledgement().isEnabled());
+        acknowledgement().setSelected(true);
+        dispatch(acknowledgement());
+      });
+    } finally {
+      finish.countDown();
+    }
+    awaitReview();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(acknowledgement().isSelected());
+      assertFalse(button("mutationSubmit").isEnabled());
+      dispatch(button("mutationSubmit"));
+      assertNoSubmission();
+      acknowledgement().doClick();
+      assertTrue(button("mutationSubmit").isEnabled());
+    });
+  }
+
+  @Test
+  void twoQueuedWritesConsumeTheConfirmationOnlyOnce() throws Exception {
+    var launched = new CompletableFuture<Invocation>();
+    var release = new CountDownLatch(1);
+    var attempts = new AtomicInteger();
+    runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  @Override
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    attempts.incrementAndGet();
+                    launched.complete(invocation);
+                    await(release);
+                    return new ProcessRunner.Nonzero(1, "", "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  @Override
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(10));
+    try {
+      prepare();
+      SwingUtilities.invokeAndWait(() -> {
+        var write = button("mutationSubmit");
+        acknowledgement().doClick();
+        dispatch(write);
+        dispatch(write);
+        assertFalse(write.isEnabled());
+        assertFalse(acknowledgement().isSelected());
+        assertEquals(1, runs.history(site).size());
+      });
+      var invocation = launched.get(5, TimeUnit.SECONDS);
+      assertEquals(
+          List.of("--json", "apply", PLAN, "--servers", config.toString(), "--server", "sandbox"),
+          invocation.arguments());
+    } finally {
+      release.countDown();
+    }
+    runs.history(site).getFirst().completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertEquals(1, attempts.get());
+  }
+
+  @Test
+  void aSecondDryRunWaitsForTheFirstResultToReachTheReview() throws Exception {
+    prepare();
+    var dry = SwingTestSignals.onEdt(() -> button("mutationDryRun"));
+    SwingUtilities.invokeAndWait(() -> {
+      var commands = panel.commandRunsForTest();
+      dispatch(dry);
+      var entry = commands.history(site, "applyDryRun").getFirst();
+      awaitDryWorker(entry);
+      dispatch(dry);
+      assertEquals(1, commands.history(site, "applyDryRun").size());
+      assertFalse(dry.isEnabled());
+    });
+    SwingTestSignals.awaitEnabled(dry);
+    SwingUtilities.invokeAndWait(() -> {
+      dispatch(dry);
+      assertEquals(2, panel.commandRunsForTest().history(site, "applyDryRun").size());
+    });
+    SwingTestSignals.awaitEnabled(dry);
+  }
+
+  private static void awaitDryWorker(LocalCommandRuns.Entry entry) {
+    // The worker can finish here, but its Swing callback waits until this event returns.
+    var finished = new CountDownLatch(1);
+    Runnable signal =
+        () -> {
+          if (!entry.running()) finished.countDown();
+        };
+    entry.subscribe(signal);
+    try {
+      signal.run();
+      await(finished);
+    } finally {
+      entry.unsubscribe(signal);
+    }
   }
 
   @Test
@@ -381,7 +549,7 @@ class MutationAuthorizationTest {
     return named(panel, "mutationAcknowledgement", JCheckBox.class);
   }
 
-  private static void dispatch(JButton button) {
+  private static void dispatch(AbstractButton button) {
     var event = new ActionEvent(button, ActionEvent.ACTION_PERFORMED, button.getActionCommand());
     for (var listener : button.getActionListeners()) listener.actionPerformed(event);
   }
