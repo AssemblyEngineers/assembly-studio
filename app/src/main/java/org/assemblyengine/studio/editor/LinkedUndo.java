@@ -210,20 +210,8 @@ final class LinkedUndo extends RUndoManager {
     atomicDepth = 0;
   }
 
-  /// Once a draft is accepted, its checkpoint owns the file changes. Native edits that implemented
-  /// those changes must not also appear below the single acceptance step.
-  List<Object> coalesceAfter(Object token) {
-    int first = firstAfter(token);
-    if (first < 0) return List.of();
-    sealTyping();
-    var shared = new ArrayList<Object>();
-    trimHistory(first, edits.size(), shared);
-    updateActions();
-    return shared;
-  }
-
-  private int firstAfter(Object token) {
-    if (!(token instanceof Boundary boundary) || boundary.owner().get() != this) return -1;
+  private int firstAfter(DraftMark mark) {
+    if (!(mark instanceof Boundary boundary) || boundary.owner().get() != this) return -1;
     if (boundary.empty()) return 0;
     int index = edits.lastIndexOf(boundary.preceding().get());
     return index < 0 ? -1 : index + 1;

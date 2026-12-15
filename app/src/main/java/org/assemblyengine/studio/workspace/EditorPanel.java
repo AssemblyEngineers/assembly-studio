@@ -1309,20 +1309,6 @@ final class EditorPanel extends ToolWindow {
     return Map.copyOf(marks);
   }
 
-  void coalesceAcceptedDraft(
-      java.util.Collection<Path> changed, Map<Path, AeEditor.DraftMark> boundaries) {
-    for (var path : changed) {
-      var current = openEditor(path);
-      var mark = boundaries.get(path);
-      if (current == null || mark == null) continue;
-      for (Object replaced : current.coalesceHistoryAfter(mark)) {
-        if (replaced instanceof DesignHistory.Step old) designHistory.forget(old);
-        else if (replaced instanceof DesignHistory.Inverse inverse)
-          designHistory.forget(inverse.step());
-      }
-    }
-  }
-
   private AeEditor openEditor(Path path) {
     int index = indexOf(path);
     return index < 0 ? null : openTabs.get(index).editor;

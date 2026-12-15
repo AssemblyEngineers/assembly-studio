@@ -197,10 +197,6 @@ public final class AeEditor {
     return area.linkedUndo().boundary();
   }
 
-  public List<Object> coalesceHistoryAfter(Object boundary) {
-    return area.linkedUndo().coalesceAfter(boundary);
-  }
-
   /// Marks where a Keep can be published in one tab, without retaining its document.
   public sealed interface AcceptanceMark permits LinkedUndo.Admission {}
 
