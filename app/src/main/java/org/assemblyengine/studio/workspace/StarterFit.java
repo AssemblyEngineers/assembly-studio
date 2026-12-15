@@ -100,12 +100,13 @@ final class StarterFit {
     Result read(Query query) throws IOException;
   }
 
-  /// The typed client verifies the identity and order of every answer. Unknown evidence fails the
-  /// check. A confirmed lack of space or support permits one more read of the same saved inputs.
+  /// The typed client verifies the identity and order of every answer. Only a confirmed obstruction
+  /// in the preferred footprint permits one more read of the same saved inputs.
   StarterExample fit(Query query, Result result, AlternativeRead read) throws IOException {
     return switch (preferred.check(dimension.minY(), answers(result))) {
-      case Supported(var example) -> example;
-      case Obstruction(var problem) -> tryAlternatives(query, read, problem);
+      case Fits(var example) -> example;
+      case Obstructed(var problem) -> tryAlternatives(query, read, problem);
+      case Unverified unverified -> throw unverified.refusal();
     };
   }
 
@@ -118,10 +119,15 @@ final class StarterFit {
             .toList();
     var retry = new Query(query.snapshot(), query.registry(), columns, query.blockIds());
     var answers = answers(read.read(retry));
+    Unverified firstUnverified = null;
     for (var candidate : alternatives) {
-      if (candidate.check(dimension.minY(), answers) instanceof Supported supported)
-        return supported.example();
+      var check = candidate.check(dimension.minY(), answers);
+      if (check instanceof Fits fit) return fit.example();
+      if (firstUnverified == null && check instanceof Unverified unverified)
+        firstUnverified = unverified;
     }
+    // The first uncertainty still explains the refusal if neither checked alternative fits.
+    if (firstUnverified != null) throw firstUnverified.refusal();
     throw new IOException(
         "Studio could not fit the example in the checked spots. "
             + problem
@@ -140,11 +146,20 @@ final class StarterFit {
     return indexed;
   }
 
-  private sealed interface Check permits Supported, Obstruction {}
+  private sealed interface PlacementCheck permits Fits, Obstructed, Unverified {}
 
-  private record Supported(StarterExample example) implements Check {}
+  private record Fits(StarterExample example) implements PlacementCheck {}
 
-  private record Obstruction(String problem) implements Check {}
+  private record Obstructed(String problem) implements PlacementCheck {}
+
+  private record Unverified(String problem) implements PlacementCheck {
+    IOException refusal() {
+      return new IOException(
+          "The world snapshot cannot confirm "
+              + problem
+              + " Open the site to check the fetched area.");
+    }
+  }
 
   private record Candidate(long x, long z, long roofY) {
     List<Column> columns(int floor) {
@@ -169,45 +184,44 @@ final class StarterFit {
       return columns;
     }
 
-    Check check(int floor, Map<Column, Answer> answers) throws IOException {
+    PlacementCheck check(int floor, Map<Column, Answer> answers) {
+      Unverified unverifiedCanopy = null;
       for (var roof : roofColumns()) {
         var status = answers.get(roof).status();
         if (status == Status.CLEAR) continue;
         var cell = " at X %d, Y %d, Z %d.".formatted(roof.x(), roofY, roof.z());
-        if (status == Status.UNKNOWN) throw unknown("space for the canopy" + cell);
-        return new Obstruction("The canopy would overlap a block" + cell);
+        if (status != Status.UNKNOWN)
+          return new Obstructed("The canopy would overlap a block" + cell);
+        if (unverifiedCanopy == null)
+          unverifiedCanopy = new Unverified("space for the canopy" + cell);
       }
-      return post(answers.get(postColumn(floor)));
+      // Either part can rule out this footprint even when the other part is unverified.
+      var postCheck = post(answers.get(postColumn(floor)));
+      if (postCheck instanceof Obstructed || unverifiedCanopy == null) return postCheck;
+      return unverifiedCanopy;
     }
 
-    private Check post(Answer answer) throws IOException {
+    private PlacementCheck post(Answer answer) {
       var span = answer.column();
       var spot = " at X %d, Z %d.".formatted(x, z);
       return switch (answer.status()) {
         case CLEAR ->
-            new Obstruction(
+            new Obstructed(
                 "There is no support for the post between Y %d and Y %d"
                         .formatted(span.minY(), span.maxY())
                     + spot);
-        case BLOCKED -> new Obstruction("A block in the post's way cannot support it" + spot);
-        case UNKNOWN -> throw unknown("support for the post" + spot);
+        case BLOCKED -> new Obstructed("A block in the post's way cannot support it" + spot);
+        case UNKNOWN -> new Unverified("support for the post" + spot);
         case STURDY -> aboveSupport(answer.hit().orElseThrow().y(), spot);
       };
     }
 
     // A sturdy face also confirms known air above the hit through the top of the interval.
-    private Check aboveSupport(long support, String spot) {
+    private PlacementCheck aboveSupport(long support, String spot) {
       if (support == roofY - 1)
-        return new Obstruction(
+        return new Obstructed(
             "A block fills the last space for the post at Y %d".formatted(support) + spot);
-      return new Supported(new StarterExample(x, z, support + 1, roofY));
-    }
-
-    private static IOException unknown(String problem) {
-      return new IOException(
-          "The world snapshot cannot confirm "
-              + problem
-              + " Open the site to check the fetched area.");
+      return new Fits(new StarterExample(x, z, support + 1, roofY));
     }
   }
 

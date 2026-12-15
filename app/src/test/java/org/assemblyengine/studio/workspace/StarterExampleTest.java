@@ -24,6 +24,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class StarterExampleTest {
@@ -203,8 +204,39 @@ class StarterExampleTest {
                 StarterExampleTest::unexpectedRetry));
   }
 
-  @Test
-  void theSecondFootprintCanBeUsedFromTheSameBoundedRead() throws Exception {
+  @ParameterizedTest(name = "unknown column {0}, obstructed column {1}")
+  @CsvSource({"1, 9", "9, 1", "1, 0"})
+  void aConfirmedObstructionPermitsRetryDespiteUnknownCanopyCells(
+      int unknownIndex, int obstructedIndex) throws Exception {
+    var fit = atOrigin(0, 80);
+    var query = query(fit);
+    var unknown =
+        replacingColumn(flatGround(query, 63), unknownIndex, Status.UNKNOWN, Optional.empty());
+    long obstructionY = query.columns().get(obstructedIndex).maxY();
+    var mixed =
+        replacingColumn(
+            unknown,
+            obstructedIndex,
+            Status.STURDY,
+            Optional.of(new Hit(obstructionY, "minecraft:oak_log")));
+    var reads = new ArrayList<Query>();
+    var example =
+        fit.fit(
+            query,
+            mixed,
+            retry -> {
+              reads.add(retry);
+              return flatGround(retry, 63);
+            });
+    assertEquals(new StarterExample(10, 13, 64, 79), example);
+    assertEquals(1, reads.size());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Status.class,
+      names = {"STURDY", "UNKNOWN"})
+  void theSecondFootprintCanBeUsedFromTheSameBoundedRead(Status firstOnlyStatus) throws Exception {
     var fit = atOrigin(0, 80);
     var query = query(fit);
     var log = Optional.of(new Hit(79, "minecraft:oak_log"));
@@ -220,7 +252,9 @@ class StarterExampleTest {
               retry.columns().stream()
                   .allMatch(column ->
                       column.x() >= 0 && column.x() < 16 && column.z() >= 0 && column.z() < 16));
-          return replacingColumn(flatGround(retry, 63), 3, Status.STURDY, log);
+          int firstOnly = retry.columns().indexOf(new Column(10, 15, 79, 79));
+          var hit = firstOnlyStatus == Status.STURDY ? log : Optional.<Hit>empty();
+          return replacingColumn(flatGround(retry, 63), firstOnly, firstOnlyStatus, hit);
         };
     var example = fit.fit(query, first, read);
     assertEquals(new StarterExample(9, 12, 64, 79), example);
