@@ -61,6 +61,7 @@ import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
@@ -1742,10 +1743,7 @@ final class EditorPanel extends ToolWindow {
       return onEventThread(() -> {
         if (disposed || !removedTabs.contains(tab) || indexOf(tab.editor.file()) >= 0) return false;
         removedTabs.remove(tab);
-        openTabs.add(tab);
-        var path = fileName(tab.editor.file());
-        tabs.addTab(path, null, tab, path);
-        tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
+        appendTab(tab);
         lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
         refreshTab(tab);
         stateChanged.run();
@@ -2607,7 +2605,7 @@ final class EditorPanel extends ToolWindow {
       if (!superseded) pauseForSourceNavigation(generation);
       if (request.languageJump() && !request.applies()) return;
       var tab = createLocationTab(destination, loaded, superseded);
-      mountLocationTab(file, tab, superseded, () -> focusLocation(request, generation, tab));
+      mountLocationTab(tab, superseded, () -> focusLocation(request, generation, tab));
       if (request.recordHistory() && !superseded) recordLocation(location(current()));
       completeLocation(request, generation);
     }
@@ -2728,17 +2726,21 @@ final class EditorPanel extends ToolWindow {
             });
   }
 
-  /// Keeps the tab model and Swing tabs in lockstep before exposing the new selection.
-  private void mountLocationTab(Path file, Tab tab, boolean superseded, BooleanSupplier focus) {
+  private void mountLocationTab(Tab tab, boolean superseded, BooleanSupplier focus) {
     navigation.changeSelection(() -> {
-      openTabs.add(tab);
-      var path = fileName(file);
-      tabs.addTab(path, null, tab, path);
-      tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
+      appendTab(tab);
       if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
       refreshTab(tab);
       if (!superseded && focus.getAsBoolean()) FocusReturn.request(tab.editor.area());
     });
+  }
+
+  /// Adds to the source model before Swing can publish selection of the first tab.
+  private void appendTab(Tab tab) {
+    openTabs.add(tab);
+    var file = tab.editor.file();
+    tabs.addTab(SitePath.slashed(file), null, tab, file.toString());
+    tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
   }
 
   private void showEditorProblem(
@@ -3394,7 +3396,7 @@ final class EditorPanel extends ToolWindow {
       super(new TabLayout());
       this.editor = editor;
       buffer = new EditorBuffer(document, editor.area()::getText);
-      title = new TabTitle(editor.file().getFileName().toString());
+      title = new TabTitle(editor.file());
 
       var crumbRow = new StudioPanel(new BorderLayout());
       StudioTheme.bg(crumbRow, "surface-editor");
@@ -3499,6 +3501,8 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
+  /// Decorative header children leave mouse input and the path tooltip to the tabbed pane. A child
+  /// tooltip registers mouse listeners that would intercept presses before FlatLaf.
   private static final class TabTitle extends StudioPanel {
     private static final int GAP = StudioTheme.px("space-6");
 
@@ -3513,14 +3517,15 @@ final class EditorPanel extends ToolWindow {
 
     private final JLabel name;
 
-    TabTitle(String name) {
+    TabTitle(Path file) {
       setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
       setOpaque(false);
-      this.name = new JLabel(name);
-      this.name.setName("tabTitleName");
-      add(this.name);
+      getAccessibleContext().setAccessibleName(file.toString());
+      name = new JLabel(file.getFileName().toString());
+      name.setName("tabTitleName");
+      add(name);
       add(Box.createHorizontalStrut(GAP));
-      error.setToolTipText("Has errors");
+      error.getAccessibleContext().setAccessibleName("Has errors");
       add(error);
       dot.setName("unsavedDesignFile");
       add(dot);
@@ -3530,19 +3535,11 @@ final class EditorPanel extends ToolWindow {
       saving(false);
     }
 
-    /// Shows `label` and keeps `path` for hover and assistive technology, so a shortened label
-    /// never hides which file the tab holds.
-    void label(String label, String path) {
+    void label(String label) {
       if (!label.equals(name.getText())) {
         name.setText(label);
         revalidate();
       }
-      name.setToolTipText(path);
-      getAccessibleContext().setAccessibleName(path);
-    }
-
-    String label() {
-      return name.getText();
     }
 
     void mark(boolean unsaved, boolean hasErrors) {
@@ -3562,8 +3559,18 @@ final class EditorPanel extends ToolWindow {
     }
 
     private void describe() {
-      getAccessibleContext()
-          .setAccessibleDescription(saving.isVisible() ? "Saving design file" : description);
+      var status = saving.isVisible() ? "Saving design file" : description;
+      getAccessibleContext().setAccessibleDescription(status);
+      // Swing exposes its page, not the custom header, in the accessible tab list.
+      var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, this);
+      if (tabs == null) return;
+      int index = tabs.indexOfTabComponent(this);
+      if (index >= 0) {
+        tabs.getAccessibleContext()
+            .getAccessibleChild(index)
+            .getAccessibleContext()
+            .setAccessibleDescription(status);
+      }
     }
   }
 
@@ -3576,9 +3583,7 @@ final class EditorPanel extends ToolWindow {
       int depth = 1;
       int most = file.getNameCount();
       while (depth < most && sharesSuffix(file, files, depth)) depth++;
-      labels.add(
-          org.assemblyengine.studio.contracts.SitePath.slashed(
-              file.subpath(Math.max(0, most - depth), most)));
+      labels.add(SitePath.slashed(file.subpath(Math.max(0, most - depth), most)));
     }
     return labels;
   }
@@ -3600,8 +3605,7 @@ final class EditorPanel extends ToolWindow {
   private void relabelTabs() {
     var files = openTabs.stream().map(tab -> tab.editor.file()).toList();
     var labels = uniqueLabels(files);
-    for (int i = 0; i < openTabs.size(); i++)
-      openTabs.get(i).title.label(labels.get(i), files.get(i).toString());
+    for (int i = 0; i < openTabs.size(); i++) openTabs.get(i).title.label(labels.get(i));
   }
 
   private static final class Dot extends JComponent {
