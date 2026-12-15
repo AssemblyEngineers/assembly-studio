@@ -102,8 +102,8 @@ class ReviewComparisonTest {
     });
   }
 
-  /// B-1: cells that could not be read are said to be unread, never absent, and Retry reads today's
-  /// cells again. A side that has its cells offers no Retry.
+  /// A failed read leaves the current cells unknown and offers Retry. The comparison removes Retry
+  /// once it has read those cells.
   @Test
   void unreadCellsAreSaidAndRetryReadsThemAgain() throws Exception {
     var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
@@ -137,8 +137,7 @@ class ReviewComparisonTest {
     });
   }
 
-  /// B-5: a narrow side shows the whole changed area: the camera fits the side's own width, not a
-  /// view as wide as it is tall.
+  /// The camera uses each side's own aspect ratio so the whole changed area fits a narrow side.
   @Test
   void aNarrowSideFramesTheWholeChangedArea() throws Exception {
     onEdt(() -> {

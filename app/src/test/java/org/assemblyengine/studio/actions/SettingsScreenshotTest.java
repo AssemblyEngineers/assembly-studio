@@ -34,7 +34,7 @@ class SettingsScreenshotTest {
   @EnumSource(Theme.class)
   void everyPageAndEngineState(Theme theme) throws Exception {
     shoot(
-        "r9-settings-general",
+        "settings-general",
         theme,
         new Choice(null),
         SettingsDialog.Page.GENERAL,
@@ -64,7 +64,7 @@ class SettingsScreenshotTest {
     long_.override = true;
     long_.installed = Optional.of(FOUND);
     shoot(
-        "r13-settings-engine-default",
+        "settings-engine-default",
         theme,
         long_,
         SettingsDialog.Page.ENGINE,

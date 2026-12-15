@@ -972,7 +972,7 @@ public class View3dPaneTest {
   }
 
   @Test
-  void testSceneMeshesFollowTheHandOffLayout() {
+  void sceneMeshesUseDirectLittleEndianQuadBuffersAndSupplyBounds() {
     var scene = new TestScene();
     assertFalse(scene.meshes().isEmpty());
     for (var mesh : scene.meshes()) {

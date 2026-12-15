@@ -363,9 +363,8 @@ class FocusReturnRealTest {
     }
   }
 
-  /// Blind round ten, workflow 2: during an Area drawing the pointer's coordinates appear under the
-  /// canvas as it enters and go as it leaves for the prompt; the prompt stays where it is, so a
-  /// click aimed at Cancel lands on Cancel.
+  /// While drawing an area, coordinates appear when the pointer enters the canvas and clear when it
+  /// leaves. The prompt stays in place so the Cancel button remains under the pointer.
   @Test
   void thePromptStaysPutAsThePointersCoordinatesComeAndGo() throws Exception {
     var live = open(Theme.DARK);
@@ -419,7 +418,7 @@ class FocusReturnRealTest {
             assertEquals(
                 promptTop[0], promptTop(view), "The prompt moved when the coordinates came");
           });
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-prompt-pointer", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-prompt-pointer", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         var slice = preview.sliceView();
         slice.dispatchEvent(new MouseEvent(slice, MouseEvent.MOUSE_EXITED, 1, 0, -1, -1, 0, false));
@@ -455,7 +454,7 @@ class FocusReturnRealTest {
             owner.getAccessibleContext().getAccessibleName(),
             () -> describe(owner));
       });
-      ReviewScreenshotTest.shootEveryTheme("r12-focus-render-viewport", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-render-viewport", view, WINDOW);
     } finally {
       live.close();
     }
@@ -485,7 +484,7 @@ class FocusReturnRealTest {
         assertTrue(create.isVisible() && create.isEnabled() && create.isFocusable());
         assertSame(editor, window.getFocusOwner(), () -> describe(window.getFocusOwner()));
       });
-      ReviewScreenshotTest.shootEveryTheme("r12-focus-render-editor", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-render-editor", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> preview.setMode(ViewMode.PLAN));
       live.flush();
       SwingUtilities.invokeAndWait(() -> {
@@ -507,8 +506,8 @@ class FocusReturnRealTest {
     }
   }
 
-  /// Blind round ten, workflow 9: a Site tree row, clicked, shows its source in the editor and
-  /// keeps the keys on the row, for an open file and for one that opens; Enter goes to the source.
+  /// Clicking a Site tree row reveals its source and keeps keyboard focus on the row, even when
+  /// Studio must open the file. Enter moves focus to the editor.
   @Test
   void aSiteTreeRowKeepsTheKeysUntilEnter() throws Exception {
     var live = open(Theme.DARK);
@@ -544,7 +543,7 @@ class FocusReturnRealTest {
       live.flush();
       SwingUtilities.invokeAndWait(
           () -> assertSame(tree, window.getFocusOwner(), () -> describe(window.getFocusOwner())));
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-site-row", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-site-row", view, WINDOW);
 
       // A file not yet open opens in its own tab, and the keys stay on the row.
       var siteFile = edt(() -> SiteTreeTest.path(tree, "file:site.ae"));
@@ -648,7 +647,7 @@ class FocusReturnRealTest {
       live.flush();
       SwingUtilities.invokeAndWait(
           () -> assertSame(editor, window.getFocusOwner(), () -> describe(window.getFocusOwner())));
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-banner-reloaded", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-banner-reloaded", view, WINDOW);
 
       // Keep my version, by click.
       var keep = changedOnDisk(live, original, "\n# typed again\n", "\n# outside two\n", "Keep");
@@ -680,7 +679,7 @@ class FocusReturnRealTest {
         assertNull(named(view, "editorDiskChanged"));
         assertSame(editor, window.getFocusOwner(), () -> describe(window.getFocusOwner()));
       });
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-banner-kept", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-banner-kept", view, WINDOW);
     } finally {
       live.close();
     }
@@ -730,21 +729,21 @@ class FocusReturnRealTest {
       live.flush();
       SwingUtilities.invokeAndWait(
           () -> assertSame(editor, window.getFocusOwner(), () -> describe(window.getFocusOwner())));
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-notice-undo", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-notice-undo", view, WINDOW);
     } finally {
       live.close();
     }
   }
 
-  /// R10-11: Solve grade, clicked while the builder is in the editor, starts the solve and focus
-  /// stays in the editor for as long as the run widget changes, never Find action.
+  /// Starting a solve from the run control leaves focus with the editor through run status changes
+  /// when the editor had focus at activation.
   @Test
   void startingASolveLeavesFocusWhereItWas() throws Exception {
     var live = open(Theme.DARK);
     var view = live.view();
     try {
       observeSolve(live, solveButton(view), live.editor(), SolveActivation.CLICK);
-      ReviewScreenshotTest.shootEveryTheme("r11-focus-solve-started", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("focus-solve-started", view, WINDOW);
     } finally {
       live.close();
     }

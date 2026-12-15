@@ -2,16 +2,22 @@ package org.assemblyengine.studio.view3d;
 
 import java.util.List;
 
-/// What the 3D view draws: an atlas and the meshes of the tiles in view.
+/// Supplies the atlas and meshes for the tiles in view.
 ///
-/// The view reads the source on its render thread, never on the event thread, and a source may
-/// change from any thread.
+/// The renderer reads the source on its render thread. The event thread can read published
+/// snapshots such as [#meshes()] and status such as [#designCells()] while updates are in progress.
 public interface SceneSource {
   /// The texture atlas, or null while there is none.
   TextureAtlas atlas();
 
-  /// The tiles to draw. The renderer compares them with the ones it has by key, uploads new or
-  /// replaced ones and frees the ones that are gone.
+  /// Returns the published world mesh snapshot without blocking or building meshes. A caller can
+  /// capture the list reference on the event thread and sample its geometry on a worker.
+  ///
+  /// Publish replacement lists safely across threads. The list and its meshes, including vertex
+  /// buffers, must remain unchanged after publication because readers can retain an old snapshot.
+  /// The same list reference identifies the same snapshot. A new list can contain the same meshes.
+  ///
+  /// The renderer uses tile keys to decide which meshes to upload or free.
   List<TileMesh> meshes();
 
   /// The tiles of the design layer, drawn over the world with their marks. None by default.
@@ -56,6 +62,6 @@ public interface SceneSource {
     return true;
   }
 
-  /// Calls the listener, off the event thread, whenever the meshes or the atlas change.
+  /// Registers a listener for scene updates. It can run on the event thread or a background thread.
   void onChange(Runnable listener);
 }

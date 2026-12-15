@@ -41,8 +41,8 @@ class PaneLayoutTest {
     assertEquals(false, PaneLayout.compact(1260, 284, 0, false));
   }
 
-  /// The redesign's regions: one task slot on the left in the rail's order, Run and Findings in the
-  /// drawer, and nothing on the right until a pin or contribution claims it.
+  /// Task panes share the left slot in rail order. Run and Findings share the drawer. The right
+  /// starts empty so a pin or extension can use it.
   @Test
   void builtInPanesUseTheTaskSlotAndDrawer() {
     var registry = new PaneRegistry();

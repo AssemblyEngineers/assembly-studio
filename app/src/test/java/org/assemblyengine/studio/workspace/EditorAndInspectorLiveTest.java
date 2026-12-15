@@ -45,7 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /// Exercises Inspector help and the drawing-to-source path with the real engine and Earthworks.
-class R10EditorLiveTest {
+class EditorAndInspectorLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final int GRADE_CARET = 8;
   private static final int PLAN_LAYER = -56;
@@ -140,7 +140,7 @@ class R10EditorLiveTest {
         60);
     SwingUtilities.invokeAndWait(() -> clickPlanCell(view, 9, 9));
     awaitCheckedLevel(view);
-    ReviewScreenshotTest.shootEveryTheme("r10-source-change-pad-level-checked", view, WINDOW);
+    ReviewScreenshotTest.shootEveryTheme("source-change-pad-level-checked", view, WINDOW);
     SwingUtilities.invokeAndWait(() -> {
       assertNull(view.unavailableReason("tools.commit"));
       view.run("tools.commit");
@@ -259,7 +259,7 @@ class R10EditorLiveTest {
         assertEquals(placed[2], bounds(view.view3dPane(), view), "the preview stays put");
         assertEquals(previewMinimum, previewSlot(view).getMinimumSize().width);
       });
-      ReviewScreenshotTest.shoot("r10-caret-outside-elements", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("caret-outside-elements", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> source.setCaretPosition(8));
       awaitPublished(
           () -> "Solve grade".equals(solve.getText()),
@@ -306,7 +306,7 @@ class R10EditorLiveTest {
             help.getHeight() >= 2 * metrics.getHeight(), "The help wraps: " + help.getBounds());
         assertTrue(help.getWidth() <= help.getParent().getWidth());
       });
-      ReviewScreenshotTest.shoot("r10-bowl-floor-not-set-help", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("bowl-floor-not-set-help", theme, view, WINDOW);
     } finally {
       live.close();
     }

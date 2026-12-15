@@ -95,7 +95,8 @@ final class ProposalController implements AutoCloseable {
   static final String REVIEW_FILES = "proposal.review-files";
   static final String ACCEPT = "proposal.accept";
 
-  /// The comparison's own commands, which the keyboard plan names apart from the proposal's.
+  /// The comparison has its own action IDs so commands for a selected change stay distinct from
+  /// commands for the whole proposal.
   static final String ACCEPT_CHANGE = "review.accept-change";
 
   static final String REJECT_CHANGE = "review.reject-change";

@@ -43,9 +43,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// Round 10, Review: a solve that Review no longer shows never holds Solve back. The real workspace
-/// against the real engine and the real Earthworks module.
-class R10ReviewLiveTest {
+/// Exercises solve and checkpoint review against Engine and Earthworks. Only the current Review
+/// result governs Solve availability, and checkpoint changes preserve existing elements on undo.
+class SolveAndCheckpointReviewLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String CANCEL_SOLVE = "solve.cancel";
@@ -296,7 +296,7 @@ class R10ReviewLiveTest {
           view.unavailableReason(CANCEL_TOOL_JOB));
       return null;
     });
-    ReviewScreenshotTest.shoot("r10-solve-waits-for-check", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("solve-waits-for-check", theme, view, WINDOW);
     hold.run();
     // Once the solve really starts the strip shows, drawing says a job runs, and Cancel tool job
     // is available, until the result opens in Review.
@@ -472,9 +472,8 @@ class R10ReviewLiveTest {
     }
   }
 
-  /// B-2 as seen live: once Review says "Solve again" the builder solves again while the
-  /// out-of-date result is still in Review. The new result takes its place, so Reject leaves no
-  /// result waiting unseen and Solve runs again.
+  /// Solve again replaces the outdated result still in Review. Reject clears the replacement and
+  /// leaves Solve ready for the next run.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void solvingAgainReplacesTheOutOfDateResult(Theme theme) throws Exception {
@@ -502,15 +501,15 @@ class R10ReviewLiveTest {
         () ->
             edt(() -> "Review the proposed solution first.".equals(view.unavailableReason(SOLVE))),
         () -> "Solve did not wait for Review: " + edt(() -> view.unavailableReason(SOLVE)));
-    ReviewScreenshotTest.shoot("r10-solve-replaced", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("solve-replaced", theme, view, WINDOW);
 
     runWhenAvailable(ProposalController.REJECT);
     await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
     assertSolveRunsAgain();
   }
 
-  /// C-1 and C-2: while a new engine starts, the chip keeps the chosen snapshot, the Site tree
-  /// keeps the design's element rows, and the preview does not blame an edit for old cells.
+  /// During engine startup the snapshot chip and Site tree retain the last known selection and
+  /// elements. The preview attributes the wait to startup because the design is unchanged.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void anEngineThatIsStartingKeepsTheSnapshotAndTheElements(Theme theme) throws Exception {
@@ -543,7 +542,7 @@ class R10ReviewLiveTest {
     for (var text : edt(this::labels))
       assertFalse(
           text.contains("before your last change"), "the engine switch is no edit: " + text);
-    ReviewScreenshotTest.shoot("r10-engine-starting", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("engine-starting-with-snapshot", theme, view, WINDOW);
   }
 
   private List<String> treeRows() {
@@ -619,10 +618,9 @@ class R10ReviewLiveTest {
     assertArrayEquals(before, Files.readAllBytes(solved), "the waiting accept never ran");
   }
 
-  /// B-3: a read of the agent's saved files that failed is asked again by Refresh review. The
-  /// builder types during the turn, so Review reads the agent's saved files with an engine of its
-  /// own. That engine never answers the first time, as a stalled one does, and the read times out;
-  /// once engines answer again, Refresh review reads the files and lists the changes.
+  /// When the editor has unsaved changes, Review uses a separate engine to read the agent's saved
+  /// files. If that engine stalls, Refresh review retries the read so Review can list the changes
+  /// once an engine responds.
   @Test
   void refreshReviewRetriesAFailedReadOfTheAgentsSavedFiles() throws Exception {
     var stall = temporary.resolve("stall");

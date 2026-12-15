@@ -34,9 +34,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// The polish fixes of round six, each against the real workspace and the integration runtime's
-/// engine, since a component alone passed these before the installed app did.
-class R6PolishLiveTest {
+/// Exercises startup, loading cancellation and editing with Engine. The mounted workspace shows the
+/// active loading state and keeps the user's caret and preview framing through review and undo.
+class WorkspaceStartupAndReviewLiveTest {
   @TempDir Path temporary;
   private WorkspaceView view;
   private Path site;

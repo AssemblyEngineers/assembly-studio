@@ -2,10 +2,9 @@ package org.assemblyengine.studio.workspace;
 
 import javax.swing.JComponent;
 
-/// The built-in panes in the redesigned regions. The left is one task slot that the rail switches:
-/// Site, Inspector, Plan, Review, Agent and Annotations, in the rail's order. Run and Findings
-/// share the drawer under the editor and the preview. The right holds only a deliberate pin or an
-/// extension's pane, so it starts empty.
+/// The rail switches the left task slot among Site, Inspector, Plan, Review, Agent and Annotations,
+/// in that order. Run and Findings share the drawer below the editor and preview. The right starts
+/// empty so it is available for a pane the user pins or an extension contributes.
 final class WorkspacePanes {
   private WorkspacePanes() {}
 

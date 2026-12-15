@@ -350,7 +350,7 @@ class AgentChangesReviewTest {
     var open = button("proposal.open-conflicting-file");
     assertTrue(ui(() -> open.isVisible() && open.isEnabled() && open.isFocusable()));
     ReviewScreenshotTest.shoot(
-        "r9-agent-edit-conflict", theme, view, new java.awt.Dimension(1440, 900));
+        "agent-edit-conflict", theme, view, new java.awt.Dimension(1440, 900));
     assertTrue(
         ui(() ->
             DockAreaTest.boundsIn(note, view).getMaxY()
@@ -363,8 +363,8 @@ class AgentChangesReviewTest {
     assertEquals(MOVED, read("gate.ae"));
   }
 
-  /// B-1: when today's cells cannot be read, the After view says so and Retry, through Refresh
-  /// review, reads them again. The Before view keeps the checkpoint's cells.
+  /// If the current cells cannot be read, After reports the failure and Retry refreshes Review.
+  /// Before keeps the checkpoint's cells throughout.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void cellsThatCouldNotBeReadAreSaidAndRetryReadsThem(Theme theme) throws Exception {
@@ -390,7 +390,7 @@ class AgentChangesReviewTest {
         ui(() ->
             showsText(view, "Studio couldn’t read the cells for this comparison. No answer.")));
     ReviewScreenshotTest.shoot(
-        "r10-review-cells-unread", theme, view, new java.awt.Dimension(1440, 900));
+        "review-cells-unread", theme, view, new java.awt.Dimension(1440, 900));
 
     failing.set(false);
     var retry = (AbstractButton) ui(() -> ExtensionUiFixture.named(view, "reviewCellsRetry"));
@@ -818,10 +818,9 @@ class AgentChangesReviewTest {
         .toList();
   }
 
-  // Plant: an answer that arrives after Keep closed Review but before it saved the list is
-  // dropped, and the Undo reopens Review with no changes listed. R10ReviewLiveTest met this
-  // against the real engine. The count pins the window: if the answer ever came another way,
-  // this would fail rather than pass by that other way.
+  // Keep closes Review before saving its change list. An answer delivered during that interval
+  // must still appear when Undo reopens Review. Count answers received during closing to verify
+  // the test exercises that ordering.
   @Test
   void anAnswerArrivingWhileKeepClosesReviewIsListedWhenItIsUndone() throws Exception {
     selectTheArea();

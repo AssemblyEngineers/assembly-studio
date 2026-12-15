@@ -45,10 +45,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// Round 11, state in one place: what a surface shows follows its source while the engine starts,
-/// after a solve, after an outside reload and as soon as the design changes under a Review. The
-/// real workspace against the real engine and the Earthworks fixture.
-class R11StateLiveTest {
+/// Exercises the workspace with Engine and Earthworks. Selection, solve controls and the preview
+/// retain their context across engine startup and external edits. Reopening a site restores its
+/// saved window bounds.
+class WorkspaceStateRestorationLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String OUT_OF_DATE = "The design changed after this solve. Solve again.";
@@ -160,9 +160,8 @@ class R11StateLiveTest {
     });
   }
 
-  /// R10-10 and R10-4: an engine that starts with the caret inside grade keeps grade: the
-  /// breadcrumb names it, the Inspector says its details are loading, and the run widget stays in
-  /// its place, disabled, saying the engine is starting.
+  /// The element at the caret stays selected during engine startup. The breadcrumb names it,
+  /// Inspector reports that its details are loading, and the disabled run control stays in place.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void anEngineThatStartsKeepsTheElementAtTheCaretAndTheRunWidget(Theme theme) throws Exception {
@@ -207,14 +206,14 @@ class R11StateLiveTest {
             solve.getAccessibleContext().getAccessibleName().contains("The engine is starting."));
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
-      ReviewScreenshotTest.shoot("r11-engine-starting-element", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("engine-starting-with-selected-element", theme, view, WINDOW);
     } finally {
       live.close();
     }
   }
 
-  /// R10-4: a landform has no solve of its own; the run widget stays where it was, disabled, and
-  /// names the element that solves it, as the preview does.
+  /// A landform uses another element's solve. Its run control stays in place and is disabled, and
+  /// both the control and preview name the element that solves it.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aLandformKeepsTheRunWidgetAndNamesItsSolver(Theme theme) throws Exception {
@@ -239,7 +238,7 @@ class R11StateLiveTest {
             "Solve. berm is solved with grade.", solve.getAccessibleContext().getAccessibleName());
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
-      ReviewScreenshotTest.shoot("r11-landform-run-widget", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("landform-run-widget", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -248,7 +247,7 @@ class R11StateLiveTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void indentedDeclarationsLoadInTheInspectorAndReview(Theme theme) throws Exception {
-    var live = open(theme, R11StateLiveTest::indentedDeclarations, false);
+    var live = open(theme, WorkspaceStateRestorationLiveTest::indentedDeclarations, false);
     var view = live.view();
     var inspector = view.elementInspector();
     try {
@@ -292,7 +291,7 @@ class R11StateLiveTest {
                   + edt(solve::getToolTipText)
                   + "; findings: "
                   + live.engine().diagnostics());
-      ReviewScreenshotTest.shoot("r12-indented-landform-inspector", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("indented-landform-inspector", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -323,9 +322,8 @@ class R11StateLiveTest {
         """;
   }
 
-  /// R10-5 and R10-12: with the caret outside every element, a change written outside Studio
-  /// reloads the file and the split stays where it was; the preview's sentence speaks of the design
-  /// it shows, which has a solved result, not of a solve that was never made.
+  /// With the caret outside every element, reloading a change from disk preserves the split. The
+  /// preview describes the solved result it still shows.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void anOutsideReloadKeepsTheSplitAndThePreviewSpeaksOfTheShownDesign(Theme theme)
@@ -363,7 +361,7 @@ class R11StateLiveTest {
             };
           });
       assertFalse(edt(() -> texts(view.view3dPane()).contains("Solve to make cells.")));
-      ReviewScreenshotTest.shoot("r11-caret-outside-solved-design", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("caret-outside-solved-design", theme, view, WINDOW);
 
       var grade = live.site().resolve("grade.ae");
       var engine = live.engine();
@@ -390,7 +388,7 @@ class R11StateLiveTest {
         assertEquals(placed[0], bounds(view.editorPanel(), view), "the editor stays put");
         assertEquals(placed[1], bounds(view.view3dPane(), view), "the preview stays put");
       });
-      ReviewScreenshotTest.shoot("r11-outside-reload-split", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("external-reload-preserves-split", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -409,8 +407,8 @@ class R11StateLiveTest {
                 .strip());
   }
 
-  /// R10-9: Review says it is out of date as soon as the design changes after the solve, before
-  /// Accept is pressed, and offers Solve, which replaces the out-of-date result.
+  /// A design edit makes Review show that its solve is out of date before the user presses Accept.
+  /// Solve is available to replace the outdated result.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void reviewSaysItIsOutOfDateAsSoonAsTheDesignChanges(Theme theme) throws Exception {
@@ -420,14 +418,14 @@ class R11StateLiveTest {
       var source = live.source();
       openReviewForPadEdit(live, source);
       editWhileReviewIsOpen(view, source);
-      ReviewScreenshotTest.shoot("r11-review-out-of-date", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("solve-review-out-of-date", theme, view, WINDOW);
 
       // The banner's Solve runs what the run widget runs, once the module offers it again.
       awaitReviewSolve(view);
-      ReviewScreenshotTest.shoot("r11-review-out-of-date-solve-ready", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("solve-review-out-of-date-solve-ready", theme, view, WINDOW);
       var clicks = new AtomicInteger();
       ReviewScreenshotTest.shoot(
-          "r11-review-out-of-date-reloading",
+          "solve-review-out-of-date-reloading",
           theme,
           view,
           WINDOW,
@@ -565,7 +563,7 @@ class R11StateLiveTest {
         assertEquals("Solve", solve.getText());
         assertFalse(solve.isEnabled());
       });
-      ReviewScreenshotTest.shoot("r11-solve-never-selected", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("solve-no-element-selected", theme, view, WINDOW);
 
       SwingUtilities.invokeAndWait(() -> {
         live.window().grant(source);
@@ -601,7 +599,7 @@ class R11StateLiveTest {
             solve.getAccessibleContext().getAccessibleName());
         assertEquals(placed.getLocation(), place(view, solve).getLocation());
       });
-      ReviewScreenshotTest.shoot("r11-solve-last-element", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("solve-last-selected-element", theme, view, WINDOW);
 
       SwingUtilities.invokeAndWait(() -> {
         solve.doClick(0);
@@ -622,7 +620,7 @@ class R11StateLiveTest {
         assertEquals("grade", view.selectedElementForTest());
         assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
       });
-      ReviewScreenshotTest.shoot("r11-solve-last-element-solved", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("last-selected-element-solved", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> assertSolvePreviewReady(view));
     } finally {
       live.close();

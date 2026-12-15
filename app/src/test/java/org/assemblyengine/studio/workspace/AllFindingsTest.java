@@ -368,7 +368,7 @@ class AllFindingsTest {
         assertEquals(StudioTheme.color("text-primary"), heading.getForeground());
         surface.setSize(surface.getPreferredSize());
         layout(surface);
-        assertDoesNotThrow(() -> screenshot(surface, "r13-findings-switched-" + theme.id()));
+        assertDoesNotThrow(() -> screenshot(surface, "findings-switched-" + theme.id()));
       } finally {
         surface.removeNotify();
       }

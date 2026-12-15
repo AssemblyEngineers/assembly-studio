@@ -98,7 +98,7 @@ class PlanPaneTest {
         pane.showMaterial();
         return null;
       });
-      capture(pane, 240, 540, "r13-plan-material-" + theme.id());
+      capture(pane, 240, 540, "staged-plan-material-" + theme.id());
       edt(() -> {
         var table = (javax.swing.JTable) find(pane, "planMaterialBlocks");
         assertEquals(2, table.getRowCount());

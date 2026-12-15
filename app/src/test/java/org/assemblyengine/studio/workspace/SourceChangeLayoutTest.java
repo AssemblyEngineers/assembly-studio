@@ -79,10 +79,10 @@ class SourceChangeLayoutTest {
       assertEquals(INITIAL_CARET, change.source().getCaretPosition());
       assertRevealOffered(change, "Changed →");
     });
-    ReviewScreenshotTest.shoot("r10-source-change-wide-offscreen", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("source-change-wide-offscreen", theme, view, WINDOW);
     SwingUtilities.invokeAndWait(() -> clickMarker(change));
     SwingUtilities.invokeAndWait(() -> assertStartAndWrapOffer(change));
-    ReviewScreenshotTest.shoot("r10-source-change-wide-start", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("source-change-wide-start", theme, view, WINDOW);
     SwingUtilities.invokeAndWait(() -> clickMarker(change));
     awaitState(change::wholeChangeVisible, "the wrapped change to be fully visible");
     SwingUtilities.invokeAndWait(() -> {
@@ -91,7 +91,7 @@ class SourceChangeLayoutTest {
     });
     StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
     assertTrue(new StudioPreferences(preferencesFile()).sourceSoftWrap(root));
-    ReviewScreenshotTest.shoot("r10-source-change-wide-wrapped", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("source-change-wide-wrapped", theme, view, WINDOW);
   }
 
   @ParameterizedTest
@@ -112,12 +112,12 @@ class SourceChangeLayoutTest {
       assertFalse(viewport.getViewRect().contains(change.span()), "The rest runs past the editor");
       assertRevealOffered(change, "Changed ↓");
     });
-    ReviewScreenshotTest.shoot("r11-source-change-wrapped-offscreen", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("source-change-wrapped-offscreen", theme, view, WINDOW);
     SwingUtilities.invokeAndWait(() -> {
       clickMarker(change);
       assertChangeRevealed(change);
     });
-    ReviewScreenshotTest.shoot("r11-source-change-wrapped-shown", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("source-change-wrapped-shown", theme, view, WINDOW);
   }
 
   private Path open(Theme theme, int precedingNotes) throws Exception {

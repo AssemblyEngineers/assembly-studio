@@ -193,8 +193,8 @@ class FieldSourceRealTest {
     return null;
   }
 
-  /// R9-2 and R9-3: Area 1's refused X sits under Area 1, above Area 2, and Escape gives back the
-  /// value the design holds and clears the refusal, writing nothing.
+  /// A refused coordinate appears under its own area, above the next area. Escape clears the
+  /// refusal and restores the design value without writing the file.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aRefusedNumberSitsUnderItsRowAndEscapeGivesBackTheDesignValue(Theme theme) throws Exception {
@@ -229,14 +229,14 @@ class FieldSourceRealTest {
             SwingUtilities.isDescendingFrom(number, own),
             "The validation message belongs to Area 1's coordinate field");
       });
-      ReviewScreenshotTest.shoot("r10-refusal-under-its-row", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("refusal-under-its-row", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         live.window().pressEscape(field);
         assertEquals("10", field.getText(), "Escape gives back the design's value");
         var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
         assertNull(number.invalidMessage(), "The refusal no longer applies");
       });
-      ReviewScreenshotTest.shoot("r10-refusal-escaped", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("refusal-cleared-with-escape", theme, view, WINDOW);
       assertEquals(before, live.source(), "Neither the refusal nor Escape edits the buffer.");
       assertEquals(saved, Files.readString(grade), "Neither the refusal nor Escape writes.");
     } finally {
@@ -276,7 +276,7 @@ class FieldSourceRealTest {
                 "An override keeps its field in the section's column");
             return beside(view, "field-cut_slope");
           });
-      ReviewScreenshotTest.shoot("r10-slopes-override", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("slopes-override", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> reset.doClick(0));
       awaitResetStatus(view);
       assertEquals(
@@ -295,7 +295,7 @@ class FieldSourceRealTest {
         assertEquals(overridden, beside(view, "field-cut_slope"), "Labels keep their place");
         assertEquals(overridden, beside(view, "field-fill_slope"), "Labels keep their place");
       });
-      ReviewScreenshotTest.shoot("r10-slopes-site-value", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("slopes-site-value", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -343,7 +343,7 @@ class FieldSourceRealTest {
                 <= SwingUtilities.convertPoint(note, 0, 0, inspector).y,
             "The note is under the field");
       });
-      ReviewScreenshotTest.shoot("r10-level-unchecked", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("level-unchecked", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         checked[0] = true;
         earthworks(view).refreshActionAvailability();
@@ -371,9 +371,9 @@ class FieldSourceRealTest {
       assertCanvasKeepsFocusAfterPromptCancel(live, preview);
       assertEscapeReturnsToTheEditedField(live, preview);
       assertEscapeKeepsFocusOnTheSlider(live, preview);
-      ReviewScreenshotTest.shoot("r10-drawing-escaped-from-slider", theme, live.view(), WINDOW);
+      ReviewScreenshotTest.shoot("drawing-cancelled-from-slider", theme, live.view(), WINDOW);
       assertEscapeClearsGripFocus(live, preview);
-      ReviewScreenshotTest.shoot("r10-drawing-escaped-no-grip", theme, live.view(), WINDOW);
+      ReviewScreenshotTest.shoot("drawing-cancelled-no-grip", theme, live.view(), WINDOW);
     } finally {
       live.close();
     }

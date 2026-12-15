@@ -13,8 +13,8 @@ import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.junit.jupiter.api.Test;
 
-/// The audited Snowfield operation: a 27-cell plan applied in stages of 10, 10 and 7 as r-1, r-2
-/// and r-3, then rolled back. The review of a rollback names every receipt it reverses.
+/// The Snowfield fixture records a 27-cell plan applied in stages of 10, 10 and 7 under receipts
+/// `r-1`, `r-2` and `r-3`. Rollback review names every receipt it reverses.
 class RollbackScopeTest {
   private static final String PLAN = "p-3e1954c11ad51d97";
   private static final Map<String, Long> CELLS =

@@ -402,7 +402,7 @@ class WorkspaceToolbarTest {
     }
   }
 
-  /// C-1: while the engine starts, the chip says the snapshot is loading.
+  /// Until the engine reports a snapshot, the chip shows that the snapshot is loading.
   @Test
   void theSnapshotChipSaysLoadingWhileTheEngineStarts() throws Exception {
     for (var theme : Theme.values()) {
@@ -432,7 +432,7 @@ class WorkspaceToolbarTest {
             return toolbar;
           });
       ReviewScreenshotTest.shoot(
-          "r10-snapshot-loading", theme, bar, new Dimension(720, bar.getHeight()));
+          "snapshot-loading", theme, bar, new Dimension(720, bar.getHeight()));
     }
   }
 
@@ -468,7 +468,7 @@ class WorkspaceToolbarTest {
                             : null;
                       }
                     });
-            // C-1: while the engine starts with no snapshot known yet, the chip says it is
+            // While the engine starts with no snapshot known yet, the chip says it is
             // loading, not that nothing was chosen.
             toolbar.snapshot(null, null, true, true);
             var anchor = button(toolbar, "workspaceSnapshot");

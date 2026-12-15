@@ -330,7 +330,7 @@ class ApplyDryRunPanelTest {
           StudioTheme.install(theme);
           StudioTheme.refreshTree(p);
           settle(p);
-          paint(p, "r13-apply-dry-run-offline-" + theme.id());
+          paint(p, "apply-dry-run-offline-" + theme.id());
         }
         var retry = button(p, "Run");
         assertTrue(retry.isEnabled());

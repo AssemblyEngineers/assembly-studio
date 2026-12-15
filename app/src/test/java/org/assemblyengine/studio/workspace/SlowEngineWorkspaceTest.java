@@ -39,7 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// Runs on a copied Earthworks site using the real engine behind a proxy that holds its initialize
 /// reply until the test drops `release-initialize` in the site. The engine client's deadlines run
 /// on a [ManualEngineTimer], so the test reaches ninety seconds without waiting for them. The proxy
-/// writes its own PID followed by the engine PID to `r8-engine-pids` in the site.
+/// writes its own PID followed by the engine PID to `slow-engine-pids` in the site.
 class SlowEngineWorkspaceTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final Dimension COMPACT = new Dimension(960, 640);
@@ -100,7 +100,7 @@ class SlowEngineWorkspaceTest {
     assertEquals(LanguageServer.State.RELOADING, session.state());
     assertEquals("Starting slowly", edt(() -> engineState(settings)));
     ReviewScreenshotTest.shootEveryTheme(
-        "r9-engine-settings-starting-slowly", settings, new Dimension(640, 420));
+        "engine-settings-starting-slowly", settings, new Dimension(640, 420));
     return generation;
   }
 
@@ -118,8 +118,8 @@ class SlowEngineWorkspaceTest {
           ((AbstractButton) visibleNamed(view.statusBar(), "engineStatus")).getText());
       return null;
     });
-    ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting", view, WINDOW);
-    ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting-compact", view, COMPACT);
+    ReviewScreenshotTest.shootEveryTheme("engine-waiting", view, WINDOW);
+    ReviewScreenshotTest.shootEveryTheme("engine-waiting-compact", view, COMPACT);
     edt(() -> {
       var link = assertButton(button(view.view3dPane(), "engine.details"));
       assertEquals("Engine is starting slowly", link.getText());
@@ -150,7 +150,7 @@ class SlowEngineWorkspaceTest {
     assertFalse(session.startingSlowly());
     assertNull(edt(() -> button(view.editorPanel(), "engine.keep-waiting")));
     assertEquals("Ready", edt(() -> engineState(settings)));
-    ReviewScreenshotTest.shootEveryTheme("r8-engine-ready", view, WINDOW);
+    ReviewScreenshotTest.shootEveryTheme("engine-ready", view, WINDOW);
     SwingUtilities.invokeAndWait(() -> view.run("language.disconnect"));
     await(() -> !session.connected(), 10);
     assertEquals("Stopped", edt(() -> engineState(settings)));
@@ -172,7 +172,7 @@ class SlowEngineWorkspaceTest {
             os.execv(real, [real] + args)
 
         child = subprocess.Popen([real] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        with open("r8-engine-pids", "w") as pids:
+        with open("slow-engine-pids", "w") as pids:
             pids.write(f"{os.getpid()} {child.pid}\\n")
         slow_ids = set()
         lock = threading.Lock()
@@ -249,7 +249,7 @@ class SlowEngineWorkspaceTest {
           "Engine is starting slowly",
           ((AbstractButton) visibleNamed(workspace.view().statusBar(), "engineStatus")).getText());
     });
-    ReviewScreenshotTest.shoot("r8-engine-keep-waiting", Theme.DARK, workspace.view(), COMPACT);
+    ReviewScreenshotTest.shoot("engine-keep-waiting", Theme.DARK, workspace.view(), COMPACT);
   }
 
   private void stopEngine(Workspace stop, ManualEngineTimer clock) throws Exception {
@@ -267,7 +267,7 @@ class SlowEngineWorkspaceTest {
     await(() -> !proxy.isAlive() && !engine.isAlive(), 10);
     assertFalse(stop.session().connected());
     assertFalse(stop.session().startingSlowly());
-    ReviewScreenshotTest.shoot("r8-engine-stopped", Theme.DARK, stop.view(), WINDOW);
+    ReviewScreenshotTest.shoot("engine-stopped", Theme.DARK, stop.view(), WINDOW);
   }
 
   private static void close(Workspace workspace, ManualEngineTimer clock) throws Exception {
@@ -282,7 +282,7 @@ class SlowEngineWorkspaceTest {
   }
 
   private static List<ProcessHandle> processes(Workspace workspace) throws Exception {
-    var pids = workspace.site().resolve("r8-engine-pids");
+    var pids = workspace.site().resolve("slow-engine-pids");
     if (!Files.isRegularFile(pids)) return List.of();
     return Arrays.stream(Files.readString(pids).strip().split(" "))
         .map(Long::parseLong)

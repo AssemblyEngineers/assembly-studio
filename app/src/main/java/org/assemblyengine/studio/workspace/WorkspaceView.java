@@ -5036,8 +5036,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
       };
 
-  /// Escape that nothing inside a drawer pane wanted, such as a filter's own clearing, returns the
-  /// keys to the work. The drawer stays open, since the keyboard plan unwinds focus before space.
+  /// A control in the drawer can handle Escape first, for example to clear its filter. Otherwise
+  /// focus returns to the last editor or preview pane, with the editor as a fallback. The drawer
+  /// stays open.
   private void returnFromDrawerOnEscape(PaneRegistry registry) {
     KeyboardFocusManager.getCurrentKeyboardFocusManager()
         .addPropertyChangeListener("permanentFocusOwner", noteWorkFocus);

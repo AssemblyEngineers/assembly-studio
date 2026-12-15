@@ -10,15 +10,11 @@ import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Assumptions;
 
-/// The saved real-world test data is kept outside the checkout and scratch worktrees.
-///
-/// Two kinds of file are in it. The asset archive and the scene tiles are made by the pinned
-/// Engine, and the Gradle tasks `prepareRealTerrainAssets` and `prepareRealTerrainTiles` make them
-/// before the tests run. The sites and their snapshots are captures of a world that a server gave
-/// once, and nothing here can make them again. A test that needs a capture that is not there fails,
-/// and says which files are missing and what to do. On a machine that cannot have the captures the
-/// build is told so, with `-PrealTerrain=absent` or `AE_REAL_TERRAIN=absent`, and the test is then
-/// skipped, and the run lists it when it ends.
+/// Terrain tests read saved sites and snapshots from the fixture cache. The captures are inputs to
+/// the build. The `prepareRealTerrainAssets` and `prepareRealTerrainTiles` tasks use the pinned
+/// Engine to build the asset archive and scene tiles. Tests report missing captures and how to
+/// restore them. With `-PrealTerrain=absent` or `AE_REAL_TERRAIN=absent`, the build instead lists
+/// the skipped tests at the end of the run.
 public final class RealTerrainFixture {
   /// The capture of 100 by 100 chunks: a list of sixteen snapshots, by its digest.
   public static final String REGION_SNAPSHOT =

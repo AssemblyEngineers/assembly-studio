@@ -42,10 +42,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// Round 7, words that know the state: the real workspace against the real engine says the same
-/// thing on every surface as the design goes from solved to needing a solve to a Review to a source
-/// that does not compile and back.
-class R7WordsLiveTest {
+/// With Engine running, workspace surfaces report consistent design status through a solve, a new
+/// edit, Review, a failed design check and recovery.
+class WorkspaceDesignStatusLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   @TempDir Path temporary;
 
@@ -135,7 +134,7 @@ class R7WordsLiveTest {
       assertEquals("grade.ae", solved.tree().replace(", unsaved changes", ""), solved.toString());
       assertTrue(solved.run().startsWith("Solved"), solved.toString());
       assertTrue(solved.lastCheck().endsWith("no findings"), solved.toString());
-      ReviewScreenshotTest.shoot("r7-words-solved", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-solved", theme, view, WINDOW);
       return edt(() -> DockAreaTest.boundsIn(view.editorPanel(), view).width);
     }
 
@@ -152,7 +151,7 @@ class R7WordsLiveTest {
       var recovery = (JButton) edt(() -> button(view.view3dPane(), "Show nearest design layer"));
       assertNotNull(recovery, "The empty layer offers a jump to occupied cells");
       assertEquals("view.nearest-design-layer", recovery.getClientProperty("studio.actionId"));
-      ReviewScreenshotTest.shoot("r9-current-empty-layer-preview-focus", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("current-empty-layer-preview-focus", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         Tabs.focusUnderline(view.view3dPane().paneHeader(), false);
         view.view3dPane().sliceView().setLayerY(-60);
@@ -190,7 +189,7 @@ class R7WordsLiveTest {
             line.toLowerCase(Locale.ROOT).contains("finding")
                 && !line.toLowerCase(Locale.ROOT).contains("no finding"),
             "a pending solve is not a finding: " + line + " in " + stale);
-      ReviewScreenshotTest.shoot("r7-words-needs-solve", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-needs-solve", theme, view, WINDOW);
       return new LastSolve(original, solvedFile, lastSolve);
     }
 
@@ -203,7 +202,7 @@ class R7WordsLiveTest {
       var empty = edt(() -> surfaces(view, engine));
       assertEquals(expected, empty.preview(), "layer " + highestLayer);
       assertTrue(edt(() -> button(view.view3dPane(), "Show nearest design layer")) != null);
-      ReviewScreenshotTest.shoot("r7-words-empty-layer", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-empty-layer", theme, view, WINDOW);
       var preview = view.view3dPane();
       SwingUtilities.invokeAndWait(() -> {
         preview.sliceView().setLayerY(-62);
@@ -235,13 +234,13 @@ class R7WordsLiveTest {
       assertTrue(jump.isEnabled() && jump.isFocusable());
       assertNull(edt(() -> view.unavailableReason(action)));
       assertEquals(List.of("No change on this layer."), edt(() -> previewSentences(preview)));
-      ReviewScreenshotTest.shoot("r9-review-keeps-layer", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("review-keeps-layer", theme, view, WINDOW);
       var before = (javax.swing.JToggleButton) edt(() -> named(view, "solvePreviewBefore"));
       SwingUtilities.invokeAndWait(before::doClick);
       assertTrue(edt(before::isSelected));
       assertEquals(-62, edt(() -> preview.sliceView().layerY()));
       assertEquals(List.of("No change on this layer."), edt(() -> previewSentences(preview)));
-      ReviewScreenshotTest.shoot("r8-review-unchanged-layer", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("review-unchanged-layer", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(jump::doClick);
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
       assertNotNull(edt(() -> view.unavailableReason(action)));
@@ -253,7 +252,7 @@ class R7WordsLiveTest {
       assertEquals(List.of(), reviewing.preview(), "inside a Review: " + reviewing);
       var summary = edt(() -> text(view, "solvePreviewSummary"));
       assertEquals("Fill 20 → 0 · Cut 0 unchanged", summary);
-      ReviewScreenshotTest.shoot("r7-words-review", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-review", theme, view, WINDOW);
       edt(() -> {
         var result = DockAreaTest.boundsIn(named(view, "solvePreviewSummary"), view);
         var job = DockAreaTest.boundsIn(named(view, "reviewJob"), view);
@@ -268,7 +267,7 @@ class R7WordsLiveTest {
       SwingUtilities.invokeAndWait(() -> preview.setMode(ViewMode.ELEVATION));
       awaitPreview(List.of("No change in this section."));
       assertEquals(List.of("No change in this section."), edt(() -> previewSentences(preview)));
-      ReviewScreenshotTest.shoot("r9-review-keeps-section", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("review-keeps-section", theme, view, WINDOW);
       var sectionJump = (JButton) edt(() -> button(preview, NEAREST_CHANGE));
       assertNotNull(sectionJump);
       SwingUtilities.invokeAndWait(sectionJump::doClick);
@@ -338,7 +337,7 @@ class R7WordsLiveTest {
           edt(() -> solveButton.getAccessibleContext().getAccessibleName()));
       assertFalse(edt(solveButton::isEnabled));
       assertTrue(edt(solveButton::isVisible));
-      ReviewScreenshotTest.shoot("r7-words-source-error", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-source-error", theme, view, WINDOW);
     }
 
     void restoreSource(String original, int editorWidth) throws Exception {
@@ -373,7 +372,7 @@ class R7WordsLiveTest {
       int after = edt(() -> DockAreaTest.boundsIn(view.editorPanel(), view).width);
       assertEquals(
           editorWidth, after, 2, "the editor and preview split returns after the error clears");
-      ReviewScreenshotTest.shoot("r7-words-mended", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("design-status-source-repaired", theme, view, WINDOW);
     }
 
     private void awaitInspector(String expected) throws Exception {

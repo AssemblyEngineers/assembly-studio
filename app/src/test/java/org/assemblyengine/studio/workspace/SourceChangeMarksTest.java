@@ -17,9 +17,8 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rtextarea.RTextScrollPane;
 import org.junit.jupiter.api.Test;
 
-/// Show source change with soft wrap on: a change from the start of one wrapped row to the end of
-/// the next is as wide as the editor, yet its rows fit, so when only its first row shows it is
-/// offered and shown whole (round ten blind comparison, workflow 8).
+/// A change can span the editor's width across two wrapped rows and still fit in the viewport. When
+/// only the first row is visible, Show source change offers to reveal both rows.
 class SourceChangeMarksTest {
   @Test
   void aChangeAcrossWrappedRowsPastTheBottomIsShownWhole() throws Exception {

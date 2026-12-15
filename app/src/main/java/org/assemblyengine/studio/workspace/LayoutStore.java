@@ -48,9 +48,9 @@ public record LayoutStore(Path file) {
   /// A store that cannot keep a layout, for a window opened without preferences.
   static final LayoutStore NONE = new LayoutStore(null);
 
-  /// v6 is the redesigned workspace: task panes share the left slot and Run and Findings share a
-  /// drawer. A v5 arrangement names places those panes no longer go, so it is left on disk
-  /// untouched and only its drawer height and left width carry over, through [#readSizes()].
+  /// In v6, task panes share the left slot and Run and Findings share the drawer. Studio leaves the
+  /// v5 file intact because its pane positions belong to the old layout. Only the drawer height and
+  /// left width carry over through [#readSizes()].
   static final String GENERATION = "v6";
 
   private static final String PREVIOUS_GENERATION = "v5";

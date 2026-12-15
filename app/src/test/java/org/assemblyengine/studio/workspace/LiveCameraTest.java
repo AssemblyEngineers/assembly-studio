@@ -883,10 +883,9 @@ class LiveCameraTest {
     return out.toString();
   }
 
-  /// What the 3D view says is out of view: the notice over it that names new elements first, or
-  /// else the row under it that names the selection. A13: a cutaway below the framed selection is
-  /// named, Reveal lifts only it, and Restore view puts back the cut and the camera from before
-  /// Show in view.
+  /// The preview notice gives new elements priority over the selection row. When a cutaway hides
+  /// the framed selection, the message names the cutaway. Reveal lifts it without moving the
+  /// camera. Restore view restores both the cutaway and the camera from before Show in view.
   private static void revealsWhatACutawayHides(WorkspaceView view) throws Exception {
     var pane = view.view3dPane();
     var selected = edt(pane::selectionShown);
@@ -1983,9 +1982,9 @@ class LiveCameraTest {
         top = Math.min(top, py);
         bottom = Math.max(bottom, py);
       }
-      // Measured against the part of the pane that shows the scene, not the tool column. The
-      // first frame fits the whole design there, so in the portrait preview the redesign gives
-      // a 1440 window, Area 1 alone reaches a little over half of it.
+      // Measure the scene area alone because the tool column does not affect the camera's fit.
+      // At 1440 pixels the initial frame fits the whole design and Area 1 still fills over half
+      // of the portrait scene along one axis.
       var scene = pane.editBounds();
       double fill = Math.max((right - left) / scene.width, (bottom - top) / scene.height);
       assertTrue(

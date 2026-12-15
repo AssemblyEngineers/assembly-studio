@@ -122,7 +122,7 @@ class ChangedOnDiskRealWorkspaceTest {
       awaitSource(view, outside, "the watcher to reload the tab mid drag");
       var preview = edt(view::view3dPane);
       awaitShown(preview, DRAG_CANCELLED);
-      ReviewScreenshotTest.shoot("r10-drag-cancelled-by-file", theme, view, SIZE);
+      ReviewScreenshotTest.shoot("drag-cancelled-by-file", theme, view, SIZE);
       SwingUtilities.invokeAndWait(drag::release);
       awaitIdle();
       assertEquals(outside, Files.readString(grade));
@@ -205,7 +205,7 @@ class ChangedOnDiskRealWorkspaceTest {
           edt(() -> buttonLabels(banner)),
           "the banner's two answers");
       assertTrue(edt(() -> labelText(banner)).contains("grade.ae changed on disk."));
-      ReviewScreenshotTest.shoot("r10-changed-on-disk-banner", theme, view, SIZE);
+      ReviewScreenshotTest.shoot("changed-on-disk-banner", theme, view, SIZE);
 
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
       String refusal = moveArea(view);
@@ -359,7 +359,7 @@ class ChangedOnDiskRealWorkspaceTest {
   private static void captureSaveChoices(DialogScaffold dialog, Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> mountChoice(dialog));
     ReviewScreenshotTest.shoot(
-        "r11-save-conflict", theme, dialog.getRootPane(), dialog.getPreferredSize());
+        "save-conflict", theme, dialog.getRootPane(), dialog.getPreferredSize());
     var unsaved =
         edt(() -> {
           var choice = WorkspaceView.unsavedChoice("Save changes to grade.ae?", "Save", _ -> {});
@@ -368,7 +368,7 @@ class ChangedOnDiskRealWorkspaceTest {
           return choice;
         });
     ReviewScreenshotTest.shoot(
-        "r11-unsaved-choice", theme, unsaved.getRootPane(), unsaved.getPreferredSize());
+        "unsaved-choice", theme, unsaved.getRootPane(), unsaved.getPreferredSize());
   }
 
   private static void mountChoice(DialogScaffold dialog) {
@@ -386,7 +386,7 @@ class ChangedOnDiskRealWorkspaceTest {
     awaitText(
         source, typed::equals, () -> focus.press(source, "edit.undo"), "the builder's version");
     awaitStatus(view, "Restored your version of grade.ae.", "Undo in the source editor");
-    ReviewScreenshotTest.shoot("r11-undo-reload", theme, view, SIZE);
+    ReviewScreenshotTest.shoot("undo-reload", theme, view, SIZE);
     awaitText(source, outside::equals, () -> focus.press(source, "edit.redo"), "the reload again");
     awaitStatus(view, "Reloaded grade.ae.", "Redo says what it did");
     awaitText(

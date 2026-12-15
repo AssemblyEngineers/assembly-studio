@@ -8,8 +8,8 @@ import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/// A09 and A04 of the redesign's acceptance runs: tabs of files with the same name and the close
-/// question of a site with unsaved files.
+/// Tab labels distinguish files that share a name. Close and save prompts identify the site by path
+/// and name the files with unsaved changes.
 class TabLabelAndCloseTextTest {
   @Test
   void duplicateNamesShowTheShortestDistinguishingParents() {

@@ -173,9 +173,8 @@ public final class Actions {
     // may have a chord like the Create plan form's.
     addKeyedLocal(
         "plan.repeat", "Save and plan with last settings", "shift meta ENTER", "ctrl shift ENTER");
-    // The drawer's two tabs. Option and a digit on macOS, as the redesign's keyboard plan gives
-    // them;
-    // a function key elsewhere, since Alt and a digit already show the task panes there.
+    // Run and Findings use Option with a digit on macOS. Elsewhere Alt with a digit already opens
+    // task panes, so the drawer uses function key shortcuts.
     addKeyedLocal(
         "view.findings", "All findings", "alt 2", "ctrl shift F10", "all findings drawer");
     addKeyedLocal("view.inspector", "Inspector", "meta 2", "alt 2");
@@ -452,8 +451,8 @@ public final class Actions {
         "window.welcome", "Welcome to Assembly Studio", "shift meta 1", "ctrl alt shift 1");
     addLocal("window.bring-all-to-front", "Bring all to front");
     addKeyedLocal("window.reset-layout", "Reset layout", "ctrl alt shift 0", "ctrl alt shift 0");
-    // Reached from the palette and the Window menu: the keyboard plan gives it no chord, since
-    // the mode itself takes Tab, the arrows, Return and Escape.
+    // Open resize mode from the palette or Window menu. Once active, it handles Tab, the arrows,
+    // Return and Escape directly.
     addLocal("window.resize-panes", "Resize panes…");
     addLocal("help.keymap", "Keyboard shortcuts…");
     addLocal(

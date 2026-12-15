@@ -118,7 +118,8 @@ class ElementRenameTest {
       operations.whenIdle(() -> ready.complete(panel));
     });
     var panel = ready.get(5, TimeUnit.SECONDS);
-    // A10: a note on the element follows it; a note that only names the new name stays put.
+    // Only a note attached to the renamed element follows it. A note that already uses the
+    // destination name stays put.
     var on = note("old", "The awning sags here");
     var stray = note("new_road", "An older note on a name no element has");
     try {

@@ -974,7 +974,7 @@ class NeedsSolveScreenshotTest {
       var inspector = view.elementInspector();
       assertEquals(pad, inspector.currentAddress());
     });
-    ReviewScreenshotTest.shoot("r9-solve-stop-repaired", theme, view, WINDOW);
+    ReviewScreenshotTest.shoot("solve-stop-repaired", theme, view, WINDOW);
   }
 
   private static void pickAddressedPadLevel(WorkspaceView view, ShapeId pad) throws Exception {

@@ -50,17 +50,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/// What Earthworks says about a pad's level and about a re-solve follows the ground and the cells,
-/// not a partial survey or two counts. The real workspace against the real engine and the
-/// Earthworks fixture, whose saved ground records the whole of each area it solved.
-class R11ReachLiveTest {
+/// Exercises pad level checks and solve review against Engine and Earthworks. Level checks require
+/// a survey that covers the pad, and Review compares cell locations even when counts match.
+class EarthworksPadReachLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final Jobs.Subject PAD_TWO_LEVEL =
       new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
 
-  /// Area 2 and Pad 2 as the round ten journey drew them: a two by two area, every column of it on
-  /// its edge, with the pad along one side at the ground's own height.
+  /// Every column of the two-by-two Area 2 lies on its edge. Pad 2 follows one side at the ground's
+  /// height.
   private static final UnaryOperator<String> SECOND_AREA_AND_PAD =
       text ->
           text.replace(
@@ -226,9 +225,8 @@ class R11ReachLiveTest {
     });
   }
 
-  /// R9-7 and R10-3: before a solve includes Area 2, Pad 2's level is not checked and says so; once
-  /// a solve that surveyed it is accepted, the only level its edge allows is the ground's, and the
-  /// note goes.
+  /// Pad 2 reports that its level is unchecked until an accepted solve surveys Area 2. After
+  /// acceptance the edge permits only the ground's level, and the unchecked note clears.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void acceptingASolveChecksAPadOnTheEdgeOfASmallArea(Theme theme) throws Exception {
@@ -258,7 +256,7 @@ class R11ReachLiveTest {
       assertEquals(
           "Level -60 can't be reached. Reachable levels: -61 only.",
           typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.LevelRange(-61, -61), "-60"));
-      ReviewScreenshotTest.shoot("r11-edge-pad-checked-after-accept", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("edge-pad-checked-after-accept", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -306,14 +304,15 @@ class R11ReachLiveTest {
               }),
           () ->
               "The accepted pad reach was not shown: " + edt(() -> text(view.elementInspector())));
-      ReviewScreenshotTest.shoot("r12-overlapping-pad-reach", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("overlapping-pad-reach", theme, view, WINDOW);
     } finally {
       live.close();
     }
   }
 
-  /// Round 11's screenshot has a terrace over Pad 2, not two intersecting work areas.
-  private static String journeyTerrace(String text) {
+  /// Places an active terrace over Pad 2 to exercise the terrace constraint independently of the
+  /// overlapping pad case.
+  private static String terraceOverPad(String text) {
     return addAreaAndPad(text, "[4,-64,1]", "[5,-52,2]", "[4,-64,1]", "[5,-56,2]")
         .replace(
             "  fits = [berm]",
@@ -374,7 +373,7 @@ class R11ReachLiveTest {
     return List.of(
             new ReachCase(
                 "terrace-on-held-edge",
-                R11ReachLiveTest::journeyTerrace,
+                EarthworksPadReachLiveTest::terraceOverPad,
                 1,
                 -61,
                 -61,
@@ -382,7 +381,7 @@ class R11ReachLiveTest {
                 "Pad 2's level -60 would move ground at the edge of Area 2"),
             new ReachCase(
                 "pad-spanning-two-areas",
-                R11ReachLiveTest::twoOverlappingAreas,
+                EarthworksPadReachLiveTest::twoOverlappingAreas,
                 1,
                 -61,
                 -60,
@@ -458,7 +457,7 @@ class R11ReachLiveTest {
               + ".",
           typeRefusedLevel(live, level, range, Integer.toString(test.refused())));
       ReviewScreenshotTest.shoot(
-          "r12-" + test.name(),
+          "level-refusal-" + test.name(),
           theme,
           live.view(),
           WINDOW,
@@ -496,7 +495,7 @@ class R11ReachLiveTest {
           live,
           new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level")),
           "Terrace 1 can change the slopes around Pad 1. Solve to check its level.");
-      ReviewScreenshotTest.shoot("r12-pad-near-terrace-slope", theme, live.view(), WINDOW);
+      ReviewScreenshotTest.shoot("pad-near-terrace-slope", theme, live.view(), WINDOW);
     } finally {
       live.close();
     }
@@ -693,7 +692,7 @@ class R11ReachLiveTest {
       assertEquals(
           "Level -61 can't be reached. No level is reachable here: " + reason,
           typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.NoLevel(reason), "-61"));
-      ReviewScreenshotTest.shoot("r11-pad-no-level-reachable", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("pad-no-level-reachable", theme, view, WINDOW);
     } finally {
       live.close();
     }
@@ -783,7 +782,7 @@ class R11ReachLiveTest {
       var shown = edt(() -> String.join(" | ", texts(view.proposals().pane())));
       assertTrue(shown.contains("Same counts, different cells: 3 cells moved"), shown);
       assertFalse(shown.contains("Same result as before"), shown);
-      ReviewScreenshotTest.shoot("r11-review-cells-moved", theme, view, WINDOW);
+      ReviewScreenshotTest.shoot("review-cells-moved", theme, view, WINDOW);
     } finally {
       live.close();
     }

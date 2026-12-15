@@ -175,8 +175,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final OpeningPreview opening = new OpeningPreview();
   private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
   private final JLabel checkedCaption = olderCellsCaption();
-  // A08: the caption is read over sky, snow, caves and shade alike, so it sits on its own warning
-  // ground, with the way to the check that left the drawing behind.
+  // A warning background keeps the caption readable over any scene. When a check blocks the
+  // preview from updating, the link leads to its findings.
   private final JButton checkedSource = Buttons.link("Show finding", Buttons.Height.COMPACT);
   private final JPanel checkedBar = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
   private final AtomicBoolean captionQueued = new AtomicBoolean();

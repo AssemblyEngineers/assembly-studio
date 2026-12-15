@@ -28,9 +28,8 @@ public final class DemoScene {
   // The selector of the stored snapshot the tiles were built from, which the replies are keyed on.
   private static final String SNAPSHOT = "fd1ccbebc1d0";
 
-  // The path the recordings give the asset archive, relative to the recorded site. The archive is
-  // the game's own artwork, so it is not in the repository: a maintainer who has it puts a copy
-  // here, and the view textures its quads. The scene checks that it is the archive the tiles name.
+  // The recordings name the optional asset archive relative to the site. The scene textures its
+  // quads only when the archive matches the fingerprint named by the tiles.
   private static final String ARCHIVE = "assets.zip";
 
   /// Where the recordings and the tiles they list are, given the demo site's directory.

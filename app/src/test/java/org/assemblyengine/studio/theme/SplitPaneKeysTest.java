@@ -12,8 +12,8 @@ import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 class SplitPaneKeysTest {
-  /// A07: F8 is Next finding wherever focus is, including a field inside a docked split, and a
-  /// split pane's own divider key would take it first. The other divider keys stay.
+  /// A split pane must release its default F8 binding so Next finding works from an embedded field.
+  /// Its other divider shortcuts remain available.
   @Test
   void aSplitPaneLeavesF8ToNextFindingAndKeepsItsOtherKeys() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

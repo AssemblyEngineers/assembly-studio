@@ -15,7 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /// The slow startup and startup failure banners, plus cancelling world loading from the status bar.
-class R6PolishScreenshotTest {
+class StartupAndLoadingScreenshotTest {
   private static LanguageServer server(
       LanguageServer.State state,
       boolean slow,

@@ -246,7 +246,7 @@ class LiveSelectionTest {
         assertEquals("-58", field.getText());
         assertEquals(beforeRefusal, ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       });
-      ReviewScreenshotTest.shootEveryTheme("r8-exact-level-refused", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("exact-level-refused", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         var refusal = (JTextComponent) named(view.elementInspector(), "refusal-pads-0-level");
         assertTrue(
@@ -313,13 +313,13 @@ class LiveSelectionTest {
         assertEquals("Changed ↑", marker.getText());
         assertTrue(marker.isVisible());
       });
-      ReviewScreenshotTest.shootEveryTheme("r9-source-change-above", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("source-change-above", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         viewport.setViewPosition(new java.awt.Point());
         assertTrue(marker.isVisible());
         assertEquals("Changed →", marker.getText());
       });
-      ReviewScreenshotTest.shootEveryTheme("r9-source-change-right", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("source-change-right", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> click(view, marker));
       edt(() -> {
         int value = source.getText().indexOf("level = -61") + "level = -".length();
@@ -337,7 +337,7 @@ class LiveSelectionTest {
         assertNotNull(wrap.keyStroke());
         return null;
       });
-      ReviewScreenshotTest.shootEveryTheme("r9-source-change-revealed", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("source-change-revealed", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> view.run("view.soft-wrap-source"));
       assertTrue(edt(source::getLineWrap));
       assertTrue(edt(() -> view.isActionSelected("view.soft-wrap-source")));
@@ -345,7 +345,7 @@ class LiveSelectionTest {
       assertTrue(
           new StudioPreferences(temporary.resolve("state/preferences.properties"))
               .sourceSoftWrap(live.fixture().site()));
-      ReviewScreenshotTest.shootEveryTheme("r9-source-soft-wrap", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("source-soft-wrap", view, WINDOW);
     } finally {
       live.close();
     }
@@ -398,7 +398,7 @@ class LiveSelectionTest {
                           .message()
                           .contains("Reachable levels couldn't be checked")),
           () -> edt(() -> view.statusBar().message()));
-      ReviewScreenshotTest.shootEveryTheme("r9-exact-level-unchecked", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("exact-level-unchecked", view, WINDOW);
     } finally {
       live.close();
     }
@@ -428,11 +428,11 @@ class LiveSelectionTest {
       await(
           () -> edt(() -> inheritedCutSlope(element).equals(Optional.of("1/2"))),
           () -> "The inherited value did not follow the site edit");
-      ReviewScreenshotTest.shootEveryTheme("r9-site-value-inherited", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("site-value-inherited", view, WINDOW);
 
       SwingUtilities.invokeAndWait(() -> editCutSlope(element, "2/3"));
       await(() -> edt(() -> hasWrittenCutSlope(inspector, element)), () -> text(element));
-      ReviewScreenshotTest.shootEveryTheme("r9-site-value-overridden", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("site-value-overridden", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> resetCutSlope(element));
       await(
           () -> edt(() -> inheritedCutSlope(element).equals(Optional.of("1/2"))),
@@ -536,7 +536,7 @@ class LiveSelectionTest {
         assertNotEquals(
             "Solve to make cells.", view.view3dPane().designState().preview().orElse(""));
       });
-      ReviewScreenshotTest.shootEveryTheme("r8-landform-solving-element", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("landform-solving-element", view, WINDOW);
       SwingUtilities.invokeAndWait(
           () -> ((JButton) named(view.view3dPane(), "previewGoToSolvingElement")).doClick(0));
       await(() ->
@@ -810,7 +810,7 @@ class LiveSelectionTest {
                 .contains("Checking reachable levels…"));
         assertEquals(before, ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       });
-      ReviewScreenshotTest.shootEveryTheme("r8-side-waiting-for-level-range", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("side-waiting-for-level-range", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> ready[0] = true);
       await(
           () -> edt(() -> containsCopy(view.view3dPane(), OUTSIDE_PAD_LEVEL)),
@@ -821,7 +821,7 @@ class LiveSelectionTest {
                       .getAccessibleDescription()));
       assertEquals(
           before, edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText()));
-      ReviewScreenshotTest.shootEveryTheme("r8-side-level-refused-after-waiting", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("side-level-refused-after-waiting", view, WINDOW);
     } finally {
       live.close();
     }
@@ -872,7 +872,7 @@ class LiveSelectionTest {
         assertEquals(hasProvider, message.contains(warning), message);
       });
       if (hasProvider)
-        ReviewScreenshotTest.shootEveryTheme("r8-side-level-written-unchecked", view, WINDOW);
+        ReviewScreenshotTest.shootEveryTheme("side-level-written-unchecked", view, WINDOW);
     } finally {
       live.close();
     }
