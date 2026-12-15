@@ -160,13 +160,9 @@ class RealAddedCellsReviewTest {
             listed.toString());
         var meaning = (javax.swing.text.JTextComponent) named(view, "agentKeepMeaning");
         assertTrue(meaning.isVisible());
-        assertTrue(
-            meaning
-                .getText()
-                .matches(
-                    "\\d+ findings? in these files and "
-                        + outside.size()
-                        + " outside them stop a plan\\. Keep changes keeps.*"),
+        assertEquals(
+            "1 finding in these files and 1 outside them stop a plan."
+                + " You can still keep the changes. Fix the findings before planning the site.",
             meaning.getText());
         var all = (javax.swing.JButton) named(view, "agentFindingsAll");
         assertTrue(all.isShowing() || all.getParent().isVisible());
