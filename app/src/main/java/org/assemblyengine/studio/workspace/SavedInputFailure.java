@@ -1,7 +1,5 @@
 package org.assemblyengine.studio.workspace;
 
-import java.io.UncheckedIOException;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer.SavedInput;
@@ -16,8 +14,9 @@ record SavedInputFailure(SavedInput input, String description, String details) {
   static final String RETRY_SELECTION = "language.retry-selection";
 
   static SavedInputFailure decode(Throwable failure) {
-    var cause = unwrap(failure);
-    return new SavedInputFailure(rejectedInput(cause), describe(cause), details(cause));
+    var cause = WorkspaceEngine.unwrap(failure);
+    return new SavedInputFailure(
+        rejectedInput(cause), describe(cause), WorkspaceEngine.failureDetails(cause));
   }
 
   String savedHeadline() {
@@ -50,28 +49,16 @@ record SavedInputFailure(SavedInput input, String description, String details) {
   }
 
   static String failedInput(Throwable failure) {
-    return unwrap(failure) instanceof ServeRefusal refusal ? refusal.failedInput() : null;
+    return WorkspaceEngine.unwrap(failure) instanceof ServeRefusal refusal
+        ? refusal.failedInput()
+        : null;
   }
 
   static String describe(Throwable failure) {
-    var cause = unwrap(failure);
+    var cause = WorkspaceEngine.unwrap(failure);
     if (cause instanceof ServeRefusal refusal) return refusal.describe();
     if (cause instanceof TimeoutException) return "The engine didn’t answer in time.";
     if (cause instanceof LiveLanguageServer.RequestFailure request) return request.getMessage();
     return "Studio couldn’t set the world snapshot or block list.";
-  }
-
-  static String details(Throwable failure) {
-    var cause = unwrap(failure);
-    if (cause instanceof ServeRefusal refusal) return refusal.details();
-    if (cause instanceof LiveLanguageServer.RequestFailure request) return request.details();
-    if (cause instanceof LiveLanguageServer.RequestTimeout timeout) return timeout.details();
-    return cause.toString();
-  }
-
-  static Throwable unwrap(Throwable failure) {
-    while ((failure instanceof CompletionException || failure instanceof UncheckedIOException)
-        && failure.getCause() != null) failure = failure.getCause();
-    return failure;
   }
 }

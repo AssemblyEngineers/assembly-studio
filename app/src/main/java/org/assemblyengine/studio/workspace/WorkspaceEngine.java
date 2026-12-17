@@ -2,11 +2,13 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -19,6 +21,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
 import org.assemblyengine.studio.cli.EngineLocator;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
@@ -277,7 +281,7 @@ public final class WorkspaceEngine implements EngineChoice {
               : new Problem(
                   "Studio couldn’t finish looking for the engine.",
                   null,
-                  LanguageConnectionPanel.failureDetails(failure),
+                  failureDetails(failure),
                   "language.choose-engine",
                   "Choose engine…");
       changed();
@@ -286,7 +290,7 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   private void showRefusal(Path chosen, Throwable failure) {
-    var cause = LanguageConnectionPanel.unwrap(failure);
+    var cause = unwrap(failure);
     boolean validation = cause instanceof IllegalArgumentException;
     var problem =
         new Problem(
@@ -382,7 +386,7 @@ public final class WorkspaceEngine implements EngineChoice {
           try {
             foreground.execute(() -> {
               if (failure != null) {
-                var cause = LanguageConnectionPanel.unwrap(failure);
+                var cause = unwrap(failure);
                 done.accept(
                     Optional.of(
                         cause instanceof IllegalArgumentException
@@ -432,7 +436,7 @@ public final class WorkspaceEngine implements EngineChoice {
                   : new Problem(
                       "Studio couldn’t save your engine choice for future windows.",
                       null,
-                      LanguageConnectionPanel.failureDetails(failure),
+                      failureDetails(failure),
                       "language.retry-preferences",
                       "Retry");
           if (previous != null || preferenceProblem != null) changed();
@@ -491,6 +495,23 @@ public final class WorkspaceEngine implements EngineChoice {
       if (Files.isRegularFile(bundled)) return Engine.of(bundled);
     }
     return Engine.of(path);
+  }
+
+  /// The failure an engine request reports, without the wrappers that carried it across threads.
+  static Throwable unwrap(Throwable failure) {
+    while ((failure instanceof CompletionException || failure instanceof UncheckedIOException)
+        && failure.getCause() != null) failure = failure.getCause();
+    return failure;
+  }
+
+  /// The text a problem's details show for an engine request that failed: the engine's own details
+  /// when it gave any, otherwise the failure itself.
+  static String failureDetails(Throwable failure) {
+    var cause = unwrap(failure);
+    if (cause instanceof ServeRefusal refusal) return refusal.details();
+    if (cause instanceof LiveLanguageServer.RequestFailure request) return request.details();
+    if (cause instanceof LiveLanguageServer.RequestTimeout timeout) return timeout.details();
+    return cause.toString();
   }
 
   /// One line naming the engine, for a form to show.
