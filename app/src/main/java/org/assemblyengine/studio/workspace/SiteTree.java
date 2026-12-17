@@ -1171,8 +1171,14 @@ final class SiteTree extends ToolWindow {
     }
   }
 
-  /// Keep the source name, extent and severity readable at the dock's narrowest width. `text`
-  /// shortened by its middle to fit `room`, an equal share of each end, or unchanged when it fits.
+  /// Whether an element's extent leaves its whole name in `room`. The name is what a reader looks
+  /// for, so the extent gives way first; the row's tooltip and the Inspector still say it.
+  static boolean extentFits(String name, FontMetrics metrics, int room, int extentWidth) {
+    return metrics.stringWidth(name) + extentWidth <= room;
+  }
+
+  /// `text` shortened by its middle to fit `room`, an equal share of each end, or unchanged when it
+  /// fits.
   static String middle(String text, FontMetrics metrics, int room) {
     if (metrics.stringWidth(text) <= room) return text;
     int ellipsis = metrics.stringWidth("…");
@@ -1277,12 +1283,9 @@ final class SiteTree extends ToolWindow {
       graphics.setFont(getFont());
       graphics.setColor(getForeground());
       int stateWidth = item.state() == null ? 0 : badgeWidth();
-      int noteWidth =
-          item.state() == null && item.note() != null
-              ? getFontMetrics(noteFont()).stringWidth(item.note()) + NOTE_GAP
-              : 0;
       int findingWidth = findingWidth();
       int unsavedWidth = item.unsaved() ? DOT_SIZE + NOTE_GAP : 0;
+      int noteWidth = noteWidth(right - findingWidth - unsavedWidth - x);
       int textRight = right - (stateWidth == 0 ? noteWidth + findingWidth : stateWidth + NOTE_GAP);
       int dateStart = textRight;
       if (item.state() != null) {
@@ -1342,6 +1345,16 @@ final class SiteTree extends ToolWindow {
       graphics.dispose();
     }
 
+    /// The width the row's note takes beside its text in `room`, or 0 when the row shows none.
+    private int noteWidth(int room) {
+      if (item.state() != null || item.note() == null) return 0;
+      int width = getFontMetrics(noteFont()).stringWidth(item.note()) + NOTE_GAP;
+      boolean shown =
+          item.declaration() == null
+              || extentFits(item.text(), getFontMetrics(getFont()), room, width);
+      return shown ? width : 0;
+    }
+
     private int iconSize() {
       return item.declaration() != null ? SMALL_ICON_SIZE : ICON_SIZE;
     }
@@ -1359,7 +1372,7 @@ final class SiteTree extends ToolWindow {
                 item.finding(), mark -> Icons.get(mark.icon, SMALL_ICON_SIZE, mark.token))
             .paintIcon(this, graphics, findingX, (height - SMALL_ICON_SIZE) / 2);
       }
-      if (item.note() != null) {
+      if (item.note() != null && noteWidth > 0) {
         int noteRight = item.declaration() == null ? right : right - findingWidth;
         graphics.setFont(noteFont());
         graphics.setColor(StudioTheme.color(item.noteToken()));

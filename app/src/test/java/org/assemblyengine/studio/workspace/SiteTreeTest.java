@@ -489,4 +489,13 @@ class SiteTreeTest {
     assertEquals(names.size(), shown.stream().distinct().count(), shown.toString());
     assertEquals("site", SiteTree.middle("site", metrics, room));
   }
+
+  @Test
+  void anElementsExtentGivesWayBeforeItsName() {
+    var metrics = new JLabel().getFontMetrics(StudioTheme.font("code-small"));
+    int name = metrics.stringWidth("platform_deck");
+    int extent = metrics.stringWidth("32 × 1 × 9");
+    assertTrue(SiteTree.extentFits("platform_deck", metrics, name + extent, extent));
+    assertFalse(SiteTree.extentFits("platform_deck", metrics, name + extent - 1, extent));
+  }
 }
