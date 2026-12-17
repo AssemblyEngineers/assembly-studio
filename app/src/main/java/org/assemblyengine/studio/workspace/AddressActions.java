@@ -30,7 +30,8 @@ final class AddressActions {
   /// @param navigation whose pending reveal an action at an address replaces
   /// @param focusInspector brings the Inspector forward, for Go to setting
   /// @param revealSource shows the element's source when its address has no row to go to
-  /// @param actions runs the action once its shape is selected
+  /// @param actions runs the action once its shape is selected, and is the source that selection
+  ///   reports, which is none of the panes
   AddressActions(
       ElementSelection selection,
       ElementInspector inspector,
