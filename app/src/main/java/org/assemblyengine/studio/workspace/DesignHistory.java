@@ -625,7 +625,10 @@ final class DesignHistory {
                 || !tails.equals(laterTyping(step, redo))) {
               result.complete(
                   Optional.of(
-                      problem != null ? problem : "The design changed. Nothing was undone."));
+                      problem != null
+                          ? problem
+                          : changedSinceAsked(
+                              discard, latestDiscard, tails, laterTyping(step, redo))));
               return;
             }
             performReplay(step, redo, discard, tails, result);
@@ -635,6 +638,24 @@ final class DesignHistory {
       else confirmDiscard.ask(step.name, discard, step.checkDiscard, decision);
     }
     return result;
+  }
+
+  /// Names the files whose later text differs from what the person was asked about, so a decision
+  /// that covers several files says which one moved.
+  private static String changedSinceAsked(
+      Discard asked, Discard now, Map<Path, Tail> before, Map<Path, Tail> after) {
+    var changed = new LinkedHashSet<Path>();
+    if (!java.util.Objects.equals(asked, now)) {
+      if (asked != null) changed.add(asked.file());
+      if (now != null) changed.add(now.file());
+    }
+    for (var file : before.keySet())
+      if (!before.get(file).equals(after.get(file))) changed.add(file);
+    for (var file : after.keySet()) if (!before.containsKey(file)) changed.add(file);
+    var names = changed.stream().map(Path::toString).toList();
+    return names.isEmpty()
+        ? "The design changed. Nothing was undone."
+        : String.join(", ", names) + " changed after Studio asked. Nothing was undone.";
   }
 
   private void performReplay(

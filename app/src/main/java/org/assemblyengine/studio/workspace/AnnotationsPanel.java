@@ -103,7 +103,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
           return address.isEmpty() ? null : address;
         }
       };
-  private final JLabel notice = Ui.small("Loading annotations...", "text-secondary");
+  private final JLabel notice = Ui.small("Loading annotations", "text-secondary");
   private final JPanel readDetails = new StudioPanel(new BorderLayout());
   private final JPanel pickNotice = new StudioPanel(new BorderLayout());
   private final CardLayout cards = new CardLayout();

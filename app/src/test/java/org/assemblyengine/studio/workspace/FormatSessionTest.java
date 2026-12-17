@@ -107,7 +107,7 @@ class FormatSessionTest {
     assertTrue(doneAgain.await(5, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("original", area(editor).getText());
-      assertTrue(error.get().documents().getFirst().contains("Could not read"));
+      assertTrue(error.get().documents().getFirst().contains("Studio couldn’t reload"));
       editor.dispose();
     });
   }

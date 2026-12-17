@@ -282,7 +282,10 @@ final class NewDesignFileDialog {
         case BlockMove.Outcome.Declined no -> submission.retry(no.message());
         case BlockMove.Outcome.Saved ignored -> dialog.dismiss();
         case BlockMove.Outcome.MovedNotSaved partial -> {
-          // The edit already happened, so the button stays disabled after a save failure.
+          // The edit already happened, so the button stays disabled after a save failure. The
+          // question and the promise that both files are saved no longer hold.
+          dialog.heading("The block move stopped partway.");
+          if (dialog.introText() != null) dialog.introText().setVisible(false);
           submission.showRefusal(partial.message());
           dialog.closeLabel("Close");
         }

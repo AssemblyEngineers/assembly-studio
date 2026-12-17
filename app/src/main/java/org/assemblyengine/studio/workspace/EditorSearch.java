@@ -80,12 +80,9 @@ final class EditorSearch extends StudioPanel {
     addCell(controls, replacement, 1, 1, 1);
     // Do not make Next as wide as Replace all. The fields need that space in the narrow editor.
     addCell(controls, replacementActions, 2, 1, 0, 3);
-    var statusConstraints = new GridBagConstraints();
-    statusConstraints.gridx = 0;
-    statusConstraints.gridy = 2;
-    statusConstraints.gridwidth = 5;
-    statusConstraints.anchor = GridBagConstraints.LINE_START;
-    controls.add(status, statusConstraints);
+    // The result sits inside the field it answers, so a message never adds a row and moves the
+    // text below the bar.
+    query.putClientProperty("JTextField.trailingComponent", status);
     setOpaque(false);
     setName("editorSearch");
     add(PaneContent.bar(controls), BorderLayout.CENTER);
@@ -122,14 +119,19 @@ final class EditorSearch extends StudioPanel {
     replacementLabel.setVisible(replacing);
     replacement.setVisible(replacing);
     replacementActions.setVisible(replacing);
-    status.setText("");
+    say("");
     setVisible(true);
     query.requestFocusInWindow();
     query.selectAll();
   }
 
   void documentChanged() {
-    status.setText("");
+    say("");
+  }
+
+  private void say(String result) {
+    status.setText(result);
+    query.getAccessibleContext().setAccessibleDescription(result.isEmpty() ? null : result);
   }
 
   void disposeSearch() {
@@ -149,7 +151,7 @@ final class EditorSearch extends StudioPanel {
     var area = area();
     var needle = query.getText();
     if (area == null || needle.isEmpty()) {
-      status.setText(needle.isEmpty() ? "Enter text to find" : "No editable file");
+      say(needle.isEmpty() ? "Enter text to find" : "No editable file");
       return false;
     }
     String text = area.getText();
@@ -159,11 +161,11 @@ final class EditorSearch extends StudioPanel {
       match = forward ? text.indexOf(needle) : text.lastIndexOf(needle);
     }
     if (match < 0) {
-      status.setText("No matches");
+      say("No matches");
       return false;
     }
     area.select(match, match + needle.length());
-    status.setText("");
+    say("");
     return true;
   }
 
@@ -190,7 +192,7 @@ final class EditorSearch extends StudioPanel {
     String text = area.getText();
     int first = text.indexOf(needle);
     if (first < 0) {
-      status.setText("No matches");
+      say("No matches");
       return 0;
     }
     String value = replacement.getText();
@@ -205,7 +207,7 @@ final class EditorSearch extends StudioPanel {
     // Replace the matched range directly. Selecting and retyping the whole buffer goes
     // through Swing's input path and exposes an empty document between removal and insertion.
     if (!needle.equals(value)) area.replaceRange(result.toString(), first, end);
-    status.setText("Replaced " + count + (count == 1 ? " match." : " matches."));
+    say("Replaced " + count + (count == 1 ? " match." : " matches."));
     return count;
   }
 

@@ -370,15 +370,16 @@ final class EditorFileOperations {
     var snapshot = read.original();
     var tab = snapshot.tab();
     var file = tab.editor.file();
-    if (read.error() != null) return "Could not read " + file + ": " + read.error();
+    if (read.error() != null)
+      return "Studio couldn’t reload " + file + " after formatting. " + read.error();
     if (editor.formatDisposed()
         || editor.disposalDeferred()
         || !editor.hasOpenTab(tab)
         || !tab.buffer.stillClean(snapshot.generation(), snapshot.text(), snapshot.savedText()))
-      return "Studio did not reload " + file + " because its editor changed or closed.";
+      return "Studio didn’t reload " + file + " because its editor changed or closed.";
     var document = tab.buffer.document();
     if (!document.adoptReload(snapshot.baseline(), read.staged()))
-      return "Studio did not reload " + file + " because the editor’s saved version changed.";
+      return "Studio didn’t reload " + file + " because the editor’s saved version changed.";
     tab.buffer.saved(document.text());
     editor.showReloaded(tab);
     return "Reloaded " + file + ".";

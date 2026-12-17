@@ -999,7 +999,9 @@ final class EditorPanel extends ToolWindow {
     var tab = openTab(target.file());
     if (!canEdit(tab) || target.version() == null || !active.getAsBoolean()) {
       done.accept(
-          new WorkspaceEditApplier.Refused("The design file is no longer ready for this fix."));
+          new WorkspaceEditApplier.Refused(
+              target.file().toString().replace('\\', '/')
+                  + " isn’t open and ready for this fix. Open it and try again."));
       return;
     }
     BooleanSupplier verified =
@@ -1458,7 +1460,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// What an undo says when the builder dismisses its confirmation: a choice, not a refusal.
-  static final String UNDO_CANCELED = "Undo canceled.";
+  static final String UNDO_CANCELED = "Undo cancelled.";
 
   private void showUndoDecision(DialogScaffold sheet, String confirm, Consumer<String> decision) {
     sheet.onDismiss(() -> decision.accept(UNDO_CANCELED));
@@ -2196,7 +2198,7 @@ final class EditorPanel extends ToolWindow {
           lsp.watchedFilesChanged();
           if (!failures.isEmpty())
             reportHistory(
-                "The files were restored, but Studio could not reload "
+                "The files were restored, but Studio couldn’t reload "
                     + String.join("; ", failures));
           finishCheckpointReplay(done, replay.problem());
         });
