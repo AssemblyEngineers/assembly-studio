@@ -23,6 +23,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -96,12 +97,16 @@ class ExtensionJobsTest {
   }
 
   private void open(JobClient client) throws Exception {
+    open(client, editor);
+  }
+
+  private void open(JobClient client, DesignDocuments documents) throws Exception {
     ui(() -> {
       jobs =
           new ExtensionJobs(
               COMPONENT,
               client,
-              editor,
+              documents,
               runs,
               previews,
               text -> {
@@ -730,6 +735,49 @@ class ExtensionJobsTest {
     });
     assertTrue(opened.await(5, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() -> ExtensionUiFixture.currentEditor(editor).setText(text));
+  }
+
+  @Test
+  void aBusyEditorWithUnsavedDesignFilesRefusesTheSolveWithoutSavingOrStarting() throws Exception {
+    var saves = new AtomicInteger();
+    open(
+        new JobClient(channel),
+        new DesignDocuments() {
+          @Override
+          public boolean hasUnsavedDesignFiles() {
+            return true;
+          }
+
+          @Override
+          public void saveDesignFiles(Consumer<EditorPanel.SaveOutcome> done) {
+            saves.incrementAndGet();
+          }
+
+          @Override
+          public boolean isBusy() {
+            return true;
+          }
+
+          @Override
+          public boolean fileOperationBlocked() {
+            return true;
+          }
+
+          @Override
+          public long designEditGeneration() {
+            return 0;
+          }
+        });
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    await(update -> update.state().equals("failed"));
+    ui(() -> {
+      assertEquals("The editor is still working on the design files.", currentProblem.message());
+      assertEquals(0, saves.get());
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
   }
 
   @Test

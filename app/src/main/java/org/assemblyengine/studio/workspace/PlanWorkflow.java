@@ -151,12 +151,12 @@ final class PlanWorkflow {
     return refusal == null ? PlanDecision.Next.PROCEED : new PlanDecision.Refused(refusal);
   }
 
-  /// Why Create plan and Repeat are unavailable, or null.
   void bind(CommandBindings commands) {
     commands.bind("plan.again", this::create, this::unavailableReason);
     commands.bind("plan.repeat", this::repeat, this::unavailableReason);
   }
 
+  /// Why Create plan and Repeat are unavailable, or null.
   String unavailableReason() {
     return decision() instanceof PlanDecision.Refused refused ? refused.reason() : null;
   }
