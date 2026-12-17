@@ -60,7 +60,7 @@ public final class ServeRefusal extends IOException {
 
   /// A sentence for the user, by the code and message that `ae serve` documents.
   public String describe() {
-    if (compileStopped()) return compileStopped(data.get("reason"), null);
+    if (compileStopped()) return compileStopped(data.get("reason"));
     if (contentModified()) return "The site changed before the engine could finish.";
     return switch ((int) code) {
       case -32803 -> refused();
@@ -133,25 +133,25 @@ public final class ServeRefusal extends IOException {
   }
 
   /// The sentence for `ae/compile/stopped` and a `Compile stopped` refusal, by the stop's reason.
-  ///
-  /// @param seconds the compile limit the notification reports, or null when it is not known
-  static String compileStopped(Object reason, Object seconds) {
-    return switch (String.valueOf(reason)) {
-      case "time_limit" -> "Design checks stopped because they took too long.";
-      case "overflow" -> "Design checks paused after too many changes arrived at once.";
-      case "resource" -> "The engine didn’t have enough resources to check this design.";
-      default -> "Design checks stopped.";
-    };
+  static String compileStopped(Object reason) {
+    return CompileStop.of(reason).sentence();
   }
 
-  /// The sentence for `ae/worker/stopped` and a `Worker stopped` refusal, by the stop's reason.
+  /// The sentence for `ae/worker/stopped` and a `Worker stopped` refusal, by the stop's reason. The
+  /// engine starts a new worker for the next task, and the stopped one's tool sessions and jobs are
+  /// gone.
   static String workerStopped(Object reason) {
     return switch (String.valueOf(reason)) {
-      case "overflow" -> "The engine stopped this task because it was too busy.";
-      case "unresponsive" -> "The engine stopped this task because the tool didn’t respond.";
+      case "overflow" ->
+          "The engine stopped this task because too many requests arrived at once. Start it again.";
+      case "exited" -> "The engine stopped this task because its worker ended. Start it again.";
+      case "tool_failure" ->
+          "The engine stopped this task because the tool failed. Start it again.";
+      case "unresponsive" ->
+          "The engine stopped this task because the tool didn’t respond. Start it again.";
       case "cancel_timeout" ->
-          "The engine stopped the solve after it didn’t respond to cancellation.";
-      default -> "The engine stopped this task.";
+          "The engine ended the solve after it didn’t respond to cancellation.";
+      default -> "The engine stopped this task. Start it again.";
     };
   }
 }

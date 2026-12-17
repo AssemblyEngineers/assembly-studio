@@ -27,14 +27,56 @@ class ServeRefusalTest {
     assertFalse(modified.compileStopped());
   }
 
+  /// Each reason `ae serve` gives, with what the engine does next: it checks again by itself after
+  /// an overflow, waits for changed inputs after a time limit or a result it couldn't store, and
+  /// starts a new checker at Studio's next request after one ended. A stopped worker starts again
+  /// at the next task.
   @Test
-  void eachStopReasonHasItsOwnSentence() {
-    for (var reason : List.of("time_limit", "overflow", "exited", "resource"))
-      assertFalse(
-          ServeRefusal.compileStopped(reason, null).contains("("), "known reason " + reason);
-    assertFalse(ServeRefusal.compileStopped("surprise", null).contains("surprise"));
-    for (var reason : List.of("overflow", "exited", "unresponsive", "cancel_timeout"))
-      assertFalse(ServeRefusal.workerStopped(reason).contains("("), "known reason " + reason);
+  void eachStopReasonSaysWhatHappensNext() {
+    assertEquals(
+        Map.of(
+            "time_limit",
+            "Design checks stopped because they took too long. They run again once the design,"
+                + " world snapshot or block list changes.",
+            "overflow",
+            "Design checks restarted because too many changes arrived at once. They continue by"
+                + " themselves.",
+            "exited",
+            "Design checks stopped because the engine’s checker ended. They start again when you"
+                + " edit the design or choose Retry design checks.",
+            "resource",
+            "Design checks stopped because the engine couldn’t store their results. They run again"
+                + " once the design changes.",
+            "surprise",
+            "Design checks stopped. Restart the engine to check the design again."),
+        Map.of(
+            "time_limit", ServeRefusal.compileStopped("time_limit"),
+            "overflow", ServeRefusal.compileStopped("overflow"),
+            "exited", ServeRefusal.compileStopped("exited"),
+            "resource", ServeRefusal.compileStopped("resource"),
+            "surprise", ServeRefusal.compileStopped("surprise")));
+    assertEquals(
+        Map.of(
+            "overflow",
+            "The engine stopped this task because too many requests arrived at once. Start it"
+                + " again.",
+            "exited",
+            "The engine stopped this task because its worker ended. Start it again.",
+            "tool_failure",
+            "The engine stopped this task because the tool failed. Start it again.",
+            "unresponsive",
+            "The engine stopped this task because the tool didn’t respond. Start it again.",
+            "cancel_timeout",
+            "The engine ended the solve after it didn’t respond to cancellation.",
+            "surprise",
+            "The engine stopped this task. Start it again."),
+        Map.of(
+            "overflow", ServeRefusal.workerStopped("overflow"),
+            "exited", ServeRefusal.workerStopped("exited"),
+            "tool_failure", ServeRefusal.workerStopped("tool_failure"),
+            "unresponsive", ServeRefusal.workerStopped("unresponsive"),
+            "cancel_timeout", ServeRefusal.workerStopped("cancel_timeout"),
+            "surprise", ServeRefusal.workerStopped("surprise")));
   }
 
   @Test

@@ -91,7 +91,9 @@ class LanguageServerNotificationsTest {
       EngineWaits.awaitReady(session);
       assertMove(session, previews, 1);
       assertEvents(session, progress, stopped);
-      assertEquals("The engine stopped this task.", session.notice().orElseThrow());
+      assertEquals(
+          "The engine stopped this task because its worker ended. Start it again.",
+          session.notice().orElseThrow());
       long generation = session.connectionGeneration();
       session.restart();
       EngineWaits.awaitReady(session);

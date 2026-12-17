@@ -686,7 +686,10 @@ class ServeConnectionTest {
           Map.of("reason", "time_limit", "seconds", 120, "versions", Map.of()));
       var stop = server.checkStop().orElseThrow();
       assertEquals("time_limit", stop.reason());
-      assertEquals("Design checks stopped because they took too long.", stop.sentence());
+      assertEquals(
+          "Design checks stopped because they took too long. They run again once the design,"
+              + " world snapshot or block list changes.",
+          stop.sentence());
       assertFalse(stop.retry());
 
       server

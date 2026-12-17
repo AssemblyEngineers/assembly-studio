@@ -303,6 +303,15 @@ public final class LiveLanguageServer implements LanguageServer {
   private record CellRead(long generation, ElementSnapshot.Binding binding, ElementKey key) {}
 
   private volatile ElementSnapshot elementView = ElementSnapshot.EMPTY;
+  // Under this server's lock: the versions of the latest status, the query a stop refused that
+  // waits for the stop's announcement, and the compile whose elements were last asked for again
+  // after its process ended between checks.
+  private Object statusVersions;
+  private RefreshStamp refusedByStop;
+  // The refresh sequence when the latest stop was announced. A refusal of an earlier query came
+  // after its announcement, against the engine's order, and is not held for another.
+  private long announcedThrough;
+  private long rereadCompile = -1;
   // Under this server's lock, the cache belongs to elementView's binding and generation.
   private final Map<ElementKey, ElementCells> cachedCells = new HashMap<>();
   private final Set<CellRead> loadingCells = ConcurrentHashMap.newKeySet();
@@ -566,6 +575,8 @@ public final class LiveLanguageServer implements LanguageServer {
     cachedCells.clear();
     inputs.reconnecting();
     status = null;
+    statusVersions = null;
+    refusedByStop = null;
     compileNotice = null;
     workerNotice = null;
     startupNotice = null;
@@ -1127,6 +1138,7 @@ public final class LiveLanguageServer implements LanguageServer {
         && statusCoversOpenText(params.get("versions"))) documents.retireFindingsAwaitingStatus();
     compileNotice = null;
     status = report;
+    statusVersions = params.get("versions");
     return true;
   }
 
@@ -1152,12 +1164,51 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// A compile that ended early leaves the retained elements stale until a later one publishes.
+  ///
+  /// The engine answers the queries the stopped process held before it announces the stop, so a
+  /// query refused by an announced stop waits here, still counted as a running check, and is
+  /// settled only once the announcement says whether the check really ended.
   private void compileStopped(Map<String, Object> params, long epoch) {
+    var stop = CompileStop.of(params.get("reason"));
+    RefreshStamp refused;
+    boolean askAgain;
     synchronized (this) {
       if (!currentConnection(epoch)) return;
-      recordCompileStop(params.get("reason"), "ae/compile/stopped\n" + Json.encode(params));
+      refused = refusedByStop;
+      refusedByStop = null;
+      announcedThrough = refreshSequence.get();
+      if (publishedText(params.get("versions"))) {
+        // The process ended between checks. The engine keeps what the last check published and
+        // seeds its next process from it, so no check was stopped. A query it refused only
+        // missed that check's elements, and is asked once more for each published check, which
+        // starts the next process. A process that ends again surfaces as a stop.
+        askAgain = refused != null && status.compile() != rereadCompile;
+        if (refused != null && !askAgain) recordCompileStop(stop, details(params));
+        if (askAgain) rereadCompile = status.compile();
+        StudioDiagnostics.record(
+            "engine compile process ended between checks reason=" + params.get("reason"));
+      } else {
+        recordCompileStop(stop, details(params));
+        askAgain = stop.checksAgainByItself();
+      }
     }
+    // Asked before the refused query settles, so a caller never sees the check end in between.
+    if (askAgain) refreshElements(epoch, false);
+    if (refused != null) settleRefresh(refused);
     changed();
+  }
+
+  private static String details(Map<String, Object> params) {
+    return "ae/compile/stopped\n" + Json.encode(params);
+  }
+
+  /// Whether `versions`, those of a stopped compile, are the ones the last status published for the
+  /// text open now, with the lock held.
+  private boolean publishedText(Object versions) {
+    return status != null
+        && versions != null
+        && versions.equals(statusVersions)
+        && statusCoversOpenText(versions);
   }
 
   private void workerStopped(Map<String, Object> params, long epoch) {
@@ -1174,19 +1225,14 @@ public final class LiveLanguageServer implements LanguageServer {
     publish("ae/worker/stopped", params, epoch);
   }
 
-  private void recordCompileStop(Object reason, String details) {
+  private void recordCompileStop(CompileStop stop, String details) {
     markStale();
     if (state == State.READY) state = State.PAUSED;
     // ae/compile/stopped carries no identity of the inputs it was compiling. One that arrives late,
     // for the inputs chosen before the current ones, cannot be told from one for the current
     // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
     // stays until the next status clears it.
-    compileNotice =
-        new Notice(
-            ServeRefusal.compileStopped(reason, null),
-            details,
-            "exited".equals(reason),
-            reason instanceof String named ? named : null);
+    compileNotice = new Notice(stop.sentence(), details, stop.retry(), stop.word());
   }
 
   private static List<String> serveNamespaces(Map<String, Object> capabilities) {
@@ -1436,6 +1482,9 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void completeRefresh(RefreshStamp stamp, Object result, Throwable failure) {
+    if (failure instanceof ServeRefusal refusal
+        && refusal.compileStopped()
+        && awaitAnnouncement(stamp, refusal)) return;
     try {
       if (failure != null) {
         if (failure instanceof ServeRefusal refusal && refusal.compileStopped())
@@ -1454,11 +1503,21 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
+  /// Holds the current query refused by a stop until [#compileStopped] reads its announcement. A
+  /// time limit is the exception: a process that keeps inputs blocked after one refuses them with
+  /// no announcement, so only the reply explains that stop.
+  private synchronized boolean awaitAnnouncement(RefreshStamp stamp, ServeRefusal refusal) {
+    if (CompileStop.of(refusal.data().get("reason")) == CompileStop.TIME_LIMIT
+        || stamp.sequence() <= announcedThrough
+        || !currentRefresh(stamp)) return false;
+    refusedByStop = stamp;
+    return true;
+  }
+
   private void publishRefreshStop(RefreshStamp stamp, ServeRefusal refusal) {
     synchronized (this) {
       if (!currentRefresh(stamp)) return;
-      // A blocked input is refused without compiling again, so only the reply explains the stop.
-      recordCompileStop(refusal.data().get("reason"), refusal.details());
+      recordCompileStop(CompileStop.of(refusal.data().get("reason")), refusal.details());
     }
     changed();
   }
