@@ -272,13 +272,25 @@ final class CellEditor implements MemberForm.CellControls {
         adopted
             ? "Remove the adoption setting from this element."
             : "Set adoption to in place for this element.");
-    return Ui.stack(
-        px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, true), Ui.row(0, toggle));
+    return section(
+        Ui.stack(
+            px("space-4"),
+            Ui.title("Existing blocks"),
+            adoptionNote(adopted, true),
+            Ui.row(0, toggle)));
   }
 
   @Override
   public JComponent adoptionStatus(boolean adopted) {
-    return Ui.stack(px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, false));
+    return section(
+        Ui.stack(px("space-4"), Ui.title("Existing blocks"), adoptionNote(adopted, false)));
+  }
+
+  /// Existing blocks is a section of its own, as Block is, so it takes the same space above it.
+  private static JComponent section(JComponent stack) {
+    int pad = px("space-8");
+    stack.setBorder(Ui.pad(pad, 0, pad, 0));
+    return stack;
   }
 
   private static Prose adoptionNote(boolean adopted, boolean canAdopt) {
