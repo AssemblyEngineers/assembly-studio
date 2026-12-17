@@ -23,7 +23,6 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -59,7 +58,6 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchSnapshot;
@@ -225,7 +223,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final Set<Long> seenManualFetches = new HashSet<>();
   private final SiteOperationVerification operationVerification;
   private OperationVerificationCommand operationCheck;
-  private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
 
@@ -771,7 +768,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PlanNotices notices,
       PlanComparison comparison,
       ConfirmedPlan confirmed,
-      FinishedPlans finished) {}
+      FinishedPlans finished,
+      ExtensionReceipts extensionReceipts) {}
 
   private Plans createPlans() {
     var answers = new PlanCommandAnswers();
@@ -836,7 +834,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               view3d.setMode(ViewMode.RENDER);
               view3d.renders().selectRender(view, image);
             });
-    return new Plans(standing, display, savedFiles, notices, comparison, confirmed, finished);
+    var extensionReceipts =
+        new ExtensionReceipts(
+            site.root(), engines, memory, preferences, savedArtifacts, display::openReceipt);
+    return new Plans(
+        standing, display, savedFiles, notices, comparison, confirmed, finished, extensionReceipts);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -3041,43 +3043,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     plans.display().openReceipt(id);
   }
 
+  /// The receipt that applied an element, for an extension, read on the caller's thread.
   SiteFiles.AppliedReceipt appliedReceipt(Path root, String element) {
-    var lookup = ReceiptStoreInspection.appliedReceipt(root, element);
-    if (!lookup.known()) return new SiteFiles.Unknown();
-    var receipt = lookup.receipt();
-    if (receipt == null) return new SiteFiles.NotApplied();
-    verifiedExtensionReceipts.add(receipt.id());
-    return new SiteFiles.Applied(receipt.id(), rollbackCommand(root, receipt));
-  }
-
-  private Optional<String> rollbackCommand(Path root, ReceiptStoreInspection.Receipt receipt) {
-    var engine = engines.current().orElse(null);
-    if (engine == null) return Optional.empty();
-    // The receipt names its server; the file is the one the site remembers.
-    var state = memory == null ? SiteState.empty() : memory.state();
-    var servers =
-        ServerChoices.initial(site.root(), preferences, state.withServer(receipt.server()));
-    if (!servers.matching().contains(receipt.server())) return Optional.empty();
-    try {
-      var review =
-          MutationReview.capture(
-              MutationReview.Mode.ROLLBACK,
-              engine,
-              root,
-              servers.configuration(),
-              receipt.server(),
-              receipt.id());
-      return Optional.of(CommandConfirmation.commands(List.of(review.invocation())));
-    } catch (MutationReview.ReviewException unavailable) {
-      return Optional.empty();
-    }
+    return plans.extensionReceipts().applied(root, element);
   }
 
   boolean openExtensionReceipt(String id) {
-    if (disposed || !(verifiedExtensionReceipts.contains(id) || savedArtifacts.receipt(id) != null))
-      return false;
-    openReceipt(id);
-    return true;
+    return plans.extensionReceipts().open(id);
   }
 
   private ServerStatus.State engineState() {
@@ -4721,6 +4693,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             extensionManagement::close,
             built(plans, () -> plans.display().close()),
             built(plans, () -> plans.savedFiles().close()),
+            built(plans, () -> plans.extensionReceipts().close()),
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
