@@ -770,7 +770,12 @@ final class SiteTree extends ToolWindow {
             || designRows.symbols().values().stream().anyMatch(list -> !list.isEmpty());
     status =
         SiteStatus.of(
-            !listing.files().isEmpty(), !listing.designs().isEmpty(), elements, lsp.state());
+            !listing.files().isEmpty(),
+            !listing.designs().isEmpty(),
+            elements,
+            lsp.state(),
+            lsp.checkStop(),
+            !designRows.diagnostics().isEmpty());
     statusText.setText(status == null ? "" : status.text());
     statusText.getAccessibleContext().setAccessibleName(statusText.getText());
     newFile.setVisible(status != null && status.offersNewFile() && files.create() != null);

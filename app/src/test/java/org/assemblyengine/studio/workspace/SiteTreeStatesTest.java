@@ -29,6 +29,8 @@ class SiteTreeStatesTest {
   private static final class Engine {
     volatile LanguageServer.State state = LanguageServer.State.READY;
     volatile List<LanguageServer.Element> elements = List.of();
+    volatile java.util.Optional<LanguageServer.CheckStop> stop = java.util.Optional.empty();
+    volatile List<LanguageServer.Diagnostic> findings = List.of();
 
     LanguageServer language() {
       var unavailable = new UnavailableLanguageServer();
@@ -40,6 +42,8 @@ class SiteTreeStatesTest {
                   switch (method.getName()) {
                     case "state" -> state;
                     case "elements", "shownElements" -> elements;
+                    case "checkStop" -> stop;
+                    case "diagnostics" -> findings;
                     default -> method.invoke(unavailable, args);
                   });
     }
@@ -229,6 +233,40 @@ class SiteTreeStatesTest {
         assertEquals(before, scroll.getViewport().getViewPosition());
         assertFalse(tree.isExpanded(folder), "an unrelated folder stays as arranged");
         assertFalse(tree.isFocusOwner());
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
+  void aPausedEngineIsNotBlamedOnFindingsUnlessThereAreSome(@TempDir Path directory)
+      throws Exception {
+    var engine = new Engine();
+    engine.state = LanguageServer.State.PAUSED;
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, List.of("site.ae"));
+        assertEquals(
+            "No elements to list. The engine paused the check and has not said why.",
+            view.statusTextForTest());
+
+        engine.stop =
+            java.util.Optional.of(
+                new LanguageServer.CheckStop(
+                    "The check ran out of time. Run it again.", null, true));
+        view.refresh();
+        assertEquals("The check ran out of time. Run it again.", view.statusTextForTest());
+
+        engine.stop = java.util.Optional.empty();
+        engine.findings =
+            List.of(
+                new LanguageServer.Diagnostic(
+                    "site.ae", 0, 0, 1, 1, "e", "e", "", "bad", null, "", "", "", true, "", null,
+                    null));
+        view.refresh();
+        assertTrue(view.statusTextForTest().contains("has findings"), view.statusTextForTest());
       } catch (Exception e) {
         throw new AssertionError(e);
       }
