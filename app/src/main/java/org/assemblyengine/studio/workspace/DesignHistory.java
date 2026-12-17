@@ -20,11 +20,27 @@ import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
+import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
 
 /// One shared operation occupies a place in the native undo history of every file it affects. A
 /// preview action chooses the latest shared step, not the typing in an unrelated editor.
 final class DesignHistory {
   private static final String TYPING_CHANGED = "The typing history changed. Your changes are kept.";
+
+  /// The name the history gives an accepted change, as its undo and redo commands show it.
+  static String acceptanceTitle(Proposal.Acceptance decision) {
+    return acceptanceTitle(decision.kind());
+  }
+
+  static String acceptanceTitle(AcceptanceKind kind) {
+    return switch (kind) {
+      case CHECKPOINT -> "Keep changes";
+      case AGENT -> "Keep agent changes";
+      case EXTENSION -> "Accept proposal";
+      case SOLVE -> "Accept solve";
+    };
+  }
 
   @FunctionalInterface
   interface Replay {

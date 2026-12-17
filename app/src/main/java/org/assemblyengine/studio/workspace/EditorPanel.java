@@ -2149,7 +2149,7 @@ final class EditorPanel extends ToolWindow
             "Studio can’t "
                 + (redo ? "redo" : "undo")
                 + " "
-                + ProposalHistory.title(decision)
+                + DesignHistory.acceptanceTitle(decision)
                 + " because "
                 + change.path()
                 + " has changed. Your changes are kept.");
