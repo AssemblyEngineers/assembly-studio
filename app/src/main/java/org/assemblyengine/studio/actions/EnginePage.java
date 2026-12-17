@@ -172,8 +172,7 @@ final class EnginePage {
         demo
             ? "The demo uses recorded replies and runs no engine."
             : context.unavailableReason("language.choose-engine");
-    choose.setEnabled(unavailable == null);
-    choose.setToolTipText(unavailable);
+    Buttons.block(choose, unavailable);
     refreshEngineState(engine, demo);
     refreshAlternatives(engine, demo, unavailable);
     refreshSaveProblem();
@@ -238,8 +237,7 @@ final class EnginePage {
     boolean overridesDefault = !demo && engines.hasEngineOverride();
     SettingsDialog.setAvailability(context, DEFAULT_ENGINE, useDefault, overridesDefault);
     useFound.setVisible(!demo && !overridesDefault && foundNow.isPresent());
-    useFound.setEnabled(unavailable == null);
-    useFound.setToolTipText(unavailable);
+    Buttons.block(useFound, unavailable);
     var note =
         engines
             .defaultEngineProblem()

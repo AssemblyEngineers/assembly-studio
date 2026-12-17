@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -44,6 +45,7 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -135,7 +137,7 @@ class SiteServersTest {
         assertEquals("No servers file found.", form.text("ConfigurationProblem"));
         assertEquals(List.of("Choose a servers file…", "Add server…"), form.offers());
         assertTrue(form.inputs().blocked());
-        assertFalse(form.find(form.command()).isEnabled());
+        assertFalse(Buttons.acts((AbstractButton) form.find(form.command())));
         // The second offer adds a server to the file Studio makes by default.
         ((JButton) form.find("ConfigurationRecovery")).doClick();
         assertEquals(
@@ -423,7 +425,7 @@ class SiteServersTest {
         onEdt(() -> {
           assertEquals("", form.text("Configuration"));
           assertEquals("", form.text("Server"));
-          assertFalse(form.find(form.command()).isEnabled());
+          assertFalse(Buttons.acts((AbstractButton) form.find(form.command())));
           // Whether a file may be remembered is read from the disk. Read here and not on a
           // thread of its own, the answer is queued for the event thread before this returns,
           // so the next block sees what was remembered and waits for nothing.
@@ -455,7 +457,7 @@ class SiteServersTest {
         try {
           form.refresh(defaults);
           assertFalse(form.inputs().blocked(), prefix);
-          assertFalse(form.find(form.command()).isEnabled(), prefix);
+          assertFalse(Buttons.acts((AbstractButton) form.find(form.command())), prefix);
           assertEquals(noPlan, form.text("RunReason"), prefix);
           assertTrue(visibleIn(form.panel, form.find("RunReason")), prefix);
           var said = new ArrayList<String>();
@@ -565,7 +567,7 @@ class SiteServersTest {
           assertEquals(1, picker.getItemCount(), form.prefix);
           assertNull(picker.getSelectedItem(), form.prefix);
           assertEquals("", form.text("Server"), form.prefix);
-          assertFalse(form.find(form.command()).isEnabled(), form.prefix);
+          assertFalse(Buttons.acts((AbstractButton) form.find(form.command())), form.prefix);
           picker.setSelectedItem("live");
           assertEquals("live", form.text("Server"), form.prefix);
         } finally {
@@ -1475,7 +1477,7 @@ class SiteServersTest {
           assertEquals(
               List.of("Choose a servers file…", "Add server…"), form.offers(), form.prefix);
           assertTrue(form.inputs().blocked(), form.prefix);
-          assertFalse(form.find(form.command()).isEnabled(), form.prefix);
+          assertFalse(Buttons.acts((AbstractButton) form.find(form.command())), form.prefix);
           assertEquals("", form.text("Server"), form.prefix);
           assertFalse(visibleIn(form.panel, form.find("Server")), form.prefix);
           ((JButton) form.find("ConfigurationRecovery")).doClick();

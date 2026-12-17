@@ -48,6 +48,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -195,7 +197,7 @@ class CompactCommandConfirmationTest {
     dry.close();
     var check = prepared(new CheckEvidencePanel(defaults.site(), () -> {}), defaults);
     assertEquals("r-000000000001", field(check, "checkEvidenceReceipt").getText());
-    assertTrue(((JButton) named(check, "checkEvidenceRun")).isEnabled());
+    assertTrue(Buttons.acts((JButton) named(check, "checkEvidenceRun")));
     screenshot(check, "check", theme);
     check.close();
   }
@@ -207,7 +209,7 @@ class CompactCommandConfirmationTest {
     assertTrue(picker.isEditable());
     var record = (JButton) named(note, "receiptNoteRun");
     by.setText("Fixture review");
-    assertFalse(record.isEnabled());
+    BlockedButtons.assertInert(record);
     assertEquals("Select at least one render you inspected.", record.getToolTipText());
     var help = area(note, "receiptNoteByHint");
     assertTrue(visible(help, note));
@@ -221,12 +223,12 @@ class CompactCommandConfirmationTest {
     assertEquals(2, inspected.getModel().getSize());
     assertTrue(inspected.isSelectionEmpty());
     inspected.setSelectedIndex(1);
-    assertFalse(record.isEnabled());
+    BlockedButtons.assertInert(record);
     assertEquals("Enter a valid name in By.", record.getToolTipText());
     assertNull(named(note, "receiptNoteInputProblemDetailsOutput"));
     screenshot(note, "note-invalid-name", theme);
     by.setText("fixture-review");
-    assertTrue(record.isEnabled());
+    assertTrue(Buttons.acts(record));
     assertTrue(area(note, "receiptNotePreview").getText().contains("top.change.png"));
     assertTrue(area(note, "receiptNoteArguments").getText().contains("fixture-review"));
     screenshot(note, "note-ready", theme);
@@ -278,7 +280,7 @@ class CompactCommandConfirmationTest {
     var render = onEdt(() -> prepared(new RenderAllPanel(defaults.site(), () -> {}), defaults));
     try {
       awaitState(
-          () -> button(render, "renderAllRun").isEnabled(), "render confirmation to be ready");
+          () -> Buttons.acts(button(render, "renderAllRun")), "render confirmation to be ready");
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(render.getPreferredSize().height < 650);
         screenshot(render, "render", theme);
@@ -287,7 +289,7 @@ class CompactCommandConfirmationTest {
         button(render, "renderAllCommand2FullCommand").doClick(0);
         assertSelectedPlanFits(render, "renderAllPlanPicker", "Apply recorded locally");
         field(render, "renderAllAssets").setText("");
-        assertFalse(button(render, "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(render, "renderAllRun"));
         screenshot(render, "render-missing-archive", theme);
       });
     } finally {
@@ -631,7 +633,7 @@ class CompactCommandConfirmationTest {
               defaults));
       panel.get().bindResultAction(callback::set);
     });
-    await(() -> ((JButton) named(panel.get(), "renderAllRun")).isEnabled());
+    await(() -> Buttons.acts((JButton) named(panel.get(), "renderAllRun")));
     SwingUtilities.invokeAndWait(() -> ((JButton) named(panel.get(), "renderAllRun")).doClick());
     await(() -> callback.get() != null);
     SwingUtilities.invokeAndWait(() -> {

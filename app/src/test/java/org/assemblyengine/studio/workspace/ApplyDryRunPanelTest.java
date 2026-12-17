@@ -30,6 +30,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,22 +76,22 @@ class ApplyDryRunPanelTest {
               120_000));
       var p = panel.get();
       LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(executable)));
-      assertFalse(button(p, "Run").isEnabled());
+      BlockedButtons.assertInert(button(p, "Run"));
       field(p, "Configuration").setText(temporary.resolve("server config.json").toString());
       inputs(p);
       for (String invalid : List.of("", "UPPER", "bad name", "-invalid")) {
         field(p, "Server").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled(), invalid);
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Server").setText("main");
       inputs(p);
       for (String invalid : List.of("p-", "p-ABC", "abc", "p-12345678901234567")) {
         field(p, "Plan").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled());
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Plan").setText("p-abc");
-      assertTrue(button(p, "Run").isEnabled());
-      assertTrue(button(p, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(p, "Run")));
+      assertTrue(Buttons.acts(button(p, "Run")));
       assertEquals(0, created.get());
       button(p, "Run").doClick();
     });
@@ -111,7 +113,7 @@ class ApplyDryRunPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Configuration", "Server", "Plan"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
     } finally {
       release.countDown();
@@ -142,7 +144,7 @@ class ApplyDryRunPanelTest {
       panel.refreshDefaults(defaults);
       assertEquals(realConfig.toString(), field(panel, "Configuration").getText());
       assertEquals("main", field(panel, "Server").getText());
-      assertFalse(button(panel, "Run").isEnabled());
+      BlockedButtons.assertInert(button(panel, "Run"));
       panel.close();
     });
   }
@@ -181,14 +183,14 @@ class ApplyDryRunPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Configuration", "Server", "Plan"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
       release.countDown();
       waitFor(() -> area(panel.get(), "Result").getText().contains("captured stderr"));
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Configuration", "Server", "Plan"))
           assertTrue(field(panel.get(), name).isEnabled(), name);
-        assertTrue(button(panel.get(), "Run").isEnabled());
+        assertTrue(Buttons.acts(button(panel.get(), "Run")));
         String evidence = area(panel.get(), "Result").getText();
         assertTrue(evidence.contains("--servers"));
         assertTrue(evidence.contains("servers.json"));
@@ -251,7 +253,7 @@ class ApplyDryRunPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Configuration", "Server", "Plan"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
         panel.get().close();
       });
       assertFalse(cancelOnEdt.get());
@@ -307,7 +309,7 @@ class ApplyDryRunPanelTest {
         field(p, "Server").setText("offline");
         field(p, "Plan").setText(plan);
         var run = button(p, "Run");
-        assertTrue(run.isEnabled());
+        assertTrue(Buttons.acts(run));
         run.doClick(0);
       });
       waitFor(() -> "Retry".equals(button(panel.get(), "Run").getText()), 45);
@@ -333,9 +335,9 @@ class ApplyDryRunPanelTest {
           paint(p, "apply-dry-run-offline-" + theme.id());
         }
         var retry = button(p, "Run");
-        assertTrue(retry.isEnabled());
+        assertTrue(Buttons.acts(retry));
         retry.doClick(0);
-        assertFalse(retry.isEnabled(), "Retry actually starts a second read-only command");
+        BlockedButtons.assertInert(retry);
       });
       waitFor(() -> "Retry".equals(button(panel.get(), "Run").getText()), 45);
       assertTrue(

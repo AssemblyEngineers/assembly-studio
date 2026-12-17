@@ -656,8 +656,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     trustSite.setVisible(!trusted);
     if (actions != null) {
       var reason = actions.unavailableReason("server.fetch-world");
-      fetchWorld.setEnabled(reason == null);
-      fetchWorld.setToolTipText(reason);
+      Buttons.block(fetchWorld, reason);
     }
   }
 
@@ -760,8 +759,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   private static void unavailable(JButton button, String reason) {
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason);
+    Buttons.block(button, reason);
   }
 
   static Phase phase(boolean connected, LanguageServer.State state) {

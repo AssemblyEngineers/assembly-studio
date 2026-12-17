@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,6 +27,8 @@ import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
@@ -236,7 +237,7 @@ class FetchWorldPanelTest {
       assertEquals(CommandConfirmation.commands(expected), String.join("\n\n", copied));
       assertEquals("Cancel", p.closeButton().getText());
       assertNull(p.defaultButton());
-      assertTrue(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      assertTrue(Buttons.acts((JButton) find(p, "fetchWorldRun")));
       assertEquals(0, batches.size());
     });
     SwingUtilities.invokeAndWait(() -> panel.get().close());
@@ -332,15 +333,15 @@ class FetchWorldPanelTest {
           p, WorkspaceEngine.fixed(new Engine(temp.resolve("ae").toAbsolutePath())));
       LocalCommandPanel.withDefaults(
           p, defaults(new SiteState.Region("minecraft:overworld", 0, 0, 1, 1)));
-      assertTrue(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      assertTrue(Buttons.acts((JButton) find(p, "fetchWorldRun")));
       ((JTextField) find(p, "fetchWorldCountX")).setText("x");
-      assertFalse(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      BlockedButtons.assertInert((JButton) find(p, "fetchWorldRun"));
       ((JTextField) find(p, "fetchWorldCountX")).setText("0");
-      assertFalse(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      BlockedButtons.assertInert((JButton) find(p, "fetchWorldRun"));
       ((JTextField) find(p, "fetchWorldCountX")).setText("1");
-      assertTrue(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      assertTrue(Buttons.acts((JButton) find(p, "fetchWorldRun")));
       ((JTextField) find(p, "fetchWorldConfiguration")).setText("");
-      assertFalse(((JButton) find(p, "fetchWorldRun")).isEnabled());
+      BlockedButtons.assertInert((JButton) find(p, "fetchWorldRun"));
     });
     SwingUtilities.invokeAndWait(() -> panel.get().close());
   }

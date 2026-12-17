@@ -78,6 +78,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -605,7 +607,7 @@ class StagedOperationTest {
             assertTrue(fixtureArgumentsEmpty());
             var run = button(panel, "applyDryRunRun");
             run.doClick(0);
-            assertFalse(run.isEnabled());
+            BlockedButtons.assertInert(run);
           },
           expected);
       assertEquals(arguments, fixture.arguments());
@@ -756,11 +758,11 @@ class StagedOperationTest {
     var rollback = onEdt(() -> button(view.planPane(), "receiptRollback"));
     awaitState(() -> reason.equals(rollback.getToolTipText()), "the receipt's Roll back refusal");
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(rollback.isEnabled());
+      BlockedButtons.assertInert(rollback);
       assertEquals(
           reason,
           text(view.planPane(), readable ? "receiptActionReason" : "receiptNote").getText());
-      assertEquals(readable, button(view.planPane(), "receiptCheck").isEnabled());
+      assertEquals(readable, Buttons.acts(button(view.planPane(), "receiptCheck")));
       if (readable)
         assertTrue(
             named(view.planPane(), JLabel.class, label -> "receiptCells".equals(label.getName()))
@@ -1073,7 +1075,7 @@ class StagedOperationTest {
     awaitState(() -> reason.equals(check.getToolTipText()), "the Check refusal for " + receipt);
     SwingUtilities.invokeAndWait(() -> {
       assertVisibleReceipt(view, receipt);
-      assertFalse(check.isEnabled());
+      BlockedButtons.assertInert(check);
       assertEquals(reason, view.unavailableReason("server.check"));
       check.doClick(0);
       view.run("server.check");
@@ -1086,7 +1088,7 @@ class StagedOperationTest {
     picker.setSelectedItem(receipt);
     assertEquals(receipt, picker.getSelectedItem());
     var run = button(panel, "checkEvidenceRun");
-    assertFalse(run.isEnabled());
+    BlockedButtons.assertInert(run);
     assertEquals(reason, run.getToolTipText());
     run.doClick(0);
   }
@@ -1134,7 +1136,7 @@ class StagedOperationTest {
           assertEquals(digest, picker.getSelectedItem());
           assertPreview(panel, "checkEvidencePreview", arguments);
           button(panel, "checkEvidenceRun").doClick(0);
-          assertFalse(button(panel, "checkEvidenceRun").isEnabled());
+          BlockedButtons.assertInert(button(panel, "checkEvidenceRun"));
         },
         expected);
     assertEquals(arguments, fixture.arguments());
