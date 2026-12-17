@@ -101,7 +101,11 @@ class RenderPanelTest {
         button(panel, "renderCreatePlan").doClick();
         assertEquals(1, requests.get());
         panel.designChanged(true, "Fix the findings first.");
-        assertFalse(button(panel, "renderCreatePlan").isEnabled());
+        var blocked = button(panel, "renderCreatePlan");
+        BlockedButtons.assertInert(blocked);
+        assertEquals(1, requests.get());
+        assertEquals(
+            "Fix the findings first.", blocked.getAccessibleContext().getAccessibleDescription());
         // The warning names what changed, which after a fetch is not the design.
         assertTrue(says(find(panel, "renderPlanWarning"), RenderPanel.DESIGN_CHANGED));
         String moved = "This plan was made from a different world snapshot than the site uses now.";
@@ -110,7 +114,7 @@ class RenderPanelTest {
         assertTrue(warning.isVisible());
         assertTrue(says(warning, moved));
         assertFalse(says(warning, RenderPanel.DESIGN_CHANGED));
-        assertTrue(button(panel, "renderCreatePlan").isEnabled());
+        assertTrue(Buttons.acts(button(panel, "renderCreatePlan")));
         assertTrue(
             javax.swing.SwingUtilities.isDescendingFrom(
                 button(panel, "renderCreatePlan"), warning));

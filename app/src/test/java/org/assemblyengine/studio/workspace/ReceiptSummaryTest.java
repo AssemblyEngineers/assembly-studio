@@ -26,6 +26,8 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -122,8 +124,8 @@ class ReceiptSummaryTest {
     var check = named(summary, "receiptCheck", JButton.class);
     summary.loading(applied.metadata());
     assertThrows(AssertionError.class, () -> label(summary, "receiptState"));
-    assertFalse(rollback.isEnabled());
-    assertFalse(check.isEnabled());
+    BlockedButtons.assertInert(rollback);
+    BlockedButtons.assertInert(check);
     summary.showReceipt(applied.metadata(), applied.result());
 
     assertId(label(summary, "receiptId"), "r-1", APPLIED);
@@ -146,17 +148,17 @@ class ReceiptSummaryTest {
     details.doClick(0);
 
     summary.availability("An Apply is running.", "Fetch a world snapshot first.");
-    assertFalse(rollback.isEnabled());
+    BlockedButtons.assertInert(rollback);
     assertEquals("An Apply is running.", rollback.getToolTipText());
-    assertFalse(check.isEnabled());
+    BlockedButtons.assertInert(check);
     assertEquals("Fetch a world snapshot first.", check.getToolTipText());
     rollback.doClick(0);
     check.doClick(0);
     assertTrue(requests.rollbacks().isEmpty());
     assertTrue(requests.checks().isEmpty());
     summary.availability(null, null);
-    assertTrue(rollback.isEnabled());
-    assertTrue(check.isEnabled());
+    assertTrue(Buttons.acts(rollback));
+    assertTrue(Buttons.acts(check));
     rollback.doClick(0);
     check.doClick(0);
   }
@@ -166,8 +168,8 @@ class ReceiptSummaryTest {
     var rollback = named(summary, "receiptRollback", JButton.class);
     var check = named(summary, "receiptCheck", JButton.class);
     summary.loading(rolledBack.metadata());
-    assertFalse(rollback.isEnabled());
-    assertFalse(check.isEnabled());
+    BlockedButtons.assertInert(rollback);
+    BlockedButtons.assertInert(check);
     rollback.doClick(0);
     check.doClick(0);
     summary.showReceipt(rolledBack.metadata(), rolledBack.result());
@@ -181,7 +183,7 @@ class ReceiptSummaryTest {
     assertId(label(summary, "receiptRollbackTarget"), "r-1", APPLIED);
     assertEquals("Roll back", label(summary, "receiptKind").getText());
     assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
-    assertFalse(rollback.isEnabled());
+    BlockedButtons.assertInert(rollback);
     assertCheckRefusal(
         summary,
         ROLLBACK,
@@ -196,7 +198,7 @@ class ReceiptSummaryTest {
     assertEquals("", actionReason.getText());
     assertFalse(named(summary, "receiptRollbackDetails", JTextArea.class).isVisible());
     assertEquals("Apply", label(summary, "receiptKind").getText());
-    assertFalse(rollback.isEnabled());
+    BlockedButtons.assertInert(rollback);
     assertEquals(
         "This Apply has been rolled back already.",
         rollback.getAccessibleContext().getAccessibleDescription());
@@ -213,7 +215,7 @@ class ReceiptSummaryTest {
       ReceiptSummary summary, String selected, String other, String reason) {
     var check = named(summary, "receiptCheck", JButton.class);
     var note = named(summary, "receiptNote", JTextArea.class);
-    assertFalse(check.isEnabled());
+    BlockedButtons.assertInert(check);
     assertEquals(reason, note.getText());
     assertEquals(reason, note.getAccessibleContext().getAccessibleName());
     assertEquals(reason, check.getToolTipText());
@@ -232,14 +234,14 @@ class ReceiptSummaryTest {
     var check = named(summary, "receiptCheck", JButton.class);
     summary.showReceipt(indexOnly.metadata(), indexOnly.result());
     assertEquals("Cell counts not recorded", label(summary, "receiptCells").getText());
-    assertTrue(check.isEnabled());
+    assertTrue(Buttons.acts(check));
 
     summary.showReceipt(mismatched.metadata(), mismatched.result());
     assertEquals(
         "The receipt file is not valid. It does not record a verified result.",
         named(summary, "receiptNote", JTextArea.class).getText());
-    assertFalse(rollback.isEnabled());
-    assertFalse(check.isEnabled());
+    BlockedButtons.assertInert(rollback);
+    BlockedButtons.assertInert(check);
     var details = named(summary, "receiptProblemDetails", JToggleButton.class);
     assertFalse(details.isSelected());
     details.doClick(0);

@@ -463,8 +463,8 @@ public final class RenderPanel extends StudioPanel {
       top.warning(changedPlan);
     }
     changedPlan.setVisible(planId != null && changed);
-    createPlan.setEnabled(planRequested != null && unavailableReason == null);
-    createPlan.setToolTipText(unavailableReason);
+    createPlan.setEnabled(planRequested != null);
+    Buttons.block(createPlan, unavailableReason);
   }
 
   public void showDetails(boolean show) {

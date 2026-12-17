@@ -69,9 +69,7 @@ final class PlanLead extends StudioPanel {
     if (!step.isVisible()) return;
     step.setText(Actions.get(action).name());
     var reason = actions == null ? null : actions.unavailableReason(action);
-    step.setEnabled(reason == null);
-    step.setToolTipText(reason);
-    step.getAccessibleContext().setAccessibleDescription(reason);
+    Buttons.block(step, reason);
   }
 
   /// Whether the lead shows a button for `action`, pressable or not.

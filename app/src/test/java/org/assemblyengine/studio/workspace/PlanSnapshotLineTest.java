@@ -32,6 +32,8 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.workspace.CommandFlow.Activity;
 import org.assemblyengine.studio.workspace.CommandFlow.Design;
@@ -532,7 +534,7 @@ class PlanSnapshotLineTest {
         reason.contains("cannot confirm both the world snapshot and the block list"), reason);
     assertEquals("", view.planOutOfDateSentence(PLAN));
     assertFalse(view.primaryCommand(CommandFlow.PLAN));
-    assertTrue(((JButton) find(view.planPane(), "applyPlan")).isEnabled());
+    assertTrue(Buttons.acts((JButton) find(view.planPane(), "applyPlan")));
     view.run(CommandFlow.PLAN);
     assertEquals(reason, view.statusBar().message());
   }
@@ -839,7 +841,7 @@ class PlanSnapshotLineTest {
       awaitRow(view, name -> name.contains(". Rolled back by receipt r-2, "));
       awaitRolledBack(view, line -> line.startsWith("Rolled back by receipt r-2, "));
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(find(view, "applyPlan").isEnabled());
+        BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
         assertEquals(PlanList.ROLLED_BACK, rowChip(view));
         assertNoReapply(rowName(view));
         assertNoReapply(rolledBackSentence(view));
@@ -850,7 +852,7 @@ class PlanSnapshotLineTest {
       awaitRow(view, name -> name.endsWith(". " + PlanList.APPLY_AGAIN));
       awaitRolledBack(view, line -> line.endsWith(" " + PlanList.APPLY_AGAIN));
       SwingUtilities.invokeAndWait(() -> {
-        assertTrue(find(view, "applyPlan").isEnabled());
+        assertTrue(Buttons.acts((AbstractButton) find(view, "applyPlan")));
         var chip = rowChip(view);
         assertTrue(
             chip.equals(PlanList.ROLLED_BACK_AGAIN) || chip.equals(PlanList.CAN_REAPPLY), chip);
