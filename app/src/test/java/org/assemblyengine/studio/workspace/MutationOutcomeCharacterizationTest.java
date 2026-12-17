@@ -541,16 +541,25 @@ class MutationOutcomeCharacterizationTest {
       assertTrue(reading.banner().contains("Apply stopped before it finished"));
       second.countDown();
       two.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() ->
-          ((javax.swing.AbstractButton)
-                  ExtensionUiFixture.named(panel.get(), "mutationRefreshHistory"))
-              .doClick(0));
-      Thread.sleep(300);
+      // Every history read the panel applies installs a new list. Only a read started by this
+      // refresh can be applied, and it starts after the second run settled, so the next list
+      // is the one that carries the late result.
+      var relisted = new CountDownLatch(1);
+      SwingUtilities.invokeAndWait(() -> {
+        ExtensionUiFixture.named(panel.get(), "mutationHistory")
+            .addPropertyChangeListener("model", event -> relisted.countDown());
+        ((javax.swing.AbstractButton)
+                ExtensionUiFixture.named(panel.get(), "mutationRefreshHistory"))
+            .doClick(0);
+      });
+      assertTrue(relisted.await(10, TimeUnit.SECONDS), "The late result never reached the panel");
       var after = new AtomicReference<Shown>();
       SwingUtilities.invokeAndWait(() -> {
         var history =
             (javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
         assertSame(one, history.getSelectedItem());
+        assertSame(two, history.getItemAt(1));
+        assertFalse(two.running());
         var summary = (JTextComponent) ExtensionUiFixture.named(panel.get(), "mutationSummary");
         after.set(new Shown(banner(panel.get()), summary.getText(), ""));
       });
