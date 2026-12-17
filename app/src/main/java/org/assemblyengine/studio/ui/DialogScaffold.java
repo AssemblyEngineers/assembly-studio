@@ -39,12 +39,18 @@ import org.assemblyengine.studio.theme.StudioTheme;
 
 /// The one shape of a Studio dialog.
 ///
-/// From the top: a heading, an optional intro paragraph, the body, an optional command block, and
-/// one right aligned button row. The inset is `space-16`, sections are `space-12` apart and the
-/// button row is `space-16` below the last section. The width is one of two tokens, [Width#COMPACT]
-/// (480) or [Width#WIDE] (640); the height fits the content, and a body taller than the screen
-/// allows, or for a sheet than its window allows, scrolls inside the dialog rather than growing it.
-/// A sheet sits centred over its window and stays inside it each time its content changes height.
+/// From the top: a heading, an optional intro paragraph, the body, an optional command block, one
+/// right aligned button row, and an optional note about the buttons below it. The inset is
+/// `space-16`, sections are `space-12` apart and the button row is `space-16` below the last
+/// section. The width is one of two tokens, [Width#COMPACT] (480) or [Width#WIDE] (640); the height
+/// fits the content, and a body taller than the screen allows, or for a sheet than its window
+/// allows, scrolls inside the dialog rather than growing it. A sheet sits centred over its window
+/// and stays inside it each time its content changes height.
+///
+/// The note below the row says why a button is blocked, or what pressing one will do. It sits below
+/// the row, not above it, so the buttons stay where they are when it appears, wraps or goes: the
+/// person is about to press one of them, and in a dialog that reaches a world, a button that slides
+/// into the pointer's path is a click on the wrong thing.
 ///
 /// The button row always ends with the primary action, preceded by Close or Cancel, which is always
 /// there: a dialog that only shows information has Close alone. Escape and the window's close box
@@ -109,6 +115,7 @@ public class DialogScaffold extends StudioPanel {
   private Component command;
   private JButton primary;
   private JComponent acknowledgement;
+  private JComponent buttonNote;
   private Component initialFocus;
   private boolean cancelByDefault;
   private boolean safePrimary;
@@ -280,6 +287,14 @@ public class DialogScaffold extends StudioPanel {
   protected void acknowledgement(JComponent control) {
     acknowledgement = control;
     add(control);
+  }
+
+  /// Sets the note below the button row: why a button is blocked, or a notice about what one does.
+  /// Show and hide it, or change its text, as often as needed; the buttons above it never move.
+  protected void buttonNote(JComponent note) {
+    if (buttonNote != null) remove(buttonNote);
+    buttonNote = note;
+    add(note);
   }
 
   /// Lets an ordinary decision put Cancel on Return rather than its primary action. A dialog that
@@ -859,7 +874,7 @@ public class DialogScaffold extends StudioPanel {
   private List<Component> sections() {
     var sections = new ArrayList<Component>();
     for (var section :
-        new Component[] {heading, intro, middle(), command, acknowledgement, buttons}) {
+        new Component[] {heading, intro, middle(), command, acknowledgement, buttons, buttonNote}) {
       if (section != null && section.isVisible()) {
         sections.add(section);
       }
@@ -868,7 +883,9 @@ public class DialogScaffold extends StudioPanel {
   }
 
   private int gapBefore(Component section) {
-    return section == buttons ? inset() : gap();
+    if (section == buttons) return inset();
+    // Close under the row, so the note reads as being about the buttons.
+    return section == buttonNote ? StudioTheme.px("space-8") : gap();
   }
 
   private int preferredHeight() {

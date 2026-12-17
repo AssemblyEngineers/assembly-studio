@@ -462,7 +462,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   private void configureFooter(String prefix) {
     startReason.setName(prefix + "RunReason");
-    acknowledgement(startReason);
+    buttonNote(startReason);
 
     start.setName(prefix + "Run");
     cancel.setName(prefix + "Cancel");

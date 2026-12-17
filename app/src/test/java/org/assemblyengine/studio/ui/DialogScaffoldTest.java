@@ -383,4 +383,48 @@ class DialogScaffoldTest {
     }
     return found;
   }
+
+  /// A dialog that shows why its primary action is blocked, as Apply and Roll back do.
+  private static final class Blockable extends DialogScaffold {
+    final Prose reason = Prose.small("", "text-secondary");
+
+    Blockable(Width width) {
+      super(width, Risk.WORLD_OR_SERVER);
+      heading("Apply the plan to the server");
+      body(FormLayout.form().field("Server", new JTextField("sandbox")));
+      secondary(Buttons.secondary("Edit inputs"), Buttons.secondary("Apply dry run"));
+      closeLabel("Cancel");
+      primary("Apply");
+      buttonNote(reason);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DialogScaffold.Width.class)
+  void aReasonThatComesOrGoesNeverMovesTheButtons(DialogScaffold.Width width) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var dialog = new Blockable(width);
+      dialog.reason.setVisible(false);
+      Layouts.settle(dialog);
+      var clear = Layouts.in(dialog, dialog.primaryButton());
+      var cancel = Layouts.in(dialog, dialog.closeButton());
+      dialog.reason.setText(
+          "Studio can’t apply this plan while the server “a-very-long-server-name-for-the-north-"
+              + "survey-site” is still reading the world. Wait for the read to finish, or stop it"
+              + " in Tasks, then review the command again. The plan and the server stay as you chose"
+              + " them, and nothing has been sent to the world yet.");
+      dialog.reason.setVisible(true);
+      Layouts.settle(dialog);
+      assertTrue(
+          dialog.reason.getHeight()
+              > 2 * dialog.reason.getFontMetrics(dialog.reason.getFont()).getHeight(),
+          "the reason wraps: " + dialog.reason.getBounds());
+      assertEquals(clear, Layouts.in(dialog, dialog.primaryButton()), "Apply stays put");
+      assertEquals(cancel, Layouts.in(dialog, dialog.closeButton()), "Cancel stays put");
+      dialog.reason.setVisible(false);
+      Layouts.settle(dialog);
+      assertEquals(clear, Layouts.in(dialog, dialog.primaryButton()), "Apply stays put");
+    });
+  }
 }

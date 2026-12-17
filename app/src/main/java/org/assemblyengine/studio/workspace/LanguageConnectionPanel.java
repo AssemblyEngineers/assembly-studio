@@ -322,7 +322,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
         .full(engineCommand);
     startReason.setName("languageEngineStartReason");
     body(form);
-    acknowledgement(startReason);
+    buttonNote(startReason);
   }
 
   private void bindActions() {
