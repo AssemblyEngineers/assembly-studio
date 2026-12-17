@@ -427,7 +427,13 @@ class ElementSolveWorkflowTest {
     private final ElementSolveWorkflow.Target initialTarget =
         ElementSolveWorkflow.Target.find(language, ELEMENT, DESIGN);
     private final ElementSolveWorkflow solves =
-        new ElementSolveWorkflow(language, selection, actions, () -> this, () -> agentWriting);
+        new ElementSolveWorkflow(
+            language,
+            new PendingSolves(language),
+            selection,
+            actions,
+            () -> this,
+            () -> agentWriting);
 
     private void rememberSelection() {
       actions.register(solveAction(SOLVE));

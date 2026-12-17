@@ -86,6 +86,7 @@ final class PlanWorkflow {
   private final WorkspaceView workspace;
   private final CommandForms forms;
   private final LanguageServer language;
+  private final PendingSolves pendingSolves;
   // Runs are identities. A run this window never saw start has no subject, and says nothing.
   private final Map<LocalCommandRuns.Entry, Subject> started = new WeakHashMap<>();
   private Repeat pending;
@@ -96,6 +97,7 @@ final class PlanWorkflow {
     this.workspace = workspace;
     this.forms = forms;
     this.language = language;
+    pendingSolves = new PendingSolves(language);
   }
 
   /// Whether a plan can be made now, or what comes first. Window-level refusals come before a
@@ -104,7 +106,7 @@ final class PlanWorkflow {
     var refusal = workspace.planPreparationReason();
     if (refusal != null) return new PlanDecision.Refused(refusal);
     // A solve is an available next action, but it terminates this request to create a plan.
-    if (workspace.hasPendingSolve()) return PlanDecision.Next.SOLVE;
+    if (pendingSolves.any()) return PlanDecision.Next.SOLVE;
     refusal =
         workspace
             .planFreshness()
@@ -160,7 +162,7 @@ final class PlanWorkflow {
       case PlanDecision.Next.SOLVE -> {
         if (current.getAsBoolean()) {
           afterSolve = new AfterSolve(request, language.connectionGeneration());
-          workspace.offerPlanSolve(workspace.solveElementsBlockingPlan());
+          workspace.offerPlanSolve(pendingSolves.blockingPlan());
         }
         yield false;
       }

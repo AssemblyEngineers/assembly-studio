@@ -143,7 +143,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         freshness.currentDesign(
             dirty,
             startup == null || startup.trusted(),
-            hasPendingSolve() ? planSolveStep() : null);
+            pendingSolves.any() ? pendingSolves.nextStep() : null);
     if (current == null)
       return freshness.nextDesignPlan(
           dirty, planPreparationReason(), toolbarCommands().stream().findFirst().orElse(null));
@@ -255,6 +255,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           this::markSolvingElements,
           this::syncNeedsSolve,
           this::announceAvailability);
+  private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
@@ -461,6 +462,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
       elementDiscovery = new ElementDiscovery(site.root());
       this.lsp = site.lsp();
+      pendingSolves = new PendingSolves(lsp);
       solves = createElementSolves();
       tasks = createTasksPopover();
       var prepared = prepareSiteMemory(siteMemory);
@@ -489,8 +491,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       planPane = new PlanPane(site.root(), this::renderPlan);
       connectPlanActions();
       receiptSummary = createReceiptSummary();
-      annotations = new AnnotationsPanel(site, layers.annotations(), view3d, this);
-      connectDesignAnnotations();
+      annotations = createAnnotations();
       marks = new SceneMarks(view3d, layers);
       conflicts = connectPreviewAndFindings();
       localScene = createLocalScene(worldScene);
@@ -794,14 +795,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     view3d.renders().onShowPlan(() -> run("view.plan"));
   }
 
-  private void connectDesignAnnotations() {
-    annotations.onChanged(() -> stateChanged.run());
+  private AnnotationsPanel createAnnotations() {
+    var panel = new AnnotationsPanel(site, layers.annotations(), view3d, this);
+    panel.onChanged(() -> stateChanged.run());
     new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
-        .connect(annotations, shapes);
+        .connect(panel, shapes);
     planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
-    annotations.onHistory((name, replay) ->
+    panel.onHistory((name, replay) ->
         editor.rememberHistory(
             name, List.of(Annotations.file(Path.of(""))), replay, () -> {}, null));
+    return panel;
   }
 
   /// The Inspector is built after the annotations panel, so its reply is read when a note is
@@ -2086,7 +2089,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return CommandFlow.Activity.OPENING;
     if (agent != null && agent.turnRunning()) return CommandFlow.Activity.AGENT_TURN;
     if (proposals != null && proposals.isOpen()) return CommandFlow.Activity.REVIEW;
-    if (hasPendingSolve()) return CommandFlow.Activity.PENDING_SOLVE;
+    if (pendingSolves.any()) return CommandFlow.Activity.PENDING_SOLVE;
     return designErrors ? CommandFlow.Activity.DESIGN_ERRORS : CommandFlow.Activity.READY;
   }
 
@@ -2122,13 +2125,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
   }
 
-  boolean hasPendingSolve() {
-    var count = lsp.pendingSolveCount();
-    return count.isPresent()
-        ? count.getAsInt() > 0
-        : lsp.diagnostics().stream().map(SolveStanding::of).anyMatch(SolveStanding::direct);
-  }
-
   /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
   void offerPlanSolve(List<String> names) {
     String step = PlanEvents.solveNextStep(names);
@@ -2138,16 +2134,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           step, "solve.for-plan", "Solve", () -> commandForms.planning().solveForPlan(names));
   }
 
-  List<String> solveElementsBlockingPlan() {
-    return solves.elementsBlockingPlan();
-  }
-
   boolean trustedSite() {
     return startup == null || startup.trusted();
-  }
-
-  private String planSolveStep() {
-    return PlanEvents.solveNextStep(solves.elementsBlockingPlan());
   }
 
   void solveForPlan(List<String> names) {
@@ -2256,7 +2244,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ElementSolveWorkflow createElementSolves() {
     return new ElementSolveWorkflow(
-        lsp, selection, siteActions, () -> extensions, this::agentWriting);
+        lsp, pendingSolves, selection, siteActions, () -> extensions, this::agentWriting);
   }
 
   /// Solve with nothing selected selects its target, which shows it in the Inspector and the
@@ -2467,7 +2455,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String applyPlanNextStep(PlanFreshness freshness, String id, boolean dirty) {
-    if (hasPendingSolve()) return planSolveStep();
+    if (pendingSolves.any()) return pendingSolves.nextStep();
     if (!dirty && freshness.facts().design(id) == PlanDesignMatch.CHECKING) return "";
     var current = freshness.currentPlan(dirty);
     if (current != null && !current.equals(id)) return "Review the current plan in Plans.";
@@ -2496,9 +2484,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (recorded == null) return;
     var summary = freshness.snapshotSummary(recorded, dirty);
     planPane.stagingPlan(freshness.offersStaging(recorded) ? recorded.id() : null);
-    if (hasPendingSolve()) {
+    if (pendingSolves.any()) {
       summary =
-          new PlanFreshness.SnapshotSummary(joinPlanNotes(summary.text(), planSolveStep()), null);
+          new PlanFreshness.SnapshotSummary(
+              joinPlanNotes(summary.text(), pendingSolves.nextStep()), null);
     }
     var match = freshness.inspectedDesign(recorded.id(), recorded.manifestFingerprint());
     if ((match == PlanDesignMatch.CHANGED || match == PlanDesignMatch.UNCONFIRMED)
@@ -2706,9 +2695,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var outOfDate = planOutOfDate(id);
       changed = outOfDate == null ? null : outOfDate.sentence();
     }
-    boolean needsSolve = changed != null && hasPendingSolve();
+    boolean needsSolve = changed != null && pendingSolves.any();
     var wait =
-        changed == null ? null : needsSolve ? planSolveStep() : unavailableReason("plan.again");
+        changed == null
+            ? null
+            : needsSolve ? pendingSolves.nextStep() : unavailableReason("plan.again");
     if (needsSolve) changed = joinPlanNotes(changed, wait);
     renders.planOutOfDate(changed, wait);
   }
@@ -4621,7 +4612,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private String stagingReason() {
     var preparation = planPreparationReason();
     if (preparation != null) return preparation;
-    if (hasPendingSolve()) return planSolveStep();
+    if (pendingSolves.any()) return pendingSolves.nextStep();
     if (editor.hasUnsavedDesignFiles()) return "Save the design before changing the stage limit.";
     if (noAuthoredElements()) return "Add a design file before changing the stage limit.";
     return planFreshness().stagingPlan() != null

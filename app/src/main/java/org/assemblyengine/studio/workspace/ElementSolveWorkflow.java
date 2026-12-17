@@ -14,7 +14,6 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.SolveStanding;
 
 /// Owns the run widget's targets on the event thread. A module can report a candidate before the
 /// engine catalog confirms it. Leaving the selection keeps that evidence, while requesting a solve
@@ -158,6 +157,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   private final LanguageServer language;
+  private final PendingSolves pendingSolves;
   private final ElementSelection selection;
   private final SiteActions actions;
   private final Supplier<? extends Solver> solver;
@@ -175,11 +175,13 @@ final class ElementSolveWorkflow implements AutoCloseable {
 
   ElementSolveWorkflow(
       LanguageServer language,
+      PendingSolves pendingSolves,
       ElementSelection selection,
       SiteActions actions,
       Supplier<? extends Solver> solver,
       BooleanSupplier agentWriting) {
     this.language = language;
+    this.pendingSolves = pendingSolves;
     this.selection = selection;
     this.actions = actions;
     this.solver = solver;
@@ -302,17 +304,8 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return new Recall(intent, reason);
   }
 
-  List<String> elementsBlockingPlan() {
-    return language.diagnostics().stream()
-        .filter(finding -> SolveStanding.of(finding).direct())
-        .map(LanguageServer.Diagnostic::namedPart)
-        .filter(Objects::nonNull)
-        .distinct()
-        .toList();
-  }
-
   Intent planTarget(List<String> names) {
-    var needed = elementsBlockingPlan();
+    var needed = pendingSolves.blockingPlan();
     for (var name : names) {
       if (!needed.contains(name)) continue;
       var target = Target.fromPlanFinding(language, name);
