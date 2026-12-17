@@ -177,7 +177,7 @@ class WorkspaceAvailabilityTest {
           view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.refresh
           scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-render scene.toggle-see-through
           view.theme-dark view.theme-light view.theme-hc
-          plan.again plan.render plan.note
+          plan.again
           server.fetch-world server.apply-dry-run server.check server.recovery server.servers
           servers.add-server servers.edit-server servers.add-site
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
@@ -191,7 +191,7 @@ class WorkspaceAvailabilityTest {
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
           app.reopen-sites go.source-change
-          site.snapshots site.snapshot-details plan.compare plan.staging
+          site.snapshots site.snapshot-details plan.compare plan.staging plan.render plan.note
           extensions.disable extensions.manage
           language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
           engine.change-snapshot engine.change-block-list engine.output view.tasks
@@ -468,8 +468,13 @@ class WorkspaceAvailabilityTest {
   private static void assertCommandReviewAndGuards(WorkspaceView view) {
     assertNull(view.unavailableReason("plan.again"));
     assertTrue(view.commandLine("plan.again").contains("exact plan command"));
-    assertNull(view.unavailableReason("plan.render"));
-    assertNull(view.unavailableReason("plan.note"));
+    // The site has no saved plan yet, so neither has anything to work on.
+    assertEquals(
+        "No saved plans to render yet. Create a plan first.",
+        view.unavailableReason("plan.render"));
+    assertEquals(
+        "No saved plans to record renders for yet. Create a plan first.",
+        view.unavailableReason("plan.note"));
     assertEquals(
         "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
     assertEquals(

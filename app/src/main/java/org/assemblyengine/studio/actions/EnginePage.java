@@ -236,8 +236,7 @@ final class EnginePage {
   private void refreshAlternatives(Engine engine, boolean demo, String unavailable) {
     var foundNow = found.filter(candidate -> !candidate.equals(engine));
     boolean overridesDefault = !demo && engines.hasEngineOverride();
-    useDefault.setVisible(overridesDefault);
-    SettingsDialog.setAvailability(context, DEFAULT_ENGINE, useDefault);
+    SettingsDialog.setAvailability(context, DEFAULT_ENGINE, useDefault, overridesDefault);
     useFound.setVisible(!demo && !overridesDefault && foundNow.isPresent());
     useFound.setEnabled(unavailable == null);
     useFound.setToolTipText(unavailable);

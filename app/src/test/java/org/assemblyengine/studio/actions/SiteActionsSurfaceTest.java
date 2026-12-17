@@ -73,9 +73,7 @@ final class SiteActionsSurfaceTest {
       ids.add(list.getModel().getElementAt(index).id());
     }
     assertEquals(
-        Actions.all().size() + 1,
-        ids.size(),
-        "every built-in action plus the layer's, listed once");
+        offeredBuiltIns() + 1, ids.size(), "every built-in action plus the layer's, listed once");
     assertEquals(1, ids.stream().filter("run.start"::equals).count());
   }
 
@@ -240,7 +238,7 @@ final class SiteActionsSurfaceTest {
     assertNull(map.get(action.studioAction().keyStroke()));
     assertNull(target.getActionMap().get("run.start"));
     var list = list(palette(context, new QuickPicker.Recents(5)));
-    assertEquals(Actions.all().size(), list.getModel().getSize());
+    assertEquals(offeredBuiltIns(), list.getModel().getSize());
     for (var component : plan.getMenuComponents()) {
       if (component instanceof JMenuItem item) {
         assertFalse("run.start".equals(item.getClientProperty("studio.actionId")));
@@ -258,8 +256,7 @@ final class SiteActionsSurfaceTest {
 
     assertEquals(before, plan.getMenuComponentCount());
     assertEquals(
-        Actions.all().size(),
-        list(palette(context, new QuickPicker.Recents(5))).getModel().getSize());
+        offeredBuiltIns(), list(palette(context, new QuickPicker.Recents(5))).getModel().getSize());
   }
 
   private static List<JLabel> labels(java.awt.Container root) {
@@ -368,5 +365,11 @@ final class SiteActionsSurfaceTest {
     public SiteActions siteActions() {
       return layer;
     }
+  }
+
+  /// The built-in actions a local site offers. The Demo menu's actions are left out of it.
+  private static int offeredBuiltIns() {
+    return (int)
+        Actions.all().stream().filter(action -> Actions.visible(action.id(), false)).count();
   }
 }

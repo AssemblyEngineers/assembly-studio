@@ -35,6 +35,7 @@ import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
@@ -414,10 +415,13 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   private void menuItem(JPopupMenu menu, String id) {
+    var availability = Availability.of(context, id);
+    if (availability instanceof Availability.Hidden) return;
     var item = new JMenuItem(Actions.get(id).name());
-    var reason = context.unavailableReason(id);
+    var reason = availability.reason();
     item.setEnabled(reason == null);
     item.setToolTipText(reason);
+    item.getAccessibleContext().setAccessibleDescription(reason);
     item.addActionListener(e -> MenuBars.dispatch(context, id));
     menu.add(item);
   }
@@ -597,6 +601,7 @@ final class WorkspaceToolbar extends StudioPanel {
     var reason = context.unavailableReason(action.id());
     item.setEnabled(reason == null);
     item.setToolTipText(reason);
+    item.getAccessibleContext().setAccessibleDescription(reason);
     item.addActionListener(event -> {
       if (solvePopup != menu) return;
       closeSolveMenu();

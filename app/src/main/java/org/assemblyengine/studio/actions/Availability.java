@@ -34,14 +34,24 @@ public sealed interface Availability {
   /// Answers for this window. The checks run from the most lasting cause to the most temporary, so
   /// a command that can never run here does not suggest a step that would not help.
   static Availability of(ActionContext context, String id) {
+    var hidden = hidden(context, id);
+    if (hidden != null) return hidden;
+    var reason = context.unavailableReason(id);
+    return reason == null ? READY : new Blocked(reason);
+  }
+
+  /// Answers only whether a surface offers the action at all. A list of every action asks this
+  /// first, so it does not work out a reason for a row it will leave out.
+  ///
+  /// @return why the action is left out, or null when surfaces offer it
+  static Hidden hidden(ActionContext context, String id) {
     if (!Actions.has(id) && !context.siteActions().has(id)) {
       return new Hidden("This action is no longer available.");
     }
     if (!Actions.visible(id, context.demo())) {
       return new Hidden("This command is not available in this site.");
     }
-    var reason = context.unavailableReason(id);
-    return reason == null ? READY : new Blocked(reason);
+    return null;
   }
 
   /// Why the action cannot run, or null when it can.

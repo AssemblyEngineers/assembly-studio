@@ -148,6 +148,8 @@ public final class CommandPalette {
     var registered = new java.util.LinkedHashMap<String, StudioAction>();
     for (var action : Actions.all()) registered.put(action.id(), action);
     for (var action : context.siteActions().actions()) registered.putIfAbsent(action.id(), action);
+    // An action with no use in this kind of site has no row, as it has no menu item or key.
+    registered.keySet().removeIf(id -> Availability.hidden(context, id) != null);
     return new ArrayList<>(registered.values());
   }
 
@@ -206,9 +208,9 @@ public final class CommandPalette {
 
   private static String unavailableReason(
       ActionContext context, String id, Component origin, CommandTargets targets) {
-    if (!Actions.has(id) && !context.siteActions().has(id))
-      return "This action is no longer available.";
-    if (!Actions.visible(id, context.demo())) return "This command is not available in this site.";
+    // A row listed before its action left the site still answers when chosen.
+    var hidden = Availability.hidden(context, id);
+    if (hidden != null) return hidden.reason();
     var reason =
         MenuBars.actionReasonAtFocus(
             context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));

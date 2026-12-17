@@ -58,7 +58,7 @@ public final class CommandPaletteTest {
   }
 
   @Test
-  void everyRegisteredActionHasAPaletteRowWithItsShortcutAndUnavailableReason() throws Exception {
+  void everyActionForThisSiteHasAPaletteRowWithItsShortcutAndUnavailableReason() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var context = new FakeContext();
       context.layer.register(
@@ -94,6 +94,7 @@ public final class CommandPaletteTest {
       }
       assertNotNull(Actions.get("app.palette").keyStroke());
       var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
+      ids.removeIf(id -> !Actions.visible(id, false));
       assertEquals(
           ids,
           picker.rows().stream()
@@ -103,10 +104,7 @@ public final class CommandPaletteTest {
       for (int i = 0; i < list.getModel().getSize(); i++) {
         var action = list.getModel().getElementAt(i);
         var texts = paletteRowLabels(list, i);
-        var reason =
-            Actions.visible(action.id(), false)
-                ? "Unavailable for the audit."
-                : "This command is not available in this site.";
+        var reason = "Unavailable for the audit.";
         assertTrue(texts.stream().anyMatch(text -> text.contains(reason)), action.id());
         assertRenderedShortcut(action, texts);
       }
@@ -123,6 +121,7 @@ public final class CommandPaletteTest {
         .siteActions()
         .actions()
         .forEach(action -> assertTrue(expected.add(action.id()), action.id()));
+    expected.removeIf(id -> Availability.hidden(context, id) != null);
     assertEquals(
         expected,
         picker.rows().stream().map(StudioAction::id).collect(java.util.stream.Collectors.toSet()));
@@ -161,7 +160,6 @@ public final class CommandPaletteTest {
   }
 
   private static String paletteRowReason(ActionContext context, Component origin, String id) {
-    if (!Actions.visible(id, context.demo())) return "This command is not available in this site.";
     return MenuBars.actionReasonAtFocus(
         context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
   }
@@ -535,7 +533,8 @@ public final class CommandPaletteTest {
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(CommandPalette.createPicker(context, new QuickPicker.Recents(5))));
     var list = list(panelRef.get());
-    var registry = Actions.all();
+    var registry =
+        Actions.all().stream().filter(action -> Actions.visible(action.id(), false)).toList();
     assertEquals(registry.size(), list.getModel().getSize());
     assertEquals(
         new HashSet<>(registry.stream().map(StudioAction::id).toList()),
@@ -558,7 +557,7 @@ public final class CommandPaletteTest {
   }
 
   @Test
-  void bothPalettesListEveryActionAndTheKeymapStillHonoursScope() throws Exception {
+  void bothPalettesAndTheKeymapLeaveOutActionsForTheOtherKindOfSite() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       for (boolean demo : new boolean[] {false, true}) {
         ActionContext context =
@@ -585,7 +584,7 @@ public final class CommandPaletteTest {
         KeyBindings.install(
             target, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, context, () -> null, false);
         for (var action : Actions.all()) {
-          assertTrue(ids.contains(action.id()), action.id());
+          assertEquals(Actions.visible(action.id(), demo), ids.contains(action.id()), action.id());
           if (action.keyStroke() != null) {
             boolean local = KeyBindings.previewShortcut(action.id());
             assertEquals(
@@ -619,15 +618,7 @@ public final class CommandPaletteTest {
         assertTrue(expectedModes.isEmpty(), expectedModes.toString());
         panel.search().setText("server.fetch-world");
         var action = listed.getSelectedValue();
-        assertEquals("server.fetch-world", action.id());
-        var row =
-            listed.getCellRenderer().getListCellRendererComponent(listed, action, 0, false, false);
-        assertEquals(
-            demo,
-            labels((Container) row).stream()
-                .anyMatch(label ->
-                    label.getText() != null
-                        && label.getText().contains("not available in this site.")));
+        assertEquals(demo, action == null || !action.id().equals("server.fetch-world"));
       }
     });
   }

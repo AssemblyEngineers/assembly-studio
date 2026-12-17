@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.actions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.JButton;
 import org.junit.jupiter.api.Test;
 
 class AvailabilityTest {
@@ -45,6 +48,20 @@ class AvailabilityTest {
       assertEquals(List.of(), window.ran);
       assertEquals(Availability.of(window, DESIGN).reason(), window.status);
     }
+  }
+
+  @Test
+  void aSettingsButtonFollowsTheKindOfWindowItServes() {
+    var button = new JButton();
+    var agent = "agent.configure";
+
+    SettingsDialog.setAvailability(new Window(true, null), agent, button);
+    assertFalse(button.isVisible(), "a recorded site has no agent to configure");
+
+    SettingsDialog.setAvailability(new Window(false, BLOCKED), agent, button);
+    assertTrue(button.isVisible(), "a local window offers it again");
+    assertFalse(button.isEnabled());
+    assertEquals(BLOCKED, button.getAccessibleContext().getAccessibleDescription());
   }
 
   private static final class Window implements ActionContext {

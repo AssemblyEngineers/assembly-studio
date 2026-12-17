@@ -189,12 +189,19 @@ public final class SettingsDialog {
   }
 
   static void setAvailability(ActionContext context, String id, javax.swing.AbstractButton button) {
-    String reason =
-        Actions.visible(id, context.demo())
-            ? context.unavailableReason(id)
-            : "This command isn't available in the recorded demo.";
+    setAvailability(context, id, button, true);
+  }
+
+  /// The page decides when it offers the button. An action with no use in this site is never shown,
+  /// whatever the page decided, and the settings can follow a window of another kind.
+  static void setAvailability(
+      ActionContext context, String id, javax.swing.AbstractButton button, boolean offered) {
+    var availability = Availability.of(context, id);
+    button.setVisible(offered && !(availability instanceof Availability.Hidden));
+    String reason = availability.reason();
     button.setEnabled(reason == null);
     button.setToolTipText(reason);
+    button.getAccessibleContext().setAccessibleDescription(reason);
   }
 
   /// The pages in a card layout. The window grows to the tallest page it has shown and does not

@@ -378,7 +378,7 @@ public final class Actions {
         "plan.note",
         "Record inspected renders…",
         "ae --json receipt note {plan} --by {who} --render {file}");
-    addLocal("plan.compare", "Compare with another plan…");
+    addLocal("plan.compare", "Compare with another plan…", "compare plans");
     addLocal("plan.retry-renders", "Retry saved renders");
     addLocal("plan.stop-render", "Stop render");
     addLocal("plan.retry-read", "Retry reading plan");

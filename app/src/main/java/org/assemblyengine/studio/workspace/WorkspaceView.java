@@ -2980,6 +2980,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.refreshRenders();
     view3d.renders().refresh();
     refreshSavedDetail();
+    var comparing = activeComparison();
+    if (comparing != null) comparing.catalogChanged();
     refreshCommandAvailability();
     commandForms.refresh();
   }
@@ -4672,10 +4674,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bindPlan(
         "plan.compare",
         this::comparePlans,
-        () ->
-            savedArtifacts.artifacts().plans().size() >= 2
-                ? null
-                : "Needs two plans in this site.");
+        () -> ComparablePlans.of(savedArtifacts.artifacts().plans()).unavailableReason());
     commands.bind(
         "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
     commands.bind(
@@ -4716,11 +4715,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () ->
             site.isDemo()
                 ? "Studio shows saved renders in the demo. Open a local site to create new renders."
-                : null);
+                : savedPlanReason("render"));
     commands.bindPlan(
         "plan.note",
         plan -> commandForms.open(CommandForm.NOTE, plan),
-        () -> site.isDemo() ? "Adding a receipt note requires a local site." : null);
+        () ->
+            site.isDemo()
+                ? "Adding a receipt note requires a local site."
+                : savedPlanReason("record renders for"));
+  }
+
+  /// A command that works on a saved plan has nothing to work on until the site has one.
+  private String savedPlanReason(String verb) {
+    return savedArtifacts.artifacts().plans().isEmpty()
+        ? "No saved plans to " + verb + " yet. Create a plan first."
+        : null;
   }
 
   private String planReadRetryReason() {

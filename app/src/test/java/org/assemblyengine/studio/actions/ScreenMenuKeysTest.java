@@ -69,9 +69,13 @@ final class ScreenMenuKeysTest {
       for (var item : items(bar)) {
         var action = Actions.get((String) item.getClientProperty("studio.actionId"));
         assertEquals(item.getText(), item.getAccessibleContext().getAccessibleName());
-        assertEquals(
+        var shortcut =
             String.join(
-                " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList()),
+                " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
+        // A disabled item's reason comes first, since a screen reader reads no tooltip.
+        var reason = item.getToolTipText();
+        assertEquals(
+            reason == null ? shortcut : shortcut.isEmpty() ? reason : reason + " " + shortcut,
             item.getAccessibleContext().getAccessibleDescription());
         if (!(item instanceof JCheckBoxMenuItem)) assertEquals(action.name(), item.getText());
         assertEquals(

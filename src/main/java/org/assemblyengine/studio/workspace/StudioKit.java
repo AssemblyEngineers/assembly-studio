@@ -4,8 +4,10 @@ import static org.assemblyengine.studio.theme.StudioTheme.px;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
+import java.util.function.BooleanSupplier;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -63,13 +65,35 @@ final class StudioKit {
     return new Command(owner, id, name, icon, false);
   }
 
+  /// Brings every command button under `root` up to date, shown or not. A button hidden for this
+  /// kind of site is asked again as well, because the question has two parts.
+  static void refreshCommands(Container root) {
+    for (var child : root.getComponents()) {
+      if (child instanceof Command command) command.refresh();
+      else if (child instanceof Container nested) refreshCommands(nested);
+    }
+  }
+
+  /// A button for one action, kept current by the desk that holds it.
+  ///
+  /// The desk asks every button under it again whenever the site reports a change and whenever its
+  /// own arrangement changes, so a surface cannot add a button that is never asked. A press goes
+  /// through dispatch, which asks once more.
+  ///
+  /// Two parties decide whether it shows. The surface offers it, through [#setVisible(boolean)],
+  /// when it suits the moment, such as a step that comes next. The site leaves it out when the
+  /// action is [Availability.Hidden] here. The button shows only when both agree, so a surface
+  /// cannot show an action that has no use in this site.
   static final class Command extends Buttons.WorkspaceButton {
     private final String id;
     private final ActionContext owner;
     private String hint;
-    private java.util.function.BooleanSupplier handled = () -> false;
+    private BooleanSupplier handled = () -> false;
+    private boolean offered = true;
+    private Availability availability = Availability.READY;
+    private Prose explanation;
 
-    void beforeDispatch(java.util.function.BooleanSupplier intercept) {
+    void beforeDispatch(BooleanSupplier intercept) {
       handled = intercept;
     }
 
@@ -85,26 +109,58 @@ final class StudioKit {
           action == null
               ? name
               : action.name() + (action.keyText().isEmpty() ? "" : " (" + action.keyText() + ")");
-      setToolTipText(hint);
       addActionListener(event -> {
         if (!handled.getAsBoolean()) MenuBars.dispatch(owner, id);
       });
+      setToolTipText(hint);
     }
 
+    /// Asks again now. A surface that lays out around this button's answer calls this first.
+    ///
+    /// @return why the action cannot run, or empty when it can
     String refresh() {
-      var reason = Availability.of(owner, id).reason();
+      availability = Availability.of(owner, id);
+      super.setVisible(offered && !(availability instanceof Availability.Hidden));
+      var reason = availability.reason();
       setEnabled(reason == null);
-      showHelp(reason == null ? hint : Html.literal(reason));
+      showHelp(reason == null ? hint : Html.literal(reason), reason == null ? hint : reason);
+      if (explanation != null) explain();
       return reason == null ? "" : reason;
+    }
+
+    /// Text that keeps the reason in view while the action is blocked, for a surface where the
+    /// reason is the next thing the person needs to read. It is empty and hidden otherwise.
+    Prose explanation() {
+      if (explanation == null) {
+        explanation = copy("");
+        explanation.setName(id + ".reason");
+        explain();
+      }
+      return explanation;
+    }
+
+    private void explain() {
+      boolean blocked = availability instanceof Availability.Blocked;
+      var text = blocked ? availability.reason() : "";
+      if (!text.equals(explanation.getText())) explanation.setText(text);
+      explanation.setVisible(blocked && isVisible());
+    }
+
+    /// The surface's offer. The button still stays out while the action is hidden in this site.
+    @Override
+    public void setVisible(boolean offered) {
+      this.offered = offered;
+      super.setVisible(offered && !(availability instanceof Availability.Hidden));
+      if (explanation != null) explain();
     }
 
     void describe(String description) {
       hint = description;
-      showHelp(description);
+      if (availability.reason() == null) showHelp(description, description);
     }
 
-    private void showHelp(String description) {
-      setToolTipText(description);
+    private void showHelp(String tooltip, String description) {
+      setToolTipText(tooltip);
       getAccessibleContext().setAccessibleDescription(description);
     }
   }
