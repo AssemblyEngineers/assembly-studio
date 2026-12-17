@@ -41,7 +41,9 @@ final class PlanWorkflow {
     REPEAT
   }
 
-  static final String AFTER_SOLVE = "The solve is done. Create a plan for the solved design.";
+  // An edit can remove the need for a solve as well as a solve can, so this claims neither.
+  static final String AFTER_SOLVE =
+      "The design no longer needs a solve. You can create the plan now.";
   static final String CHANGED_SINCE_RUN =
       "The design changed after this plan started, so it shows the design as it was then. Create a"
           + " plan again to include the changes.";

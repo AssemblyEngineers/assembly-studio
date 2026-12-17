@@ -36,4 +36,10 @@ class KnownPlansTest {
     assertEquals(KnownPlans.READING, second.compareReason());
     assertNull(new KnownPlans(true, true, Set.of("a", "b"), Set.of("c")).compareReason());
   }
+
+  @Test
+  void compareNeverOpensWithFewerThanTwoListedPlans() {
+    var settled = new KnownPlans(true, false, Set.of("p-kept"), Set.of("p-deleted"));
+    assertTrue(settled.compareReason().startsWith("One saved plan."));
+  }
 }

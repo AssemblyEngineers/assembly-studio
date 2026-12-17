@@ -4761,19 +4761,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The plans the last read listed, and those created or selected since that it may not list yet.
+  /// Run history outlives a deleted plan, so it counts only until the read in flight can settle it.
   private KnownPlans knownPlans() {
     var listed = new java.util.HashSet<String>();
     for (var plan : savedArtifacts.artifacts().plans()) listed.add(plan.id());
     var unlisted = new java.util.HashSet<String>();
     var selected = selectedPlanId();
     if (selected != null) unlisted.add(selected);
-    for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
-      if (!entry.running()
-          && entry.report() != null
-          && entry.report().observation() instanceof CommandReport.Plan plan
-          && plan.result() instanceof PlanEvents.Finished finished) unlisted.add(finished.planId());
+    boolean reading = artifactReads.scanning();
+    if (reading)
+      for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
+        if (!entry.running()
+            && entry.report() != null
+            && entry.report().observation() instanceof CommandReport.Plan plan
+            && plan.result() instanceof PlanEvents.Finished finished)
+          unlisted.add(finished.planId());
     unlisted.removeAll(listed);
-    return new KnownPlans(savedArtifacts.loaded(), artifactReads.scanning(), listed, unlisted);
+    return new KnownPlans(savedArtifacts.loaded(), reading, listed, unlisted);
   }
 
   private String planReadRetryReason() {

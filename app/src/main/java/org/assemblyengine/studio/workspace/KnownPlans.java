@@ -39,15 +39,12 @@ record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<String>
     if (!read) return reading ? READING : UNREAD;
     if (listed.size() >= 2) return null;
     int known = listed.size() + unlisted.size();
-    if (known >= 2) return reading ? READING : null;
-    return switch (known) {
-      case 0 ->
-          "No saved plans yet. " + create("a plan") + " to save the first. Comparing needs two.";
-      default ->
-          "One saved plan. "
-              + create("another plan")
-              + " to compare the two and see which elements and cells change.";
-    };
+    if (known >= 2 && reading) return READING;
+    return known == 0
+        ? "No saved plans yet. " + create("a plan") + " to save the first. Comparing needs two."
+        : "One saved plan. "
+            + create("another plan")
+            + " to compare the two and see which elements and cells change.";
   }
 
   private static String create(String plan) {
