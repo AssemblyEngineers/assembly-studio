@@ -21,9 +21,7 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Area;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -460,8 +458,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
-  private ProfileFeed demoProfile;
-  private final LinkedHashMap<String, ProfileFeed> extensionProfiles = new LinkedHashMap<>();
+  private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
   private final Tabs.Strip modeTabs =
       Tabs.strip(
@@ -1522,8 +1519,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     compareReview(null, List.of(), ReviewMarks.NONE, null, false);
     extensionOverlays.close();
     if (declaredGeometry != null) declaredGeometry.close();
-    if (demoProfile != null) demoProfile.close();
-    for (var feed : List.copyOf(extensionProfiles.values())) feed.close();
+    profileFeeds.close();
     profile.setSeries(List.of());
     if (handles != null) handles.close();
     unsubscribeTheme.run();
@@ -2404,12 +2400,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean mounted = tab.getParent() == modeTabs;
     // An initial snapshot can be opened by command without adding a fifth mode at startup.
     boolean show = !profile.showsEmpty() && mode == ViewMode.PROFILE;
-    if (!show)
-      for (var feed : extensionProfiles.values())
-        if (feed.published && !feed.series.isEmpty()) {
-          show = true;
-          break;
-        }
+    show |= profileFeeds.hasPublishedExtensionLines();
     if (show && !mounted) {
       modeTabs.add(tab);
       if (mode == ViewMode.PROFILE) modeTabs.select(PROFILE_TAB);
@@ -3097,129 +3088,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Sets the demo profile source on the event thread. Null removes only the demo lines.
   public void useProfile(ProfileSource source) {
-    requireProfileEdt();
-    if (closed) throw new IllegalStateException("The 3D view is closed.");
-    if (demoProfile != null) demoProfile.close();
-    if (source != null) {
-      demoProfile = new ProfileFeed(null, source);
-      startProfile(demoProfile);
-    }
+    profileFeeds.useDemo(source);
   }
 
   /// Registers a source on the event thread, after the demo and earlier contributions. Closing the
   /// registration on the event thread removes its lines and listener. The pane closes all remaining
   /// registrations when it closes.
   public Registration extensionProfile(String id, ProfileSource source) {
-    requireProfileEdt();
-    if (closed) throw new IllegalStateException("The 3D view is closed.");
-    Objects.requireNonNull(id, "id");
-    Objects.requireNonNull(source, "source");
-    if (id.isBlank()) throw new IllegalArgumentException("A profile source needs an id.");
-    if (extensionProfiles.containsKey(id)) {
-      throw new IllegalArgumentException("Duplicate profile source id: " + id);
-    }
-    var feed = new ProfileFeed(id, source);
-    extensionProfiles.put(id, feed);
-    startProfile(feed);
-    return feed;
+    return profileFeeds.add(id, source);
   }
 
   /// Whether any extension supplies a profile, even if its current snapshot is empty.
   public boolean hasExtensionProfiles() {
-    return !extensionProfiles.isEmpty();
-  }
-
-  private void startProfile(ProfileFeed feed) {
-    try {
-      feed.start();
-    } catch (RuntimeException | Error failure) {
-      try {
-        feed.close();
-      } catch (RuntimeException | Error cleanup) {
-        if (cleanup != failure) failure.addSuppressed(cleanup);
-      }
-      throw failure;
-    }
+    return profileFeeds.hasExtensions();
   }
 
   private void refreshProfile() {
-    var demo = demoProfile == null ? List.<ProfileView.Series>of() : demoProfile.series;
-    if (extensionProfiles.isEmpty()) {
-      profile.setSeries(demo);
-    } else {
-      var series = new ArrayList<>(demo);
-      for (var feed : extensionProfiles.values()) series.addAll(feed.series);
-      profile.setSeries(List.copyOf(series));
-    }
+    profile.setSeries(profileFeeds.series());
     syncProfileTab();
     header.revalidate();
     header.repaint();
     if (mode == ViewMode.PROFILE) showReadout();
-  }
-
-  private static void requireProfileEdt() {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      throw new IllegalStateException("Profile sources belong to the event thread.");
-    }
-  }
-
-  private final class ProfileFeed implements Registration {
-    private final String id;
-    private final ProfileSource source;
-    private final AtomicBoolean pending = new AtomicBoolean();
-    private List<ProfileView.Series> series = List.of();
-    private boolean published;
-    private Registration listener;
-    private volatile boolean active = true;
-
-    ProfileFeed(String id, ProfileSource source) {
-      this.id = id;
-      this.source = source;
-    }
-
-    void start() {
-      var subscribed = Objects.requireNonNull(source.listen(this::changed), "profile listener");
-      if (!active) {
-        subscribed.close();
-        return;
-      }
-      listener = subscribed;
-      read();
-    }
-
-    private void changed() {
-      if (!active || closed || !pending.compareAndSet(false, true)) return;
-      SwingUtilities.invokeLater(() -> {
-        pending.set(false);
-        if (active && !closed) {
-          published = true;
-          read();
-        }
-      });
-    }
-
-    private void read() {
-      var snapshot = List.copyOf(source.lines());
-      if (!active) return;
-      series = ProfileView.Series.group(snapshot, source.sideOn());
-      refreshProfile();
-    }
-
-    @Override
-    public void close() {
-      requireProfileEdt();
-      if (!active) return;
-      active = false;
-      if (id == null) demoProfile = null;
-      else extensionProfiles.remove(id);
-      series = List.of();
-      try {
-        if (listener != null) listener.close();
-      } finally {
-        listener = null;
-        if (!closed) refreshProfile();
-      }
-    }
   }
 
   /// The schematic view that draws Top and Side, for tests of what it shows.
