@@ -653,15 +653,15 @@ final class WorkspaceToolbar extends StudioPanel {
     var visible = mode == Mode.LOCAL ? context.toolbarCommands() : List.of();
     boolean local = mode == Mode.LOCAL;
     steps.forEach((id, button) -> {
-      // A step that waits for the engine keeps its place, disabled, and says what it waits for.
+      // A step that waits for the engine keeps its place, blocked, and says what it waits for.
+      // Blocked rather than disabled, so a keyboard user still reaches it and hears why.
       String waiting = local ? context.toolbarWaitReason(id) : null;
       button.setVisible(
           promoted.test(id)
               && (waiting != null
                   || visible.contains(id) && context.unavailableReason(id) == null));
-      button.setEnabled(waiting == null);
-      button.setToolTipText(waiting == null ? tooltip(id) : waiting);
-      button.getAccessibleContext().setAccessibleDescription(waiting);
+      Buttons.block(button, waiting);
+      if (waiting == null) button.setToolTipText(tooltip(id));
     });
     refreshExtensionAvailability();
     refreshSolve();

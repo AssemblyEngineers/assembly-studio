@@ -110,7 +110,7 @@ class WorkspaceFlowTest {
     Files.writeString(renders.resolve("renders.json"), index());
     awaitNext(view, "workspaceApply");
     // Apply is open once the plan's files are read, and that is read off the event thread.
-    await(() -> button(view, "workspaceApply").isEnabled());
+    await(() -> pressable(view, "workspaceApply"));
     SwingUtilities.invokeAndWait(() -> {
       view.clearInspectedPlan();
       var target = new AtomicReference<String>();
@@ -271,7 +271,7 @@ class WorkspaceFlowTest {
           java.util.List.of(LanguageServer.State.STOPPED, LanguageServer.State.RELOADING)) {
         state.set(stopped);
         listeners.forEach(Runnable::run);
-        await(() -> !button(view, "workspacePlanAgain").isEnabled());
+        await(() -> !pressable(view, "workspacePlanAgain"));
         String waits =
             stopped == LanguageServer.State.STOPPED
                 ? "The engine is stopped. Restart it before creating a plan."
@@ -338,7 +338,7 @@ class WorkspaceFlowTest {
               new LanguageServer.Diagnostic(
                   "site.ae", 0, 0, 4, 1, "AE1001", "", "", "Unexpected token.", null)));
       listeners.forEach(Runnable::run);
-      await(() -> !button(view, "workspacePlanAgain").isEnabled());
+      await(() -> !pressable(view, "workspacePlanAgain"));
       ReviewScreenshotTest.shoot(
           "toolbar-plan-design-error",
           theme,
@@ -353,7 +353,7 @@ class WorkspaceFlowTest {
       });
       diagnostics.set(java.util.List.of());
       listeners.forEach(Runnable::run);
-      await(() -> button(view, "workspacePlanAgain").isEnabled());
+      await(() -> pressable(view, "workspacePlanAgain"));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -370,7 +370,7 @@ class WorkspaceFlowTest {
         WorkspaceTestSupport.awaitLoaded(view);
         await(() ->
             PlanSource.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again"))
-                && !button(view, "workspacePlanAgain").isEnabled());
+                && !pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertPlanningWaits(view, PlanSource.CHECK_BEFORE_PLAN));
 
         // The engine stops before its check comes back, and starts again.
@@ -387,7 +387,7 @@ class WorkspaceFlowTest {
         server
             .request("test/status", java.util.Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
-        await(() -> button(view, "workspacePlanAgain").isEnabled());
+        await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -400,7 +400,10 @@ class WorkspaceFlowTest {
     assertEquals(reason, view.toolbarWaitReason(CommandFlow.PLAN));
     var step = button(view, "workspacePlanAgain");
     assertTrue(step.isVisible());
-    assertFalse(step.isEnabled());
+    // Blocked, not disabled: a keyboard user reaches the step and hears what it waits for.
+    assertTrue(step.isEnabled() && step.isFocusable());
+    assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(step));
+    assertEquals(reason, step.getAccessibleContext().getAccessibleDescription());
     assertEquals(reason, step.getToolTipText());
     view.run(CommandFlow.PLAN);
     assertEquals(reason, view.statusBar().message());
@@ -474,8 +477,7 @@ class WorkspaceFlowTest {
         await(() ->
             expected.equals(view.unavailableReason("plan.again"))
                 && expected.equals(button(view, "workspacePlanAgain").getToolTipText()));
-        SwingUtilities.invokeAndWait(
-            () -> assertFalse(button(view, "workspacePlanAgain").isEnabled()));
+        SwingUtilities.invokeAndWait(() -> assertFalse(pressable(view, "workspacePlanAgain")));
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
       }
@@ -525,8 +527,7 @@ class WorkspaceFlowTest {
             expected.equals(view.unavailableReason("plan.again"))
                 && expected.equals(button(view, "workspacePlanAgain").getToolTipText()));
         assertTrue(server.holdingBackErrors(), "a check with no block list says nothing");
-        SwingUtilities.invokeAndWait(
-            () -> assertFalse(button(view, "workspacePlanAgain").isEnabled()));
+        SwingUtilities.invokeAndWait(() -> assertFalse(pressable(view, "workspacePlanAgain")));
 
         // With the block list chosen again, the check of the text finds the file clean.
         server
@@ -537,7 +538,7 @@ class WorkspaceFlowTest {
         server
             .request("test/status", java.util.Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
-        await(() -> button(view, "workspacePlanAgain").isEnabled());
+        await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -553,7 +554,7 @@ class WorkspaceFlowTest {
       var view = checking(server);
       try {
         WorkspaceTestSupport.awaitLoaded(view);
-        await(() -> !button(view, "workspacePlanAgain").isEnabled());
+        await(() -> !pressable(view, "workspacePlanAgain"));
         int last = server.fileVersions().get("site.ae");
         server.closeDocument(Path.of("site.ae"));
         SwingUtilities.invokeAndWait(
@@ -571,7 +572,7 @@ class WorkspaceFlowTest {
                     "findings",
                     java.util.List.of()))
             .get(3, TimeUnit.SECONDS);
-        await(() -> button(view, "workspacePlanAgain").isEnabled());
+        await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -893,7 +894,7 @@ class WorkspaceFlowTest {
           plan.resolve("manifest.json"),
           StandardCopyOption.ATOMIC_MOVE,
           StandardCopyOption.REPLACE_EXISTING);
-      await(() -> button(view, "workspaceApply").isEnabled());
+      await(() -> pressable(view, "workspaceApply"));
       assertEquals(APPLICABLE, view.selectedPlanId());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -928,6 +929,12 @@ class WorkspaceFlowTest {
           "workspaceFetchWorld", "workspacePlanAgain", "workspaceRender", "workspaceApply"
         }) if ("primary".equals(style(view, name))) count++;
     return count;
+  }
+
+  /// Whether a toolbar step can be pressed: a step that waits is blocked, not disabled.
+  private static boolean pressable(WorkspaceView view, String name) {
+    var step = button(view, name);
+    return step.isEnabled() && !org.assemblyengine.studio.ui.Buttons.isBlocked(step);
   }
 
   private static JButton button(WorkspaceView view, String name) {
