@@ -42,6 +42,18 @@ class ProseTest {
     });
   }
 
+  @Test
+  void exactTextStartsWhereOrdinaryTextDoes() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var ordinary = Prose.small("sandbox", "text-primary");
+      var exact = Prose.mono("minecraft:overworld", "text-primary");
+      assertEquals(ordinary.getInsets(), exact.getInsets());
+      exact.updateUI();
+      assertEquals(ordinary.getInsets(), exact.getInsets(), "after the theme changes");
+    });
+  }
+
   /// The lines a text component wraps its text into, from where each character is laid out.
   static List<String> lines(JTextComponent text) throws Exception {
     var lines = new ArrayList<String>();

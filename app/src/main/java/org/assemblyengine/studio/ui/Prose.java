@@ -92,10 +92,11 @@ public final class Prose extends JTextArea implements WidthAware {
   @Override
   public void updateUI() {
     super.updateUI();
-    // A look and feel update would put the text area's default margin back.
-    setBorder(null);
     // Exact text wraps after a separator, so a path or a file name never splits inside a word.
     if (separatorWrap && getUI() instanceof FlatTextAreaUI) setUI(new SeparatorWrapUI());
+    // Installing either look puts the text area's default margin back, which would set the text in
+    // from the labels around it.
+    setBorder(null);
   }
 
   /// The text area look that breaks lines after a separator.
