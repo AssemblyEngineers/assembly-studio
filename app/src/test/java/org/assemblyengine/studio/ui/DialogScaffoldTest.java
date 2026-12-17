@@ -399,6 +399,31 @@ class DialogScaffoldTest {
     }
   }
 
+  /// A form dialog, such as New design file or Move block, is a scaffold it fills, not a subclass.
+  @ParameterizedTest
+  @EnumSource(DialogScaffold.Width.class)
+  void aFormsRefusalBelowTheButtonsNeverMovesThem(DialogScaffold.Width width) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var form = new DialogScaffold(width, DialogScaffold.Risk.ORDINARY).heading("Name the file");
+      form.body(FormLayout.form().field("Name", new JTextField("plots/post.ae")));
+      var create = form.primary("Create");
+      var refusal = Prose.small("", "danger-text");
+      refusal.setVisible(false);
+      form.buttonNote(refusal);
+      Layouts.settle(form);
+      var clear = Layouts.in(form, create);
+      refusal.setText(
+          "A design file named plots/post.ae is already in this site. Choose another name, or"
+              + " open that file from the Files pane and change it there instead of making a"
+              + " new one beside it.");
+      refusal.setVisible(true);
+      Layouts.settle(form);
+      assertTrue(refusal.getHeight() > 0, "the refusal shows");
+      assertEquals(clear, Layouts.in(form, create), "Create stays put");
+    });
+  }
+
   @ParameterizedTest
   @EnumSource(DialogScaffold.Width.class)
   void aReasonThatComesOrGoesNeverMovesTheButtons(DialogScaffold.Width width) throws Exception {

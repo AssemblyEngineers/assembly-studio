@@ -289,12 +289,15 @@ public class DialogScaffold extends StudioPanel {
     add(control);
   }
 
-  /// Sets the note below the button row: why a button is blocked, or a notice about what one does.
-  /// Show and hide it, or change its text, as often as needed; the buttons above it never move.
-  protected void buttonNote(JComponent note) {
+  /// Sets the note below the button row: why a button is blocked, why a submission was refused, or
+  /// a notice about what a button does. Show and hide it, or change its text, as often as needed;
+  /// the buttons above it never move. A form built on a scaffold rather than a subclass of one puts
+  /// its refusal here too.
+  public DialogScaffold buttonNote(JComponent note) {
     if (buttonNote != null) remove(buttonNote);
     buttonNote = note;
     add(note);
+    return this;
   }
 
   /// Lets an ordinary decision put Cancel on Return rather than its primary action. A dialog that
