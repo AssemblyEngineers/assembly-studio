@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
@@ -111,6 +112,11 @@ final class AgentPermissionCards {
     });
   }
 
+  /// The card of the request waiting for an answer, or null when none is.
+  JComponent request() {
+    return queue.first() != null && view.isVisible() ? view : null;
+  }
+
   int size() {
     return queue.size();
   }
@@ -127,7 +133,10 @@ final class AgentPermissionCards {
   private void showFirst() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     showAndRefresh();
-    if (focus == null || SwingUtilities.isDescendingFrom(focus, panel)) focus();
+    // A builder typing a message keeps the keys: a request never takes focus from the draft, and
+    // the pane offers "Show request" instead.
+    if (focus == null || SwingUtilities.isDescendingFrom(focus, panel) && !panel.drafting(focus))
+      focus();
   }
 
   void focus() {

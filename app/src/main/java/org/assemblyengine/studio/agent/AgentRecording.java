@@ -4,7 +4,10 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.json.Json;
@@ -13,8 +16,13 @@ import org.assemblyengine.studio.json.Json;
 public final class AgentRecording {
   private AgentRecording() {}
 
+  /// Replays the recording in order.
+  ///
+  /// A prompt block with an `attachment` label is a note the builder attached to the message:
+  /// `attachment` hears the label and what was sent for it, and `user` hears only the words.
   public static void replay(
       Consumer<String> user,
+      Consumer<String> attachment,
       Consumer<AgentProtocol.Update> update,
       BiConsumer<AgentProtocol.PermissionRequest, AgentProtocol.PermissionDecision> permission) {
     var waiting = new LinkedHashMap<Object, AgentProtocol.PermissionRequest>();
@@ -27,9 +35,7 @@ public final class AgentRecording {
           var message = Json.object(entry.get("msg"));
           var method = message.get("method");
           if ("session/prompt".equals(method)) {
-            var params = Json.object(message.get("params"));
-            for (var block : (java.util.List<?>) params.get("prompt"))
-              user.accept(AgentProtocol.string(Json.object(block), "text"));
+            prompt(Json.object(message.get("params")), user, attachment);
           } else if ("session/update".equals(method)) {
             update.accept(AgentProtocol.update(message.get("params")));
           } else if ("session/request_permission".equals(method)) {
@@ -55,5 +61,17 @@ public final class AgentRecording {
     } catch (IOException failure) {
       throw new IllegalStateException("Cannot read recorded agent session", failure);
     }
+  }
+
+  /// The words come first, then what went with them, as the thread shows them.
+  private static void prompt(Map<?, ?> params, Consumer<String> user, Consumer<String> attachment) {
+    var attached = new ArrayList<String>();
+    for (var block : (List<?>) params.get("prompt")) {
+      var fields = Json.object(block);
+      var text = AgentProtocol.string(fields, "text");
+      if (fields.get("attachment") instanceof String label) attached.add(label + " · " + text);
+      else user.accept(text);
+    }
+    attached.forEach(attachment);
   }
 }

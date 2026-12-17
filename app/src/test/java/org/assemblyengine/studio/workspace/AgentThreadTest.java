@@ -117,9 +117,10 @@ class AgentThreadTest {
     assertTrue(worst[0] < 5_000, "an event of the builder's waited " + worst[0] + " ms");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
-          AgentLimits.TURN_CALLS + 2,
+          AgentLimits.TURN_CALLS + 3,
           thread.rowCount(),
-          "the builder's row, the calls that get one, and the row that counts the rest");
+          "the builder's row, the run's summary, the calls that get one, and the row that counts"
+              + " the rest");
       var more = (javax.swing.JLabel) named(thread, "agentMoreCalls").getFirst();
       assertEquals(
           String.format(
@@ -149,7 +150,7 @@ class AgentThreadTest {
       thread.settle();
       assertEquals(AgentLimits.ROWS + 1, thread.rowCount(), "the rows kept and the count");
       var earlier = (javax.swing.JLabel) named(thread, "agentEarlierRows").getFirst();
-      assertEquals("1,602 earlier rows are not shown.", earlier.getText());
+      assertEquals("1,603 earlier rows are not shown.", earlier.getText());
       assertSame(earlier, ((Container) thread.getComponent(0)).getComponent(0));
       assertTrue(
           SwingUtilities.isDescendingFrom(waits, thread),

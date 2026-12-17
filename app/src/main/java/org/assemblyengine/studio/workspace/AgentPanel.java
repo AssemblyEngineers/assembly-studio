@@ -17,18 +17,15 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import javax.swing.BorderFactory;
-import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.JViewport;
 import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.agent.AgentClient;
 import org.assemblyengine.studio.agent.AgentDiscovery;
 import org.assemblyengine.studio.agent.AgentLimits;
@@ -54,7 +51,6 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
@@ -90,13 +86,22 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private boolean settingsNoted;
   private boolean engineNoted;
   private final boolean demo;
-  private final JTextArea discovery = note("Looking for an agent…", "text-primary");
   private final JTextArea location = note("", "text-secondary");
   private final JTextArea state = note("Not connected", "text-secondary");
-  private final JTextArea transcript = note("", "text-primary");
+  private final JTextArea transcript = style(new Log(), "text-primary");
   private final AgentThread thread =
       new AgentThread(this::displayFailure, this::site, () -> this.changed.run());
   private final JLabel activity = Ui.small("", "text-secondary");
+  private final JButton showRequest = Buttons.secondary("Show request", Buttons.Height.COMPACT);
+
+  private JPanel busyLine() {
+    var line = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
+    line.setOpaque(false);
+    line.add(activity, BorderLayout.CENTER);
+    line.add(showRequest, BorderLayout.EAST);
+    return line;
+  }
+
   private String turnActivity = "Waiting for the agent";
 
   /// What heads words the agent sent marked as the builder's.
@@ -126,24 +131,25 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   /// What a running turn does to the site. An agent writes its files as it goes, before anything is
   /// reviewed, so the pane says so for as long as the turn runs.
   static final String TURN_NOTE =
-      "The agent changes files in this site as it works. Review follows when the turn ends.";
+      "The agent changes files in this site as it works. Stop keeps the edits already made."
+          + " Review follows when the turn ends.";
+
+  /// Says a sample's steps are scripted.
+  static final String RECORDED_STEPS = "Simulated: nothing in this sample was edited.";
 
   /// Said wherever a conversation would be expected back: Studio holds a conversation only in the
   /// open window, and the agent's session ends with its process.
-  static final String NOT_KEPT = "An earlier conversation is not kept.";
+  static final String NOT_KEPT = AgentHeader.NOT_KEPT;
 
   private final JTextArea turnNote = note(TURN_NOTE, "text-secondary");
+  // One strip for a running turn: what it waits for, the way to the request, and what Stop leaves.
   private final JPanel busyBar =
       Ui.column(
-          StudioTheme.px("space-6"),
-          Ui.title("Agent working"),
-          activity,
+          StudioTheme.px("space-4"),
+          busyLine(),
           org.assemblyengine.studio.ui.Progress.bar("Agent working"),
           turnNote);
-  private final JLabel chip = Ui.small("", "accent-text");
-  private JPanel attachmentRow;
   private AnnotationsPanel annotations;
-  private Annotation attached;
   private final java.awt.CardLayout transcriptCards = new java.awt.CardLayout();
   private final JPanel transcriptContent = new StudioPanel(transcriptCards);
   private final JLabel emptyTitle = Ui.heading("No agent connected");
@@ -153,16 +159,18 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final JPanel connectionDetails;
   private final JPanel composeContent;
   private final JPanel messageActions;
-  private final JPanel input;
+  private final java.awt.CardLayout sendOrStop = new java.awt.CardLayout();
+  private final JPanel sendOrStopCards = new StudioPanel(sendOrStop);
+  private final AgentHeader header;
+  private final AgentDraft draft;
+  private ThreadScroll scroll;
+  // What review said is outstanding, in its words, for the turn summary in the thread.
+  private String reviewNotice = "";
+  private String missingReason = "";
   private final JTextArea receiptNotice = note("", "warning-text");
   private final JPanel receiptDetails = new StudioPanel(new BorderLayout());
   private final JPanel receiptProblem = new StudioPanel(new BorderLayout());
   private final JPanel agentProblem = new StudioPanel(new BorderLayout());
-  private final Prose pendingReviewText = Prose.small("", "text-secondary");
-  private final JButton pendingReviewButton =
-      Buttons.secondary("Review edits", Buttons.Height.COMPACT);
-  private final JPanel pendingReview =
-      Ui.stack(StudioTheme.px("space-4"), pendingReviewText, Ui.row(0, pendingReviewButton));
   private final JPanel displayDetails = new StudioPanel(new BorderLayout());
   private final JTextArea sendNotice = note("", "danger-text");
   private final JButton retrySend = Buttons.secondary("Retry", Buttons.Height.COMPACT);
@@ -175,11 +183,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       Ui.small(
           "Studio couldn't show the agent's messages. The session is still open.", "warning-text");
   private final JPanel displayRecovery = Ui.row(StudioTheme.px("space-6"), displayNotice);
-  private final javax.swing.JCheckBoxMenuItem logItem =
-      new javax.swing.JCheckBoxMenuItem("Show complete transcript");
   private final TranscriptCards threadView = new TranscriptCards();
-  private final AgentText discoveryText =
-      new AgentText(discovery, this::displayFailure, this::presentationChanged);
   private final AgentText locationText =
       new AgentText(location, this::displayFailure, this::presentationChanged);
   private final AgentText stateText =
@@ -188,7 +192,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       new AgentText(transcript, this::displayFailure, this::presentationChanged);
   private final AgentText receiptText =
       new AgentText(receiptNotice, this::displayFailure, this::presentationChanged);
-  private final JTextArea composer = new Composer();
+  private final JTextArea composer;
   private final AgentPermissionCards permissionCards;
   private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private AgentDiscovery.Found found;
@@ -204,8 +208,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private boolean refreshQueued;
   private long generation;
   private String textRole = "";
-  // The words the heading shows for the connection, so they are set only when they change.
-  private String shownConnection;
 
   AgentPanel(WorkspaceToolbar.Mode mode, ActionContext actions) {
     this(mode, actions, () -> AgentDiscovery.system().find("", Path.of(".")));
@@ -237,17 +239,26 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     proposals.agentReviewNotice(this::reviewPending);
   }
 
+  /// What review has outstanding, in its own words. The turn's summary carries it, so there is one
+  /// route into review and one account of what is undecided.
   private void reviewPending(String notice) {
     if (disposed) return;
-    if (!pendingReviewText.getText().equals(notice)) {
-      pendingReviewText.setText(notice);
-      pendingReviewText.getAccessibleContext().setAccessibleName(notice);
-    }
-    pendingReview.setVisible(!notice.isEmpty());
-    var reason = actions.unavailableReason(ProposalController.REVIEW);
-    pendingReviewButton.setEnabled(reason == null);
-    pendingReviewButton.setToolTipText(reason);
-    pendingReviewButton.getAccessibleContext().setAccessibleDescription(reason);
+    reviewNotice = notice;
+    summarizeTurn();
+  }
+
+  private void summarizeTurn() {
+    thread.summarize(
+        reviewNotice,
+        reviewRouteBlocked(),
+        demo ? RECORDED_STEPS : "",
+        () -> actions.run(ProposalController.REVIEW));
+  }
+
+  private String reviewRouteBlocked() {
+    return demo
+        ? "The recorded sample has no review."
+        : actions.unavailableReason(ProposalController.REVIEW);
   }
 
   /// Says in the conversation what became of the agent's changes, where the builder asked for them,
@@ -303,69 +314,70 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         new AgentTurnLifecycle(
             site, saveTabs, context, proposals, this::ownsReviewFocus, this::showTurnEvent);
     demo = mode == WorkspaceToolbar.Mode.RECORDED_DEMO;
+    var siteName = site.toAbsolutePath().normalize().getFileName();
+    header =
+        new AgentHeader(
+            demo ? "Pavilion sample" : siteName == null ? "This site" : siteName.toString(),
+            this::displayFailure,
+            this::presentationChanged,
+            this::unavailableReason,
+            this::run,
+            this::setTranscriptMode);
+    draft =
+        new AgentDraft(
+            site,
+            () -> annotations == null ? List.of() : annotations.notes(),
+            context,
+            this::scheduleRefresh);
+    composer = draft.field();
     configureConnectionLabels();
     var gap = StudioTheme.px("space-6");
     configureComposerAndReceiptNotice();
     permissionCards = new AgentPermissionCards(this, thread, actions, site);
-    var send = button("agent.send", "Send message", "agentSend");
-    var attach = button("agent.attach-annotation", "Attach annotation", "agentAttach");
-    var remove = button("agent.remove-annotation", "Remove", "agentRemove");
-    remove.getAccessibleContext().setAccessibleName("Remove attached annotation");
-    attachmentRow = Ui.row(gap, chip, remove);
-    configureAttachmentChip();
+    var send = button("agent.send", "Send", "agentSend");
+    send.getAccessibleContext().setAccessibleName("Send message");
+    var attach = Buttons.secondary("Attach", Buttons.Height.COMPACT);
+    attach.setName("agentAttach");
+    attach.setActionCommand("agent.attach-annotation");
+    attach.addActionListener(event -> {
+      if (unavailableReason("agent.attach-annotation") == null) pickAttachment(attach);
+    });
+    buttons.put("agent.attach-annotation", attach);
     var cancel = button("agent.cancel", "Stop turn", "agentCancel");
+    showRequest.setName("agentShowRequest");
+    showRequest.addActionListener(event -> permissionCards.focus());
     connectionDetails = createConnectionDetails(gap);
     configureConnectionNotices();
     sendProblem = createSendProblem(gap);
     reviewSendProblem = createReviewSendProblem(gap);
     configureTranscript(gap);
-    var compose = new StudioPanel(new BorderLayout(0, gap));
-    compose.setOpaque(false);
-    var editor = new JViewport();
-    editor.setView(composer);
-    int inset = StudioTheme.px("space-6");
-    var ring = StudioTheme.px("stroke-focus");
-    var rest = StudioTheme.px("stroke-hairline");
-    var bezel = Ui.outline("border-control", rest, true);
-    var padding = Ui.pad(inset, inset, inset, inset);
-    var base = BorderFactory.createCompoundBorder(bezel, padding);
-    var normal = BorderFactory.createCompoundBorder(Ui.pad(ring, ring, ring, ring), base);
-    var focused = BorderFactory.createCompoundBorder(Ui.outline("focus-ring", ring, true), base);
-    input = new StudioPanel(new BorderLayout());
-    input.setBorder(normal);
-    StudioTheme.bg(input, "surface-editor");
-    input.setOpaque(true);
-    input.add(editor);
-    composer.addFocusListener(
-        new java.awt.event.FocusAdapter() {
-          @Override
-          public void focusGained(java.awt.event.FocusEvent event) {
-            input.setBorder(focused);
-          }
-
-          @Override
-          public void focusLost(java.awt.event.FocusEvent event) {
-            input.setBorder(normal);
-          }
-        });
-    compose.add(
-        Ui.column(gap, Ui.stack(gap, sendProblem, reviewSendProblem), input), BorderLayout.NORTH);
-    messageActions = Ui.row(gap, attach, Box.createHorizontalGlue(), send);
-    compose.add(Ui.column(gap, attachmentRow, messageActions), BorderLayout.CENTER);
-    compose.add(Ui.row(0, Box.createHorizontalGlue(), cancel), BorderLayout.SOUTH);
-    composeContent = new StudioPanel(new BorderLayout(0, gap));
-    composeContent.setOpaque(false);
+    draft.sendWith(() -> actions.run("agent.send"));
+    sendOrStopCards.setOpaque(false);
+    sendOrStopCards.add(send, "send");
+    sendOrStopCards.add(cancel, "stop");
+    messageActions = new StudioPanel(new BorderLayout(gap, 0));
+    messageActions.setOpaque(false);
+    messageActions.add(attach, BorderLayout.WEST);
+    messageActions.add(sendOrStopCards, BorderLayout.EAST);
     turnNote.setName("agentTurnNote");
-    composeContent.add(busyBar, BorderLayout.NORTH);
-    composeContent.add(compose, BorderLayout.CENTER);
-
+    // The composer is anchored to the foot of the pane. What appears above it takes room from the
+    // conversation, so the controls the builder is about to press do not move.
+    composeContent =
+        Ui.stack(
+            gap,
+            busyBar,
+            sendProblem,
+            reviewSendProblem,
+            draft.view(),
+            draft.box(),
+            messageActions);
+    composeContent.setName("agentCompose");
     mountAgentContent(gap);
     startPresentation(discover);
     refresh();
   }
 
   private void configureConnectionLabels() {
-    discovery.setName("agentDiscovery");
     location.setName("agentLocation");
     state.setName("agentState");
     transcript.setName("agentTranscript");
@@ -394,42 +406,15 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     transcriptText.limit(AgentLimits.TRANSCRIPT);
   }
 
-  private void configureAttachmentChip() {
-    chip.setName("attachedAnnotation");
-    chip.setIcon(Icons.get("annotation"));
-    StudioTheme.bg(chip, "surface-selected");
-    chip.setOpaque(true);
-  }
-
   private JPanel createConnectionDetails(int gap) {
-    var options = Buttons.quiet(Icons.get("more"), "Agent options", Buttons.Height.COMPACT);
-    options.setFocusable(true);
-    var menu = new javax.swing.JPopupMenu();
     var showLog = Buttons.secondary("Show transcript", Buttons.Height.COMPACT);
     showLog.setName("agentShowTranscript");
     showLog.addActionListener(e -> setTranscriptMode(true));
     displayRecovery.add(showLog);
-    menu.add(logItem);
-    var disconnect = menu.add("Stop agent");
-    disconnect.addActionListener(e -> actions.run("agent.stop"));
-    options.addActionListener(e -> {
-      disconnect.setEnabled(unavailableReason("agent.stop") == null);
-      menu.show(options, 0, options.getHeight());
-    });
-    // The words wrap before they push the options button out of the pane.
-    var heading = new StudioPanel(new BorderLayout(gap, 0));
-    heading.setOpaque(false);
-    heading.add(discovery, BorderLayout.CENTER);
-    heading.add(options, BorderLayout.EAST);
-    return Ui.column(gap, heading, location, state, displayRecovery, receiptNotice);
+    return Ui.column(gap, header, location, state, displayRecovery, receiptNotice);
   }
 
   private void configureConnectionNotices() {
-    pendingReview.setVisible(false);
-    pendingReview.setName("agentPendingReview");
-    pendingReviewButton.setName("agentReviewEdits");
-    pendingReviewButton.putClientProperty("studio.actionId", ProposalController.REVIEW);
-    pendingReviewButton.addActionListener(e -> actions.run(ProposalController.REVIEW));
     for (var panel : List.of(receiptDetails, receiptProblem, agentProblem, displayDetails)) {
       panel.setOpaque(false);
       panel.setVisible(false);
@@ -478,51 +463,30 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     threadView.setOpaque(false);
     threadView.add(thread, "thread");
     threadView.add(transcript, "log");
-    logItem.addActionListener(e -> setTranscriptMode(logItem.isSelected()));
-    var messages =
-        new JScrollPane(
-            threadView,
-            JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
-            JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    messages.setBorder(null);
-    permissionCards.trackViewport(messages.getViewport());
-    StudioTheme.bg(messages.getViewport(), "surface-panel");
-    transcriptContent.add(messages, "messages");
+    scroll = new ThreadScroll(threadView);
+    permissionCards.trackViewport(scroll.viewport());
+    scroll.pin(permissionCards::request);
+    transcriptContent.add(scroll, "messages");
   }
 
   private void mountAgentContent(int gap) {
     var content = new StudioPanel(new BorderLayout(0, gap));
     content.setOpaque(false);
-    content.add(Ui.stack(gap, connectionDetails, pendingReview), BorderLayout.NORTH);
+    content.add(connectionDetails, BorderLayout.NORTH);
     content.add(transcriptContent, BorderLayout.CENTER);
     content.add(composeContent, BorderLayout.SOUTH);
     body().add(PaneContent.fill(content), BorderLayout.CENTER);
-    composer
-        .getDocument()
-        .addDocumentListener(
-            new javax.swing.event.DocumentListener() {
-              public void insertUpdate(javax.swing.event.DocumentEvent event) {
-                scheduleRefresh();
-              }
-
-              public void removeUpdate(javax.swing.event.DocumentEvent event) {
-                scheduleRefresh();
-              }
-
-              public void changedUpdate(javax.swing.event.DocumentEvent event) {
-                scheduleRefresh();
-              }
-            });
   }
 
   private void startPresentation(Supplier<AgentDiscovery.Result> discover) {
     if (demo) {
-      discoveryText.setText("Recorded Claude Agent session");
-      locationText.setText("Read-only demo. No commands run.");
+      locationText.setText("Simulated steps. Studio runs no commands and changes no files.");
       stateText.setText("Finished (recorded)");
       composer.setEditable(false);
-      AgentRecording.replay(this::user, this::update, permissionCards::recordReplay);
-      discoveryText.flush();
+      AgentRecording.replay(
+          this::user, this::attachment, this::update, permissionCards::recordReplay);
+      summarizeTurn();
+      locationText.flush();
       locationText.flush();
       stateText.flush();
       transcriptText.flush();
@@ -550,15 +514,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
               switch (result) {
                 case AgentDiscovery.Found agent -> {
                   found = agent;
-                  shownConnection = null;
-                  discoveryText.setText(agent.name());
                   locationText.setText("Found at " + agent.executable());
                   location.setToolTipText(String.join(" ", agent.command()));
                 }
                 case AgentDiscovery.Missing missing -> {
                   found = null;
-                  shownConnection = null;
-                  discoveryText.setText(missing.reason());
+                  missingReason = missing.reason();
                   locationText.setText("Choose an agent executable to connect.");
                   stateText.setText("Not connected. Set up an agent to begin.");
                   if (missing.details() != null)
@@ -578,6 +539,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
               if (epoch != discoveryGeneration) return;
               starting = false;
               discovering = false;
+              missingReason = "Studio couldn't check for an agent.";
               showProblem(
                   agentProblem,
                   "Studio couldn't check for an agent.",
@@ -604,8 +566,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   void connectConfiguredAgent(AgentDiscovery.Found agent) {
     found = agent;
-    shownConnection = null;
-    discoveryText.setText(agent.name());
     locationText.setText("Found at " + agent.executable());
     location.setToolTipText(String.join(" ", agent.command()));
     open();
@@ -733,8 +693,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var button =
         switch (id) {
           case "agent.send" -> Buttons.primary(label, Buttons.Height.COMPACT);
-          case "agent.stop", "agent.configure", "agent.cancel" ->
-              Buttons.quiet(label, Buttons.Height.COMPACT);
+          case "agent.stop", "agent.configure" -> Buttons.quiet(label, Buttons.Height.COMPACT);
           default -> Buttons.secondary(label, Buttons.Height.COMPACT);
         };
     button.setName(name);
@@ -749,30 +708,24 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     annotations = notes;
   }
 
+  /// Attaches the selected note, or offers the notes to choose from. The selection is read when the
+  /// builder acts and never afterward, so a later selection cannot change what is attached.
   private void attachAnnotation() {
     var selected = annotations.selectedNote();
     if (selected != null) {
       attach(selected);
       return;
     }
-    var picker = new javax.swing.JPopupMenu();
-    for (var note : annotations.notes()) {
-      var item = picker.add(annotationLabel(note));
-      item.addActionListener(e -> {
-        annotations.select(note.id());
-        attach(note);
-      });
-    }
-    var button = buttons.get("agent.attach-annotation");
-    picker.show(button, 0, button.getHeight());
+    pickAttachment(buttons.get("agent.attach-annotation"));
   }
 
-  private static String annotationLabel(Annotation note) {
-    return "Annotation " + note.id() + " · " + note.note();
+  private void pickAttachment(JButton invoker) {
+    draft.attachMenu(
+        invoker, annotations == null ? null : annotations.selectedNote(), this::attach);
   }
 
   private void attach(Annotation note) {
-    attached = note;
+    draft.attach(note);
     refresh();
   }
 
@@ -808,13 +761,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       case "agent.attach-annotation", "agent.remove-annotation" ->
           turns.session() == null
               ? "Connect an agent first."
-              : turns.running() || turns.saving()
-                  ? "Wait for this turn to finish."
+              : turns.saving()
+                  ? "Wait for the message to be prepared."
                   : id.equals("agent.remove-annotation")
-                      ? attached == null ? "No annotation attached." : null
+                      ? draft.hasAttachments() ? null : "No annotation attached."
                       : annotations == null || annotations.notes().isEmpty()
                           ? "Add an annotation first."
-                          : null;
+                          : annotations.selectedNote() != null
+                                  && draft.isAttached(annotations.selectedNote())
+                              ? "This note is already attached."
+                              : null;
       case "agent.send" ->
           turns.session() == null
               ? "Connect an agent first."
@@ -822,7 +778,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                   ? "Connect the agent again first."
                   : turns.busy()
                       ? "Wait for this turn to finish."
-                      : composer.getText().isBlank() ? "Write a message first." : null;
+                      : draft.stale() != null
+                          ? draft.stale()
+                          : composer.getText().isBlank() ? "Write a message first." : null;
       case "agent.retry-review-send", "agent.dismiss-review-send" -> reviewSendUnavailable(id);
       case "agent.cancel" ->
           !turns.running()
@@ -862,7 +820,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         refresh();
       }
       case "agent.attach-annotation" -> attachAnnotation();
-      case "agent.remove-annotation" -> attach(null);
+      case "agent.remove-annotation" -> removeLastAttachment();
       case "agent.cancel" -> turns.cancel();
       case "agent.check-receipts" -> turns.retryReceipts();
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
@@ -1041,12 +999,13 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     presentationChanged();
   }
 
+  private void removeLastAttachment() {
+    draft.removeLast();
+    refresh();
+  }
+
   private void send() {
-    var attachment =
-        attached == null
-            ? null
-            : new AgentTurnLifecycle.Attachment(attached, AnnotationsPanel.copyText(attached));
-    turns.send(composer.getText(), attachment);
+    turns.send(draft.text(), draft.outgoing());
   }
 
   @Override
@@ -1161,11 +1120,12 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var outgoing = sent.outgoing();
     turnActivity = "Waiting for the agent";
     user(outgoing.text());
-    if (outgoing.attachment() != null)
-      thread.attachment(annotationLabel(outgoing.attachment().annotation()));
+    for (var attachment : outgoing.attachments())
+      attachment(
+          AgentDraft.label(attachment.annotation()) + " · " + attachment.annotation().note());
     stateText.setText("Working…");
     if (!sent.review()) {
-      attached = null;
+      draft.sent(outgoing.attachments());
       clearComposer(outgoing);
     }
     refresh();
@@ -1266,12 +1226,17 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return answer;
   }
 
+  /// Whether `focus` is the message being written.
+  boolean drafting(java.awt.Component focus) {
+    return focus == composer;
+  }
+
   void focusPermission() {
     permissionCards.focus();
   }
 
   void setTranscriptMode(boolean log) {
-    logItem.setSelected(log);
+    header.transcriptItem().setSelected(log);
     var view = log ? transcript : thread;
     if (view.isVisible()) return;
     ((java.awt.CardLayout) threadView.getLayout()).show(threadView, log ? "log" : "thread");
@@ -1285,6 +1250,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   void permissionRecorded(ToolCall tool, String detail) {
     append("\nPermission · " + toolName(tool) + "\n" + detail + "\n");
     textRole = "";
+  }
+
+  private void attachment(String label) {
+    thread.attachment(label);
   }
 
   private void user(String message) {
@@ -1314,9 +1283,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
           default -> "Agent thinking";
         };
     if (!textRole.equals(role)) append("\n" + role + "\n");
-    String speaker =
-        role.equals("Agent") ? (demo ? "Claude Agent" : found == null ? role : found.name()) : role;
-    thread.text(speaker, text.text());
+    // The header names the connection, so a turn is only ever headed with who is speaking.
+    thread.text(role, text.text());
     append(text.text().prosePart());
     textRole = role;
   }
@@ -1487,18 +1455,23 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   private void refreshComponents() {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    var send = buttons.get("agent.send");
     var cancel = buttons.get("agent.cancel");
-    boolean wasComposing =
-        focus != null && focus != cancel && SwingUtilities.isDescendingFrom(focus, composeContent);
-    boolean wasCancelling = focus == cancel;
+    boolean wasSending = focus == send;
+    boolean wasStopping = focus == cancel;
     updateTranscriptState();
     refreshComposerControls();
     refreshButtons();
     var working = turns.running();
-    cancel.setVisible(working);
+    sendOrStop.show(sendOrStopCards, working ? "stop" : "send");
     refreshComposerEditability();
-    if (working && !needsPermission() && wasComposing) cancel.requestFocusInWindow();
-    else if (!working && wasCancelling && turns.session() != null) composer.requestFocusInWindow();
+    // Send and Stop share one place. Focus never lands on the one that replaces the other, so
+    // pressing Space twice cannot stop a turn that was only just sent.
+    if (wasSending && (working || turns.busy())) composer.requestFocusInWindow();
+    else if (wasStopping && !working && turns.session() != null) composer.requestFocusInWindow();
+    draft.refresh();
+    var summary = thread.summary();
+    if (summary != null) summary.review(reviewNotice, reviewRouteBlocked());
     changed.run();
   }
 
@@ -1509,45 +1482,41 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         needsPermission()
             ? "Waiting for your permission."
             : turns.cancelling() ? "Stopping the turn…" : turnActivity);
-    input.setVisible(!working && !demo);
-    messageActions.setVisible(!working && !demo);
-    attachmentRow.setVisible(attached != null && !working && !demo);
-    if (attached != null) {
-      chip.setText(annotationLabel(attached));
-      chip.setToolTipText(AnnotationsPanel.copyText(attached));
-    }
-    buttons
-        .get("agent.attach-annotation")
-        .setText(
-            annotations != null && annotations.selectedNote() != null
-                ? "Attach annotation"
-                : "Choose annotation…");
-    buttons.get("agent.send").setText(turns.saving() ? "Preparing…" : "Send message");
+    showRequest.setVisible(working && needsPermission());
+    messageActions.setVisible(!demo);
+    buttons.get("agent.send").setText(turns.saving() ? "Preparing…" : "Send");
+    draft.lock(turns.saving());
+  }
+
+  /// Why `id` cannot run, asked as every surface does: first whether the window offers the action
+  /// at all, then this pane's own reason.
+  private String blockedReason(String id) {
+    var hidden = Availability.hidden(actions, id);
+    return hidden != null ? hidden.reason() : unavailableReason(id);
   }
 
   private void refreshButtons() {
     buttons.forEach((id, button) -> {
-      var reason = unavailableReason(id);
+      var reason = blockedReason(id);
       button.setEnabled(reason == null);
       button.setToolTipText(reason);
       button.getAccessibleContext().setAccessibleDescription(reason);
     });
   }
 
+  /// The draft stays editable while a turn runs, so the next message can be written ahead. Only
+  /// sending waits.
   private void refreshComposerEditability() {
-    var working = turns.running();
-    composer.setEditable(!demo && !turns.saving() && !working && !disposed);
-    composer.setEnabled(!working);
+    boolean working = turns.running();
+    composer.setEditable(!demo && !turns.saving() && !disposed);
+    composer.setEnabled(true);
     composer
         .getAccessibleContext()
         .setAccessibleDescription(
-            working ? "Waiting for the current turn" : "Message to the agent");
-    composer.setToolTipText(
-        working
-            ? !needsPermission()
-                ? "Wait for the turn to finish or stop it before sending another message."
-                : "Answer the permission request or stop the turn before sending another message."
-            : null);
+            working
+                ? "You can write the next message now. Send waits for the turn to finish."
+                : "Message to the agent");
+    composer.setToolTipText(null);
   }
 
   private void clearComposer(AgentTurnLifecycle.Outgoing sent) {
@@ -1582,15 +1551,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     transcriptCards.show(transcriptContent, empty ? "empty" : "messages");
     state.setVisible(starting || turns.saving());
     location.setVisible(demo);
-    connectionDetails.setVisible(
-        !empty
-            || state.isVisible()
-            || displayRecovery.isVisible()
-            || receiptNotice.isVisible()
-            || receiptProblem.isVisible()
-            || agentProblem.isVisible());
     composeContent.setVisible(connected);
-    showConnection(connected);
+    header.show(connection(), found == null ? null : String.join(" ", found.command()));
     refreshEmptyState(empty);
   }
 
@@ -1602,25 +1564,25 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     retrySend.setEnabled(sendFailed && unavailableReason("agent.send") == null);
   }
 
+  /// How the pane describes the agent, from the state that decides it.
+  private AgentHeader.Connection connection() {
+    var name = found == null ? "the agent" : found.name();
+    if (demo) return new AgentHeader.Connection.Recorded();
+    if (turns.session() != null) return new AgentHeader.Connection.Connected(name);
+    if (discovering) return new AgentHeader.Connection.Looking();
+    if (starting) return new AgentHeader.Connection.Starting(name);
+    return found == null
+        ? new AgentHeader.Connection.Missing(missingReason)
+        : new AgentHeader.Connection.Ready(name);
+  }
+
   private void refreshEmptyState(boolean empty) {
     // Once connected the empty state is not just hidden: its words are cleared too, so a screen
     // reader never reads "Agent found" beside a live session.
-    emptyTitle.setText(
-        !empty
-            ? ""
-            : discovering
-                ? "Looking for an agent…"
-                : found == null ? "No agent connected" : "Agent found");
-    emptyMessage.setText(
-        !empty
-            ? ""
-            : starting
-                ? "Opening the agent session."
-                : discovering
-                    ? "Studio is checking for an agent."
-                    : found == null
-                        ? "Set up an agent to work on design files."
-                        : "Connect the agent Studio found. " + NOT_KEPT);
+    var connection = connection();
+    var siteName = header.siteName();
+    emptyTitle.setText(empty ? connection.headline() : "");
+    emptyMessage.setText(empty ? connection.explanation(siteName) : "");
     refreshEmptyStateActions(empty);
   }
 
@@ -1628,23 +1590,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     emptyAgent.setText(found == null ? "Set up agent…" : "Connect " + found.name());
     emptyAgent.setVisible(empty && !starting && !discovering);
     emptyAgent.setToolTipText(found == null ? null : String.join(" ", found.command()));
-    emptyAgent.setEnabled(
-        unavailableReason(found == null ? "agent.configure" : "agent.start") == null);
+    emptyAgent.setEnabled(blockedReason(found == null ? "agent.configure" : "agent.start") == null);
     emptySetup.setVisible(empty && found != null && !starting && !discovering);
-    emptySetup.setEnabled(unavailableReason("agent.configure") == null);
-  }
-
-  /// A connected pane says so, with the command that runs the agent in the tooltip. The text only
-  /// changes when the words do, since setting it again would announce it again.
-  private void showConnection(boolean connected) {
-    if (demo || found == null || discovering) return;
-    var line = connected ? "Connected to " + found.name() : found.name();
-    if (!line.equals(shownConnection)) {
-      shownConnection = line;
-      discoveryText.setText(line);
-    }
-    discovery.setToolTipText(connected ? String.join(" ", found.command()) : null);
-    discovery.getAccessibleContext().setAccessibleName(line);
+    emptySetup.setEnabled(blockedReason("agent.configure") == null);
   }
 
   void render(Runnable update) {
@@ -1691,6 +1639,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   static JTextArea note(String text, String color) {
     var area = new JTextArea(text);
+    return style(area, color);
+  }
+
+  private static JTextArea style(JTextArea area, String color) {
     area.setEditable(false);
     area.setFocusable(false);
     area.setOpaque(false);
@@ -1704,28 +1656,13 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return area;
   }
 
-  private static final class Composer extends JTextArea {
-    Composer() {
-      super(2, 0);
-      setBorder(null);
-      setMargin(new Insets(0, 0, 0, 0));
-      StudioTheme.bg(this, "surface-editor");
-    }
-
+  /// The complete transcript. Its text keeps the caret at the end, and a caret moving asks the
+  /// viewport to show it. While the transcript is hidden behind the conversation that would move
+  /// the reader's place, so it asks only when it is the one shown.
+  private static final class Log extends JTextArea {
     @Override
-    public Dimension getPreferredScrollableViewportSize() {
-      var size = super.getPreferredScrollableViewportSize();
-      size.height = getRows() * getRowHeight();
-      return size;
-    }
-
-    @Override
-    protected void paintComponent(java.awt.Graphics graphics) {
-      super.paintComponent(graphics);
-      if (getDocument().getLength() != 0) return;
-      graphics.setColor(StudioTheme.color("text-muted"));
-      graphics.setFont(getFont());
-      graphics.drawString("Message to agent", 0, graphics.getFontMetrics().getAscent());
+    public void scrollRectToVisible(Rectangle visible) {
+      if (isVisible()) super.scrollRectToVisible(visible);
     }
   }
 
@@ -1774,7 +1711,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     stop();
     turns.close();
     thread.close();
-    discoveryText.close();
+    draft.close();
+    header.lineText().close();
     locationText.close();
     stateText.close();
     transcriptText.close();

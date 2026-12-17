@@ -50,6 +50,11 @@ final class AgentThread extends StudioPanel {
   private final Supplier<Path> site;
   private final Runnable changed;
   private final AgentDiffs diffs = new AgentDiffs();
+  // The run of calls the next call joins, until the agent or the builder says something.
+  private AgentActivity activity;
+  // Files this turn's calls edited, as the agent named them, and the summary the turn ended with.
+  private final java.util.LinkedHashSet<String> edited = new java.util.LinkedHashSet<>();
+  private AgentTurnSummary summary;
   private AgentText message;
   private AgentMarkdown reply;
   private String speaker = "";
@@ -92,6 +97,7 @@ final class AgentThread extends StudioPanel {
 
   void nextTurn() {
     calls.clear();
+    activity = null;
     endMessage();
     turnMessages = 0;
     runOn = false;
@@ -133,10 +139,21 @@ final class AgentThread extends StudioPanel {
   /// Shows the builder's own message, exactly as typed.
   void said(String role, String words) {
     endMessage();
+    activity = null;
+    edited.clear();
+    if (summary != null) summary.supersede();
+    summary = null;
     speaker = role;
     var plain = area("", "ui-body", false);
     message = new AgentText(plain, failure, changed);
-    var turn = Ui.column(gap, Ui.title(role), plain);
+    // The builder's own words sit in a tinted block of their own, apart from the agent's.
+    var block = new StudioPanel(new BorderLayout());
+    block.setName("builderWords");
+    StudioTheme.bg(block, "surface-selected");
+    int pad = StudioTheme.px("space-6");
+    block.setBorder(Ui.pad(pad, pad, pad, pad));
+    block.add(plain);
+    var turn = Ui.column(gap, Ui.title(role), block);
     turn.setBorder(Ui.pad(0, 0, StudioTheme.px("space-12"), 0));
     addRow(turn);
     message.append(words);
@@ -148,6 +165,7 @@ final class AgentThread extends StudioPanel {
   void text(String role, AgentSaid chunk) {
     if (reply == null || !runOn && !speaker.equals(role)) {
       endMessage();
+      activity = null;
       speaker = role;
       // A turn that has had its rows gets one more, which takes whatever the agent says next
       // as whichever speaker: the agent cannot add a row with every character.
@@ -295,6 +313,12 @@ final class AgentThread extends StudioPanel {
       turnCalls++;
       row = new CallRow(tool.id());
       calls.put(tool.id(), row);
+      if (activity == null || activity.getParent() != rows) {
+        activity = new AgentActivity(site);
+        addRow(activity);
+      }
+      row.group = activity;
+      activity.add(row);
       var helper = helperOf(tool);
       if (helper == null) addRow(row);
       else {
@@ -303,8 +327,44 @@ final class AgentThread extends StudioPanel {
       }
     }
     row.update(tool);
+    noteEdits(row);
     shed(row);
     return row;
+  }
+
+  /// Remembers the files a finished edit named, for the summary the turn ends with.
+  private void noteEdits(CallRow row) {
+    var fields = row.latest();
+    var kind = AgentToolText.kind(fields);
+    boolean edits =
+        kind == AgentToolText.Kind.WRITE
+            || kind == AgentToolText.Kind.DELETE
+            || kind == AgentToolText.Kind.MOVE;
+    if (edits && "completed".equals(AgentToolText.status(fields)))
+      for (var file : AgentToolText.files(fields, site.get()))
+        edited.add(file.codeLine(AgentLimits.TITLE));
+  }
+
+  /// Ends the turn with a summary of what it edited and what review still has to decide, or with
+  /// nothing when it did neither.
+  ///
+  /// @param notice what review says is outstanding, or an empty text
+  /// @param blocked why review cannot open now, or null
+  /// @param simulated a line saying the files are only part of a recording, or an empty text
+  void summarize(String notice, String blocked, String simulated, Runnable review) {
+    if (summary != null) {
+      summary.review(notice, blocked);
+      return;
+    }
+    if (edited.isEmpty() && notice.isEmpty()) return;
+    summary = new AgentTurnSummary(java.util.List.copyOf(edited), simulated, review);
+    summary.review(notice, blocked);
+    addRow(summary);
+  }
+
+  /// The summary the latest turn ended with, if it has one.
+  AgentTurnSummary summary() {
+    return summary;
   }
 
   /// How many characters of the agent's the calls of the conversation hold in their fields.
@@ -468,6 +528,8 @@ final class AgentThread extends StudioPanel {
     // What Studio did with a request it would not show, said under the row for as long as it is.
     final Prose refusal = Prose.small("", "danger-text");
     String outcome;
+    // The run of calls the row is summarized in.
+    AgentActivity group;
 
     CallRow(String id) {
       super(new BorderLayout());
@@ -672,7 +734,14 @@ final class AgentThread extends StudioPanel {
       return !shown.isEmpty() && words.equals(shown);
     }
 
+    /// Whether the row must stay visible when its run is collapsed: a call that waits for the
+    /// builder, that failed, or that the builder has decided on.
+    boolean needsAttention() {
+      return waits() || outcome != null || "failed".equals(AgentToolText.status(latest()));
+    }
+
     void status() {
+      if (group != null) group.refresh();
       state.setText(
           decision.getComponentCount() > 0
               ? "Waiting for you"

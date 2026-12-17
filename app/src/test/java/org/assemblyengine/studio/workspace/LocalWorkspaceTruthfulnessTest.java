@@ -145,8 +145,8 @@ class LocalWorkspaceTruthfulnessTest {
       assertFalse(text(toolbar).contains("Recorded session"));
       assertFalse(text(toolbar).contains("proposal waiting"));
       assertFalse(text(toolbar).contains("sandbox-1"));
-      assertTrue(text(agent).contains("Read-only demo"));
-      assertTrue(text(agent).contains("Rejected once"));
+      assertTrue(text(agent).contains("Recorded sample"));
+      assertTrue(text(agent).contains("Simulated"));
       assertNotNull(agent.unavailableReason("agent.start"));
       assertEquals("Recorded demo cells", data.sourceLabel());
       assertFalse(data.sourceLabel().contains("LIVE FROM EDITOR"));

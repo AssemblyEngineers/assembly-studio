@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -837,7 +838,12 @@ class AgentTurnTest {
       assertTrue(
           ((javax.swing.JLabel) named(pane, "attachedAnnotation"))
               .getText()
-              .contains("Platform edge"));
+              .startsWith("Note at 4, 69, 8"));
+      assertTrue(
+          ((javax.swing.JComponent) named(pane, "agentAttachment:" + note.id()))
+              .getToolTipText()
+              .equals("4 69 8: Platform edge"),
+          "the chip shows exactly what is sent");
       view.run("agent.remove-annotation");
       assertNotNull(view.unavailableReason("agent.remove-annotation"));
       view.run("agent.attach-annotation");
@@ -848,6 +854,168 @@ class AgentTurnTest {
     ReviewScreenshotTest.shoot("agent-working", theme, pane, new Dimension(440, 500));
     SwingUtilities.invokeAndWait(() -> view.run("agent.cancel"));
     settled();
+  }
+
+  @Test
+  void anotherSelectionNeverReplacesAnAttachedNoteAndAChangedNoteOffersARefresh() throws Exception {
+    var notes = find(view, AnnotationsPanel.class);
+    var first = addNote(notes, 4, 69, 8, "Platform edge");
+    var second = addNote(notes, 9, 70, 2, "Pillar base");
+    fixture(List.of());
+    openSession();
+    SwingUtilities.invokeAndWait(() -> {
+      notes.select(first.id());
+      view.run("agent.attach-annotation");
+      notes.select(second.id());
+      assertNotNull(named(pane, "agentAttachment:" + first.id()), "the first note stays attached");
+      assertNull(named(pane, "agentAttachment:" + second.id()), "a selection attaches nothing");
+      view.run("agent.attach-annotation");
+      assertNotNull(named(pane, "agentAttachment:" + first.id()));
+      assertNotNull(
+          named(pane, "agentAttachment:" + second.id()), "attaching adds, never replaces");
+      assertEquals(
+          "This note is already attached.", view.unavailableReason("agent.attach-annotation"));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        org.assemblyengine.studio.proposal.Annotations.edit(
+            site, first, first.at(), "Platform edge, now with a rail");
+      } catch (IOException failure) {
+        throw new AssertionError(failure);
+      }
+      notes.refresh();
+    });
+    await(() -> {
+      var problem = named(pane, "agentAttachmentProblem");
+      return problem instanceof JTextArea said
+          && said.getText().contains("changed after you attached");
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      area("agentComposer").setText("Check both");
+      assertEquals(AgentDraft.STALE_REASON, pane.unavailableReason("agent.send"));
+      assertTrue(
+          ((javax.swing.JComponent) named(pane, "agentAttachment:" + first.id()))
+              .getToolTipText()
+              .equals("4 69 8: Platform edge"),
+          "what would be sent is still what was attached");
+      ((JButton) named(pane, "agentRefreshAttachment")).doClick();
+      assertNull(pane.unavailableReason("agent.send"));
+      assertTrue(
+          ((javax.swing.JComponent) named(pane, "agentAttachment:" + first.id()))
+              .getToolTipText()
+              .endsWith("now with a rail"));
+    });
+  }
+
+  @Test
+  void leavingAndReturningFindsTheSameConversationDraftAndAttachments() throws Exception {
+    var notes = find(view, AnnotationsPanel.class);
+    var note = addNote(notes, 4, 69, 8, "Platform edge");
+    fixture(
+        List.of(prompt(4, "Say something long"), text("The reply, in full"), reply(4, "end_turn")));
+    openSession();
+    send("Say something long");
+    await(() -> transcript().contains("The reply, in full"));
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      area("agentComposer").setText("A draft I have not sent");
+      notes.select(note.id());
+      view.run("agent.attach-annotation");
+      view.run("view.agent");
+    });
+    SwingUtilities.invokeAndWait(() -> view.run("view.agent"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(pane, find(view, AgentPanel.class), "the same pane comes back");
+      assertEquals("A draft I have not sent", area("agentComposer").getText());
+      assertNotNull(named(pane, "agentAttachment:" + note.id()));
+      assertTrue(transcript().contains("The reply, in full"), "the same conversation is there");
+    });
+  }
+
+  @Test
+  void stoppingAfterAnEditKeepsItAndOneRouteLeadsToReview() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Change design"),
+            checkpoint(BEFORE),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            editCall(),
+            text("Edit made"),
+            cancel(),
+            reply(4, "cancelled")));
+    openSession();
+    send("Change design");
+    await(() -> transcript().contains("Edit made"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(
+          area("agentTurnNote").getText().contains("Stop keeps the edits already made"),
+          "Stop says what it leaves");
+      assertNull(view.unavailableReason("agent.cancel"));
+      view.run("agent.cancel");
+    });
+    settled();
+    await(() -> view.proposals().isOpen() && named(pane, "agentReviewEdits") != null);
+    assertEquals(AFTER, Files.readString(site.resolve("site.ae")), "the edit stays in the file");
+    SwingUtilities.invokeAndWait(() -> {
+      var route = (JButton) named(pane, "agentReviewEdits");
+      assertTrue(route.isVisible());
+      assertEquals(1, countNamed(pane, "agentReviewEdits"), "there is one route to review");
+      assertNotNull(named(pane, "agentTurnSummary"));
+      assertTrue(
+          area("agentTurnSummaryFiles").getText().contains("Edited 1 file"),
+          area("agentTurnSummaryFiles").getText());
+      assertTrue(area("agentPendingReview").getText().contains("review"), "review's own words");
+    });
+  }
+
+  private static Map<String, Object> editCall() {
+    return Map.of(
+        "send",
+        Map.of(
+            "jsonrpc",
+            "2.0",
+            "method",
+            "session/update",
+            "params",
+            Map.of(
+                "sessionId",
+                "s",
+                "update",
+                Map.of(
+                    "sessionUpdate",
+                    "tool_call",
+                    "toolCallId",
+                    "edit-1",
+                    "name",
+                    "Edit",
+                    "kind",
+                    "edit",
+                    "title",
+                    "Edit site.ae",
+                    "status",
+                    "completed",
+                    "rawInput",
+                    Map.of("file_path", "site.ae")))));
+  }
+
+  private static int countNamed(Container root, String name) {
+    int count = 0;
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) count++;
+      if (child instanceof Container nested) count += countNamed(nested, name);
+    }
+    return count;
+  }
+
+  private org.assemblyengine.studio.proposal.Annotation addNote(
+      AnnotationsPanel notes, int x, int y, int z, String words) throws Exception {
+    var created =
+        new AtomicReference<CompletableFuture<org.assemblyengine.studio.proposal.Annotation>>();
+    SwingUtilities.invokeAndWait(() ->
+        created.set(
+            notes.addAt(
+                new org.assemblyengine.studio.proposal.Annotation.Position(x, y, z), words)));
+    return created.get().get(5, TimeUnit.SECONDS);
   }
 
   @Test

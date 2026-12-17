@@ -130,7 +130,8 @@ class AgentPanelTest {
                     Path.of("/tools/npx"),
                     List.of("/tools/npx", "-y", AgentDiscovery.ADAPTER)));
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("Claude Agent adapter 0.107.0", label(panel, "agentDiscovery").getText());
+      assertEquals(
+          "Not connected · Claude Agent adapter 0.107.0", label(panel, "agentDiscovery").getText());
       assertEquals("Found at /tools/npx", label(panel, "agentLocation").getText());
       var setup = (JButton) component(panel, "agentSecondarySetup");
       assertTrue(setup.isVisible() && setup.isEnabled());
@@ -283,9 +284,9 @@ class AgentPanelTest {
               });
       assertTrue(label(panel, "agentDiscovery").getText().contains("Recorded"));
       assertNotNull(panel.unavailableReason("agent.start"));
-      assertTrue(label(panel, "agentTranscript").getText().contains("Rejected once"));
-      assertTrue(label(panel, "agentTranscript").getText().contains("touch probe.txt"));
-      assertTrue(label(panel, "agentTranscript").getText().contains("read `site.ae`"));
+      assertTrue(label(panel, "agentTranscript").getText().contains("Allowed once"));
+      assertTrue(label(panel, "agentTranscript").getText().contains("Edit pavilion.ae"));
+      assertTrue(label(panel, "agentTranscript").getText().contains("northwest pillar"));
       assertFalse(label(panel, "agentComposer").isEditable());
       panel.setSize(new Dimension(320, 420));
       panel.doLayout();
@@ -323,7 +324,9 @@ class AgentPanelTest {
     result.complete(new AgentDiscovery.Missing("late", "late guidance"));
     assertTrue(finished.await(5, TimeUnit.SECONDS));
     SwingUtilities.invokeAndWait(() ->
-        assertEquals("Looking for an agent…", label(ready.join(), "agentDiscovery").getText()));
+        assertFalse(
+            label(ready.join(), "agentDiscovery").getText().contains("late"),
+            "a result that arrives after the pane closed is not shown"));
   }
 
   private static AgentPanel panel(Theme theme, Supplier<AgentDiscovery.Result> discovery)
@@ -445,9 +448,9 @@ class AgentPanelTest {
           line.getToolTipText().contains(FakeAgent.class.getName()),
           "the command is in the tooltip: " + line.getToolTipText());
       assertTrue(component(panel, "agentThreadHint").isVisible(), "the body says what to do");
-      for (var text :
-          List.of("Agent found", "Connect the agent Studio found. " + AgentPanel.NOT_KEPT)) {
-        assertFalse(anyText(panel, text), "'" + text + "' is gone from the tree once connected");
+      for (var text : List.of("Agent found", AgentPanel.NOT_KEPT)) {
+        assertFalse(
+            anyTextWith(panel, text), "'" + text + "' is gone from the tree once connected");
       }
     });
   }
@@ -1286,7 +1289,8 @@ class AgentPanelTest {
     int speakers = 0;
     for (var real : texts(panel)) {
       if (!(real instanceof JLabel label)
-          || !List.of("You", "Fake ACP agent").contains(label.getText())) continue;
+          || !List.of("You", "Agent").contains(label.getText())
+          || SwingUtilities.getAncestorOfClass(AgentThread.class, real) == null) continue;
       speakers++;
       int x = SwingUtilities.convertPoint(real, 0, 0, panel).x;
       assertTrue(x < words, "a real speaker's name is left of any reply: " + x + " < " + words);
@@ -2441,7 +2445,7 @@ class AgentPanelTest {
       await(panel, () -> panel.unavailableReason("agent.start") == null);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(
-            anyText(panel, "Connect the agent Studio found. " + AgentPanel.NOT_KEPT),
+            anyTextWith(panel, AgentPanel.NOT_KEPT) && anyTextWith(panel, "read and edit files"),
             "a reopened site says its last conversation is not there");
         panel.run("agent.start");
       });
