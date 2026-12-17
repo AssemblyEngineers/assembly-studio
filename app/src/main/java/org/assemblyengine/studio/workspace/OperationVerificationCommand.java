@@ -32,6 +32,11 @@ final class OperationVerificationCommand {
             : (parent, text) -> answer.test(text);
   }
 
+  /// Binds the check of the last world change, whose confirmation opens over `parent`.
+  void bind(CommandBindings commands, Component parent) {
+    commands.bind(ID, () -> run(parent), this::unavailableReason);
+  }
+
   String unavailableReason() {
     return localSite
         ? verification.unavailableReason()

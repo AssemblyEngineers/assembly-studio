@@ -3756,26 +3756,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindEngine() {
     var connection =
         new EngineCommands(lsp, startup, engines, site.isDemo(), this::engineSettingsPanel);
-    connection.bind(commands, engineStage::restart);
-    commands.bind(
-        "language.choose-engine",
+    connection.bind(
+        commands,
+        engineStage::restart,
         () -> showSettings(SettingsDialog.Page.ENGINE),
-        connection::demoReason);
+        this::openEngineSettings);
     siteCommands.engineProblems().bind(commands);
     commands.bind(
         "engine.settings",
         () -> showSettings(SettingsDialog.Page.ENGINE),
         () -> exploringSample() ? connection.demoReason() : null);
-    commands.bind("engine.connection", () -> openEngineSettings(null), connection::demoReason);
     commands.bind("engine.details", this::showEngineDetails);
-    commands.bind(
-        "engine.change-snapshot",
-        () -> openEngineSettings(LanguageConnectionPanel.Input.WORLD_SNAPSHOT),
-        connection::inputReason);
-    commands.bind(
-        "engine.change-block-list",
-        () -> openEngineSettings(LanguageConnectionPanel.Input.BLOCK_LIST),
-        connection::inputReason);
     commands.bind(
         "engine.output",
         this::showEngineOutput,
@@ -3823,38 +3814,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "plan.compare", plan -> plans.comparison().open(plan), () -> knownPlans().compareReason());
     commands.bind(
         "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
-    commands.bind(
-        "plan.cancel-materials",
-        () -> planPane.material().cancel(),
-        () ->
-            plans.display().displayed() != null && planPane.material().canCancel()
-                ? null
-                : "No material count is running.");
-    commands.bind(
-        "plan.retry-materials",
-        () -> planPane.material().retry(),
-        () ->
-            plans.display().displayed() != null && planPane.material().canRetry()
-                ? null
-                : "There is no material count to retry.");
-    commands.bind(
-        "plan.retry-renders",
-        planPane::refreshRenders,
-        () ->
-            plans.display().displayed() != null && planPane.renders().canRetrySavedRenders()
-                ? null
-                : "There are no saved renders to retry.");
-    commands.bind(
-        "plan.stop-render",
-        () -> planPane.renders().stopRender(),
-        () ->
-            plans.display().displayed() != null && planPane.renders().canStopRender()
-                ? null
-                : "No render can be stopped for the selected plan.");
-    var planning = forms.planning();
-    commands.bind("plan.again", planning::create, planning::unavailableReason);
+    planPane.bind(commands, () -> plans.display().displayed() != null);
+    forms.planning().bind(commands);
     commands.bind(CommandFlow.STAGING, forms.staging()::open, this::stagingReason);
-    commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",
         plan -> openLocal(CommandForm.RENDER, plan),
@@ -3961,18 +3923,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selectedReceiptId() != null && receiptSummary.retryAvailable()
                 ? null
                 : "There is no receipt to read again.");
-    commands.bind(
-        "run.cancel",
-        runLog::cancelSelected,
-        () -> runLog.cancellable() ? null : "No command is running.");
-    commands.bind(
-        "run.clear-finished",
-        runLog::clearFinished,
-        () -> runLog.hasFinished() ? null : "No finished runs to clear.");
-    commands.bind(
-        OperationVerificationCommand.ID,
-        () -> runs.check().run(this),
-        runs.check()::unavailableReason);
+    runLog.bind(commands);
+    runs.check().bind(commands, this);
   }
 
   private void bindServerCommands() {
