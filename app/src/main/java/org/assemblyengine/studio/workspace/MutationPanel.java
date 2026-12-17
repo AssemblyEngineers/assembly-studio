@@ -30,10 +30,8 @@ import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvents;
-import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -159,6 +157,7 @@ final class MutationPanel extends DialogScaffold {
   private Completed completed = (operation, refresh, settlement) -> {};
   // Unrelated availability changes can skip parsing engine output when this suffix stays the same.
   private Optional<String> displayedVerification = Optional.empty();
+  private OperationFollowThrough.State displayedState;
   private Runnable unsubscribeAvailability = () -> {};
   private final Prose buttonReason = Prose.small("", "text-secondary");
   private final Prose artifactHint;
@@ -1114,6 +1113,11 @@ final class MutationPanel extends DialogScaffold {
 
   static final String APPLY_A_PLAN = "Apply a plan…";
 
+  // The run ended with no process, so the generic "could not determine the result" and its advice
+  // to stop child processes would send the person looking for something that never existed.
+  private static final String CANCELED_BEFORE_START =
+      "The command was canceled before Studio started it. Nothing was sent to the server.";
+
   private boolean noReceipts() {
     return mode != MutationReview.Mode.APPLY
         && defaults != null
@@ -1327,7 +1331,7 @@ final class MutationPanel extends DialogScaffold {
       endReview(changed.reason());
       return null;
     }
-    var reads = followReads(command, inputs.region());
+    var reads = FollowUpReads.planned(command, engines.current(), inputs.region());
     var reviewed = lifetime.publish(request, command, inputs, reads.invocations());
     if (reviewed == null) return null;
     // The review includes the edits already made. Waiting choices may replace later inputs.
@@ -1440,107 +1444,31 @@ final class MutationPanel extends DialogScaffold {
   /// lost track of it: then what changed is for recovery, not for a check.
   private static OperationFollowThrough.Operation followThrough(
       MutationRuns.Run run, List<Invocation> reads) {
-    var evidence = run.evidence().orElse(null);
-    if (run.ownershipUnresolved()
-        || evidence == null
-        || evidence.status() != MutationEvidence.Status.CONSISTENT) return null;
+    var evidence = CompletionEvidence.of(run);
+    if (evidence.ownershipUnresolved()
+        || !evidence.reportedSuccess()
+        || !evidence.savedRecordsAgree()) return null;
     var review = run.review();
-    var result =
-        MutationOutcome.interpret(
-            run.observation().orElseThrow(),
-            review.mode(),
-            review.artifact(),
-            review.server().name());
-    if (result.status() != MutationOutcome.Status.REPORTED_SUCCESS) return null;
-    var receipts = new java.util.LinkedHashSet<String>();
-    var events = result.reportedEvents();
-    if (events != null) {
-      for (var stage : events.reportedStages())
-        if (stage.receiptId() != null) receipts.add(stage.receiptId());
-      var terminal = events.reportedTerminal();
-      if (terminal != null && terminal.receiptId() != null) receipts.add(terminal.receiptId());
-    }
     boolean apply = review.mode() == MutationReview.Mode.APPLY;
     String plan = apply ? review.artifact() : review.receiptMetadata().orElseThrow().planId();
     return new OperationFollowThrough.Operation(
         apply,
         review.server().name(),
         reads,
-        java.util.List.copyOf(receipts),
+        evidence.reportedReceipts(),
         review.executable(),
         review.site(),
         plan,
         review.planMetadata().map(p -> p.snapshot()).orElse(null),
         reads.isEmpty() ? null : review.readTarget(),
-        evidence.reversals());
-  }
-
-  private static boolean savedResultMatches(MutationRuns.Run run) {
-    return run.evidence().map(e -> e.status() == MutationEvidence.Status.CONSISTENT).orElse(false);
+        evidence.saved().orElseThrow().reversals());
   }
 
   private static boolean needsRecovery(MutationRuns.Run run) {
-    if (run == null || run.running()) return false;
-    if (run.terminationWasUnconfirmed()) return true;
-    var review = run.review();
-    var outcome =
-        MutationOutcome.interpret(
-            run.observation().orElseThrow(),
-            review.mode(),
-            review.artifact(),
-            review.server().name());
-    var events = outcome.reportedEvents();
-    return outcome.status() == MutationOutcome.Status.REPORTED_SUCCESS && !savedResultMatches(run)
-        || events != null
-            && !events.reportedStages().isEmpty()
-            && outcome.status() != MutationOutcome.Status.REPORTED_SUCCESS;
+    return RecoveryEligibility.of(run).available();
   }
 
-  private record FollowReads(List<Invocation> invocations, String note) {}
-
-  /// Builds the reads that follow the reviewed command: the site's region on the same server,
-  /// through the same servers file and engine. Without a saved region or with another engine chosen
-  /// since, none are offered and the result says the world was not read.
-  private FollowReads followReads(MutationReview frozen, SiteState.Region region) {
-    var engine = engines.current().filter(e -> e.executable().equals(frozen.executable()));
-    if (engine.isEmpty())
-      return new FollowReads(
-          List.of(),
-          "The engine changed since this review, so Studio cannot read the world afterwards.");
-    if (region == null)
-      return new FollowReads(
-          List.of(),
-          "No world region is saved for this site, so fetch the world afterwards to see the"
-              + " result.");
-    if (!sameDimension(region.dimension(), dimension(frozen)))
-      return new FollowReads(
-          List.of(),
-          "The saved region is in "
-              + region.dimension()
-              + ", not the dimension of this command, so fetch the world afterwards.");
-    try {
-      var reads =
-          FetchWorld.invocations(
-              engine.orElseThrow(),
-              frozen.site(),
-              frozen.config(),
-              frozen.server().name(),
-              region.dimension(),
-              org.assemblyengine.studio.contracts.TileGrid.argument(
-                  region.chunkX(), region.chunkZ(), region.countX(), region.countZ()));
-      String note =
-          frozen.mode() == MutationReview.Mode.APPLY
-              ? ""
-              : "With a supported engine, Studio then compares saved block samples with the original"
-                  + " block states at rollback positions. The comparison uses local files.";
-      return new FollowReads(reads, note);
-    } catch (IllegalArgumentException unusable) {
-      return new FollowReads(
-          List.of(), "The saved region cannot be read again, so fetch the world afterwards.");
-    }
-  }
-
-  private void showFollowReads(FollowReads reads) {
+  private void showFollowReads(FollowUpReads reads) {
     if (!reads.invocations().isEmpty()) {
       followCommand.review("Then read the world (no changes)", 1, 1);
       followCommand.show(CommandConfirmation.commands(reads.invocations()));
@@ -1550,25 +1478,6 @@ final class MutationPanel extends DialogScaffold {
               .collect(java.util.stream.Collectors.joining("\n\n")));
     }
     say(followNote, reads.note());
-  }
-
-  /// The dimension the reviewed plan or receipt names, or null when neither says.
-  private static String dimension(MutationReview frozen) {
-    return frozen
-        .planMetadata()
-        .map(org.assemblyengine.studio.artifacts.MutationArtifactInspection.Plan::dimension)
-        .or(() ->
-            frozen
-                .receiptMetadata()
-                .map(
-                    org.assemblyengine.studio.artifacts.MutationArtifactInspection.Receipt
-                        ::dimension))
-        .orElse(null);
-  }
-
-  private static boolean sameDimension(String region, String command) {
-    if (command == null) return true;
-    return region.replaceFirst("^minecraft:", "").equals(command.replaceFirst("^minecraft:", ""));
   }
 
   private void presentReview(PreparedReview review) {
@@ -1854,29 +1763,25 @@ final class MutationPanel extends DialogScaffold {
                   .map(p -> "\nStages: " + p.stageUnits().size())
                   .orElse("")
               + "\nSending cells to the server\nStopping does not undo cells the server has already changed.");
-    else showCompletedRun(run, name);
+    else showCompletedRun(run);
     summary.setVisible(true);
     updateButtons();
   }
 
-  private void showCompletedRun(MutationRuns.Run run, String name) {
+  private void showCompletedRun(MutationRuns.Run run) {
     var result = reportedOutcome(run);
-    boolean lost = run.ownershipUnresolved(),
-        success = result.status() == MutationOutcome.Status.REPORTED_SUCCESS;
-    boolean recover = needsRecovery(run);
+    var outcome = RunOutcome.of(run, runCheck.verification(run));
     outcomeBanner.add(
         Banner.inline(
-            recover ? Banner.Kind.WARN : success ? Banner.Kind.INFO : Banner.Kind.ERROR,
-            lost
-                ? "Studio lost track of this command"
-                : run.terminationWasUnconfirmed()
-                    ? "The command stopped. Its outcome is unknown."
-                    : success
-                        ? "The engine reported completion"
-                        : name + " stopped before it finished",
+            switch (outcome.tone()) {
+              case INFO -> Banner.Kind.INFO;
+              case WARN -> Banner.Kind.WARN;
+              case ERROR -> Banner.Kind.ERROR;
+            },
+            outcome.headline(RunOutcome.Subject.of(run)),
             null,
             null));
-    showCompletedGuidance(run, name, result, liveVerificationGuidance(run));
+    showCompletedGuidance(run, result, outcome, liveVerificationGuidance(run));
   }
 
   private static MutationOutcome.Result reportedOutcome(MutationRuns.Run run) {
@@ -1886,11 +1791,17 @@ final class MutationPanel extends DialogScaffold {
   }
 
   private void showCompletedGuidance(
-      MutationRuns.Run run, String name, MutationOutcome.Result result, Optional<String> live) {
+      MutationRuns.Run run,
+      MutationOutcome.Result result,
+      RunOutcome outcome,
+      Optional<String> live) {
     var report = ReportedResult.from(result, run.review());
     reportedReceipt = report.receipt();
     displayedVerification = live;
-    say(summary, guidance(run, name, result.status(), live) + report.text());
+    displayedState = runCheck.verification(run);
+    say(
+        summary,
+        outcome.guidance(RunOutcome.Subject.of(run), run.readChoice(), live) + report.text());
   }
 
   private Optional<String> liveVerificationGuidance(MutationRuns.Run run) {
@@ -1902,13 +1813,13 @@ final class MutationPanel extends DialogScaffold {
   private void verificationAvailabilityChanged() {
     if (closed || !showingRun() || shown.running()) return;
     var live = liveVerificationGuidance(shown);
+    var state = runCheck.verification(shown);
     boolean changed = runCheck.present(hasReviewedReads(shown) ? shown : null);
-    if (live.equals(displayedVerification)) {
+    if (live.equals(displayedVerification) && state == displayedState) {
       if (changed) fit();
       return;
     }
-    var name = shown.review().mode() == MutationReview.Mode.APPLY ? "Apply" : "Roll back";
-    showCompletedGuidance(shown, name, reportedOutcome(shown), live);
+    showCompletedRun(shown);
     fit();
   }
 
@@ -1955,31 +1866,6 @@ final class MutationPanel extends DialogScaffold {
                 + " in the Apply request.";
       return text;
     }
-  }
-
-  /// Lost ownership and incomplete evidence take precedence over a reported success.
-  private static String guidance(
-      MutationRuns.Run run, String name, MutationOutcome.Status status, Optional<String> live) {
-    var review = run.review();
-    if (run.ownershipUnresolved())
-      return name
-          + " may still be running on "
-          + review.server().name()
-          + ". Check and stop the command and its child processes before trying again. Its output does not prove what changed in the world.";
-    if (needsRecovery(run))
-      return "Inspect the saved command results before trying again. Studio could not"
-          + " confirm the complete report against the saved receipts.";
-    if (status != MutationOutcome.Status.REPORTED_SUCCESS)
-      return "Some cells may already have changed on "
-          + review.server().name()
-          + ". Nothing here proves what the world holds now.";
-    if (hasReviewedReads(run))
-      return MutationEventDisplay.readChoice(run.readChoice())
-          + live.map(text -> " " + text).orElse("");
-    boolean applying = review.mode() == MutationReview.Mode.APPLY;
-    return applying
-        ? "This report does not prove the world's current state. Fetch a world snapshot and check the Apply receipt."
-        : "This result has no block comparison. Fetch a world snapshot to inspect the affected region.";
   }
 
   private void previewInputs() {
@@ -2083,7 +1969,8 @@ final class MutationPanel extends DialogScaffold {
             run.review().mode(),
             run.review().artifact(),
             run.review().server().name());
-    var text = new StringBuilder(result.summary());
+    boolean notStarted = CompletionEvidence.of(run).canceledBeforeStart();
+    var text = new StringBuilder(notStarted ? CANCELED_BEFORE_START : result.summary());
     var observation = run.observation().orElseThrow();
     if (observation.cancellationRequested()) text.append("\nCancellation was requested.");
     if (observation.deadlineReached()) text.append("\nThe local time limit was reached.");
@@ -2112,6 +1999,7 @@ final class MutationPanel extends DialogScaffold {
           text.append(
               "\nThese saved results may be out of date. Files and the world may have changed since this command ran.");
         });
+    if (notStarted) return text.toString();
     return text.append(
             "\nThese process reports do not prove the current world or receipt state. Inspect the site's receipts and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
         .toString();

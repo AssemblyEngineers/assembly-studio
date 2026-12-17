@@ -30,6 +30,13 @@ final class MutationRunCheck extends StudioPanel {
     return command == null ? null : command.unavailableReason(run);
   }
 
+  /// Where this run's follow-through stands, or null when it is not on offer here. Only a
+  /// follow-through that can still be resumed is offered, so a finished check is not seen.
+  OperationFollowThrough.State verification(Run run) {
+    var offer = command == null || run == null ? null : command.offer(run);
+    return offer == null ? null : offer.state();
+  }
+
   boolean present(Run run) {
     var offer = command == null || run == null ? null : command.offer(run);
     return offer == null ? clear() : showOffer(command, offer);

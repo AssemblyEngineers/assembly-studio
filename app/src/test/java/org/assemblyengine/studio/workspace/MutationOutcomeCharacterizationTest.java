@@ -352,6 +352,45 @@ class MutationOutcomeCharacterizationTest {
         shown.details().contains("Local review refused the run; no process was launched."),
         shown.details());
     assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(shown.summary().contains("the world is unchanged"), shown.summary());
+  }
+
+  @Test
+  void aCancelBeforeTheCommandStartedIsNotReportedAsAnUnknownOutcome(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var gate = new CountDownLatch(1);
+    var runs =
+        MutationTestRuns.create(
+            () -> {
+              try {
+                gate.await();
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+              }
+              return command(
+                  new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited()));
+            },
+            Duration.ofMinutes(1),
+            CONSISTENT);
+    var engine = fixture.engines.current().orElseThrow();
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY, engine, fixture.site, fixture.config, "sandbox", plan.id());
+    var run = runs.submit(review);
+    run.cancel();
+    gate.countDown();
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var shown = open(fixture, runs, run);
+    assertTrue(
+        shown.details().contains("The command was canceled before Studio started it."),
+        shown.details());
+    assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertFalse(shown.details().contains("child processes"), shown.details());
+    assertTrue(shown.banner().contains("Apply was canceled before it started"), shown.banner());
+    assertTrue(shown.summary().contains("the world is unchanged"), shown.summary());
   }
 
   @Test
@@ -429,37 +468,42 @@ class MutationOutcomeCharacterizationTest {
     assertEquals(List.of("r-000000000001"), operation.receipts());
   }
 
+  /// The first command is refused at once. The second waits until the test lets it finish.
+  private static MutationRuns refusedThenFinished(
+      String plan, CountDownLatch started, CountDownLatch release) {
+    var count = new java.util.concurrent.atomic.AtomicInteger();
+    return MutationTestRuns.create(
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(Invocation invocation) {
+                boolean one = count.incrementAndGet() == 1;
+                if (!one)
+                  try {
+                    release.await();
+                  } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                  }
+                started.countDown();
+                return one
+                    ? new ProcessRunner.Nonzero(
+                        1, refused(plan), "", ProcessLifecycleFixtures.exited())
+                    : new ProcessRunner.Completed(
+                        finished(plan), "", ProcessLifecycleFixtures.exited());
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1),
+        CONSISTENT);
+  }
+
   @Test
   void aLateResultDoesNotReplaceTheRunThePersonIsReading(@TempDir Path temporary) throws Exception {
     var fixture = new StagedOperationFixture(temporary);
     var plan = fixture.savePlan(7, 7);
     var first = new CountDownLatch(1);
     var second = new CountDownLatch(1);
-    var count = new java.util.concurrent.atomic.AtomicInteger();
-    var runs =
-        MutationTestRuns.create(
-            () ->
-                new MutationRuns.Command() {
-                  public ProcessRunner.Result run(Invocation invocation) {
-                    boolean one = count.incrementAndGet() == 1;
-                    if (!one)
-                      try {
-                        second.await();
-                      } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                      }
-                    first.countDown();
-                    return one
-                        ? new ProcessRunner.Nonzero(
-                            1, refused(plan.id()), "", ProcessLifecycleFixtures.exited())
-                        : new ProcessRunner.Completed(
-                            finished(plan.id()), "", ProcessLifecycleFixtures.exited());
-                  }
-
-                  public void cancel() {}
-                },
-            Duration.ofMinutes(1),
-            CONSISTENT);
+    var runs = refusedThenFinished(plan.id(), first, second);
     var engine = fixture.engines.current().orElseThrow();
     var one =
         runs.submit(
