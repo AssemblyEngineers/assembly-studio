@@ -1053,10 +1053,13 @@ public final class LiveLanguageServer implements LanguageServer {
       var line = new StringBuilder();
       while ((c = in.read()) != -1) {
         if (c == '\n') {
+          // A retired connection's lines are not recorded, but the pipe is read to its end so a
+          // process that writes while it shuts down is never held by a full pipe.
           synchronized (errors) {
-            if (epoch != generation) return;
-            if (errors.size() == 100) errors.removeFirst();
-            errors.add(line.toString());
+            if (epoch == generation) {
+              if (errors.size() == 100) errors.removeFirst();
+              errors.add(line.toString());
+            }
           }
           line.setLength(0);
         } else if (line.length() < 1024) line.append((char) c);

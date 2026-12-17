@@ -186,6 +186,12 @@ final class ControlledServe extends Process {
     errors.write((line + "\n").getBytes(StandardCharsets.UTF_8));
   }
 
+  /// Whether Studio read everything written to standard error, as a real pipe must be read for the
+  /// process writing it to go on.
+  boolean awaitErrorsRead() throws InterruptedException {
+    return errors.awaitRead(WAIT);
+  }
+
   /// Ends the process by itself, with its output closed first as a real exit closes it.
   synchronized void exit(int status) {
     toStudio.close();
@@ -383,10 +389,22 @@ final class ControlledServe extends Process {
               int count = Math.min(length, all.length - offset);
               System.arraycopy(all, offset, into, from, count);
               offset += count;
+              Pipe.this.notifyAll();
               return count;
             }
           }
         };
+
+    /// Waits until the reader has taken everything written so far.
+    synchronized boolean awaitRead(Duration wait) throws InterruptedException {
+      long deadline = System.nanoTime() + wait.toNanos();
+      while (offset < pending.size()) {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) return false;
+        TimeUnit.NANOSECONDS.timedWait(this, left);
+      }
+      return true;
+    }
 
     synchronized void write(byte[] bytes) {
       if (closed) return;
