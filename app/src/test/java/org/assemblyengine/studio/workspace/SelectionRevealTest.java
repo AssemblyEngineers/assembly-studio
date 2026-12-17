@@ -35,8 +35,10 @@ import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JTextArea;
+import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
@@ -156,6 +158,53 @@ class SelectionRevealTest {
         assertEquals(12, view.previewSlice().sectionZ(), "a cut the builder set since is theirs");
       });
     }
+  }
+
+  /// Go to (reveal) and a pick in the Inspector select an element in every pane without moving the
+  /// camera or the cut, and the Site tree follows without opening folders the builder closed.
+  @Test
+  void goToAndTheInspectorSelectWithoutMovingTheCameraOrTheTree() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var view = fixture.view();
+        var pane = fixture.pane();
+        assertEquals(AWAY, pane.camera(), "Go to selected the element and left the camera");
+        assertEquals(BOX, view.selectedElementForTest());
+        var tree = siteTree(view);
+        var row =
+            (SiteTree.Item)
+                ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent())
+                    .getUserObject();
+        assertEquals(BOX, row.text());
+        var cut = pane.cutLevel();
+
+        var shapes = view.shapesForTest();
+        shapes.select(shapes.shapes().getFirst().id(), this);
+        assertEquals(AWAY, pane.camera(), "an Inspector pick does not move the camera");
+        assertEquals(cut, pane.cutLevel());
+        assertEquals(BOX, view.selectedElementForTest());
+        assertEquals(
+            row,
+            ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent())
+                .getUserObject());
+        assertFalse(tree.isFocusOwner());
+      });
+    }
+  }
+
+  private static JTree siteTree(WorkspaceView view) {
+    return treeNamed(view, "Site tree");
+  }
+
+  private static JTree treeNamed(Component component, String accessibleName) {
+    if (component instanceof JTree tree
+        && accessibleName.equals(tree.getAccessibleContext().getAccessibleName())) return tree;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = treeNamed(child, accessibleName);
+        if (found != null) return found;
+      }
+    return null;
   }
 
   @Test
