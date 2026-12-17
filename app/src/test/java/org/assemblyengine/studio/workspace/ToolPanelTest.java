@@ -67,14 +67,13 @@ class ToolPanelTest {
 
   @Test
   void coordinateEntryPreservesThousandthsAndRejectsLossyValues() {
-    assertEquals(new Point(-1500, 0, 4250), ToolPanel.parseCoordinates("-1.5, 0, 4.250"));
-    assertEquals(new Point(1000, 2000, 3000), ToolPanel.parseCoordinates("1 2 3"));
-    assertThrows(IllegalArgumentException.class, () -> ToolPanel.parseCoordinates("1, 2"));
-    assertThrows(IllegalArgumentException.class, () -> ToolPanel.parseCoordinates("1.0001, 2, 3"));
-    assertThrows(IllegalArgumentException.class, () -> ToolPanel.parseCoordinates("NaN, 2, 3"));
+    assertEquals(new Point(-1500, 0, 4250), ExactCoordinates.parse("-1.5, 0, 4.250"));
+    assertEquals(new Point(1000, 2000, 3000), ExactCoordinates.parse("1 2 3"));
+    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("1, 2"));
+    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("1.0001, 2, 3"));
+    assertThrows(IllegalArgumentException.class, () -> ExactCoordinates.parse("NaN, 2, 3"));
     assertThrows(
-        IllegalArgumentException.class,
-        () -> ToolPanel.parseCoordinates("9223372036854775807, 2, 3"));
+        IllegalArgumentException.class, () -> ExactCoordinates.parse("9223372036854775807, 2, 3"));
   }
 
   @ParameterizedTest

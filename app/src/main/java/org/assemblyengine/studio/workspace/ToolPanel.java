@@ -10,7 +10,6 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -1982,13 +1981,14 @@ final class ToolPanel {
     var selected = layer.selected();
     if (selected != null) handle.setSelectedItem(selected.handle());
     handle.setEnabled(insert);
-    var field = new JTextField(selected == null ? "0, 0, 0" : coordinates(selected.position()));
+    var field =
+        new JTextField(selected == null ? "0, 0, 0" : ExactCoordinates.text(selected.position()));
     field.setColumns(24);
     String id = insert ? "tools.insert" : "tools.coordinates";
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point's coordinates.");
     scaffold.closeLabel("Cancel").initialFocus(field);
-    var refusal = coordinateRefusal();
+    var refusal = ExactCoordinates.refusal();
     var submit = scaffold.primary(insert ? "Add point" : "Move point");
     submit.addActionListener(event -> MenuBars.dispatch(context, id));
     field.addActionListener(event -> MenuBars.dispatch(context, id));
@@ -2015,7 +2015,7 @@ final class ToolPanel {
   private void submitPoint() {
     var entry = pointEntry;
     if (entry == null) return;
-    var position = readCoordinates(entry.dialog(), entry.coordinates(), entry.refusal());
+    var position = ExactCoordinates.read(entry.dialog(), entry.coordinates(), entry.refusal());
     if (position != null) {
       if (entry.insert()) {
         String name = (String) entry.handle().getSelectedItem();
@@ -2040,14 +2040,14 @@ final class ToolPanel {
   private void box() {
     var points = boxPoints();
     if (points.size() != 2) return;
-    var min = new JTextField(coordinates(points.get(0).position()));
-    var max = new JTextField(coordinates(points.get(1).position()));
+    var min = new JTextField(ExactCoordinates.text(points.get(0).position()));
+    var max = new JTextField(ExactCoordinates.text(points.get(1).position()));
     min.getAccessibleContext().setAccessibleName("First tool corner coordinates");
     max.getAccessibleContext().setAccessibleName("Second tool corner coordinates");
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     scaffold.heading("Set exact coordinates for both corners.");
-    var minRefusal = coordinateRefusal();
-    var maxRefusal = coordinateRefusal();
+    var minRefusal = ExactCoordinates.refusal();
+    var maxRefusal = ExactCoordinates.refusal();
     scaffold.body(
         FormLayout.form()
             .field("First corner: X, Y, Z", min)
@@ -2058,9 +2058,9 @@ final class ToolPanel {
     scaffold
         .primary("Set corners")
         .addActionListener(event -> {
-          Point first = readCoordinates(scaffold, min, minRefusal);
+          Point first = ExactCoordinates.read(scaffold, min, minRefusal);
           if (first == null) return;
-          Point second = readCoordinates(scaffold, max, maxRefusal);
+          Point second = ExactCoordinates.read(scaffold, max, maxRefusal);
           if (second == null) return;
           session.move(points.get(0).handle(), points.get(0).index(), first);
           session.move(points.get(1).handle(), points.get(1).index(), second);
@@ -2068,54 +2068,6 @@ final class ToolPanel {
           view.focus();
         });
     presenter.show(scaffold, "Set tool corners", true);
-  }
-
-  private static Prose coordinateRefusal() {
-    var refusal = Prose.small("", "danger-text");
-    refusal.setVisible(false);
-    return refusal;
-  }
-
-  private static Point readCoordinates(DialogScaffold dialog, JTextField field, Prose refusal) {
-    try {
-      var point = parseCoordinates(field.getText());
-      if (refusal.isVisible()) {
-        refusal.setVisible(false);
-        field.getAccessibleContext().setAccessibleDescription(null);
-        dialog.fit();
-      }
-      return point;
-    } catch (IllegalArgumentException failure) {
-      refusal.setText(failure.getMessage());
-      refusal.setVisible(true);
-      field.getAccessibleContext().setAccessibleDescription(failure.getMessage());
-      dialog.fit();
-      field.requestFocusInWindow();
-      field.selectAll();
-      return null;
-    }
-  }
-
-  static Point parseCoordinates(String text) {
-    var parts = text.strip().split("[\\s,]+", -1);
-    if (parts.length != 3) throw new IllegalArgumentException("Enter X, Y and Z in blocks.");
-    try {
-      return new Point(
-          new BigDecimal(parts[0]).movePointRight(3).longValueExact(),
-          new BigDecimal(parts[1]).movePointRight(3).longValueExact(),
-          new BigDecimal(parts[2]).movePointRight(3).longValueExact());
-    } catch (NumberFormatException | ArithmeticException failure) {
-      throw new IllegalArgumentException(
-          "Enter numbers with up to three decimal places within the coordinate range.", failure);
-    }
-  }
-
-  private static String coordinates(Point point) {
-    return BigDecimal.valueOf(point.x(), 3).toPlainString()
-        + ", "
-        + BigDecimal.valueOf(point.y(), 3).toPlainString()
-        + ", "
-        + BigDecimal.valueOf(point.z(), 3).toPlainString();
   }
 
   /// A check or reconnect can intervene while the session reads the editor buffer or publishes its
