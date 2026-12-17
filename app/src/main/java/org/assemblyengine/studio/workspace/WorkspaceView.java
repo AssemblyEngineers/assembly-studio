@@ -558,7 +558,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The owners of the commands that act on the site. Only the window holds them together.
-  private record SiteCommands(SolveAvailability solveAvailability, ServerCommands servers) {}
+  private record SiteCommands(
+      SolveAvailability solveAvailability, SolveOptions solveOptions, ServerCommands servers) {}
 
   /// Built before the toolbar, which asks about these commands as it is made.
   private SiteCommands createSiteCommands() {
@@ -571,6 +572,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> extensions,
             this::solveEngine,
             this::agentWriting);
+    var solveOptions =
+        new SolveOptions(
+            solves::options,
+            solveAvailability::missingOptionsReason,
+            new ToolbarSolveMenu(),
+            siteActions,
+            id -> MenuBars.dispatch(this, id),
+            findingFixes::commandStarted);
     var serverChoice =
         new SiteServerChoice(
             memory,
@@ -587,7 +596,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
-    return new SiteCommands(solveAvailability, servers);
+    return new SiteCommands(solveAvailability, solveOptions, servers);
+  }
+
+  /// The toolbar's Solve options menu. The toolbar is built after the commands are bound.
+  private final class ToolbarSolveMenu implements SolveOptions.Menu {
+    @Override
+    public boolean ready() {
+      return toolbar != null;
+    }
+
+    @Override
+    public void show(
+        List<StudioAction> actions, BooleanSupplier current, Consumer<StudioAction> choose) {
+      toolbar.showSolveMenu(actions, current, choose);
+    }
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -3704,7 +3727,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "solve.for-plan",
         () -> status.runAction("solve.for-plan"),
         () -> status.hasAction("solve.for-plan") ? null : "No plan is waiting for a solve.");
-    commands.bind("solve.options", this::showSolveOptions, this::solveOptionsReason);
+    siteCommands.solveOptions().bind(commands);
     commands.bind(
         "solve.cancel",
         () -> {
@@ -3720,35 +3743,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             proposals.staleSolveRunning() || siteCommands.solveAvailability().waitingForCheck()
                 ? null
                 : "No solve is running or waiting for the design check.");
-  }
-
-  private String solveOptionsReason() {
-    if (toolbar == null) return "This workspace is still opening.";
-    // A registered command can still explain its own refusal in the menu.
-    return siteCommands.solveAvailability().missingOptionsReason();
-  }
-
-  private void showSolveOptions() {
-    var options = solves.options();
-    if (options != null)
-      toolbar.showSolveMenu(
-          options.actions(),
-          () -> options == solves.options(),
-          action -> runSolveOption(options, action));
-  }
-
-  private void runSolveOption(ElementSolveWorkflow.Options options, StudioAction action) {
-    if (options != solves.options()) return;
-    String id = action.id();
-    if (Actions.has(id)) {
-      MenuBars.dispatch(this, id);
-      return;
-    }
-    findingFixes.commandStarted();
-    if (options != solves.options()) return;
-    var invoke = siteActions.availableInvocation(id);
-    // An extension's availability callback can change selection or replace a registration.
-    if (options == solves.options()) invoke.ifPresent(Runnable::run);
   }
 
   private void bindFiles(EditorCommands text) {
