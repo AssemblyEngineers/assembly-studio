@@ -1639,7 +1639,7 @@ final class EditorPanel extends ToolWindow {
             outcome -> {
               // A declined move changed nothing, so the earlier message still describes the files.
               switch (outcome) {
-                case BlockMove.Outcome.MovedNotSaved partial -> showMoveNotice(partial.message());
+                case BlockMove.Outcome.MovedNotSaved partial -> moveStopped(partial.message());
                 case BlockMove.Outcome.Saved saved -> showMoveNotice(null);
                 case BlockMove.Outcome.Declined declined -> {}
               }
@@ -1653,6 +1653,11 @@ final class EditorPanel extends ToolWindow {
   /// The words of the last block move that stopped partway, while they are shown.
   Optional<String> moveNotice() {
     return Optional.ofNullable(moveNotice);
+  }
+
+  /// Says above the tabs that a block move stopped partway, in the words its outcome gives.
+  void moveStopped(String words) {
+    showMoveNotice(Objects.requireNonNull(words));
   }
 
   void dismissMoveNotice() {

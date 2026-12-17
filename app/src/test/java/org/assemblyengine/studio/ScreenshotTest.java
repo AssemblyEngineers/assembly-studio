@@ -874,6 +874,53 @@ class ScreenshotTest {
         screen -> ((WorkspaceView) screen).run("view.agent"));
   }
 
+  /// A pinned Inspector holding its element: alone, beside another selection, and after the element
+  /// has left the design. Each at the usual size and the smallest window.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void inspectorHeld(Theme theme) throws Exception {
+    for (var size : java.util.Arrays.asList(null, MINIMUM)) {
+      String suffix = size == null ? "" : "-960";
+      shoot(
+          "inspector-held" + suffix,
+          theme,
+          screens -> screens.workspaceView(DEMO_SITE),
+          3,
+          screen ->
+              org.assemblyengine.studio.workspace.HoldAndMoveExamples.holdInspector(screen, false),
+          size);
+      shoot(
+          "inspector-held-other-selection" + suffix,
+          theme,
+          screens -> screens.workspaceView(DEMO_SITE),
+          3,
+          screen ->
+              org.assemblyengine.studio.workspace.HoldAndMoveExamples.holdInspector(screen, true),
+          size);
+    }
+    shoot(
+        "inspector-held-missing",
+        theme,
+        screens -> org.assemblyengine.studio.workspace.HoldAndMoveExamples.heldMissingInspector(),
+        0,
+        panel -> {},
+        new Dimension(340, 480));
+  }
+
+  /// A block move that stopped partway keeps its message above the editor tabs.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void moveStoppedPartway(Theme theme) throws Exception {
+    for (var size : java.util.Arrays.asList(null, MINIMUM))
+      shoot(
+          "editor-move-stopped" + (size == null ? "" : "-960"),
+          theme,
+          screens -> screens.workspaceView(DEMO_SITE),
+          3,
+          org.assemblyengine.studio.workspace.HoldAndMoveExamples::stopMovePartway,
+          size);
+  }
+
   /// The Inspector pane with nothing selected, which says so in place of the element's facts.
   @ParameterizedTest
   @EnumSource(Theme.class)
