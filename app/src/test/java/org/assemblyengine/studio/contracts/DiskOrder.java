@@ -13,24 +13,32 @@ public final class DiskOrder implements DurableFiles.Steps {
   public record Step(String kind, Path path, Path to, String contents) {}
 
   private final List<Step> steps = new ArrayList<>();
+  private final IOException fileFailure;
   private final IOException folderFailure;
 
-  private DiskOrder(IOException folderFailure) {
+  private DiskOrder(IOException fileFailure, IOException folderFailure) {
+    this.fileFailure = fileFailure;
     this.folderFailure = folderFailure;
   }
 
   /// Runs `action` with every durable step recorded.
   public static DiskOrder record(Action action) throws Exception {
-    return record(null, action);
+    return record(null, null, action);
+  }
+
+  /// Runs `action` on a filesystem where forcing any file's contents fails with `failure`.
+  public static DiskOrder failingFiles(IOException failure, Action action) throws Exception {
+    return record(failure, null, action);
   }
 
   /// Runs `action` on a filesystem where forcing any folder fails with `failure`.
   public static DiskOrder failingFolders(IOException failure, Action action) throws Exception {
-    return record(failure, action);
+    return record(null, failure, action);
   }
 
-  private static DiskOrder record(IOException folderFailure, Action action) throws Exception {
-    var order = new DiskOrder(folderFailure);
+  private static DiskOrder record(IOException fileFailure, IOException folderFailure, Action action)
+      throws Exception {
+    var order = new DiskOrder(fileFailure, folderFailure);
     ScopedValue.where(DurableFiles.STEPS, order)
         .call(() -> {
           action.run();
@@ -84,6 +92,7 @@ public final class DiskOrder implements DurableFiles.Steps {
 
   @Override
   public synchronized void forceFile(Path file) throws IOException {
+    if (fileFailure != null) throw fileFailure;
     steps.add(new Step("forced", real(file), null, Files.readString(file)));
     DurableFiles.SYSTEM.forceFile(file);
   }

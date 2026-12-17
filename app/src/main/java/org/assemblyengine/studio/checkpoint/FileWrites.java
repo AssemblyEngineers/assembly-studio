@@ -65,10 +65,9 @@ public interface FileWrites {
   }
 
   /// Forces the folders [#put] renamed files into, once a restore has put all of them, so each
-  /// folder is flushed once however many of its files were restored.
-  ///
-  /// @throws IOException if a folder cannot be forced
-  default void forceFolders(Collection<Path> folders) throws IOException {
+  /// folder is flushed once however many of its files were restored. A folder that cannot be forced
+  /// is logged, as [DurableFiles#forceFolder] says.
+  default void forceFolders(Collection<Path> folders) {
     for (var folder : folders) DurableFiles.forceFolder(folder);
   }
 

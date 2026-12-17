@@ -7,8 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.Locale;
-import java.util.Set;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 
 /// Puts a temporary file in place of its target so that a power cut leaves the old bytes or the new
@@ -16,8 +14,10 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 ///
 /// The caller writes the temporary file beside the target, gives it its mode, calls [#force], makes
 /// any last check, then calls [#replace] or [#create]. A rename can reach the disk before the
-/// renamed file's contents, so the contents are forced first. The folder is forced after the rename
-/// so the new name itself survives.
+/// renamed file's contents, so the contents are forced first, and a failure there stops the
+/// replacement. The folder is forced after the rename so the new name itself survives. Some
+/// filesystems refuse to force a folder; that is logged and the work carries on, so a power cut
+/// soon after such a refusal can lose a rename whose record has already been cleared.
 public final class DurableFiles {
   /// The filesystem steps of a replacement. Production uses [#SYSTEM]; a test binds [#STEPS] to see
   /// the order they run in.
@@ -56,38 +56,9 @@ public final class DurableFiles {
           if (!FOLDERS_FORCE) return;
           try (var channel = FileChannel.open(folder, StandardOpenOption.READ)) {
             channel.force(true);
-          } catch (IOException refused) {
-            String type;
-            try {
-              type = Files.getFileStore(folder).type();
-            } catch (IOException unknown) {
-              throw refused;
-            }
-            if (neverForcesFolders(type)) throw new FolderSyncUnsupported(type, refused);
-            throw refused;
           }
         }
       };
-
-  /// Forcing a folder failed on a filesystem that never forces folders, such as a network or
-  /// user-space mount. Waiting or retrying would not change it.
-  public static final class FolderSyncUnsupported extends IOException {
-    public FolderSyncUnsupported(String storeType, IOException cause) {
-      super("This " + storeType + " filesystem can’t force a folder to disk.", cause);
-    }
-  }
-
-  /// Filesystem types that are known never to force a folder: network shares and user-space (FUSE)
-  /// mounts, whose folder flush is refused or ignored by the server.
-  static boolean neverForcesFolders(String storeType) {
-    var type = storeType.toLowerCase(Locale.ROOT);
-    return NETWORK_TYPES.contains(type) || type.contains("fuse");
-  }
-
-  private static final Set<String> NETWORK_TYPES =
-      Set.of(
-          "nfs", "nfs4", "smbfs", "cifs", "smb2", "smb3", "afpfs", "webdav", "davfs", "9p",
-          "sshfs");
 
   /// Bound only by tests, to observe the steps.
   public static final ScopedValue<Steps> STEPS = ScopedValue.newInstance();
@@ -97,23 +68,22 @@ public final class DurableFiles {
   /// Forces the written contents and mode of `temporary` to disk. Call it before the last check, so
   /// the flush does not widen the gap between that check and the rename.
   ///
-  /// @throws IOException if the file cannot be forced
+  /// @throws IOException if the file cannot be forced; nothing should be replaced then
   public static void force(Path temporary) throws IOException {
     steps().forceFile(temporary);
   }
 
-  /// Renames a forced `temporary` over `target` atomically, then forces their folder. A folder that
-  /// cannot be forced is logged, not thrown: the replacement has happened.
+  /// Renames a forced `temporary` over `target` atomically, then forces their folder.
   ///
   /// @throws IOException if the rename fails, leaving the target as it was
   public static void replace(Path temporary, Path target) throws IOException {
     rename(temporary, target);
-    forceFolderAfterReplacing(target.getParent());
+    forceFolder(target.getParent());
   }
 
   /// Renames a forced `temporary` over `target` atomically and leaves the folder to the caller, who
-  /// must call [#forceFolder] once its renames there are done. A restore of many files uses it so
-  /// each folder is flushed once.
+  /// calls [#forceFolder] once its renames there are done. A restore of many files uses it so each
+  /// folder is flushed once.
   ///
   /// @throws IOException if the rename fails, leaving the target as it was
   public static void rename(Path temporary, Path target) throws IOException {
@@ -122,44 +92,23 @@ public final class DurableFiles {
             temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
   }
 
-  /// Forces the names in `folder` to disk, so the renames made there survive a power cut. A caller
-  /// that keeps a record until its renames are safe, such as a restore, uses this and keeps the
-  /// record when it throws. On a filesystem that never forces folders the step is skipped and
-  /// logged, since keeping the record there would leave the work unfinished forever.
-  ///
-  /// @throws IOException if the folder cannot be forced on a filesystem that can force one
-  public static void forceFolder(Path folder) throws IOException {
+  /// Forces the names in `folder` to disk, so the renames made there survive a power cut. A folder
+  /// that cannot be forced is logged, not thrown: the contents are on disk and in place.
+  public static void forceFolder(Path folder) {
     try {
       steps().forceFolder(folder);
-    } catch (FolderSyncUnsupported unsupported) {
-      log("skipped", unsupported);
+    } catch (IOException refused) {
+      // The message can name the person's folders, so only the kind of failure is kept.
+      StudioDiagnostics.record(
+          "folder flush failed after a rename: " + refused.getClass().getSimpleName());
     }
-  }
-
-  /// After an ordinary replacement the new contents are on disk and in place; only the name's
-  /// survival of a power cut is in doubt. That is logged, and the replacement is not a failure.
-  private static void forceFolderAfterReplacing(Path folder) {
-    try {
-      steps().forceFolder(folder);
-    } catch (IOException failed) {
-      log("failed", failed);
-    }
-  }
-
-  /// Logs the failure's kind only: its message can name the person's folders.
-  private static void log(String outcome, IOException failure) {
-    var kind =
-        failure instanceof FolderSyncUnsupported unsupported
-            ? unsupported.getMessage()
-            : failure.getClass().getSimpleName();
-    StudioDiagnostics.record("folder flush " + outcome + " after a rename: " + kind);
   }
 
   /// Renames a `staged` folder, whose contents and subfolders are already forced, to `target`
   /// atomically, then forces the folder that holds the new name. A target folder that is not empty
   /// is never replaced.
   ///
-  /// @throws IOException if the rename fails or the holding folder cannot be forced after it
+  /// @throws IOException if the rename fails
   public static void publishFolder(Path staged, Path target) throws IOException {
     steps().move(staged, target, StandardCopyOption.ATOMIC_MOVE);
     forceFolder(target.getParent());
@@ -171,7 +120,7 @@ public final class DurableFiles {
   /// @throws IOException if the rename fails
   public static void create(Path temporary, Path target) throws IOException {
     steps().move(temporary, target);
-    forceFolderAfterReplacing(target.getParent());
+    forceFolder(target.getParent());
   }
 
   private static Steps steps() {

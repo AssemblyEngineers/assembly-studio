@@ -426,4 +426,20 @@ class StudioDocumentTest {
     document.setText("again\n");
     assertEquals(StudioDocument.SaveResult.SAVED, document.save());
   }
+
+  /// Contents that cannot be forced fail the save before the file is replaced.
+  @Test
+  void aSaveWhoseContentsCannotBeForcedLeavesTheFileAsItWas() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+
+    DiskOrder.failingFiles(
+        new IOException("Input/output error"),
+        () -> assertThrows(IOException.class, document::save));
+
+    assertEquals("before\n", Files.readString(file));
+    assertTrue(document.dirty());
+  }
 }
