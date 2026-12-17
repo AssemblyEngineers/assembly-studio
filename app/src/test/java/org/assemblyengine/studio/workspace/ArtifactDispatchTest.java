@@ -544,6 +544,150 @@ class ArtifactDispatchTest {
     }
   }
 
+  @Test
+  void aNewerPlanChosenWhileAnOlderOneLoadsIsTheOneShown() throws Exception {
+    var site = createSite();
+    var empty = savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      var details = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.detailDeliveryForTest(details::add);
+        view.selectStoredPlan(BOX);
+        view.selectStoredPlan(empty);
+      });
+      SwingUtilities.invokeAndWait(completedRead(details));
+      SwingUtilities.invokeAndWait(drained(details));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(empty, view.selectedPlanId());
+        assertEquals(empty, view.planPane().selectedPlanId());
+        assertEquals(empty, view.previewData().displayedPlan().id());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aPlanReadThatACatalogReplacedIsReadAgainBeforeItShows() throws Exception {
+    var site = createSite();
+    var empty = savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      var details = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.detailDeliveryForTest(details::add);
+        view.selectStoredPlan(empty);
+      });
+      var replaced = completedRead(details);
+      var before = onEdt(() -> view.planFreshness().planVersion(empty));
+      replaceSnapshot(site.resolve(".ae/plans").resolve(empty).resolve("manifest.json"));
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      awaitState(
+          () -> !before.equals(view.planFreshness().planVersion(empty)), "the replaced plan");
+      var after = onEdt(() -> view.planFreshness().planVersion(empty));
+      SwingUtilities.invokeAndWait(() -> {
+        replaced.run();
+        assertEquals(BOX, view.planPane().selectedPlanId());
+      });
+      var reread = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        reread.run();
+        assertEquals(empty, view.planPane().selectedPlanId());
+        assertEquals(after, view.commandTarget(CommandForm.APPLY, empty).version());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aReceiptRefreshedWhileItLoadsIsReadOnceMore() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/rolled-back/receipts"),
+        site.resolve("receipts"));
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      var details = new LinkedBlockingQueue<Runnable>();
+      var catalogs = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.detailDeliveryForTest(details::add);
+        view.catalogDeliveryForTest(catalogs::add);
+        view.openReceipt(ROLLBACK);
+        view.refreshArtifacts();
+      });
+      var first = completedRead(details);
+      SwingUtilities.invokeAndWait(completedRead(catalogs));
+      SwingUtilities.invokeAndWait(first);
+      var again = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        again.run();
+        assertEquals(ROLLBACK, view.selectedReceiptId());
+        assertTrue(view.planPane().isReceiptShowing());
+      });
+      SwingUtilities.invokeAndWait(drained(details));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void readsThatFinishAfterCloseChangeNothing() throws Exception {
+    var site = createSite();
+    var empty = savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/rolled-back/receipts"),
+        site.resolve("receipts"));
+    var view = workspace(site);
+    var details = new LinkedBlockingQueue<Runnable>();
+    var catalogs = new LinkedBlockingQueue<Runnable>();
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.detailDeliveryForTest(details::add);
+        view.catalogDeliveryForTest(catalogs::add);
+        view.selectStoredPlan(empty);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    var plan = drained(details);
+    SwingUtilities.invokeAndWait(() -> {
+      plan.run();
+      view.refreshArtifacts();
+      view.openReceipt(ROLLBACK);
+      view.selectStoredPlan(empty);
+      assertEquals(BOX, view.planPane().selectedPlanId());
+      assertNull(view.selectedReceiptId());
+    });
+    SwingUtilities.invokeAndWait(drained(details));
+    SwingUtilities.invokeAndWait(drained(catalogs));
+    assertEquals(BOX, onEdt(() -> view.planPane().selectedPlanId()));
+  }
+
+  /// Every read that is still waiting to publish, run in turn once the reads have had time to end.
+  private static Runnable drained(LinkedBlockingQueue<Runnable> deliveries)
+      throws InterruptedException {
+    var late = new ArrayList<Runnable>();
+    for (var next = deliveries.poll(300, TimeUnit.MILLISECONDS);
+        next != null;
+        next = deliveries.poll(300, TimeUnit.MILLISECONDS)) late.add(next);
+    return () -> late.forEach(Runnable::run);
+  }
+
   private Path createSite() throws Exception {
     var site = Files.createDirectory(directory.resolve("site"));
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
