@@ -126,6 +126,43 @@ class CheckpointReplayIoTest {
     WorkspaceFrame.closeWrites(preferences.flushWrites()).completion().get(5, TimeUnit.SECONDS);
   }
 
+  @Test
+  void aRefusedRedoSaysWhyInTheStatusBarAndTheInspector() throws Exception {
+    undoKeepWithTwoDrafts();
+    failOneCheckedPut(SECOND);
+
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+
+    assertEquals(FAILURE, onEdt(() -> view.statusBar().message()));
+    assertTrue(onEdt(() -> says(view.elementInspector(), FAILURE)), "The Inspector says why");
+  }
+
+  @Test
+  void anUndoThatEndsAfterTheWindowClosesStillAnswersItsCaller() throws Exception {
+    var sheet = new CompletableFuture<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheet::complete));
+    var undo = onEdt(view::undoDesignEdit);
+    var shown = sheet.get(5, TimeUnit.SECONDS);
+
+    SwingUtilities.invokeAndWait(() -> {
+      view.dispose();
+      shown.dismiss();
+    });
+
+    assertEquals(Optional.of(EditorPanel.UNDO_CANCELED), undo.get(5, TimeUnit.SECONDS));
+    // The closed window's status bar was cleared, and says nothing of the late answer.
+    assertEquals("", onEdt(() -> view.statusBar().message()));
+  }
+
+  private static boolean says(java.awt.Component root, String text) {
+    if (root instanceof javax.swing.JLabel label && text.equals(label.getText())) return true;
+    if (root instanceof javax.swing.text.JTextComponent area && text.equals(area.getText()))
+      return true;
+    if (root instanceof java.awt.Container container)
+      for (var child : container.getComponents()) if (says(child, text)) return true;
+    return false;
+  }
+
   @ParameterizedTest(name = "Keep from Review = {0}, undone typing = {1}")
   @CsvSource({"false, false", "false, true", "true, false", "true, true"})
   void redoInterruptedOnTheSecondWriteCanRetryWithBothVisibleDrafts(
