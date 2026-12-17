@@ -270,7 +270,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
   private final WorkspaceLayout workspaceLayout;
-  private PlanComparisonBrowser comparison;
   // Closed in this order with the site, each with what runs in it.
   private final CommandWindows commandWindows = new CommandWindows();
   private final CommandWindows.Slot<JDialog> recoveryDialog =
@@ -771,7 +770,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PlanStanding standing,
       SavedPlanDisplay display,
       SavedFileRefresh savedFiles,
-      PlanNotices notices) {}
+      PlanNotices notices,
+      PlanComparison comparison) {}
 
   private Plans createPlans() {
     var answers = new PlanCommandAnswers();
@@ -819,7 +819,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             view3d,
             this::configuredServer,
             answers);
-    return new Plans(confirmations, standing, display, savedFiles, notices);
+    var comparison =
+        new PlanComparison(
+            site, savedArtifacts, this, this, this::openComparedPlan, this::comparedPlanReason);
+    return new Plans(confirmations, standing, display, savedFiles, notices, comparison);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -1230,9 +1233,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var restored = operationVerification.restorePending();
     if (startup != null)
       startup.bindSavedOperation(restored, operationVerification::stagedSnapshot);
-    registerComparisonCommand(PlanComparisonBrowser.SWAP, "Swap compared plans");
-    registerComparisonCommand(PlanComparisonBrowser.RENDER, "Render the destination plan…");
-    registerComparisonCommand(PlanComparisonBrowser.APPLY, "Review applying the destination plan…");
+    plans.comparison().bind(siteActions);
     DockActions.register(
         siteActions,
         panes,
@@ -3629,26 +3630,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   PlanComparisonBrowser activeComparison() {
-    if (comparison == null || comparison.closed()) return null;
-    var window = comparison.dialog();
-    return window == null || window.isDisplayable() ? comparison : null;
-  }
-
-  private void registerComparisonCommand(String id, String name) {
-    siteActions.register(
-        SiteActions.SiteAction.of(
-                id,
-                name,
-                () -> {
-                  var current = activeComparison();
-                  if (current != null) current.invoke(id);
-                })
-            .availableWhen(() -> {
-              var current = activeComparison();
-              return current == null
-                  ? "Open a comparison of two saved plans first."
-                  : current.unavailable(id);
-            }));
+    return plans.comparison().active();
   }
 
   @Override
@@ -4186,7 +4168,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindPlans() {
-    commands.bindPlan("plan.compare", this::comparePlans, () -> knownPlans().compareReason());
+    commands.bindPlan(
+        "plan.compare", plan -> plans.comparison().open(plan), () -> knownPlans().compareReason());
     commands.bind(
         "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
     commands.bind(
@@ -4269,22 +4252,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             && planPane.retryReadAvailable()
         ? null
         : "There is no plan to read again.";
-  }
-
-  private void comparePlans(String plan) {
-    var active = activeComparison();
-    if (active != null) {
-      if (active.dialog() != null) active.dialog().toFront();
-      return;
-    }
-    comparison =
-        site.isDemo()
-            ? new PlanComparisonBrowser(null)
-            : PlanComparisonBrowser.local(site.root(), () -> savedArtifacts.artifacts().plans());
-    comparison.seed(null, plan);
-    comparison.attachActions(this);
-    comparison.route(this::openComparedPlan, this::comparedPlanReason);
-    if (!java.awt.GraphicsEnvironment.isHeadless()) comparison.showWindow(this);
   }
 
   private String renderCommandReason() {
@@ -4922,10 +4889,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void closeCommandDialogs() {
     if (commandForms != null) commandForms.close();
     commandWindows.close();
-    if (comparison != null) {
-      comparison.close();
-      if (comparison.dialog() != null) comparison.dialog().dispose();
-    }
+    if (plans != null) plans.comparison().close();
   }
 
   org.assemblyengine.studio.ui.QuickPicker<Path> filePicker() {
