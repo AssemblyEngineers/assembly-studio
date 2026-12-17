@@ -340,6 +340,23 @@ final class KitControlsTest {
     });
   }
 
+  /// Min and Max are words of different widths; their coordinates still start in one column.
+  @ParameterizedTest
+  @CsvSource({"false", "true"})
+  void boxCornersStartInOneColumn(boolean readOnly) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var box =
+          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
+      if (readOnly) box.setDisabledReason("Studio is reading the design file.");
+      box.setSize(320, box.getPreferredSize().height);
+      layout(box);
+      int min = SwingUtilities.convertPoint(box.minimum(), 0, 0, box).x;
+      int max = SwingUtilities.convertPoint(box.maximum(), 0, 0, box).x;
+      assertEquals(min, max, "Min and Max fields start at the same x");
+    });
+  }
+
   @Test
   void boxRejectsMaximumBelowAcceptedMinimum() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
