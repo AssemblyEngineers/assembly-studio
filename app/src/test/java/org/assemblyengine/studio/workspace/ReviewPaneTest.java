@@ -29,6 +29,8 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -669,14 +671,14 @@ class ReviewPaneTest {
       pane.showReview(demoReview(), ReviewPane.Source.AGENT);
 
       var accept = pane.button("proposal.accept");
-      assertFalse(accept.isEnabled());
+      BlockedButtons.assertInert(accept);
       assertEquals("Save the open files first.", accept.getToolTipText());
       accept.doClick();
       assertEquals(List.of(), context.ran);
 
       context.reasons.clear();
       pane.refreshActions();
-      assertTrue(accept.isEnabled());
+      assertTrue(Buttons.acts(accept));
       assertNull(accept.getToolTipText());
       accept.doClick();
       pane.button("proposal.send-back").doClick();

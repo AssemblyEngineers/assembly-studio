@@ -70,6 +70,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -242,7 +244,7 @@ class JobResultWorkspaceTest {
     assertNotNull(progress, this::solveAdmission);
     assertEquals("Saving solve files.", progress.getText(), this::solveAdmission);
     assertEquals("Saving", accept.getText());
-    assertFalse(accept.isEnabled());
+    BlockedButtons.assertInert(accept);
     assertNull(solveConfirmation());
   }
 
@@ -438,7 +440,7 @@ class JobResultWorkspaceTest {
               ui(() -> {
                 var accept = solveAcceptButton();
                 if (view.unavailableReason(ProposalController.ACCEPT) != null
-                    || !accept.isEnabled()) return false;
+                    || !Buttons.acts(accept)) return false;
                 // Admission, the mouse click and capture share one event thread turn. A watcher or
                 // a
                 // design check can hold admission, and editor completion cannot overtake the
@@ -449,7 +451,7 @@ class JobResultWorkspaceTest {
                         workspaceSize,
                         () -> {
                           assertTrue(
-                              accept.isEnabled(), JobResultWorkspaceTest.this::solveAdmission);
+                              Buttons.acts(accept), JobResultWorkspaceTest.this::solveAdmission);
                           clickAt(view, accept, workspaceSize);
                           assertSaving(accept);
                         }));
@@ -1494,7 +1496,7 @@ class JobResultWorkspaceTest {
           "proposal.accept",
           () -> {
             var accept = solveAcceptButton();
-            assertTrue(accept.isEnabled(), this::solveAdmission);
+            assertTrue(Buttons.acts(accept), this::solveAdmission);
             assertFalse(Files.exists(site.resolve(solved)));
             accept.doClick(0);
             assertSaving(accept);
@@ -1554,7 +1556,7 @@ class JobResultWorkspaceTest {
     try {
       whileDesignCheckRuns(() -> {
         accept.addPropertyChangeListener("text", observed);
-        assertFalse(accept.isEnabled(), this::solveAdmission);
+        BlockedButtons.assertInert(accept);
         assertFalse(agentMenuAction(ProposalController.ACCEPT).isEnabled(), this::solveAdmission);
         accept.doClick(0);
         assertNull(solveProgress(), "the disabled Review button does not start saving");
@@ -1730,7 +1732,7 @@ class JobResultWorkspaceTest {
       }
       assertNull(solveProgress());
       assertEquals("Accept", accept.getText());
-      assertFalse(accept.isEnabled(), "the design check is still running");
+      BlockedButtons.assertInert(accept);
     });
     // One short line, as a cancelled solve says it.
     var cancelled = statusText();
@@ -1754,11 +1756,12 @@ class JobResultWorkspaceTest {
 
   private JButton queueSolveAccept() {
     var accept = component(view.proposals().pane(), JButton.class, "reviewSolveAccept");
-    assertFalse(accept.isEnabled(), "the editor and Review use the same admission rule");
+    // The editor and Review use the same admission rule.
+    BlockedButtons.assertInert(accept);
     assertEquals(
         "Waiting for the design check to finish.", view.unavailableReason("proposal.accept"));
     view.run("proposal.accept");
-    assertTrue(accept.isEnabled());
+    assertTrue(Buttons.acts(accept));
     assertEquals("Cancel accept", accept.getText());
     assertEquals("Waiting for the design check to finish.", solveProgress().getText());
     assertTrue(view.proposals().isOpen());

@@ -40,6 +40,8 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -547,7 +549,7 @@ class WorkspaceStateRestorationLiveTest {
       assertTrue(view.proposals().isOpen(), "Review stays open to show what changed");
       assertEquals(OUT_OF_DATE, view.unavailableReason(ProposalController.ACCEPT));
       var accept = (JButton) named(view.proposals().pane(), "reviewSolveAccept");
-      assertFalse(accept.isEnabled());
+      BlockedButtons.assertInert(accept);
       var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
       assertNotNull(again);
       assertTrue(again.isShowing() || again.isVisible());
@@ -557,7 +559,7 @@ class WorkspaceStateRestorationLiveTest {
 
   private static boolean reviewCanSolve(WorkspaceView view, JButton again) {
     return SOLVE.equals(again.getClientProperty("studio.actionId"))
-        && again.isEnabled()
+        && Buttons.acts(again)
         && view.unavailableReason(SOLVE) == null;
   }
 
@@ -578,7 +580,7 @@ class WorkspaceStateRestorationLiveTest {
     var reason = (JTextComponent) named(view.proposals().pane(), "reviewSolveAgainReason");
     assertEquals("Select an element to solve it.", reason.getText());
     view.selectElementForTest("grade");
-    assertFalse(again.isEnabled(), "Reload must disable Solve until the module is ready");
+    BlockedButtons.assertInert(again);
     assertTrue(reason.isVisible(), "The reason for waiting must be visible");
     assertEquals("Loading grade. Solve is offered when it has loaded.", reason.getText());
     assertEquals(again.getToolTipText(), reason.getText());

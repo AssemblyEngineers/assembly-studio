@@ -183,7 +183,7 @@ final class SolvePresentation {
       return;
     }
     var reason = Availability.of(surface.actions(), ProposalController.UNDO_ACCEPT).reason();
-    accepted.undo().setEnabled(reason == null);
+    Buttons.block(accepted.undo(), reason);
     accepted.undo().setVisible(reason == null);
   }
 

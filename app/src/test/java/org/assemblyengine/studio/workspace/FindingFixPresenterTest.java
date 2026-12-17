@@ -51,6 +51,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
@@ -90,20 +92,20 @@ class FindingFixPresenterTest {
     open();
     var review = onEdt(() -> reviewButton(FindingFixPresenter.REVIEW));
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(review.isEnabled());
+      BlockedButtons.assertInert(review);
       query().setText("repairs/");
     });
     startReadyReview(() -> {
       assertNull(view.allFindings().selectedLiveFinding());
       query().setText("no matching finding");
-      assertFalse(review.isEnabled());
+      BlockedButtons.assertInert(review);
       query().setText("repairs/");
-      assertTrue(review.isEnabled(), review::getToolTipText);
+      assertTrue(Buttons.acts(review), review::getToolTipText);
 
       sources().setSelectedItem("Saved");
-      assertFalse(review.isEnabled());
+      BlockedButtons.assertInert(review);
       sources().setSelectedItem("Live and saved");
-      assertTrue(review.isEnabled(), review::getToolTipText);
+      assertTrue(Buttons.acts(review), review::getToolTipText);
       assertEquals(3, view.allFindings().navigable().size());
       assertNull(view.allFindings().selectedLiveFinding());
       review.doClick(0);
@@ -123,8 +125,8 @@ class FindingFixPresenterTest {
     assertFixPath(SECOND);
     press("go.next-finding");
     assertFixPath(EXCLUDED);
-    assertFalse(reviewButton(FindingFixPresenter.APPLY).isEnabled());
-    assertTrue(reviewButton(FindingFixPresenter.SOURCE).isEnabled());
+    BlockedButtons.assertInert(reviewButton(FindingFixPresenter.APPLY));
+    assertTrue(Buttons.acts(reviewButton(FindingFixPresenter.SOURCE)));
     assertTrue(textVisible(comparison(), "The engine offers no automatic fix for this finding."));
     press("go.next-finding");
     assertFixPath(FIRST);
@@ -747,7 +749,7 @@ class FindingFixPresenterTest {
     awaitOffer();
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().selectedEditor().area().append("\n// Unsaved note\n"));
-    awaitState(() -> !reviewButton(FindingFixPresenter.APPLY).isEnabled(), "the expired offer");
+    awaitState(() -> !Buttons.acts(reviewButton(FindingFixPresenter.APPLY)), "the expired offer");
     SwingUtilities.invokeAndWait(() -> {
       view.run(FindingFixPresenter.APPLY);
       assertFalse(view.editorPanel().dirtyFiles().contains(FIRST));
@@ -839,7 +841,7 @@ class FindingFixPresenterTest {
     awaitState(
         () -> {
           var apply = findButton(view, FindingFixPresenter.APPLY);
-          return apply != null && apply.isEnabled();
+          return apply != null && Buttons.acts(apply);
         },
         "the proposed edit",
         20);

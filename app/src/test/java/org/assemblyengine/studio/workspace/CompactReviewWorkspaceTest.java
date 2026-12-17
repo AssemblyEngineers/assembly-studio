@@ -22,6 +22,7 @@ import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.api.StudioContext;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -181,7 +182,7 @@ class CompactReviewWorkspaceTest {
         assertFocusableDecision(focus, ProposalController.ACCEPT);
         assertFocusableDecision(focus, ProposalController.REJECT);
         var sendBack = view.proposals().pane().button(ProposalController.SEND_BACK);
-        if (sendBack.isEnabled()) assertFocusableDecision(focus, ProposalController.SEND_BACK);
+        if (Buttons.acts(sendBack)) assertFocusableDecision(focus, ProposalController.SEND_BACK);
         assertTrue(area.isFocusable());
         focus.focus(area);
         assertTrue(
@@ -195,7 +196,7 @@ class CompactReviewWorkspaceTest {
 
   private void assertFocusableDecision(DesignEditUndoTest.Focus focus, String action) {
     var decision = view.proposals().pane().button(action);
-    assertTrue(decision.isEnabled(), action);
+    assertTrue(Buttons.acts(decision), action);
     assertTrue(decision.isFocusable(), action);
     focus.focus(decision);
     assertFalse(decision.getVisibleRect().isEmpty(), action);

@@ -47,6 +47,7 @@ import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -346,7 +347,7 @@ class RealCheckpointEvidenceTest {
       ReviewScreenshotTest.capture(view, size, () -> {});
       var pane = view.proposals().pane();
       assertEquals(1, pane.tabs().getSelectedIndex());
-      assertFalse(pane.button(ProposalController.ACCEPT).isEnabled());
+      BlockedButtons.assertInert(pane.button(ProposalController.ACCEPT));
       assertEquals("Checkpoint 1", renderedLabel(view, "reviewCheckpoint").getText());
       var date = renderedLabel(view, "reviewCheckpointSavedAt");
       assertTrue(date.getText().startsWith("Saved "));
