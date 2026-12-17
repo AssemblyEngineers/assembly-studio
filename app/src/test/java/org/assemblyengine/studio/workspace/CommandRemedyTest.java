@@ -14,6 +14,19 @@ class CommandRemedyTest {
   @TempDir Path site;
 
   @Test
+  void aRemedyIsNamedAsItsActionIsEverywhereElse() {
+    for (var remedy :
+        java.util.List.of(
+            CommandRemedy.CREATE_PLAN,
+            CommandRemedy.RENDER,
+            CommandRemedy.APPLY,
+            CommandRemedy.FETCH_WORLD)) {
+      assertEquals(
+          org.assemblyengine.studio.actions.Actions.get(remedy.actionId()).name(), remedy.label());
+    }
+  }
+
+  @Test
   void unresolvedRunTakesPrecedenceOverMissingInputs() {
     var remedy = CommandRemedy.forBlockedCommand("applyDryRun", null, true);
     assertEquals("server.recovery", remedy.actionId());

@@ -380,6 +380,7 @@ final class PlanRenders extends StudioPanel {
 
   private JComponent details(String name, String diagnostic, Set<String> expanded) {
     var details = (Disclosure) ProblemDetails.disclosure(name, diagnostic);
+    details.toggle().getAccessibleContext().setAccessibleName("Render details");
     if (expanded.contains(name)) details.setExpanded(true);
     disclosures.put(name, details);
     return details;

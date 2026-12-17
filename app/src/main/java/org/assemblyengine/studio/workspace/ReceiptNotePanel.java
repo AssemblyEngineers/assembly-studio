@@ -242,7 +242,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
       if (review.inspector() != null) review.inspector().save(review.name());
       return null;
     } catch (IOException | IllegalArgumentException failure) {
-      return "Could not remember your name. Turn off Remember my name to continue.";
+      return "Studio couldn’t remember your name. Turn off Remember my name to continue.";
     }
   }
 

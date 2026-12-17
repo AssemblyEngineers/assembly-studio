@@ -5,9 +5,9 @@ enum CommandRemedy {
   INSPECT_RECORDS("server.recovery", "Inspect records"),
   REFRESH_SITE("file.refresh-site", "Refresh site files"),
   CREATE_PLAN("plan.again", "Create plan…"),
-  RENDER("plan.render", "Render"),
-  APPLY("server.apply", "Apply"),
-  FETCH_WORLD("server.fetch-world", "Fetch world"),
+  RENDER("plan.render", "Render…"),
+  APPLY("server.apply", "Apply plan…"),
+  FETCH_WORLD("server.fetch-world", "Fetch world…"),
   ENGINE_SETTINGS("engine.settings", "Engine settings");
 
   private final String actionId;

@@ -82,7 +82,7 @@ class PlanGenerationPanelTest {
         assertTrue(area(panel, "RegistryHint").isVisible());
         assertFalse(button(panel, "Run").isEnabled());
         var fetch = (JButton) find(panel, "planGenerationRemedy");
-        assertEquals("Fetch world", fetch.getText());
+        assertEquals("Fetch world…", fetch.getText());
         assertTrue(fetch.isVisible() && fetch.isEnabled());
         fetch.doClick();
         assertEquals(List.of("server.fetch-world"), requested);

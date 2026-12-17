@@ -324,7 +324,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
             SwingUtilities.invokeLater(() -> {
               if (!closed)
                 setResult(
-                    "Could not read saved choices. Choose the command inputs before running.");
+                    "Studio couldn’t read your saved choices. Choose the command inputs before running.");
             });
           }
         });
@@ -699,7 +699,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
         }
       } catch (IllegalArgumentException e) {
         showCommands(List.of());
-        setStartReason("Studio could not use the selected command inputs.");
+        setStartReason("Studio couldn’t use the selected command inputs.");
         StartProblems.showDetails(inputDetails, operation + "InputProblemDetails", e.toString());
       }
     }
@@ -970,7 +970,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
     } catch (RuntimeException e) {
       if (!callbackInvoked[0])
         submissionFinished(
-            null, new PreparationProblem("Studio could not prepare the command.", e.toString()));
+            null, new PreparationProblem("Studio couldn’t prepare the command.", e.toString()));
       else throw e;
     }
   }
@@ -1009,7 +1009,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
       cancel.setEnabled(false);
       cancel.setVisible(false);
       history.setEnabled(true);
-      if (error == null) setResult("Studio could not prepare the command.");
+      if (error == null) setResult("Studio couldn’t prepare the command.");
       else setResult(error.message(), error.detail());
       selectionChanged();
       return;

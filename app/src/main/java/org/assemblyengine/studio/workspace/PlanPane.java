@@ -224,6 +224,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
     var detailFacts = Ui.column(gap, header, design, facts, details, inspectionRecord);
     disclosure = new Disclosure("Details", "planDetailsDisclosure", detailFacts);
+    disclosure.toggle().getAccessibleContext().setAccessibleName("Plan details");
     installSummary(actionsRow);
     installEmptyState();
     clearPlan();

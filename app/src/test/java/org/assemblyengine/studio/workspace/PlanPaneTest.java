@@ -1460,6 +1460,16 @@ class PlanPaneTest {
         assertEquals("Render…", form.getText());
         assertEquals("plan.render", form.getActionCommand());
         assertEquals("Open render finding", preview.getText());
+        assertEquals(
+            "Render details",
+            ((JToggleButton) find(pane, "renderDetails:iso.change.png"))
+                .getAccessibleContext()
+                .getAccessibleName());
+        assertEquals(
+            "Plan details",
+            ((JToggleButton) find(pane, "planDetailsDisclosure"))
+                .getAccessibleContext()
+                .getAccessibleName());
         form.doClick();
         assertEquals(PLAN, formPlan.get());
         assertNull(finding.get());
