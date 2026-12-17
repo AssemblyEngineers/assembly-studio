@@ -1,11 +1,10 @@
 package org.assemblyengine.studio.view3d;
 
-/// Carries the place the builder is looking at between the 3D camera and the slices, without
-/// overwriting a view the builder left on purpose.
+/// The place the 3D camera looks at, handed to a slice when the builder switches to Top or Side.
 ///
-/// A view moves the other only when the builder has moved it since the last handoff. A slice left
-/// untouched returns the camera exactly as it was, and a camera not navigated since returns a slice
-/// as the builder left it. Event thread only.
+/// The hand-off runs one way. Returning to 3D never moves the camera, because only the builder
+/// moves the 3D view. A slice opens on the camera's place only after the builder navigated the
+/// camera since the last switch, so a slice left on purpose comes back as it was left.
 final class PlaceHandoff {
   /// A cell the builder is looking at.
   record Place(int x, int y, int z) {
@@ -18,36 +17,7 @@ final class PlaceHandoff {
   private static final int MIN_HALF_EXTENT = 8;
   private static final int MAX_HALF_EXTENT = 300;
 
-  private Place sceneHeld;
-  private Place sliceHeld;
-
-  /// The place a slice entered from 3D should show, or null when the camera is where it was at the
-  /// last handoff or is not yet the builder's.
-  Place toSlice(Camera camera, boolean cameraIsTheBuilders) {
-    if (!cameraIsTheBuilders) return null;
-    var place = Place.at(camera);
-    if (place.equals(sceneHeld)) return null;
-    sceneHeld = place;
-    return place;
-  }
-
-  /// Records what the slice shows once it has been entered, whether or not it was moved.
-  void sliceShows(Place measured) {
-    sliceHeld = measured;
-  }
-
-  /// The camera that looks where the slice now does, or null when the slice still shows what it
-  /// showed on entry. An axis the slice did not change keeps the camera's exact value.
-  Camera fromSlice(Place now, Camera camera) {
-    if (now == null || sliceHeld == null || now.equals(sliceHeld)) return null;
-    return new Camera(
-        now.x() == sliceHeld.x() ? camera.x() : now.x() + 0.5,
-        now.y() == sliceHeld.y() ? camera.y() : now.y() + 0.5,
-        now.z() == sliceHeld.z() ? camera.z() : now.z() + 0.5,
-        camera.yaw(),
-        camera.pitch(),
-        camera.distance());
-  }
+  private PlaceHandoff() {}
 
   /// How far a slice shows on each side of the place, so it covers what the camera showed.
   static int halfExtent(Camera camera) {

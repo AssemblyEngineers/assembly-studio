@@ -386,7 +386,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
-  private final PlaceHandoff placeHandoff = new PlaceHandoff();
   private boolean navigated;
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
@@ -2057,10 +2056,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean focusInView =
         owner == this || (owner != null && SwingUtilities.isDescendingFrom(owner, center));
     switch (next) {
-      case SCENE -> {
-        carryPlaceOutOfSlice(from);
-        show(SCENE_CARD);
-      }
+      case SCENE -> show(SCENE_CARD);
       case PLAN, ELEVATION -> {
         var shape = next == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
         slices.enter(shape);
@@ -2084,25 +2080,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     modeChanged();
   }
 
-  /// Top or Side opens on the place the camera looks at, but only when the camera has moved since
-  /// the last switch, so a slice the builder left is not replaced by an unchanged camera.
+  /// Top or Side opens on the place the camera looks at, but only when the builder navigated the
+  /// camera since the last switch, so a slice the builder left is not replaced by an unchanged one.
   private void carryPlaceIntoSlice(ViewMode from) {
-    if (from == ViewMode.SCENE && !slices.isPlanShowing()) {
-      layoutSlices();
-      var place = placeHandoff.toSlice(pose.camera(), navigated);
-      navigated = false;
-      if (place != null) slices.showPlace(place, PlaceHandoff.halfExtent(pose.camera()));
-    }
-    placeHandoff.sliceShows(from == ViewMode.SCENE ? slices.place() : null);
-  }
-
-  /// The camera follows a slice that the builder moved since it opened.
-  private void carryPlaceOutOfSlice(ViewMode from) {
-    if (from != ViewMode.PLAN && from != ViewMode.ELEVATION) return;
-    var camera = placeHandoff.fromSlice(slices.place(), pose.camera());
-    if (camera == null) return;
-    framing.builderMoved();
-    place(camera);
+    boolean carry = navigated && from == ViewMode.SCENE && !slices.isPlanShowing();
+    navigated = false;
+    if (!carry) return;
+    layoutSlices();
+    slices.showPlace(PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
   }
 
   private void layoutSlices() {

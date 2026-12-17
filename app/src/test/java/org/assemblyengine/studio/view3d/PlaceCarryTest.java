@@ -113,7 +113,7 @@ class PlaceCarryTest {
   }
 
   @Test
-  void aSliceTheBuilderLeftComesBackAsTheyLeftItWhileTheCameraStays() throws Exception {
+  void aSliceTheBuilderLeftComesBackAsTheyLeftItWhenTheCameraDidNotMove() throws Exception {
     var pane = pane();
     try {
       onEdt(() -> {
@@ -124,9 +124,7 @@ class PlaceCarryTest {
         pane.setMode(ViewMode.SCENE);
         pane.setMode(ViewMode.PLAN);
         layoutAll(pane);
-        // The camera moved to the layer the builder chose, so Top agrees with it.
-        assertEquals(80, pane.slicePane().view().layerY());
-        assertEquals(80, Math.floor(pane.camera().y()));
+        assertEquals(80, pane.slicePane().view().layerY(), "the layer the builder chose");
       });
     } finally {
       onEdt(pane::close);
@@ -144,28 +142,6 @@ class PlaceCarryTest {
         layoutAll(pane);
         pane.setMode(ViewMode.SCENE);
         assertEquals(camera, pane.camera());
-      });
-    } finally {
-      onEdt(pane::close);
-    }
-  }
-
-  @Test
-  void panningTheSliceMovesTheCameraToWhereItNowLooks() throws Exception {
-    var pane = pane();
-    try {
-      onEdt(() -> {
-        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
-        pane.setMode(ViewMode.PLAN);
-        layoutAll(pane);
-        var view = pane.slicePane().view();
-        double cell = view.cellSize();
-        view.panBy(-20 * cell, 0);
-        var bounds = view.drawingBounds();
-        var middle = view.placementCell(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-        pane.setMode(ViewMode.SCENE);
-        assertEquals(middle.x(), Math.floor(pane.camera().x()), 1.0);
-        assertEquals(middle.z(), Math.floor(pane.camera().z()), 1.0);
       });
     } finally {
       onEdt(pane::close);

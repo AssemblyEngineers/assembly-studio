@@ -789,20 +789,6 @@ final class SlicePane extends StudioPanel {
     else refresh(true);
   }
 
-  /// The cell at the middle of the view and the cut it shows, or null when the view has no
-  /// measurable drawing or shows a saved plan.
-  PlaceHandoff.Place place() {
-    var drawing = view.drawingBounds();
-    if (planShowing || drawing.width <= 0 || drawing.height <= 0) return null;
-    var middle = view.placementCell(drawing.x + drawing.width / 2, drawing.y + drawing.height / 2);
-    if (middle == null) return null;
-    int x = Math.toIntExact(middle.x()), y = Math.toIntExact(middle.y());
-    int z = Math.toIntExact(middle.z());
-    return view.mode() == Mode.PLAN
-        ? new PlaceHandoff.Place(x, view.layerY(), z)
-        : new PlaceHandoff.Place(x, y, view.sectionZ());
-  }
-
   /// Shows `place` at its cut with `half` blocks on each side, as a switch from 3D asks.
   void showPlace(PlaceHandoff.Place place, int half) {
     if (planShowing) return;
