@@ -672,8 +672,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  /// The owners of what a pick does to the shared selection. Only the window holds them together.
-  private record Selections(SourceSelection source) {}
+  /// The owners of what a pick does to the shared selection, and of showing it in the preview. Only
+  /// the window holds them together.
+  private record Selections(SourceSelection source, PreviewSelection preview) {}
 
   private Selections createSelections() {
     var source =
@@ -688,7 +689,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             preview,
             plans.display()::leavePlan,
             status);
-    return new Selections(source);
+    var inPreview =
+        new PreviewSelection(
+            selection, plans.display(), preview, view3d, dock, previewCommands, selectionReveal);
+    return new Selections(source, inPreview);
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -3141,36 +3145,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selectionReveal.bind(shapes);
   }
 
-  private boolean planSelectedForPreview() {
-    return selectedPlanId() != null && selection.current() == null;
-  }
-
-  private boolean inPlanPreviewMode() {
-    return view3d.mode() == ViewMode.PLAN || view3d.mode() == ViewMode.ELEVATION;
-  }
-
-  private boolean previewShowing() {
-    // Without a native peer the dock still tracks whether the pane is open and exposed.
-    return view3d.isShowing()
-        || (java.awt.GraphicsEnvironment.isHeadless()
-            && dock.isOpen("view3d")
-            && !dock.bottomExpanded());
-  }
-
-  private String showSelectionUnavailable() {
-    if (planSelectedForPreview()) {
-      if (!preview.isPlan(selectedPlanId())) return null;
-      if (!preview.isPlanAvailable()) return "Studio couldn't show this plan's cells.";
-      if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
-      return previewShowing() && inPlanPreviewMode() ? "The plan is already in the preview." : null;
-    }
-    if (selection.current() == null) return "Select an element or plan to show in the preview.";
-    var blocked = view3d.selectionFramingUnavailable();
-    if (blocked != null) return blocked;
-    if (view3d.selectionOutOfView() != null || view3d.selectionObstruction() != null) return null;
-    return previewShowing() ? "The selection is already in view." : "The preview is hidden.";
-  }
-
   private SelectionReveal.Target selectionRevealTarget() {
     var snapshot =
         lsp.context()
@@ -3196,24 +3170,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         change -> previewCommands.move(change),
         this::dispatch,
         this::arrangementChanged);
-  }
-
-  private void showSelectionInPreview() {
-    // New elements have their own framing command. Here the selected plan owns the camera.
-    if (!planSelectedForPreview()) {
-      selectionReveal.showInView();
-      return;
-    }
-    Runnable showPlan =
-        () -> {
-          if (!previewShowing()) dock.revealPreview();
-          previewCommands.move(() -> {
-            if (!inPlanPreviewMode()) view3d.setMode(ViewMode.PLAN);
-          });
-        };
-    var plan = selectedPlanId();
-    if (preview.isPlan(plan)) showPlan.run();
-    else selectStoredPlan(plan, showPlan);
   }
 
   private void showStopInView(Span span, Span setting) {
@@ -3265,7 +3221,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   @Override
   public String paletteActionName(StudioAction action) {
     if (action.id().equals("view.show-selection"))
-      return action.name() + (planSelectedForPreview() ? ": plan" : ": selection");
+      return action.name() + (selections.preview().planSelected() ? ": plan" : ": selection");
     if (proposals != null
         && (action.id().equals(ProposalController.UNDO_KEEP)
             || action.id().equals(ProposalController.REDO_KEEP)))
@@ -3730,8 +3686,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           else proposals.focusReviewTab();
         });
     commands.bind("view.copy-position", this::copyPosition, view3d::copyPositionUnavailable);
-    commands.bind(
-        "view.show-selection", this::showSelectionInPreview, this::showSelectionUnavailable);
+    selections.preview().bind(commands);
   }
 
   private void bindEngine() {
