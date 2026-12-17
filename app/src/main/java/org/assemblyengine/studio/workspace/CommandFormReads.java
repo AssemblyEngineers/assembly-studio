@@ -9,6 +9,8 @@ import java.util.concurrent.Callable;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.StudioPreferences;
 
 /// One read at a time for this site. A watcher can queue newer picker data while a read is in
 /// flight. Only a new request for the same form or closing it can supersede an explicit handoff.
@@ -29,6 +31,35 @@ final class CommandFormReads implements AutoCloseable {
       BiConsumer<Throwable, Runnable> failed) {
     this.snapshot = snapshot;
     this.failed = failed;
+  }
+
+  /// Reads the site's saved files for its forms. What a read uses is captured on the event thread
+  /// before the read starts.
+  ///
+  /// @param memory the site's remembered state, or null for a site that keeps none
+  /// @param readsArchive whether Render reads the scene archive itself, since no live scene shares
+  ///   its choice, which can change while a read waits
+  static CommandFormReads forSite(
+      DemoSite site,
+      StudioPreferences preferences,
+      SiteMemory memory,
+      boolean readsArchive,
+      WorkspaceProblems problems) {
+    return new CommandFormReads(
+        forms -> {
+          var accepted = site.lsp().context().orElse(null);
+          var state = memory == null ? null : memory.state();
+          boolean archive = readsArchive && forms.contains(CommandForm.RENDER);
+          return () ->
+              CommandDefaults.load(site.root(), preferences, accepted, state, forms, archive);
+        },
+        (failure, retry) ->
+            problems.report(
+                "stored-files",
+                "Read saved site files",
+                "Studio couldn’t read saved files for " + site.name() + ".",
+                failure,
+                retry));
   }
 
   void request(CommandForm form, CommandTarget target, Consumer<CommandForm.Selection> use) {

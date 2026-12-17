@@ -711,7 +711,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of the command forms and of requests to make a plan, which opens its form through
   /// them. Only the window holds them together.
-  private record Forms(CommandForms dialogs, PlanWorkflow planning) {
+  private record Forms(FormSlots slots, CommandForms dialogs, PlanWorkflow planning) {
     /// Ends the plan requests before the forms they open, then every form.
     void close() {
       planning.close();
@@ -721,6 +721,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Built after the plan and site command owners the forms use, and before the commands bind.
   private Forms createForms() {
+    var slots =
+        new FormSlots(
+            CommandFormReads.forSite(site, preferences, memory, localScene == null, problems),
+            status,
+            this::inspectedPlanReason,
+            plans.display()::open);
     var dialogs =
         new CommandForms(
             site,
@@ -740,7 +746,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             runs.verification(),
             runs.check(),
             status,
-            problems,
+            slots,
             this,
             this,
             new FormCommands(),
@@ -757,7 +763,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             dialogs,
             status,
             new PlanCommandAnswers());
-    return new Forms(dialogs, planning);
+    return new Forms(slots, dialogs, planning);
   }
 
   /// A submitted Create plan run reaches the plan workflow, which opens its form through the forms.
@@ -773,15 +779,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result) {
-      var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
-      return planPane.inspectedReason(form, id, result, reason);
-    }
-
-    @Override
     public void openResult(LocalCommandRuns.Entry run) {
       commandResultAction(run);
     }
+  }
+
+  /// Why a form can't act on the plan its read inspected, which the Plan pane's evidence decides.
+  private String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result) {
+    var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
+    return planPane.inspectedReason(form, id, result, reason);
   }
 
   /// Built after the review and the agent, whose work a new file must not join.
@@ -2720,7 +2726,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
-    forms.dialogs().artifactsChanged(paths);
+    forms.slots().artifactsChanged(paths);
     var form = forms.dialogs().mutation();
     if (form != null) form.siteFilesMayHaveChanged(paths);
     editor.followDisk();
@@ -2782,7 +2788,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var comparing = activeComparison();
     if (comparing != null) comparing.catalogChanged();
     refreshCommandAvailability();
-    forms.dialogs().refresh();
+    forms.slots().refresh();
   }
 
   void selectStoredPlan(String id) {

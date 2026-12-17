@@ -1,19 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.nio.file.Path;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.Callable;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import javax.swing.JDialog;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -40,9 +32,6 @@ final class CommandForms implements AutoCloseable {
   interface Commands {
     /// The target `id` names for `form` now, or null for no id.
     CommandTarget target(CommandForm form, String id);
-
-    /// Why `form` can't act on the inspected plan `id`, or null.
-    String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result);
 
     /// Opens what a finished command made, as the run list does.
     void openResult(LocalCommandRuns.Entry run);
@@ -71,13 +60,11 @@ final class CommandForms implements AutoCloseable {
   private final SiteOperationVerification verification;
   private final OperationVerificationCommand check;
   private final StatusBar status;
-  private final WorkspaceProblems problems;
   private final Component parent;
   private final ActionContext actions;
   private final Commands commands;
   private final PlanStarts planStarts;
-  private final CommandFormReads reads;
-  private final EnumMap<CommandForm, JDialog> windows = new EnumMap<>(CommandForm.class);
+  private final FormSlots slots;
   private ReviewOpener opener;
   private BiConsumer<CommandForm, CommandDefaults> localOpener;
   private Function<Path, PlanGenerationPanel> planPanelForTest;
@@ -115,7 +102,7 @@ final class CommandForms implements AutoCloseable {
       SiteOperationVerification verification,
       OperationVerificationCommand check,
       StatusBar status,
-      WorkspaceProblems problems,
+      FormSlots slots,
       Component parent,
       ActionContext actions,
       Commands commands,
@@ -137,69 +124,11 @@ final class CommandForms implements AutoCloseable {
     this.verification = verification;
     this.check = check;
     this.status = status;
-    this.problems = problems;
+    this.slots = slots;
     this.parent = parent;
     this.actions = actions;
     this.commands = commands;
     this.planStarts = planStarts;
-    reads = new CommandFormReads(this::snapshot, this::failed);
-  }
-
-  /// Capture the accepted inputs on the event thread before reading the filesystem.
-  private Callable<CommandDefaults> snapshot(Set<CommandForm> forms) {
-    var accepted = site.lsp().context().orElse(null);
-    var state = memory == null ? null : memory.state();
-    // A workspace's live archive choice can change while these artifact reads are waiting.
-    boolean readArchive = scene == null && forms.contains(CommandForm.RENDER);
-    return () ->
-        CommandDefaults.load(site.root(), preferences, accepted, state, forms, readArchive);
-  }
-
-  private void failed(Throwable failure, Runnable retry) {
-    problems.report(
-        "stored-files",
-        "Read saved site files",
-        "Studio couldn’t read saved files for " + site.name() + ".",
-        failure,
-        retry);
-  }
-
-  private void request(
-      CommandForm form, CommandTarget target, Consumer<CommandForm.Selection> show) {
-    reads.request(
-        form,
-        target,
-        selection -> {
-          status.clearProblem("stored-files");
-          var refusal = selection.refusal();
-          if (refusal == null && selection.plan() != null)
-            refusal = commands.inspectedPlanReason(form, selection.target().id(), selection.plan());
-          if (refusal == null) {
-            show.accept(selection);
-          } else if (CommandForm.PLAN_MISSING.equals(refusal)) {
-            planUnavailable(selection.choices());
-          } else {
-            status.message(refusal);
-          }
-        });
-  }
-
-  /// Says the form's plan is gone, and offers the newest plan from the list just read rather than
-  /// the older Plan pane list that led here.
-  private void planUnavailable(CommandDefaults defaults) {
-    status.clearProblem("plan-unavailable");
-    String text = CommandForm.PLAN_MISSING;
-    if (defaults.plans().ids().isEmpty()) status.message(text);
-    else
-      status.problem(
-          "plan-unavailable",
-          text,
-          "status.retry",
-          "Select most recently modified plan",
-          () -> {
-            status.clearProblem("plan-unavailable");
-            display.open(defaults.plans().ids().getFirst());
-          });
   }
 
   void open(CommandForm form, String id) {
@@ -207,11 +136,11 @@ final class CommandForms implements AutoCloseable {
   }
 
   void openTarget(CommandForm form, CommandTarget target) {
-    var existing = window(form);
+    var existing = slots.shown(form);
     if (existing == null) {
       // A disposed peer may still have a windowClosed event queued for this slot.
-      windows.remove(form);
-      request(
+      slots.forgetClosed(form);
+      slots.request(
           form,
           target,
           selection -> {
@@ -222,13 +151,13 @@ final class CommandForms implements AutoCloseable {
     }
     existing.toFront();
     if (target == null) return;
-    var panel = (LocalCommandPanel) existing.getContentPane();
+    var panel = (LocalCommandPanel) existing.content();
     long before = panel.targetRevision();
-    request(
+    slots.request(
         form,
         target,
         selection -> {
-          if (window(form) != existing) return;
+          if (slots.shown(form) != existing) return;
           if (!panel.chooseTarget(before, selection.target(), selection.choices()))
             status.message(
                 "The open command kept its inputs. Choose the plan or receipt in the form.");
@@ -260,7 +189,7 @@ final class CommandForms implements AutoCloseable {
           case PLAN -> throw new IllegalArgumentException("Planning has its own form");
         };
     if (dialog == null) return null;
-    track(form, dialog);
+    slots.track(form, FormSlots.Shown.of(dialog), () -> {});
     LocalCommandPanel.attachActions(dialog, actions, memory, servers::recover);
     var panel = (LocalCommandPanel) dialog.getContentPane();
     if (form == CommandForm.RENDER) panel.bindResultAction(commands::openResult);
@@ -291,10 +220,12 @@ final class CommandForms implements AutoCloseable {
     });
     panel.bindResultAction(commands::openResult);
     if (planPanelForTest == null)
-      track(
+      slots.track(
           CommandForm.PLAN,
-          LocalCommandPanel.showDialog(
-              parent, options == null ? "Create plan" : "Change stage limit", panel));
+          FormSlots.Shown.of(
+              LocalCommandPanel.showDialog(
+                  parent, options == null ? "Create plan" : "Change stage limit", panel)),
+          () -> {});
     return panel;
   }
 
@@ -313,7 +244,7 @@ final class CommandForms implements AutoCloseable {
     var target = commands.target(CommandForm.PLAN, id);
     if (target.version() == null)
       target = target.inspected(freshness.plan(id).designInputs().manifestFingerprint());
-    request(CommandForm.PLAN, target, this::showStaging);
+    slots.request(CommandForm.PLAN, target, this::showStaging);
   }
 
   private void showStaging(CommandForm.Selection selection) {
@@ -348,21 +279,18 @@ final class CommandForms implements AutoCloseable {
   }
 
   boolean showOpenPlan() {
-    var dialog = window(CommandForm.PLAN);
-    if (dialog == null) return false;
-    dialog.toFront();
-    return true;
+    return slots.raise(CommandForm.PLAN);
   }
 
   void readRepeatDefaults(Consumer<CommandDefaults> use) {
     // A closing form's queued window event must not cancel this new read.
-    if (window(CommandForm.PLAN) == null) windows.remove(CommandForm.PLAN);
-    request(CommandForm.PLAN, null, selection -> use.accept(selection.choices()));
+    slots.forgetClosed(CommandForm.PLAN);
+    slots.request(CommandForm.PLAN, null, selection -> use.accept(selection.choices()));
   }
 
   void refreshFetchSummary() {
-    var dialog = window(CommandForm.FETCH);
-    if (dialog != null) ((LocalCommandPanel) dialog.getContentPane()).refreshSummary();
+    var shown = slots.shown(CommandForm.FETCH);
+    if (shown != null) ((LocalCommandPanel) shown.content()).refreshSummary();
   }
 
   void review(MutationReview.Mode mode, String id) {
@@ -390,7 +318,7 @@ final class CommandForms implements AutoCloseable {
 
   private Runnable openReview(MutationReview.Mode mode, CommandTarget target) {
     var form = reviewForm(mode);
-    request(
+    slots.request(
         form,
         target,
         selection -> {
@@ -403,9 +331,14 @@ final class CommandForms implements AutoCloseable {
               panel.show(
                   parent, mode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
           mutation = panel;
-          track(form, dialog);
+          slots.track(
+              form,
+              FormSlots.Shown.of(dialog),
+              () -> {
+                if (mutation == panel) mutation = null;
+              });
         });
-    return () -> close(form);
+    return () -> slots.close(form);
   }
 
   private void connectReview(MutationPanel panel) {
@@ -422,10 +355,10 @@ final class CommandForms implements AutoCloseable {
     panel.attachActions(actions, check);
   }
 
-  JDialog busyReview() {
+  FormSlots.Shown busyReview() {
     if (mutation == null || !mutation.busyDialog()) return null;
-    var apply = window(CommandForm.APPLY);
-    return apply != null ? apply : window(CommandForm.ROLLBACK);
+    var apply = slots.shown(CommandForm.APPLY);
+    return apply != null ? apply : slots.shown(CommandForm.ROLLBACK);
   }
 
   MutationPanel mutation() {
@@ -444,71 +377,19 @@ final class CommandForms implements AutoCloseable {
     planPanelForTest = factory;
   }
 
-  void artifactsChanged(List<Path> paths) {
-    reads.artifactsChanged(paths);
-  }
-
   void mutationForTest(MutationPanel panel) {
     if (mutation != null && mutation != panel) mutation.close();
     mutation = panel;
     connectReview(panel);
   }
 
-  void refresh() {
-    var updates = new EnumMap<CommandForm, Consumer<CommandDefaults>>(CommandForm.class);
-    windows.forEach((form, dialog) -> {
-      if (!dialog.isDisplayable()) return;
-      updates.put(
-          form,
-          defaults -> {
-            if (window(form) != dialog) return;
-            status.clearProblem("stored-files");
-            if (dialog.getContentPane() instanceof LocalCommandPanel local)
-              local.refreshDefaults(defaults);
-            else if (dialog.getContentPane() instanceof MutationPanel review)
-              review.refreshDefaults(defaults);
-          });
-    });
-    reads.refresh(updates);
-  }
-
-  private JDialog window(CommandForm form) {
-    var dialog = windows.get(form);
-    return dialog != null && dialog.isDisplayable() ? dialog : null;
-  }
-
-  private void track(CommandForm form, JDialog dialog) {
-    windows.put(form, dialog);
-    dialog.addWindowListener(
-        new WindowAdapter() {
-          @Override
-          public void windowClosed(WindowEvent event) {
-            if (!windows.remove(form, dialog)) return;
-            reads.cancel(form);
-            if (dialog.getContentPane() == mutation) mutation = null;
-          }
-        });
-  }
-
-  private void close(CommandForm form) {
-    reads.cancel(form);
-    var dialog = windows.remove(form);
-    if (dialog == null) return;
-    if (dialog.getContentPane() instanceof LocalCommandPanel local) local.close();
-    else if (dialog.getContentPane() instanceof MutationPanel review) {
-      review.close();
-      if (mutation == review) mutation = null;
-    }
-    dialog.dispose();
-  }
-
   @Override
   public void close() {
     closed = true;
-    reads.close();
+    slots.closeReads();
     closeReview.run();
     closeReview = () -> {};
-    for (var form : CommandForm.values()) close(form);
+    slots.close();
     if (mutation != null) {
       mutation.close();
       mutation = null;
