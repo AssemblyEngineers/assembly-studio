@@ -77,6 +77,7 @@ import org.assemblyengine.studio.view3d.Coordinates;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
 
 /// The working notes beside the Inspector, with one serial background owner for file reads and
 /// merge writes. Polling also sees replacements made by an agent, not just in-place edits.

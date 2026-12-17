@@ -16,6 +16,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +46,7 @@ class AbandonedFindingJumpTest {
       // The jump must wait for a read, so the finding's file starts closed.
       if (view.editorPanel().selectPath(YARD)) view.run("file.close-tab");
       assertFalse(yardOpen());
-      view.editorPanel().diagnosticDeliveryForTest(reads::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), reads::add);
     });
   }
 

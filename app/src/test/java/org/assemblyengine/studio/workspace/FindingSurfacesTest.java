@@ -50,6 +50,7 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

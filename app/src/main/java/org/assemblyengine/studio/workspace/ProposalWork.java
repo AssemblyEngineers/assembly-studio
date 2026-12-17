@@ -11,6 +11,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.proposal.Proposal.KeepApproval;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 
 /// Serializes disk work for one proposal. The publishing executor owns admission and delivery. A
 /// refresh can propose a write, but only its current revision can reserve it. An admitted write

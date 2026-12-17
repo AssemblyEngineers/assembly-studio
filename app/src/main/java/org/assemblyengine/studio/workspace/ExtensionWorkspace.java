@@ -43,6 +43,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.ElementSolveWorkflow.Report;
 import org.assemblyengine.studio.workspace.ElementSolveWorkflow.Target;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.

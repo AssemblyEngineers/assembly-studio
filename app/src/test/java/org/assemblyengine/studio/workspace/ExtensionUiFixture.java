@@ -16,10 +16,11 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
-final class ExtensionUiFixture {
+public final class ExtensionUiFixture {
   record Open(DemoSite site, WorkspaceView view) {}
 
   private ExtensionUiFixture() {}
@@ -190,7 +191,7 @@ final class ExtensionUiFixture {
     return context;
   }
 
-  static Component named(Component component, String name) {
+  public static Component named(Component component, String name) {
     if (name.equals(component.getName())) return component;
     if (component instanceof Container container) {
       for (Component child : container.getComponents()) {

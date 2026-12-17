@@ -1,0 +1,224 @@
+package org.assemblyengine.studio.workspace.editor;
+
+import java.io.IOException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
+
+/// The event thread owns the live text and revision of one tab. A save can advance the saved text
+/// to an earlier revision while the live text keeps moving. The disk baseline belongs to the
+/// StudioDocument and follows the file version confirmed by each operation.
+public final class EditorBuffer {
+  private final Supplier<String> source;
+  private StudioDocument document;
+  private String savedText;
+
+  // A new observation after a conflict is settled is a new decision, even for identical bytes.
+  /// The text on disk that differs from a file's unsaved edits.
+  public record DiskConflict(String text) {}
+
+  private DiskConflict conflict;
+  // Suppress a banner only for the exact text acknowledged by the builder or by Review.
+  private String keptOver;
+  private long editRevision;
+  private long baselineRevision;
+  private long diskDecisionRevision;
+  private long caretRevision;
+  private long textRevision = -1;
+  private String cachedText;
+  private String comparedWith;
+  private boolean dirty;
+  private boolean removed;
+
+  EditorBuffer(StudioDocument document, Supplier<String> source) {
+    this.document = document;
+    this.source = source;
+    savedText = document.text();
+  }
+
+  public StudioDocument document() {
+    return document;
+  }
+
+  /// Rename replaces the checked file handle and the saved text together.
+  public void replaceDocument(StudioDocument replacement) {
+    document = replacement;
+    saved(replacement.text());
+  }
+
+  void publishReload(StudioDocument.ReloadSnapshot staged) {
+    document.publishReload(staged);
+    saved(document.text());
+  }
+
+  /// Keep the text available to history after a confirmed deletion. Even undoing all typing leaves
+  /// a draft to save while the disk file is absent.
+  void removedDuringEdit() {
+    document.publishDeletion();
+    removed = true;
+    baselineChanged();
+  }
+
+  long editRevision() {
+    return editRevision;
+  }
+
+  void edited() {
+    editRevision++;
+  }
+
+  long caretRevision() {
+    return caretRevision;
+  }
+
+  void caretMoved() {
+    caretRevision++;
+  }
+
+  /// One copy per edit revision for refreshes and language-server notifications.
+  public String text() {
+    if (textRevision != editRevision) {
+      cachedText = liveText();
+      textRevision = editRevision;
+      comparedWith = null;
+    }
+    return cachedText;
+  }
+
+  /// A synchronous capture can run before Swing has delivered the document event.
+  String liveText() {
+    return source.get();
+  }
+
+  public boolean dirty() {
+    var text = text();
+    if (comparedWith != savedText) {
+      dirty = !text.equals(savedText);
+      comparedWith = savedText;
+    }
+    return removed || dirty;
+  }
+
+  public String savedText() {
+    return savedText;
+  }
+
+  void saved(String snapshot) {
+    savedText = snapshot;
+    removed = false;
+    baselineChanged();
+  }
+
+  private void baselineChanged() {
+    baselineRevision++;
+    diskDecisionRevision++;
+    conflict = null;
+    keptOver = null;
+  }
+
+  /// A watcher read can follow typing, but it must be refreshed after a baseline or disk decision
+  /// changes. An empty banner can hide a conflict that was both raised and settled during the read.
+  long diskDecisionRevision() {
+    return diskDecisionRevision;
+  }
+
+  public DiskConflict conflict() {
+    return conflict;
+  }
+
+  public String diskChange() {
+    return conflict == null ? null : conflict.text();
+  }
+
+  public boolean showDiskChange(String disk) {
+    if (Objects.equals(diskChange(), disk)) return false;
+    conflict = disk == null ? null : new DiskConflict(disk);
+    diskDecisionRevision++;
+    return true;
+  }
+
+  void keepOver(String disk) {
+    if (Objects.equals(keptOver, disk)) return;
+    keptOver = disk;
+    diskDecisionRevision++;
+  }
+
+  boolean keptOver(String disk) {
+    return disk.equals(keptOver);
+  }
+
+  record Snapshot(long revision, String text, String savedText) {}
+
+  Snapshot snapshot() {
+    return new Snapshot(editRevision, liveText(), savedText);
+  }
+
+  boolean stillClean(long revision, String expectedText, String expectedSaved) {
+    return !removed
+        && editRevision == revision
+        && liveText().equals(expectedText)
+        && savedText.equals(expectedSaved)
+        && expectedText.equals(expectedSaved);
+  }
+
+  SaveSnapshot captureSave() {
+    return new SaveSnapshot(document, liveText());
+  }
+
+  /// The queue serializes the write for the same document. The captured text stays fixed until the
+  /// write is published, even while document events advance the live revision.
+  public record SaveSnapshot(StudioDocument document, String text) {
+    public Optional<SaveConflict> write(SaveConflict approved) throws IOException {
+      document.setText(text);
+      return approved == null ? document.trySave() : document.tryOverwrite(approved);
+    }
+  }
+
+  /// A disk decision belongs to the draft, its saved baseline and the selection. A save can settle
+  /// a conflict without changing a single character of the draft.
+  public ReloadGuard guardReload(long selectionRevision) {
+    return new ReloadGuard(this, document, editRevision, baselineRevision, selectionRevision);
+  }
+
+  record ReloadGuard(
+      EditorBuffer owner,
+      StudioDocument document,
+      long editRevision,
+      long baselineRevision,
+      long selectionRevision) {
+    boolean appliesTo(EditorBuffer selected, long currentSelection) {
+      return owner == selected
+          && owner.document == document
+          && owner.editRevision == editRevision
+          && owner.baselineRevision == baselineRevision
+          && selectionRevision == currentSelection;
+    }
+  }
+
+  /// Undo also restores the published absence, which keeps even unchanged text dirty.
+  record ReloadState(
+      StudioDocument document,
+      StudioDocument.AdoptionBaseline baseline,
+      String savedText,
+      String text,
+      boolean removed) {}
+
+  ReloadState reloadState() {
+    return new ReloadState(document, document.adoptionBaseline(), savedText, liveText(), removed);
+  }
+
+  boolean restoreReload(ReloadState from, ReloadState to, String acknowledgedDisk) {
+    if (document != from.document()
+        || removed != from.removed()
+        || !savedText.equals(from.savedText())
+        || !liveText().equals(from.text())) return false;
+    document.restore(to.baseline());
+    savedText = to.savedText();
+    removed = to.removed();
+    baselineChanged();
+    keepOver(acknowledgedDisk);
+    return true;
+  }
+}

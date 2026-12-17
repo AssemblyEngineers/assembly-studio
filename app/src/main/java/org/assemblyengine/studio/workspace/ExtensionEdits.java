@@ -23,6 +23,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
 /// rechecked by the shared applier; review always owns a checkpoint before any document changes.

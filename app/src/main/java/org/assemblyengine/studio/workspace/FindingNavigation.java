@@ -5,6 +5,9 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.FindingArrival.Presentation;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.WorkPlace;
 
 /// Jumps from a finding or a diagnostic to its place in a design file.
 ///

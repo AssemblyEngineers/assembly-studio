@@ -44,6 +44,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -79,7 +80,7 @@ class StudioDeskFloatingPaneTest {
       assertEquals(0, list.getSelectedIndex());
       assertEquals("findings", desk.paneContaining(list));
       observeWorkspaceFocus(requested);
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       activateFinding(action, list, dialog);
     });
     var reply = replies.poll(5, TimeUnit.SECONDS);

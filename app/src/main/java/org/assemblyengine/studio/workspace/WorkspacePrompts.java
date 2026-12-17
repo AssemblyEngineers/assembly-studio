@@ -8,6 +8,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// What a window asks the person and waits for. In Studio every answer is null and the owner of the
 /// question shows its dialog. A test without a display gives the answer in its place.

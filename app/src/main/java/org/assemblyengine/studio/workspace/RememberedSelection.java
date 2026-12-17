@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Replays the site's selection once its source and Inspector members are ready. The selected

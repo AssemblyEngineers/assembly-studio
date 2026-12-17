@@ -41,6 +41,10 @@ import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.editor.TabRevisions;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -105,7 +109,7 @@ class WorkspaceReloadTest {
     var cancelled = new AtomicBoolean();
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         standIns.closeSite.set(() -> 0);
         area(panel).setText("first edit");
         view.requestClose(() -> closed.set(true), () -> cancelled.set(true));
@@ -134,7 +138,7 @@ class WorkspaceReloadTest {
     var outcome = new AtomicReference<EditorPanel.SaveOutcome>();
     try {
       SwingUtilities.invokeAndWait(() -> {
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         area(panel).setText("first edit");
         panel.saveAll(outcome::set);
       });
@@ -174,7 +178,7 @@ class WorkspaceReloadTest {
       assertTrue(opened.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("other edit");
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         panel.saveAll(outcome::set);
       });
       var first = deliveries.poll(5, TimeUnit.SECONDS);
@@ -221,7 +225,7 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("other edit");
         assertTrue(panel.selectPath(first));
-        panel.saveDeliveryForTest(delivery::complete);
+        EditorTestHooks.saveDelivery(panel, delivery::complete);
         panel.onStateChanged(() -> {
           if (panel.isBusy() || panel.currentDirty()) return;
           panel.onStateChanged(() -> {});
@@ -231,7 +235,7 @@ class WorkspaceReloadTest {
       });
       var publish = delivery.get(5, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
-        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        EditorTestHooks.saveDelivery(panel, SwingUtilities::invokeLater);
         publish.run();
         assertTrue(panel.isBusy(), "The reload started inside the save notification");
       });
@@ -283,7 +287,7 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(unrelated, panel.currentFile());
         assertFalse(panel.currentDirty());
-        panel.saveDeliveryForTest(delivery::complete);
+        EditorTestHooks.saveDelivery(panel, delivery::complete);
         switch (batch) {
           case ALL -> panel.saveAll(outcome::complete);
           case CLOSE -> panel.saveAll(TabRevisions.capture(panel.openTabs()), outcome::complete);
@@ -293,7 +297,7 @@ class WorkspaceReloadTest {
       var publish = delivery.get(5, TimeUnit.SECONDS);
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("unrelated edit");
-        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        EditorTestHooks.saveDelivery(panel, SwingUtilities::invokeLater);
         publish.run();
       });
       var saved = outcome.get(5, TimeUnit.SECONDS);
@@ -342,7 +346,7 @@ class WorkspaceReloadTest {
         assertEquals(remaining, panel.currentFile());
         area(panel).setText("remaining edit");
         assertTrue(panel.selectPath(unrelated));
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         standIns.saveConflict.set(file -> 0);
         view.run("file.save-all");
       });
@@ -355,7 +359,7 @@ class WorkspaceReloadTest {
       var overwrite = deliveries.poll(5, TimeUnit.SECONDS);
       assertNotNull(overwrite);
       SwingUtilities.invokeAndWait(() -> {
-        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        EditorTestHooks.saveDelivery(panel, SwingUtilities::invokeLater);
         overwrite.run();
       });
       awaitIdle(operations);
@@ -435,8 +439,8 @@ class WorkspaceReloadTest {
       Files.move(file, renamed);
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("my edits");
-        panel.saveDeliveryForTest(saveDeliveries::add);
-        panel.reloadDeliveryForTest(reloadDeliveries::add);
+        EditorTestHooks.saveDelivery(panel, saveDeliveries::add);
+        EditorTestHooks.reloadDelivery(panel, reloadDeliveries::add);
         standIns.closeSite.set(() -> 0);
         standIns.saveConflict.set(path -> 1);
         standIns.saveFailure.set(outcome -> {
@@ -488,8 +492,8 @@ class WorkspaceReloadTest {
       Files.writeString(file, "external");
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("my edits");
-        panel.saveDeliveryForTest(saveDeliveries::add);
-        panel.reloadDeliveryForTest(reloadDeliveries::add);
+        EditorTestHooks.saveDelivery(panel, saveDeliveries::add);
+        EditorTestHooks.reloadDelivery(panel, reloadDeliveries::add);
         standIns.closeSite.set(() -> 0);
         standIns.saveConflict.set(path -> 1);
         view.requestClose(() -> closed.set(true), () -> cancelled.set(true));
@@ -528,10 +532,12 @@ class WorkspaceReloadTest {
       var staged = new CountDownLatch(1);
       var outcome = new AtomicReference<EditorPanel.SaveOutcome>();
       SwingUtilities.invokeAndWait(() -> {
-        panel.reloadDeliveryForTest(task -> {
-          delivery.set(task);
-          staged.countDown();
-        });
+        EditorTestHooks.reloadDelivery(
+            panel,
+            task -> {
+              delivery.set(task);
+              staged.countDown();
+            });
         panel.reloadCurrent(outcome::set);
       });
       assertTrue(staged.await(5, TimeUnit.SECONDS));
@@ -584,10 +590,12 @@ class WorkspaceReloadTest {
       var outcome = new AtomicReference<EditorPanel.SaveOutcome>();
       SwingUtilities.invokeAndWait(() -> {
         panel.selectPath(Path.of("site.ae"));
-        panel.reloadDeliveryForTest(task -> {
-          delivery.set(task);
-          staged.countDown();
-        });
+        EditorTestHooks.reloadDelivery(
+            panel,
+            task -> {
+              delivery.set(task);
+              staged.countDown();
+            });
         panel.reloadCurrent(outcome::set);
       });
       assertTrue(staged.await(5, TimeUnit.SECONDS));
@@ -626,7 +634,7 @@ class WorkspaceReloadTest {
       assertTrue(opened.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
         panel.selectPath(Path.of("site.ae"));
-        panel.reloadDeliveryForTest(deliveries::add);
+        EditorTestHooks.reloadDelivery(panel, deliveries::add);
         view.run("file.reload");
       });
       var delivery = deliveries.poll(5, TimeUnit.SECONDS);
@@ -900,7 +908,7 @@ class WorkspaceReloadTest {
       });
       Files.writeString(file, "version A");
       SwingUtilities.invokeAndWait(() -> {
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         standIns.saveConflict.set(path -> {
           prompts.add(path);
           assertDoesNotThrow(() -> Files.writeString(file, "version B"));
@@ -1193,7 +1201,7 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals("other original", area(panel).getText());
         assertTrue(panel.selectPath(savedPath));
-        panel.saveDeliveryForTest(deliveries::add);
+        EditorTestHooks.saveDelivery(panel, deliveries::add);
         // The watcher uses followDisk. In this case the read is queued before the save, and
         // its EDT delivery sees the save in progress.
         if (batch == WatcherBatch.BEFORE_SAVE) panel.followDisk();

@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.shapes.AddressChanges;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.junit.jupiter.api.Test;
 
 class ReviewSessionTest {

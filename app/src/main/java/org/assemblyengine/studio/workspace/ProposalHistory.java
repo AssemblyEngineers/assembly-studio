@@ -12,6 +12,8 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// A durable acceptance occupies one shared editor history step across all affected files. The step
 /// owns its checkpoint lease and the review evidence that Undo may reopen.

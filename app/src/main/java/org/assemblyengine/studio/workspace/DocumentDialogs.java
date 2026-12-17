@@ -20,6 +20,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// File decisions are modal. Callers must recheck the active document after the answer.
 final class DocumentDialogs {

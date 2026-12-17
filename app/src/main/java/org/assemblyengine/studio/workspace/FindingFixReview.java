@@ -25,10 +25,13 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.CatalogEntry;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
-import org.assemblyengine.studio.workspace.EditorPanel.FindingFixTarget;
-import org.assemblyengine.studio.workspace.EditorPanel.SourceRevision;
-import org.assemblyengine.studio.workspace.FindingFix.Check;
-import org.assemblyengine.studio.workspace.FindingFix.SavedText;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.FindingFixTarget;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.SourceRevision;
+import org.assemblyengine.studio.workspace.editor.FindingFix;
+import org.assemblyengine.studio.workspace.editor.FindingFix.Check;
+import org.assemblyengine.studio.workspace.editor.FindingFix.SavedText;
 
 /// Owns one workspace's filtered review. Call on the event thread. Publishing a row grants no edit
 /// authority. Only accepting that row from the current update starts a decision.

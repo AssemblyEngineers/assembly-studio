@@ -54,6 +54,7 @@ import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -284,7 +285,7 @@ class FindingDestinationDeskTest {
       click(view, "view.findings");
       selectYardFinding();
       assertFalse(yardIsOpen());
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       click(view.allFindings().surface(), SOURCE);
     });
     var oldReply = nextReply(replies);
@@ -312,7 +313,7 @@ class FindingDestinationDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       closeYard();
       prepareCompactProfile();
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       view.goTo(location("plots/yard.ae", 1, 1));
     });
     var oldReply = nextReply(replies);
@@ -353,7 +354,7 @@ class FindingDestinationDeskTest {
     var replies = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
       prepareCompactProfile();
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       view.goTo(location("plots/missing.ae", 1, 1));
     });
     var reply = nextReply(replies);
@@ -637,7 +638,7 @@ class FindingDestinationDeskTest {
       var palette = PaletteSelection.forAction(view, "go.next-finding", list);
       focus.grant(palette.search());
       assertEquals(origin, dock.sourceJumpState(), "The picker represents the pane it covered");
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       palette.chooseSelected();
       assertTrue(view.editorPanel().opening());
       // The real picker closes after dispatch, and its window gives focus back to the list.
@@ -667,7 +668,7 @@ class FindingDestinationDeskTest {
       click(view, "view.inspector");
       click(view, "view.findings");
       selectYardFinding();
-      view.editorPanel().diagnosticDeliveryForTest(replies::add);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), replies::add);
       click(view.allFindings().surface(), SOURCE);
     });
     var reply = nextReply(replies);

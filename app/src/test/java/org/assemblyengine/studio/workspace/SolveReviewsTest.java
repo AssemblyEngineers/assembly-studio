@@ -13,9 +13,9 @@ import java.util.Optional;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
-import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.SolveReviews.AcceptanceFacts;
 import org.assemblyengine.studio.workspace.SolveReviews.Admission;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
 import org.junit.jupiter.api.Test;
 
 class SolveReviewsTest {

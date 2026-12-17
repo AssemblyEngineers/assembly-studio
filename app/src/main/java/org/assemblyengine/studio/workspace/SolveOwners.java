@@ -14,6 +14,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
+import org.assemblyengine.studio.workspace.editor.ElementRename;
 
 /// Asks the engine who uses the selected element and which of those elements has a solve.
 final class SolveOwners {

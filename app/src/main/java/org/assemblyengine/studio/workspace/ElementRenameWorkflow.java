@@ -18,6 +18,12 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.editor.EditorElementRename;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.ElementRename;
+import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Owns one rename prompt and its confirmation on the event thread. The editor owns the accepted

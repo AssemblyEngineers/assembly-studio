@@ -54,6 +54,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -764,10 +765,12 @@ class AgentChangesReviewTest {
     var restored = ui(editor::current);
     var adoptionRead = new AtomicBoolean();
     SwingUtilities.invokeAndWait(() ->
-        editor.reloadDeliveryForTest(publish -> {
-          adoptionRead.set(true);
-          SwingUtilities.invokeLater(publish);
-        }));
+        EditorTestHooks.reloadDelivery(
+            editor,
+            publish -> {
+              adoptionRead.set(true);
+              SwingUtilities.invokeLater(publish);
+            }));
 
     var second = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
     assertEquals(first.checkpoint(), second.checkpoint());

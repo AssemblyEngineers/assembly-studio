@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Review can temporarily move the source or selection it interrupted. The saved location is valid

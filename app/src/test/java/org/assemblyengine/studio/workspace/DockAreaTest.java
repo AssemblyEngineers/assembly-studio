@@ -57,6 +57,7 @@ import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
 import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

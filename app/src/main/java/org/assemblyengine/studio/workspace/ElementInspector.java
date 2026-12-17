@@ -97,6 +97,7 @@ import org.assemblyengine.studio.workspace.ElementFormState.Read;
 import org.assemblyengine.studio.workspace.InspectorEdits.Failure;
 import org.assemblyengine.studio.workspace.InspectorEdits.Request;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveClock;

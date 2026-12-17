@@ -23,10 +23,10 @@ import javax.swing.event.ListDataListener;
 import javax.swing.text.JTextComponent;
 
 /// Waits run on the test thread. Swing state and publication listeners stay on the event thread.
-final class SwingTestSignals {
+public final class SwingTestSignals {
   private SwingTestSignals() {}
 
-  static <T> T onEdt(Callable<T> action) throws Exception {
+  public static <T> T onEdt(Callable<T> action) throws Exception {
     var task = new FutureTask<>(action);
     SwingUtilities.invokeAndWait(task);
     try {

@@ -58,6 +58,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// Site and snapshot choices stay on the left; only actionable next steps appear on the right.
 final class WorkspaceToolbar extends StudioPanel {

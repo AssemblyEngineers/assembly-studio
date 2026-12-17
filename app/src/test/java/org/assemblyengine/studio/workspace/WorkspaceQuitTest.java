@@ -50,6 +50,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -361,8 +363,8 @@ class WorkspaceQuitTest {
       if (firstSave != FirstSave.UNCONTESTED) Files.writeString(firstFile, "external edit");
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("approved second edit");
-        panel.saveDeliveryForTest(writes::add);
-        panel.reloadDeliveryForTest(reloads::add);
+        EditorTestHooks.saveDelivery(panel, writes::add);
+        EditorTestHooks.reloadDelivery(panel, reloads::add);
         standIns.closeSite.set(() -> 0);
         standIns.saveConflict.set(path -> {
           assertEquals(firstPath, path);
@@ -383,7 +385,7 @@ class WorkspaceQuitTest {
         secondArea.setText("edit while the first file is saving");
         secondArea.setText(laterText);
         // Let any write the batch starts after this delivery complete normally.
-        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        EditorTestHooks.saveDelivery(panel, SwingUtilities::invokeLater);
         delivery.run();
       });
 

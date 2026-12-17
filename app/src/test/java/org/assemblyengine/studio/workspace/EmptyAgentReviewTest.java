@@ -46,6 +46,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -544,14 +547,14 @@ class EmptyAgentReviewTest {
     write(GATE, 4);
     SwingUtilities.invokeAndWait(() -> {
       assertNull(editor.diskObservation());
-      editor.reloadDeliveryForTest(staged::complete);
+      EditorTestHooks.reloadDelivery(editor, staged::complete);
       editor.followDisk();
     });
     var publish = staged.get(10, TimeUnit.SECONDS);
     refuseAcceptanceUndo();
     run(EditorPanel.KEEP_MY_VERSION);
     awaitDiskWork(() -> {
-      editor.reloadDeliveryForTest(SwingUtilities::invokeLater);
+      EditorTestHooks.reloadDelivery(editor, SwingUtilities::invokeLater);
       publish.run();
     });
 
@@ -660,8 +663,9 @@ class EmptyAgentReviewTest {
     var release = new CompletableFuture<Void>();
     try {
       SwingUtilities.invokeAndWait(() ->
-          view.editorPanel()
-              .afterReviewAdmissionForTest(() -> {
+          EditorTestHooks.afterReviewAdmission(
+              view.editorPanel(),
+              () -> {
                 admitted.complete(null);
                 release.join();
               }));

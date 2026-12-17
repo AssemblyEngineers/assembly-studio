@@ -9,6 +9,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// A test's answers to what one window asks, and where it runs what the window's reads publish.
 ///

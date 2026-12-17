@@ -28,6 +28,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.assemblyengine.studio.workspace.editor.FindingFix;
 
 /// A read-only comparison of the exact replacements in a single Engine offer.
 final class FindingFixComparison extends StudioPanel {

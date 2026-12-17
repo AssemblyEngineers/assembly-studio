@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.shapes.AddressChanges;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
 
 /// The comparison being reviewed in one workspace. Its live address request is scoped to the
 /// current files and compile. A keep can take ownership of that request for its undo history even

@@ -9,6 +9,7 @@ import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// The finding card open in the source editor, and the finding marks beside its lines.
 ///
