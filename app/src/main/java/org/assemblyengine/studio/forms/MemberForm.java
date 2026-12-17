@@ -2785,6 +2785,10 @@ public final class MemberForm extends StudioPanel {
     if (visible(m)) return new SettingChoice.RevealExisting(m);
     if (drawing != null && draws(m) && p(m).defaultValue().isEmpty())
       return new SettingChoice.StartDrawing(m);
+    return draftChoice(m);
+  }
+
+  private SettingChoice draftChoice(Member m) {
     var initial = siteSettings() && scalar(m.type()) ? null : p(m).initial(m.type(), m.words());
     return initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty()
         ? new SettingChoice.OpenDraft(m)
