@@ -306,9 +306,7 @@ public final class MemberForm extends StudioPanel {
   private JButton addSetting;
   private Consumer<JButton> headerAction;
 
-  private record Draft(Member member, MemberValue initial) {}
-
-  private Draft draft;
+  private SettingDraft draft;
   private InheritedSettingRequest inheritedRequest;
   private boolean inheritedFocusTransferred;
   private String requestedFocus;
@@ -2565,7 +2563,7 @@ public final class MemberForm extends StudioPanel {
     if (input != null) ValueControl.accept(input.field, input.text);
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
-    if (isDraft(m)) draft = null;
+    if (isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
     clearError(address);
     ValueControl.refreshDesignUndo(focusTargets.get(m.name()));
     if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
@@ -2847,7 +2845,7 @@ public final class MemberForm extends StudioPanel {
 
   /// Opens the setting. A null `initial` opens an empty field and writes nothing.
   private void startDraft(Member member, MemberValue initial) {
-    draft = new Draft(member, initial);
+    draft = new SettingDraft(member, initial, p(member));
     render();
     if (initial == null) focusAfterLayout(focusTargets.get(member.name()));
     else change(member, initial, true);
@@ -2957,14 +2955,31 @@ public final class MemberForm extends StudioPanel {
   private FormAction cancelDraftChoice(ActionTarget target) {
     if (target == null || !isDraft(target.member())) return null;
     var cancelled = draft;
-    return FormAction.ready(() -> cancelDraft(cancelled)).when(() -> canSet(cancelled.member()));
+    return FormAction.ready(
+            () -> {
+              if (draft == cancelled) endDraft(SettingDraft.Ending.CANCELED);
+            })
+        .when(() -> canSet(cancelled.member()));
   }
 
-  private void cancelDraft(Draft cancelled) {
+  /// The one place a draft ends. Each ending's effect on typed text and focus is stated on
+  /// [SettingDraft].
+  private void endDraft(SettingDraft.Ending ending) {
+    var ended = draft;
     draft = null;
-    inputChanged(cancelled.member(), null);
-    render();
-    if (addSetting != null) focus(addSetting);
+    switch (ending) {
+      case SAVED, ELEMENT_GONE -> {}
+      case CANCELED -> {
+        inputChanged(ended.member(), null);
+        render();
+        if (addSetting != null) focus(addSetting);
+      }
+      case SUPERSEDED ->
+          guidance.show(
+              "The design changed. Studio closed the unsaved "
+                  + p(ended.member()).label()
+                  + " field.");
+    }
   }
 
   private FormAction removeSettingChoice(ActionTarget target, boolean fromSite) {
@@ -3211,12 +3226,19 @@ public final class MemberForm extends StudioPanel {
     var addition = previous.draft;
     if (addition == null || !canEditValues()) return;
     var member = matchingMember(addition.member());
-    // An engine reply that now writes the setting takes precedence over a local addition.
-    if (member != null
-        && value(member) == null
-        && applies(member)
-        && p(member).equals(previous.p(addition.member())))
-      draft = new Draft(member, addition.initial());
+    var carried =
+        addition.carry(
+            member,
+            member == null ? null : p(member),
+            member != null && value(member) == null,
+            member != null && applies(member));
+    switch (carried) {
+      case SettingDraft.Carry.Continues(var next) -> draft = next;
+      case SettingDraft.Carry.Ended(var ending) -> {
+        draft = addition;
+        endDraft(ending);
+      }
+    }
   }
 
   private void restoreActionTarget(MemberForm previous) {
