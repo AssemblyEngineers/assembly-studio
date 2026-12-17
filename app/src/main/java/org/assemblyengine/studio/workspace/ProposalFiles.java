@@ -5,11 +5,17 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.function.Consumer;
+import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -22,6 +28,7 @@ import javax.swing.JScrollPane;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
+import javax.swing.Timer;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -64,8 +71,8 @@ final class ProposalFiles extends StudioPanel {
   // each decision does, ends before the line would show, so it does not flash.
   private static final int BLOCKED_PAUSE_MILLIS = 600;
   private final Prose decisionBlocked = Prose.small("", "text-primary");
-  private final javax.swing.Timer showBlocked =
-      new javax.swing.Timer(BLOCKED_PAUSE_MILLIS, event -> decisionBlocked.setVisible(true));
+  private final Timer showBlocked =
+      new Timer(BLOCKED_PAUSE_MILLIS, event -> decisionBlocked.setVisible(true));
   private final Prose conflictNote = Prose.of("", "text-primary");
   private final JButton openConflict;
   private final JPanel conflictCard;
@@ -106,13 +113,13 @@ final class ProposalFiles extends StudioPanel {
   private final Prose blocking = Prose.small("", "text-primary");
   // The sentence and the decision under it.
   private final JPanel decision;
-  java.util.function.Consumer<Finding> findingActivated = finding -> {};
+  Consumer<Finding> findingActivated = finding -> {};
   private final DefaultListModel<Review.FileDiff> rows = new DefaultListModel<>();
   private final JList<Review.FileDiff> list = new JList<>(rows);
 
   private record Counts(int added, int removed) {}
 
-  private final Map<String, Counts> counts = new java.util.HashMap<>();
+  private final Map<String, Counts> counts = new HashMap<>();
   private final JButton accept, reject, acceptAll, rejectAll;
   private final JButton closeUnchanged;
   private final JButton undoKeep, redoKeep;
@@ -126,7 +133,7 @@ final class ProposalFiles extends StudioPanel {
   private JLabel diffSource;
   private JComponent diff;
   Runnable selected = () -> {};
-  java.util.function.Consumer<AddressChanges.Change> addressSelected = change -> {};
+  Consumer<AddressChanges.Change> addressSelected = change -> {};
   private boolean reopened;
   private String redoKeepPath;
   private final AddressList addresses = new AddressList();
@@ -217,8 +224,7 @@ final class ProposalFiles extends StudioPanel {
 
   private void setupCheckAction() {
     checkStep.setName("agentCheckStep");
-    checkStepRow.setBorder(
-        javax.swing.BorderFactory.createEmptyBorder(StudioTheme.px("space-4"), 0, 0, 0));
+    checkStepRow.setBorder(BorderFactory.createEmptyBorder(StudioTheme.px("space-4"), 0, 0, 0));
     checkStepRow.setAlignmentX(LEFT_ALIGNMENT);
     checkStep.addActionListener(e -> {
       if (checkStepId != null) actions.run(checkStepId);
@@ -725,15 +731,15 @@ final class ProposalFiles extends StudioPanel {
     message.setName("agentFindingMessage");
     // Under the code, clear of the severity icon, as the Findings pane sets a message.
     message.setBorder(
-        javax.swing.BorderFactory.createEmptyBorder(
+        BorderFactory.createEmptyBorder(
             0,
             open.getInsets().left + StudioTheme.px("icon-md") + StudioTheme.px("space-6"),
             0,
             0));
     message.addMouseListener(
-        new java.awt.event.MouseAdapter() {
+        new MouseAdapter() {
           @Override
-          public void mouseClicked(java.awt.event.MouseEvent event) {
+          public void mouseClicked(MouseEvent event) {
             findingActivated.accept(finding);
           }
         });
@@ -926,7 +932,7 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private void showDecisionBlocked() {
-    var reasons = new java.util.LinkedHashSet<String>();
+    var reasons = new LinkedHashSet<String>();
     for (var button : List.of(acceptAll, rejectAll, closeUnchanged)) {
       var why = button.isVisible() ? unavailableReason(button) : null;
       if (why != null) reasons.add(why);

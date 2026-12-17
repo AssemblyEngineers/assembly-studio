@@ -7,12 +7,16 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -168,7 +172,7 @@ public final class Proposal {
   private String solveCheckpointId(Checkpoint checkpoint) {
     return StoreDisk.hash(
         (store.directory().toAbsolutePath().normalize() + ":" + checkpoint.id())
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            .getBytes(StandardCharsets.UTF_8));
   }
 
   public synchronized String checkpointBeforeSolve() throws IOException {
@@ -193,7 +197,7 @@ public final class Proposal {
   /// undo restores every file it replaced. The first path is the first solved file.
   public synchronized void checkpointAcceptedSolve(List<SolverOffer> offers) throws IOException {
     store.accept(Optional.empty());
-    var paths = new java.util.LinkedHashSet<String>();
+    var paths = new LinkedHashSet<String>();
     for (var offer : offers) {
       paths.add(offer.solved().to().toString());
       offer.companions().forEach(file -> paths.add(file.to().toString()));
@@ -766,9 +770,8 @@ public final class Proposal {
 
   static String digest(byte[] bytes) {
     try {
-      return java.util.HexFormat.of()
-          .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
-    } catch (java.security.NoSuchAlgorithmException impossible) {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException impossible) {
       throw new AssertionError(impossible);
     }
   }

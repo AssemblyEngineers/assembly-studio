@@ -11,13 +11,17 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.FocusEvent;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -83,7 +87,7 @@ final class WelcomeRecentSitesTest {
       panel.setSize(960, 640);
       layout(panel);
       assertTrue(hasLabel(rows(panel).getFirst(), "Checking site folder…"));
-      assertNull(WelcomePanelTest.named(panel, javax.swing.JButton.class, "openRecentSite"));
+      assertNull(WelcomePanelTest.named(panel, JButton.class, "openRecentSite"));
     });
   }
 
@@ -92,7 +96,7 @@ final class WelcomeRecentSitesTest {
     var first = site("first");
     var second = site("second");
     var gone = new RecentSite(directory.resolve("gone"), OPENED, false);
-    var results = new java.util.HashMap<Path, CompletableFuture<Boolean>>();
+    var results = new HashMap<Path, CompletableFuture<Boolean>>();
     var focused = new ArrayList<JComponent>();
     var holder = new AtomicReference<WelcomePanel>();
     SwingUtilities.invokeAndWait(() -> {
@@ -140,19 +144,18 @@ final class WelcomeRecentSitesTest {
               path -> {
                 var result = new CompletableFuture<Boolean>();
                 if (path.equals(missing.path())) result.complete(false);
-                else result.completeExceptionally(new java.io.IOException("offline"));
+                else result.completeExceptionally(new IOException("offline"));
                 return new FolderCheck(result, () -> {});
               }));
     });
-    holder.get().recentsReady().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+    holder.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       var rows = rows(holder.get());
       button(rows.get(0), "locateRecentSite");
       button(rows.get(0), "removeMissingSite");
       button(rows.get(1), "locateRecentSite");
       button(rows.get(1), "retryRecentSite");
-      assertNull(
-          WelcomePanelTest.named(rows.get(1), javax.swing.JButton.class, "removeMissingSite"));
+      assertNull(WelcomePanelTest.named(rows.get(1), JButton.class, "removeMissingSite"));
     });
   }
 }

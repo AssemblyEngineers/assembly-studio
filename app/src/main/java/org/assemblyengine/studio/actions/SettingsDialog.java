@@ -10,9 +10,11 @@ import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import javax.swing.AbstractButton;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
@@ -99,7 +101,7 @@ public final class SettingsDialog {
   }
 
   /// The window Settings shows now, or null when there is none, for tests.
-  static javax.swing.JDialog window() {
+  static JDialog window() {
     return shown == null ? null : shown.dialog();
   }
 
@@ -188,18 +190,18 @@ public final class SettingsDialog {
     }
   }
 
-  static void setAvailability(ActionContext context, String id, javax.swing.AbstractButton button) {
+  static void setAvailability(ActionContext context, String id, AbstractButton button) {
     setAvailability(context, id, button, true);
   }
 
   /// The page decides when it offers the button. An action with no use in this site is never shown,
   /// whatever the page decided, and the settings can follow a window of another kind.
   static void setAvailability(
-      ActionContext context, String id, javax.swing.AbstractButton button, boolean offered) {
+      ActionContext context, String id, AbstractButton button, boolean offered) {
     var availability = Availability.of(context, id);
     button.setVisible(offered && !(availability instanceof Availability.Hidden));
     String reason = availability.reason();
-    if (button instanceof javax.swing.JButton push) {
+    if (button instanceof JButton push) {
       Buttons.block(push, reason);
       return;
     }

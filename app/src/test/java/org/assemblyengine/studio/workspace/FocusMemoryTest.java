@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import java.awt.Component;
 import java.awt.event.FocusEvent;
 import javax.swing.JButton;
 import javax.swing.JPanel;
@@ -9,7 +10,7 @@ import javax.swing.JTextField;
 import org.junit.jupiter.api.Test;
 
 class FocusMemoryTest {
-  private static void gain(java.awt.Component control) {
+  private static void gain(Component control) {
     for (var listener : control.getFocusListeners())
       listener.focusGained(new FocusEvent(control, FocusEvent.FOCUS_GAINED));
   }

@@ -34,23 +34,31 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
+import javax.swing.JPanel;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Jobs;
@@ -65,11 +73,13 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -198,7 +208,7 @@ class JobResultWorkspaceTest {
     return component(view.proposals().pane(), JButton.class, "reviewSolveAccept");
   }
 
-  private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+  private <T> T ui(Supplier<T> read) throws Exception {
     var out = new AtomicReference<T>();
     SwingUtilities.invokeAndWait(() -> out.set(read.get()));
     return out.get();
@@ -644,8 +654,8 @@ class JobResultWorkspaceTest {
                 .getToolTipText()));
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
   void storeReviewChangesNothingUntilTheWholeResultIsAccepted(boolean accept) throws Exception {
     var name = channel.enableStore(site);
     var directory = "data/stores/org.example.solver";
@@ -725,9 +735,7 @@ class JobResultWorkspaceTest {
           });
       view.proposals()
           .jobStarted(
-              later,
-              "earthworks",
-              new JobClient.Binding("grade.ae", "grade", java.util.Set.of("solved")));
+              later, "earthworks", new JobClient.Binding("grade.ae", "grade", Set.of("solved")));
       view.proposals().offerJob(later);
     });
     var notice = statusText();
@@ -740,8 +748,7 @@ class JobResultWorkspaceTest {
   }
 
   private JobPreviews.Data observeProposedData(List<String> decisions) throws Exception {
-    var result =
-        new JobClient(channel).result(JobSite.DONE).get(5, java.util.concurrent.TimeUnit.SECONDS);
+    var result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
     return ui(() -> {
       var data = view.proposals().previews().offer("org.example.solver", result, 0L);
       assertNotNull(data);
@@ -1003,8 +1010,7 @@ class JobResultWorkspaceTest {
     return data;
   }
 
-  private static Jobs.Preview comparisonAt(
-      int y, java.util.function.Consumer<Jobs.PreviewSide> shown) {
+  private static Jobs.Preview comparisonAt(int y, Consumer<Jobs.PreviewSide> shown) {
     var before = new Viewport.Overlay(List.of(), List.of(), "Before");
     var column = new Viewport.ShadedColumn(new Point(6, y, 5), new Point(7, y + 1, 6), "earth-cut");
     var proposed = new Viewport.Overlay(List.of(column), List.of(), "Proposed");
@@ -1786,8 +1792,8 @@ class JobResultWorkspaceTest {
     assertEquals("annotations", ui(() -> view.dockHost().selectedTaskPane()));
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
   void decidingReviewReturnsToTheElementAndCaretWhenWorkHasNotMoved(boolean accept)
       throws Exception {
     channel.enableStore(site);
@@ -1954,7 +1960,7 @@ class JobResultWorkspaceTest {
       assertTrue(view.proposals().isOpen());
       var proposed = previewButton("solvePreviewProposed");
       assertTrue(proposed.isSelected());
-      var card = SwingUtilities.getAncestorOfClass(javax.swing.JPanel.class, solveAcceptButton());
+      var card = SwingUtilities.getAncestorOfClass(JPanel.class, solveAcceptButton());
       for (var parent = card; parent != view.proposals().pane(); parent = parent.getParent())
         assertTrue(parent.isVisible(), "the active review card is visible after redo");
       assertNull(view.unavailableReason(ProposalController.TOGGLE_PREVIEW));
@@ -2091,8 +2097,8 @@ class JobResultWorkspaceTest {
     var confirmations = observeHistoryConfirmations();
     previewUndo();
     var undo = nextConfirmation(confirmations);
-    var ran = new java.util.concurrent.atomic.AtomicInteger();
-    var answers = new java.util.ArrayList<Integer>();
+    var ran = new AtomicInteger();
+    var answers = new ArrayList<Integer>();
     SwingUtilities.invokeAndWait(() -> {
       var file = Path.of("decks.ae");
       var withSave =
@@ -2111,12 +2117,12 @@ class JobResultWorkspaceTest {
         var discard = button(dialog, "Discard changes");
         assertTrue(save.getText().startsWith("Save"), entry.getKey());
         assertSame(save, dialog.defaultButton(), entry.getKey() + ": Save is the default");
-        assertEquals(org.assemblyengine.studio.ui.Buttons.Role.PRIMARY, role(save));
+        assertEquals(Buttons.Role.PRIMARY, role(save));
         assertEquals(
-            org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
+            Buttons.Role.SECONDARY,
             role(discard),
             entry.getKey() + ": Discard changes is outlined");
-        assertFalse(((javax.swing.JButton) discard).isDefaultCapable(), entry.getKey());
+        assertFalse(((JButton) discard).isDefaultCapable(), entry.getKey());
         answers.clear();
         assertTrue(dialog.answerReturn(enter(discard)), entry.getKey());
         assertTrue(dialog.dismissed(), entry.getKey());
@@ -2138,7 +2144,7 @@ class JobResultWorkspaceTest {
         assertFalse(dialog.primaryButton().isDefaultCapable(), entry.getKey());
         for (var button : buttonsIn(dialog))
           assertNotEquals(
-              org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
+              Buttons.Role.PRIMARY,
               role(button),
               entry.getKey() + ": " + button.getText() + " is drawn as the main action");
         assertTrue(dialog.answerReturn(enter(dialog.primaryButton())), entry.getKey());
@@ -2150,11 +2156,11 @@ class JobResultWorkspaceTest {
     assertEquals(0, ran.get());
   }
 
-  private static org.assemblyengine.studio.ui.Buttons.Role role(javax.swing.AbstractButton button) {
-    return org.assemblyengine.studio.ui.Buttons.role(button);
+  private static Buttons.Role role(AbstractButton button) {
+    return Buttons.role(button);
   }
 
-  private static javax.swing.AbstractButton button(java.awt.Container root, String label) {
+  private static AbstractButton button(Container root, String label) {
     return buttonsIn(root).stream()
         .filter(b -> label.equals(b.getText()))
         .findFirst()
@@ -2162,23 +2168,22 @@ class JobResultWorkspaceTest {
   }
 
   /// Return as a sheet's window delivers it, with focus on the given control.
-  private static java.awt.event.KeyEvent enter(java.awt.Component focused) {
-    return new java.awt.event.KeyEvent(
-        focused, java.awt.event.KeyEvent.KEY_PRESSED, 0, 0, java.awt.event.KeyEvent.VK_ENTER, '\n');
+  private static KeyEvent enter(Component focused) {
+    return new KeyEvent(focused, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
   }
 
-  private static List<javax.swing.AbstractButton> buttonsIn(java.awt.Container root) {
-    var found = new java.util.ArrayList<javax.swing.AbstractButton>();
+  private static List<AbstractButton> buttonsIn(Container root) {
+    var found = new ArrayList<AbstractButton>();
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.AbstractButton button) found.add(button);
-      if (child instanceof java.awt.Container container) found.addAll(buttonsIn(container));
+      if (child instanceof AbstractButton button) found.add(button);
+      if (child instanceof Container container) found.addAll(buttonsIn(container));
     }
     return found;
   }
 
   private String acceptSolveAndClose() throws Exception {
     var solved = acceptSolveAndType();
-    var saved = new java.util.concurrent.CountDownLatch(1);
+    var saved = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().saveCurrent(outcome -> saved.countDown()));
     assertTrue(saved.await(5, TimeUnit.SECONDS));
@@ -2339,9 +2344,7 @@ class JobResultWorkspaceTest {
   void stopHeadlineUsesOnlyDeclaredBuilderCopy() {
     var point = new org.assemblyengine.studio.serve.Point(1, 2, 3);
     var stop =
-        new JobClient.Stop(
-            "The pad is too high. The ground ends at Y 2.",
-            new org.assemblyengine.studio.serve.Span(point, point));
+        new JobClient.Stop("The pad is too high. The ground ends at Y 2.", new Span(point, point));
     assertTrue(stop.subject().isEmpty());
     assertEquals("The pad is too high.", JobReport.stopSummary("Pad grade", stop, true));
     assertEquals(
@@ -2361,9 +2364,8 @@ class JobResultWorkspaceTest {
   @Test
   void previewReturnsToTheOpenJobAndSendBackHasNoAgentToReach() throws Exception {
     assertNull(reason("job.preview-result"));
-    assertEquals(
-        "alt meta J", org.assemblyengine.studio.actions.Actions.get("job.preview-result").mac());
-    assertNotNull(org.assemblyengine.studio.actions.Actions.get("job.preview-result").keyStroke());
+    assertEquals("alt meta J", Actions.get("job.preview-result").mac());
+    assertNotNull(Actions.get("job.preview-result").keyStroke());
 
     preview(JobSite.DONE);
 

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 import javax.swing.JDialog;
@@ -60,7 +61,7 @@ final class FormatRewritePanel extends LocalCommandPanel {
         "Rewrite formatting in all saved design files, including files not open here. Save or discard open edits and stop other writers first; cancellation or failure can leave partial changes.",
         "Format site",
         "Cancel");
-    this.session = java.util.Objects.requireNonNull(session);
+    this.session = Objects.requireNonNull(session);
   }
 
   @Override

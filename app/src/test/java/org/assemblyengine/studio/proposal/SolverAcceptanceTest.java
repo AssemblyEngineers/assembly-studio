@@ -90,7 +90,7 @@ class SolverAcceptanceTest {
           proposal.checkpointRolledBack(before);
         }
 
-        public void checkpointAccepted(java.util.List<SolverOffer> accepted) throws IOException {
+        public void checkpointAccepted(List<SolverOffer> accepted) throws IOException {
           proposal.checkpointAcceptedSolve(accepted);
           checkpoints++;
         }

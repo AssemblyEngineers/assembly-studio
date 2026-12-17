@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import org.assemblyengine.studio.documents.StudioDocument;
 
 /// Builds a short, actionable explanation for a failed local save.
 final class SaveFailureMessage {
@@ -20,8 +21,7 @@ final class SaveFailureMessage {
   }
 
   private static String reason(IOException error) {
-    if (error instanceof org.assemblyengine.studio.documents.StudioDocument.SiteFileFailure)
-      return error.getMessage();
+    if (error instanceof StudioDocument.SiteFileFailure) return error.getMessage();
     if (error instanceof AccessDeniedException)
       return "Restore write permission for the file or its folder.";
     if (error instanceof NoSuchFileException)

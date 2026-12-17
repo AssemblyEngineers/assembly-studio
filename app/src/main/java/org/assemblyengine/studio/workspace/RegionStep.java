@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -214,7 +216,7 @@ final class RegionStep implements WizardStep {
   }
 
   /// The region the fields hold, or null with the reasons it is not one.
-  private SiteState.Region read(java.util.List<String> found) {
+  private SiteState.Region read(List<String> found) {
     var numbers = new long[4];
     var labels = new String[] {"chunk x", "chunk z", "chunks along x", "chunks along z"};
     var fields = new JTextField[] {x, z, countX, countZ};
@@ -257,7 +259,7 @@ final class RegionStep implements WizardStep {
     }
     journey.saved.put(text, region);
     // Names stay in the order they were saved.
-    var ordered = new java.util.LinkedHashMap<>(journey.saved);
+    var ordered = new LinkedHashMap<>(journey.saved);
     journey.memory.update(state -> state.withRegions(ordered));
     saveNote.setText("");
     refreshNames();

@@ -97,7 +97,7 @@ final class SiteActionsSurfaceTest {
           list.getCellRenderer()
               .getListCellRendererComponent(list, list.getSelectedValue(), 0, false, false);
       assertTrue(
-          labels((java.awt.Container) rendered).stream()
+          labels((Container) rendered).stream()
               .anyMatch(label -> "No run profile.".equals(label.getText())));
       invoke(search, "choose");
     });
@@ -259,11 +259,11 @@ final class SiteActionsSurfaceTest {
         offeredBuiltIns(), list(palette(context, new QuickPicker.Recents(5))).getModel().getSize());
   }
 
-  private static List<JLabel> labels(java.awt.Container root) {
+  private static List<JLabel> labels(Container root) {
     var found = new ArrayList<JLabel>();
     for (var child : root.getComponents()) {
       if (child instanceof JLabel label) found.add(label);
-      if (child instanceof java.awt.Container nested) found.addAll(labels(nested));
+      if (child instanceof Container nested) found.addAll(labels(nested));
     }
     return found;
   }

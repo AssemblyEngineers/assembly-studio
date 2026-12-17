@@ -1,18 +1,21 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.JToggleButton;
+import javax.swing.SwingConstants;
 import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.agent.AgentToolText.Kind;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.AgentThread.CallRow;
 
 /// One run of the agent's tool calls between two things it said, shown as a single summary line.
@@ -24,20 +27,20 @@ import org.assemblyengine.studio.workspace.AgentThread.CallRow;
 final class AgentActivity extends StudioPanel {
   private final List<CallRow> calls = new ArrayList<>();
   private final JToggleButton toggle = Buttons.quietToggle("", Buttons.Height.COMPACT);
-  private final Supplier<java.nio.file.Path> site;
+  private final Supplier<Path> site;
 
-  AgentActivity(Supplier<java.nio.file.Path> site) {
+  AgentActivity(Supplier<Path> site) {
     super(new BorderLayout());
     this.site = site;
     setOpaque(false);
     setName("agentActivity");
     toggle.setName("agentActivityToggle");
-    toggle.setHorizontalAlignment(javax.swing.SwingConstants.LEADING);
+    toggle.setHorizontalAlignment(SwingConstants.LEADING);
     toggle.setIcon(Icons.get("chevron-right"));
     toggle.setSelectedIcon(Icons.get("chevron-down"));
     toggle.setToolTipText("Show or hide the tool calls");
     toggle.addActionListener(event -> refresh());
-    setBorder(org.assemblyengine.studio.ui.Ui.pad(0, 0, StudioTheme.px("space-4"), 0));
+    setBorder(Ui.pad(0, 0, StudioTheme.px("space-4"), 0));
     add(toggle, BorderLayout.WEST);
   }
 

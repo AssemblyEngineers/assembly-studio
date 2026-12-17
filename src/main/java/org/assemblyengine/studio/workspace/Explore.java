@@ -12,6 +12,7 @@ import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -308,7 +309,7 @@ final class Explore extends StudioPanel {
 
   private List<Entry> collectEntries() {
     var contributed = new ArrayList<Entry>();
-    var seen = new java.util.HashSet<String>();
+    var seen = new HashSet<String>();
     var groups = new LinkedHashMap<String, String>();
     var toolbar = owner.workspaceToolbar();
     if (toolbar != null)

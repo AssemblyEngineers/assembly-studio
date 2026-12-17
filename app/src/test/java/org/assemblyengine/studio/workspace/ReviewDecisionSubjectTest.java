@@ -15,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,8 +24,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JProgressBar;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -202,7 +207,7 @@ class ReviewDecisionSubjectTest {
     openSource(PLATFORM);
     var typing = "# Typed after keeping\n";
     typeAtEnd(typing);
-    var sheets = new java.util.concurrent.LinkedBlockingQueue<DialogScaffold>();
+    var sheets = new LinkedBlockingQueue<DialogScaffold>();
     SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheets::add));
 
     run("proposal.undo-accept");
@@ -319,10 +324,8 @@ class ReviewDecisionSubjectTest {
 
   private void assertProgress(int decided, int files) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var count =
-          assertInstanceOf(javax.swing.JLabel.class, named(review.pane(), "agentDecidedCount"));
-      var bar =
-          assertInstanceOf(javax.swing.JProgressBar.class, named(review.pane(), "agentProgress"));
+      var count = assertInstanceOf(JLabel.class, named(review.pane(), "agentDecidedCount"));
+      var bar = assertInstanceOf(JProgressBar.class, named(review.pane(), "agentProgress"));
       var said = decided + " of " + files + " files decided";
       assertEquals(decided + " of " + files + " decided", count.getText());
       assertTrue(count.isVisible() && bar.isVisible());
@@ -498,10 +501,10 @@ class ReviewDecisionSubjectTest {
     return text.toString();
   }
 
-  private static void labels(java.awt.Component root, StringBuilder text) {
-    if (root instanceof javax.swing.JLabel label && label.getText() != null)
+  private static void labels(Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null)
       text.append(label.getText()).append(" | ");
-    if (root instanceof java.awt.Container container)
+    if (root instanceof Container container)
       for (var child : container.getComponents()) labels(child, text);
   }
 

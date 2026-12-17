@@ -13,29 +13,40 @@ import java.awt.Dimension;
 import java.awt.Point;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.assemblyengine.studio.contracts.ServerKey;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ServerConfigurationPanelTest {
   @TempDir Path temporary;
 
-  @org.junit.jupiter.api.BeforeEach
+  @BeforeEach
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
   }
@@ -85,9 +96,7 @@ class ServerConfigurationPanelTest {
       list(panel.get()).setSelectedIndex(1);
       assertTrue(button(panel.get(), "Remember").isEnabled());
       button(panel.get(), "Load").doClick();
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
     });
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
@@ -102,9 +111,7 @@ class ServerConfigurationPanelTest {
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertNull(list(panel.get()).getSelectedValue());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(file.toString());
       button(panel.get(), "Load").doClick();
     });
@@ -118,9 +125,7 @@ class ServerConfigurationPanelTest {
             .contains("no longer"));
     SwingUtilities.invokeAndWait(() -> {
       assertNull(list(panel.get()).getSelectedValue());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       list(panel.get()).setSelectedIndex(0);
     });
     Files.delete(file);
@@ -132,14 +137,10 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertNull(list(panel.get()).getSelectedValue());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       panel.get().close();
     });
   }
@@ -164,9 +165,7 @@ class ServerConfigurationPanelTest {
       assertTrue(details.contains("25565"));
       assertTrue(details.contains("/site"));
       assertFalse(details.contains("secret-token"));
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(temporary.resolve("other").toString());
       assertEquals(0, list(panel.get()).getModel().getSize());
       assertTrue(((JTextArea) find(panel.get(), "serverConfigurationDetails")).getText().isEmpty());
@@ -198,8 +197,7 @@ class ServerConfigurationPanelTest {
                 }
                 throw new IOException("secret");
               },
-              new org.assemblyengine.studio.settings.StudioPreferences.ServerSelection(
-                  temporary.resolve("old"), "old")));
+              new StudioPreferences.ServerSelection(temporary.resolve("old"), "old")));
       field(panel.get()).setText(file.toString());
       button(panel.get(), "Load").doClick();
     });
@@ -235,7 +233,7 @@ class ServerConfigurationPanelTest {
         file,
         "{\"alpha\":{\"key\":\"secret\",\"port\":1,\"sandbox\":false,\"sites\":[\"/site\"]}}");
     var fail = new AtomicBoolean(true);
-    var used = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var used = new CopyOnWriteArrayList<String>();
     // The file's one server lists /site.
     var openSite = new AtomicReference<>(Path.of("/site"));
     var panel = new AtomicReference<ServerConfigurationPanel>();
@@ -267,11 +265,11 @@ class ServerConfigurationPanelTest {
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
             .contains("couldn’t save"));
-    assertEquals(java.util.List.of(), used);
+    assertEquals(List.of(), used);
     fail.set(false);
     SwingUtilities.invokeAndWait(() -> button(panel.get(), "Remember").doClick());
     waitFor(() -> !used.isEmpty());
-    assertEquals(java.util.List.of(file.toRealPath() + " alpha"), used);
+    assertEquals(List.of(file.toRealPath() + " alpha"), used);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           "This site now uses alpha. It is also the default for sites that remember no server."
@@ -290,9 +288,7 @@ class ServerConfigurationPanelTest {
     Files.writeString(
         file,
         "{\"alpha\":{\"key\":\"secret\",\"port\":1,\"sandbox\":false,\"sites\":[\"/site\"]}}");
-    var answers =
-        new java.util.concurrent.CopyOnWriteArrayList<
-            java.util.function.Consumer<SiteServerChoice.Outcome>>();
+    var answers = new CopyOnWriteArrayList<Consumer<SiteServerChoice.Outcome>>();
     var panel = new AtomicReference<ServerConfigurationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(new ServerConfigurationPanel(ServerConfiguration::read, (path, name) -> {}, null));
@@ -374,8 +370,8 @@ class ServerConfigurationPanelTest {
     Files.writeString(
         file,
         "{\"alpha\":{\"key\":\"secret\",\"port\":1,\"sandbox\":false,\"sites\":[\"/site\"]}}");
-    var saved = new java.util.concurrent.CopyOnWriteArrayList<String>();
-    var used = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var saved = new CopyOnWriteArrayList<String>();
+    var used = new CopyOnWriteArrayList<String>();
     var panel = new AtomicReference<ServerConfigurationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(
@@ -405,8 +401,8 @@ class ServerConfigurationPanelTest {
       panel.get().close();
     });
     // Studio's own default is still saved; only the open site is left alone.
-    assertEquals(java.util.List.of("alpha"), saved);
-    assertEquals(java.util.List.of(), used);
+    assertEquals(List.of("alpha"), saved);
+    assertEquals(List.of(), used);
   }
 
   // ---- what a command form sends here to be put right ----
@@ -419,15 +415,15 @@ class ServerConfigurationPanelTest {
     try {
       return temporary.toRealPath().resolve("site");
     } catch (IOException failure) {
-      throw new java.io.UncheckedIOException(failure);
+      throw new UncheckedIOException(failure);
     }
   }
 
   /// What the open site was offered, as `file server`.
-  private final java.util.List<String> taken = new java.util.concurrent.CopyOnWriteArrayList<>();
+  private final List<String> taken = new CopyOnWriteArrayList<>();
 
   /// A panel whose edits are confirmed as a person would, adding a server called `added`.
-  private ServerConfigurationPanel recovering(java.util.List<String> edits) throws Exception {
+  private ServerConfigurationPanel recovering(List<String> edits) throws Exception {
     var panel = new AtomicReference<ServerConfigurationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(new ServerConfigurationPanel(ServerConfiguration::read, (path, name) -> {}, null));
@@ -449,15 +445,11 @@ class ServerConfigurationPanelTest {
                       ? file.addSite(selected.name(), newSite)
                       : file.add(
                           new ServerConfiguration.Server(
-                              "added",
-                              25575,
-                              true,
-                              java.util.List.of(newSite),
-                              new org.assemblyengine.studio.contracts.ServerKey("YWRkZWQ=")));
+                              "added", 25575, true, List.of(newSite), new ServerKey("YWRkZWQ=")));
               assertTrue(plan.valid(), plan.problems().toString());
               plan.write();
             } catch (IOException failure) {
-              throw new java.io.UncheckedIOException(failure);
+              throw new UncheckedIOException(failure);
             }
             written.run();
             return null;
@@ -466,7 +458,7 @@ class ServerConfigurationPanelTest {
     return panel.get();
   }
 
-  private static java.util.List<String> names(Path file) throws Exception {
+  private static List<String> names(Path file) throws Exception {
     return ServerConfiguration.read(file).servers().stream()
         .map(ServerConfiguration.Server::name)
         .sorted()
@@ -491,12 +483,12 @@ class ServerConfigurationPanelTest {
   void addingAServerToAFileThatLostOneKeepsTheServersItStillHas() throws Exception {
     Path file = temporary.toRealPath().resolve("servers.json");
     Files.writeString(file, OTHER);
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
     recover(panel, file, ServerChoices.Trouble.SERVER_GONE, null);
     waitFor(() -> list(panel).getModel().getSize() == 2);
-    assertEquals(java.util.List.of("ADD_SERVER " + file + " " + site()), edits);
-    assertEquals(java.util.List.of("added", "other"), names(file));
+    assertEquals(List.of("ADD_SERVER " + file + " " + site()), edits);
+    assertEquals(List.of("added", "other"), names(file));
     SwingUtilities.invokeAndWait(panel::close);
   }
 
@@ -510,14 +502,14 @@ class ServerConfigurationPanelTest {
     var blocked = ServerChoices.initial(site, null, before);
     assertEquals(ServerChoices.Trouble.SERVER_GONE, blocked.problem().kind());
 
-    var panel = recovering(new java.util.concurrent.CopyOnWriteArrayList<>());
+    var panel = recovering(new CopyOnWriteArrayList<>());
     SwingUtilities.invokeAndWait(() ->
         panel.recover(
             new ServerInputs.Recovery(blocked.configuration(), blocked.problem().kind()),
             site,
             null));
     waitFor(() -> !taken.isEmpty());
-    assertEquals(java.util.List.of(file + " added"), taken);
+    assertEquals(List.of(file + " added"), taken);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("This site now uses added. Open the command again to continue.", status(panel));
       assertEquals("added", list(panel).getSelectedValue() == null ? null : selected(panel));
@@ -536,11 +528,11 @@ class ServerConfigurationPanelTest {
   @Test
   void addingAServerWhereTheFileUsedToBeMakesItThereWhileTheFolderRemains() throws Exception {
     Path gone = temporary.toRealPath().resolve("servers.json");
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
     recover(panel, gone, ServerChoices.Trouble.FILE_GONE, null);
     waitFor(() -> list(panel).getModel().getSize() == 1);
-    assertEquals(java.util.List.of("added"), names(gone));
+    assertEquals(List.of("added"), names(gone));
     SwingUtilities.invokeAndWait(panel::close);
   }
 
@@ -550,11 +542,11 @@ class ServerConfigurationPanelTest {
     Path site = Files.createDirectory(root.resolve("site"));
     Path folder = Files.createDirectory(root.resolve("config"));
     Files.writeString(folder.resolve("servers.json"), OTHER);
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
     recover(panel, null, ServerChoices.Trouble.NO_FILE, folder);
     waitFor(() -> list(panel).getModel().getSize() == 2);
-    assertEquals(java.util.List.of("added", "other"), names(folder.resolve("servers.json")));
+    assertEquals(List.of("added", "other"), names(folder.resolve("servers.json")));
     SwingUtilities.invokeAndWait(panel::close);
 
     // With no folder of Studio's to use, nothing is made, least of all in the site.
@@ -573,7 +565,7 @@ class ServerConfigurationPanelTest {
     Path site = Files.createDirectories(site());
     Path inside = site.resolve("servers.json");
     Path folder = Files.createDirectories(temporary.toRealPath().resolve("studio"));
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var rule = " A servers file holds keys and must not be in a site folder.";
     // The window is not one site's, so the site is named.
     var refusal =
@@ -594,13 +586,12 @@ class ServerConfigurationPanelTest {
     recover(panel, inside, ServerChoices.Trouble.FILE_GONE, folder);
     waitFor(() -> list(panel).getModel().getSize() == 1);
     assertFalse(Files.exists(inside));
-    assertEquals(
-        java.util.List.of("ADD_SERVER " + folder.resolve("servers.json") + " " + site), edits);
+    assertEquals(List.of("ADD_SERVER " + folder.resolve("servers.json") + " " + site), edits);
 
     // One that is there is not read, whether a form asks or the person types its path.
     Files.writeString(inside, OTHER);
     for (var trouble :
-        java.util.List.of(ServerChoices.Trouble.NOT_LISTED, ServerChoices.Trouble.UNREADABLE)) {
+        List.of(ServerChoices.Trouble.NOT_LISTED, ServerChoices.Trouble.UNREADABLE)) {
       recover(panel, inside, trouble, folder);
       waitFor(() -> refusal.equals(status(panel)));
       assertEquals(0, list(panel).getModel().getSize());
@@ -635,18 +626,18 @@ class ServerConfigurationPanelTest {
   void addingTheSiteSelectsTheOnlyServerAndWaitsForThePerson() throws Exception {
     Path file = temporary.toRealPath().resolve("servers.json");
     Files.writeString(file, OTHER);
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
     recover(panel, file, ServerChoices.Trouble.NOT_LISTED, null);
     waitFor(() -> list(panel).getSelectedIndex() == 0);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Select a server, then choose Add site.", status(panel));
-      assertEquals(java.util.List.of(), edits);
+      assertEquals(List.of(), edits);
       button(panel, "AddSite").doClick();
     });
-    assertEquals(java.util.List.of("ADD_SITE " + file + " " + site()), edits);
+    assertEquals(List.of("ADD_SITE " + file + " " + site()), edits);
     waitFor(() -> !taken.isEmpty());
-    assertEquals(java.util.List.of(file + " other"), taken);
+    assertEquals(List.of(file + " other"), taken);
     assertTrue(ServerConfiguration.read(file).servers().get(0).sites().contains(site().toString()));
     SwingUtilities.invokeAndWait(panel::close);
   }
@@ -655,14 +646,14 @@ class ServerConfigurationPanelTest {
   void aFileAFormCouldNotReadIsLoadedHereToShowWhy() throws Exception {
     Path file = temporary.toRealPath().resolve("servers.json");
     Files.writeString(file, "not json");
-    var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var edits = new CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
     recover(panel, file, ServerChoices.Trouble.UNREADABLE, null);
     waitFor(() -> find(panel, "serverConfigurationReadDetails") != null);
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(status(panel).startsWith("Studio couldn’t load the servers file."));
       assertEquals(file.toString(), field(panel).getText());
-      assertEquals(java.util.List.of(), edits);
+      assertEquals(List.of(), edits);
       panel.close();
     });
   }
@@ -686,13 +677,9 @@ class ServerConfigurationPanelTest {
                   }
                 }
                 return new ServerConfiguration(
-                    java.util.List.of(
+                    List.of(
                         new ServerConfiguration.Server(
-                            "late",
-                            1,
-                            true,
-                            java.util.List.of("/site"),
-                            new org.assemblyengine.studio.contracts.ServerKey("k"))));
+                            "late", 1, true, List.of("/site"), new ServerKey("k"))));
               },
               null,
               null));
@@ -715,13 +702,10 @@ class ServerConfigurationPanelTest {
           new ServerConfigurationPanel(
               ServerConfiguration::read,
               (path, name) -> {},
-              new org.assemblyengine.studio.settings.StudioPreferences.ServerSelection(
-                  empty, "old")));
+              new StudioPreferences.ServerSelection(empty, "old")));
       assertEquals(empty.toString(), field(panel.get()).getText());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       assertSame(button(panel.get(), "Load"), panel.get().defaultButton());
       assertFalse(list(panel.get()).getParent().getParent().getParent().isVisible());
       assertTrue(
@@ -745,8 +729,7 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(button(panel.get(), "Load").isEnabled());
       assertEquals("Retry", button(panel.get(), "Load").getText());
-      var details =
-          (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationReadDetails");
+      var details = (AbstractButton) find(panel.get(), "serverConfigurationReadDetails");
       assertFalse(details.isSelected());
       details.doClick();
       assertTrue(
@@ -763,9 +746,7 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Load", button(panel.get(), "Load").getText());
       assertNull(find(panel.get(), "serverConfigurationReadDetails"));
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
       panel.get().close();
     });
   }
@@ -780,10 +761,9 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       panel.set(new ServerConfigurationPanel(null));
       field(panel.get()).setText(file.toString());
-      for (var name : java.util.List.of("AddServer", "EditServer", "AddSite"))
+      for (var name : List.of("AddServer", "EditServer", "AddSite"))
         assertTrue(
-            org.assemblyengine.studio.ui.Buttons.isBlocked(
-                (javax.swing.AbstractButton) find(panel.get(), "serverConfiguration" + name)),
+            Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfiguration" + name)),
             name);
       panel.get().edit(ServerEditPanel.Mode.EDIT_SERVER);
       assertEquals(
@@ -795,11 +775,9 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(find(panel.get(), "serverConfigurationAddServer").isEnabled());
       assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationEditServer")));
+          Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfigurationEditServer")));
       assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationAddSite")));
+          Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfigurationAddSite")));
       panel.get().edit(ServerEditPanel.Mode.ADD_SITE);
       assertEquals(
           "Select a server first.",
@@ -809,8 +787,7 @@ class ServerConfigurationPanelTest {
       assertTrue(find(panel.get(), "serverConfigurationAddSite").isEnabled());
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationAddServer")));
+          Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfigurationAddServer")));
       panel.get().close();
     });
     assertEquals(
@@ -837,7 +814,7 @@ class ServerConfigurationPanelTest {
             new ServerConfigurationPanel(
                 ServerConfiguration::read,
                 (path, name) -> {},
-                new org.assemblyengine.studio.settings.StudioPreferences.ServerSelection(
+                new StudioPreferences.ServerSelection(
                     temporary.resolve("long-directory/".repeat(20)), "saved")));
         field(panel.get()).setText(file.toString());
         button(panel.get(), "Load").doClick();
@@ -859,7 +836,7 @@ class ServerConfigurationPanelTest {
             ((JTextArea) find(panel.get(), "serverConfigurationDetails"))
                 .getText()
                 .contains(longSite));
-        for (String name : java.util.List.of("Boundary", "Saved", "Status", "Details")) {
+        for (String name : List.of("Boundary", "Saved", "Status", "Details")) {
           var text = (JTextArea) find(panel.get(), "serverConfiguration" + name);
           assertFalse(text.isEditable());
           assertEquals(0, text.getCaret().getBlinkRate(), name + " shows no caret");
@@ -895,9 +872,7 @@ class ServerConfigurationPanelTest {
         file,
         "{\"alpha\":{\"key\":\"secret\",\"port\":1,\"sandbox\":false,\"sites\":[\"/site\"]}}");
     for (Theme theme : Theme.values()) {
-      var answers =
-          new java.util.concurrent.CopyOnWriteArrayList<
-              java.util.function.Consumer<SiteServerChoice.Outcome>>();
+      var answers = new CopyOnWriteArrayList<Consumer<SiteServerChoice.Outcome>>();
       var panel = new AtomicReference<ServerConfigurationPanel>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
@@ -907,7 +882,7 @@ class ServerConfigurationPanelTest {
         panel.get().inspect(file);
       });
       waitFor(() -> list(panel.get()).getModel().getSize() == 1);
-      var states = new java.util.LinkedHashMap<String, SiteServerChoice.Outcome>();
+      var states = new LinkedHashMap<String, SiteServerChoice.Outcome>();
       states.put("checking", null);
       states.put("in-site", SiteServerChoice.Outcome.IN_SITE);
       states.put("not-checked", SiteServerChoice.Outcome.NOT_CHECKED);
@@ -955,7 +930,7 @@ class ServerConfigurationPanelTest {
     assertTrue(point.y + child.getHeight() <= root.getHeight());
   }
 
-  private static void waitFor(java.util.function.BooleanSupplier condition) throws Exception {
+  private static void waitFor(BooleanSupplier condition) throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     while (System.nanoTime() < deadline) {
       var ready = new AtomicBoolean();

@@ -5,6 +5,7 @@ import java.awt.Container;
 import java.awt.event.KeyEvent;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -209,7 +210,7 @@ final class CommandPickers {
 
   static JComboBox<String> editableChoices(JTextField field, List<String> values) {
     String current = field.getText();
-    var options = new java.util.ArrayList<>(values);
+    var options = new ArrayList<>(values);
     if (!current.isBlank() && !options.contains(current)) options.add(current);
     @SuppressWarnings("unchecked")
     var existing = (JComboBox<String>) field.getClientProperty("commandPicker");

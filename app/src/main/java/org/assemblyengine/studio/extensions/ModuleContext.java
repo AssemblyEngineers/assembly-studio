@@ -19,6 +19,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -605,8 +606,7 @@ public final class ModuleContext implements StudioContext {
                       componentId,
                       "tool availability",
                       tool.unavailableReason()::get,
-                      () ->
-                          java.util.Optional.of("Studio couldn’t tell if this tool is available.")),
+                      () -> Optional.of("Studio couldn’t tell if this tool is available.")),
               tool.editsDesign(),
               tool.resultLabel());
       var registration =
@@ -882,13 +882,13 @@ public final class ModuleContext implements StudioContext {
   /// Returns overlay suppliers keyed by their module-local IDs. Invoke suppliers on the EDT.
   public Map<String, Supplier<Viewport.Overlay>> overlays() {
     requireEdt();
-    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(overlays));
+    return Collections.unmodifiableMap(new LinkedHashMap<>(overlays));
   }
 
   /// Returns profile sources keyed by their module-local IDs, in registration order.
   public Map<String, ProfileSource> profiles() {
     requireEdt();
-    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
+    return Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
   }
 
   /// Follows live contribution changes, including context close. The host removes its listener
@@ -1119,7 +1119,7 @@ public final class ModuleContext implements StudioContext {
   }
 
   private <T> Registration follow(
-      Consumer<T> callback, java.util.function.Function<Consumer<T>, Registration> subscribe) {
+      Consumer<T> callback, Function<Consumer<T>, Registration> subscribe) {
     var registration = new ListenerRegistration<>(Objects.requireNonNull(callback));
     try {
       var upstream = Objects.requireNonNull(subscribe.apply(registration::accept));
@@ -1368,7 +1368,7 @@ public final class ModuleContext implements StudioContext {
     }
 
     @Override
-    public java.util.Optional<String> unavailableReason() {
+    public Optional<String> unavailableReason() {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
       return source.unavailableReason();

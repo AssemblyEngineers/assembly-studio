@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -182,7 +183,7 @@ class PlanWorldTest {
             + "\",\"server\":\"sandbox\",\"state\":\"prepared\"}");
     var read = SiteArtifacts.read(site).receipts();
     assertEquals(2, read.size());
-    var ticks = new java.util.HashMap<String, Long>();
+    var ticks = new HashMap<String, Long>();
     for (var one : read) ticks.put(one.id(), one.changedTick());
     assertEquals(2_579_397L, ticks.get("r-000000000002"));
     assertEquals(Long.MAX_VALUE, ticks.get("r-000000000003"));

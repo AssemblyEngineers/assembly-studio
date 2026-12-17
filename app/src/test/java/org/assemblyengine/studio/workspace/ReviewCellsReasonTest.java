@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeoutException;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
@@ -51,8 +55,7 @@ class ReviewCellsReasonTest {
     var unread = CheckpointReview.unread(new IOException("Why.", NO_DESIGN));
     assertEquals("Why.", unread.reason());
     assertEquals(
-        "ae/scene/designCells: Invalid params (code -32602)\n"
-            + org.assemblyengine.studio.json.Json.encode(NO_DESIGN.data()),
+        "ae/scene/designCells: Invalid params (code -32602)\n" + Json.encode(NO_DESIGN.data()),
         unread.detail());
     var plain = CheckpointReview.unread(new IOException("Not checked yet."));
     assertEquals("", plain.detail(), "a reason with nothing behind it has no Details");
@@ -123,8 +126,8 @@ class ReviewCellsReasonTest {
         "a running check is not a stopped one");
   }
 
-  private static org.assemblyengine.studio.lsp.LanguageServer.CheckStop stop(String reason) {
-    return new org.assemblyengine.studio.lsp.LanguageServer.CheckStop(
+  private static LanguageServer.CheckStop stop(String reason) {
+    return new LanguageServer.CheckStop(
         "It stopped.", reason, "exited".equals(reason) || "resource".equals(reason));
   }
 
@@ -132,7 +135,7 @@ class ReviewCellsReasonTest {
   /// unchecked and gives the stop's own sentence, which already names what checks them again.
   @Test
   void aCheckThatStoppedAfterTheInputsChangedSaysTheFilesAreUncheckedAndWhy() {
-    for (var reason : java.util.Arrays.asList("exited", "time_limit", "overflow", "resource", null))
+    for (var reason : Arrays.asList("exited", "time_limit", "overflow", "resource", null))
       assertEquals(
           "The proposed files are not checked with the world snapshot and block list chosen now."
               + " It stopped.",
@@ -151,10 +154,10 @@ class ReviewCellsReasonTest {
   /// The line names a step only where its button is shown, and the button is the step it names.
   @Test
   void theStepBesideAStoppedCheckIsTheOneItsLineNames() {
-    for (var reason : java.util.List.of("exited", "resource"))
+    for (var reason : List.of("exited", "resource"))
       assertEquals(
           "language.retry-design-checks", check(false, false, true, 0, stop(reason)).action());
-    for (var reason : java.util.Arrays.asList("time_limit", "overflow", null))
+    for (var reason : Arrays.asList("time_limit", "overflow", null))
       assertEquals("language.restart", check(false, false, true, 0, stop(reason)).action(), reason);
     assertNull(check(true, false, true, 0, stop("exited")).action(), "a check is running");
     assertNull(check(false, true, true, 0, stop("exited")).action(), "the check is current");
@@ -194,7 +197,7 @@ class ReviewCellsReasonTest {
     var waiting = new ProposedFileCheck.EngineState(false, false, true, null);
     var stopped = new ProposedFileCheck.EngineState(false, false, true, stop("exited"));
     var complete = new ProposedFileCheck.EngineState(false, true, true, null);
-    for (var state : java.util.List.of(waiting, stopped, complete)) {
+    for (var state : List.of(waiting, stopped, complete)) {
       var check = ProposedFileCheck.evaluate(state, 2, 2, null);
       assertEquals(state == complete, check.cellsPending());
     }
@@ -210,26 +213,21 @@ class ReviewCellsReasonTest {
     var alsoBroken = finding("lib/names.ae", "error");
     var warned = finding("plots/west.ae", "warning");
     var planOnly =
-        new org.assemblyengine.studio.findings.Findings.Finding(
-            "Plan p-1", "error", "AE5000", null, null, "stopped", "p-1", null);
-    var all = java.util.List.of(changed, broken, warned, alsoBroken, planOnly);
+        new Findings.Finding("Plan p-1", "error", "AE5000", null, null, "stopped", "p-1", null);
+    var all = List.of(changed, broken, warned, alsoBroken, planOnly);
     assertEquals(
         3,
-        ProposedFileCheck.stoppingElsewhere(all, java.util.List.of(changed)),
+        ProposedFileCheck.stoppingElsewhere(all, List.of(changed)),
         "two in other files, and one of the site with no place in a file");
-    assertEquals(
-        0,
-        ProposedFileCheck.stoppingElsewhere(
-            java.util.List.of(changed), java.util.List.of(changed)));
-    assertEquals(4, ProposedFileCheck.stoppingElsewhere(all, java.util.List.of()));
+    assertEquals(0, ProposedFileCheck.stoppingElsewhere(List.of(changed), List.of(changed)));
+    assertEquals(4, ProposedFileCheck.stoppingElsewhere(all, List.of()));
   }
 
-  private static org.assemblyengine.studio.findings.Findings.Finding finding(
-      String file, String severity) {
+  private static Findings.Finding finding(String file, String severity) {
     var diagnostic =
-        new org.assemblyengine.studio.lsp.LanguageServer.Diagnostic(
+        new LanguageServer.Diagnostic(
             file, 1, 0, 3, severity.equals("error") ? 1 : 2, "AE4090", "x", "c", "m", null);
-    return new org.assemblyengine.studio.findings.Findings.Finding(
+    return new Findings.Finding(
         file, severity, "AE4090", null, null, "m", file + ":1:1", diagnostic);
   }
 }

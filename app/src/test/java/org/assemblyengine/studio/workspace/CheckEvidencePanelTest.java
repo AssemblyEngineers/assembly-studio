@@ -12,6 +12,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -22,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -30,6 +32,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
@@ -37,6 +40,7 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -45,7 +49,7 @@ class CheckEvidencePanelTest {
   @TempDir Path temporary;
 
   // Run alone, the class would otherwise build its forms before any theme gives them fonts.
-  @org.junit.jupiter.api.BeforeAll
+  @BeforeAll
   static void theme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
   }
@@ -345,7 +349,7 @@ class CheckEvidencePanelTest {
           assertTrue(
               end.getMaxY() <= boundary.getHeight() - boundary.getInsets().bottom,
               "boundary text is clipped");
-        } catch (javax.swing.text.BadLocationException e) {
+        } catch (BadLocationException e) {
           fail(e);
         }
         paint(panel.get(), "check-evidence-" + theme.id());
@@ -375,12 +379,12 @@ class CheckEvidencePanelTest {
       Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
       Files.createDirectories(output);
       ImageIO.write(image, "png", output.resolve(name + ".png").toFile());
-    } catch (java.io.IOException failure) {
+    } catch (IOException failure) {
       throw new AssertionError(failure);
     }
   }
 
-  private static void waitFor(java.util.function.BooleanSupplier condition) throws Exception {
+  private static void waitFor(BooleanSupplier condition) throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     while (System.nanoTime() < deadline) {
       var satisfied = new AtomicBoolean();
@@ -424,7 +428,7 @@ class CheckEvidencePanelTest {
 
   @Test
   void openingAnotherReceiptRespectsANewerChoiceInsideTheForm() throws Exception {
-    var defaults = CommandFixture.recorded(temporary, java.util.Map.of());
+    var defaults = CommandFixture.recorded(temporary, Map.of());
     SwingUtilities.invokeAndWait(() -> {
       var panel = new CheckEvidencePanel(temporary, () -> null, () -> {});
       try {

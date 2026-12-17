@@ -4,14 +4,17 @@ import java.awt.BorderLayout;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.ProfileSource;
@@ -166,8 +169,7 @@ final class ExtensionPresentation implements AutoCloseable {
       changes = context.onContributionsChanged(this::refresh);
       availability = context.onActionAvailabilityChanged(owner::refreshExtensionAvailability);
       profileRequests =
-          context.onProfileRequested(() ->
-              org.assemblyengine.studio.actions.MenuBars.dispatch(owner, "scene.mode-profile"));
+          context.onProfileRequested(() -> MenuBars.dispatch(owner, "scene.mode-profile"));
     }
 
     void refresh() {
@@ -318,7 +320,7 @@ final class ExtensionPresentation implements AutoCloseable {
       String action = paneActionId(componentId, pane.id());
       PaneRegion region;
       try {
-        region = PaneRegion.valueOf(pane.region().toUpperCase(java.util.Locale.ROOT));
+        region = PaneRegion.valueOf(pane.region().toUpperCase(Locale.ROOT));
       } catch (IllegalArgumentException invalid) {
         throw new ExtensionCalls.PaneProblem(
             "Studio couldn’t open a pane from " + extensionLabel + ".",
@@ -335,7 +337,7 @@ final class ExtensionPresentation implements AutoCloseable {
                       "Go to "
                           + (pane.title().isEmpty()
                               ? ""
-                              : pane.title().substring(0, 1).toLowerCase(java.util.Locale.ROOT)
+                              : pane.title().substring(0, 1).toLowerCase(Locale.ROOT)
                                   + pane.title().substring(1))
                           + " ("
                           + extensionLabel
@@ -441,7 +443,7 @@ final class ExtensionPresentation implements AutoCloseable {
   private static <T> void sync(
       Map<String, Mounted<T>> mounted,
       Map<String, T> requested,
-      java.util.function.BiFunction<String, T, Registration> register) {
+      BiFunction<String, T, Registration> register) {
     var iterator = mounted.entrySet().iterator();
     while (iterator.hasNext()) {
       var entry = iterator.next();

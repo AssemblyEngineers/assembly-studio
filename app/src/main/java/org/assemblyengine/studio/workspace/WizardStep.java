@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
@@ -112,7 +113,7 @@ interface WizardStep {
   static JPanel page(JComponent... parts) {
     var column = new StudioPanel();
     column.setOpaque(false);
-    column.setLayout(new javax.swing.BoxLayout(column, javax.swing.BoxLayout.Y_AXIS));
+    column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
     int ring = UIScale.scale(StudioTheme.px("stroke-focus"));
     for (var part : parts) {
       part.setAlignmentX(Component.LEFT_ALIGNMENT);

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.TreeMap;
 
 /// An executable, its working directory and its arguments.
 ///
@@ -58,8 +59,7 @@ public record Invocation(
     text.append("\nWorking directory: ").append(CommandSupport.quoted(directory.toString()));
     text.append("\nArguments:");
     for (String argument : arguments) text.append("\n").append(CommandSupport.quoted(argument));
-    if (engine != null)
-      text.append("\nEnvironment: ").append(new java.util.TreeMap<>(engine.environment()));
+    if (engine != null) text.append("\nEnvironment: ").append(new TreeMap<>(engine.environment()));
     return text.toString();
   }
 }

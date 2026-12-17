@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.text.NumberFormat;
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -34,6 +36,7 @@ import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeError;
@@ -41,8 +44,10 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -105,8 +110,7 @@ class StartFromServerTest {
     h.goTo(2);
     StartHarness.onEdt(() -> {
       var preview = h.find(JTextArea.class, "startInfoPreview");
-      var command =
-          (CommandBlock) javax.swing.SwingUtilities.getAncestorOfClass(CommandBlock.class, preview);
+      var command = (CommandBlock) SwingUtilities.getAncestorOfClass(CommandBlock.class, preview);
       command.copier(copied::set);
       command.copyButton().doClick();
       assertEquals(copied.get(), preview.getText().split("\n\n", 2)[0]);
@@ -120,7 +124,7 @@ class StartFromServerTest {
             .start();
     byte[] parsed = shell.getInputStream().readAllBytes();
     assertEquals(0, shell.waitFor(), "the copied command is valid shell syntax");
-    org.junit.jupiter.api.Assertions.assertArrayEquals(executed, parsed);
+    Assertions.assertArrayEquals(executed, parsed);
     assertTrue(new String(executed, StandardCharsets.UTF_8).startsWith(engine.executable() + "\0"));
   }
 
@@ -162,7 +166,7 @@ class StartFromServerTest {
     StartHarness.onEdt(() -> {
       var next = h.find(JButton.class, "startNext");
       assertTrue(next.isEnabled() && next.isFocusable(), "a keyboard user reaches it");
-      assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(next), "it does not act");
+      assertTrue(Buttons.isBlocked(next), "it does not act");
       assertEquals(reason, next.getAccessibleContext().getAccessibleDescription());
     });
     assertFalse(h.enabled("startNext"));
@@ -501,7 +505,7 @@ class StartFromServerTest {
   }
 
   private static List<String> items(JComboBox<String> combo) {
-    var items = new java.util.ArrayList<String>();
+    var items = new ArrayList<String>();
     for (int i = 0; i < combo.getItemCount(); i++) items.add(combo.getItemAt(i));
     return items;
   }
@@ -575,8 +579,8 @@ class StartFromServerTest {
     h.preferences.setSiteTrust(site, true);
 
     var engine = StandInServe.install(temp.resolve("serve"), temp, temp.resolve("received.jsonl"));
-    var foreground = java.util.concurrent.Executors.newSingleThreadExecutor();
-    var session = new org.assemblyengine.studio.lsp.LanguageServerSession();
+    var foreground = Executors.newSingleThreadExecutor();
+    var session = new LanguageServerSession();
     var startup =
         new LanguageStartup(
             site,
@@ -609,8 +613,7 @@ class StartFromServerTest {
     }
   }
 
-  private static boolean selected(
-      org.assemblyengine.studio.lsp.LanguageServerSession session, String snapshot) {
+  private static boolean selected(LanguageServerSession session, String snapshot) {
     return session
         .context()
         .map(
@@ -622,8 +625,7 @@ class StartFromServerTest {
     var path = site.resolve(file);
     Files.createDirectories(path.getParent());
     Files.writeString(path, "{}");
-    Files.setLastModifiedTime(
-        path, java.nio.file.attribute.FileTime.fromMillis(modifiedSeconds * 1000));
+    Files.setLastModifiedTime(path, FileTime.fromMillis(modifiedSeconds * 1000));
   }
 
   @Test
@@ -935,7 +937,7 @@ class StartFromServerTest {
       assertTrue(cancel.isVisible() && cancel.isEnabled() && cancel.isFocusable());
       assertEquals("Cancel archive check", cancel.getAccessibleContext().getAccessibleName());
       assertEquals("Checking replacement.zip…", h.shown("startAssetsStatus"));
-      assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(h.wizard.primaryButton()));
+      assertTrue(Buttons.isBlocked(h.wizard.primaryButton()));
       assertEquals(
           "Wait for the archive check to finish.",
           h.wizard.primaryButton().getAccessibleContext().getAccessibleDescription());

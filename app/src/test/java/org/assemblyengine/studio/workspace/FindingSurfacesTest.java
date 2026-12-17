@@ -12,13 +12,18 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
@@ -29,8 +34,11 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -317,7 +325,7 @@ class FindingSurfacesTest {
   void aBlockSiteAeCannotHoldOffersItsRepairInThePreviewAndTheInspector(Theme theme)
       throws Exception {
     try (var surface = new Surface(theme, "", false)) {
-      var asked = new java.util.ArrayList<String>();
+      var asked = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() ->
           surface.view.moveBlockAskForTest(
               (request, blocked, io, mover) -> asked.add(request.suggested())));
@@ -527,17 +535,16 @@ class FindingSurfacesTest {
       throws Exception {
     try (var surface = new Surface(theme, "", true)) {
       var rollback =
-          new org.assemblyengine.studio.artifacts.SiteArtifacts.Receipt(
+          new SiteArtifacts.Receipt(
               "r-000000000002",
               "p-93eac92c8fbfeb59",
               "rollback",
               "done",
               "sandbox",
-              java.time.Instant.parse("2026-12-11T05:46:00Z"),
+              Instant.parse("2026-12-11T05:46:00Z"),
               2_579_397L);
       var world =
-          new java.util.concurrent.atomic.AtomicReference<>(
-              new PlanHistory.World(PlanHistory.World.Kind.CHANGED, rollback));
+          new AtomicReference<>(new PlanHistory.World(PlanHistory.World.Kind.CHANGED, rollback));
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(world::get, () -> true);
         return null;
@@ -688,9 +695,7 @@ class FindingSurfacesTest {
   @Test
   void cellsInPlaceInASnapshotWhoseTickCantBeReadAreNotSaidToBeInPlace() throws Exception {
     try (var surface = new Surface(Theme.DARK, "", true)) {
-      var world =
-          new java.util.concurrent.atomic.AtomicReference<PlanHistory.World>(
-              PlanHistory.World.UNKNOWN);
+      var world = new AtomicReference<PlanHistory.World>(PlanHistory.World.UNKNOWN);
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(world::get, () -> true);
         return null;
@@ -787,8 +792,7 @@ class FindingSurfacesTest {
                   text.getAccessibleContext().getAccessibleName()));
 
       surface.language.context =
-          new org.assemblyengine.studio.lsp.LanguageContext(
-              1, new org.assemblyengine.studio.lsp.LanguageContext.Input(tile, "stored"), null);
+          new LanguageContext(1, new LanguageContext.Input(tile, "stored"), null);
       surface.language.fire();
       surface.await(() ->
           named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
@@ -829,9 +833,8 @@ class FindingSurfacesTest {
                 "The file cannot be read as the .ae language: unexpected_character.")));
   }
 
-  private static org.assemblyengine.studio.findings.Findings.Finding finding(
-      String cause, String message) {
-    return org.assemblyengine.studio.findings.Findings.fromDiagnostic(
+  private static Findings.Finding finding(String cause, String message) {
+    return Findings.fromDiagnostic(
         new Diagnostic("grade.ae", 0, 0, 1, 1, "AE1001", null, cause, message));
   }
 
@@ -982,10 +985,7 @@ class FindingSurfacesTest {
           "{\"dimension\":\"minecraft:overworld\",\"height\":384,\"min_y\":-64,\"tick\":100,"
               + "\"tiles\":[]}");
       language.context =
-          new org.assemblyengine.studio.lsp.LanguageContext(
-              1,
-              new org.assemblyengine.studio.lsp.LanguageContext.Input(SITE_SNAPSHOT, "stored"),
-              null);
+          new LanguageContext(1, new LanguageContext.Input(SITE_SNAPSHOT, "stored"), null);
       language.fire();
     }
 
@@ -1009,7 +1009,7 @@ class FindingSurfacesTest {
       } catch (InterruptedException failure) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(failure);
-      } catch (java.lang.reflect.InvocationTargetException failure) {
+      } catch (InvocationTargetException failure) {
         throw new IllegalStateException(failure.getCause());
       }
     }
@@ -1023,7 +1023,7 @@ class FindingSurfacesTest {
     volatile boolean checking;
     // Whether the last check is of the files as they are.
     volatile boolean current;
-    volatile org.assemblyengine.studio.lsp.LanguageContext context;
+    volatile LanguageContext context;
     volatile List<LanguageServer.Element> reportedElements;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     final LanguageServer server;
@@ -1055,7 +1055,7 @@ class FindingSurfacesTest {
                         case "designCurrent" -> current;
                         case "diagnostics" -> diagnostics;
                         case "outcomes" -> outcomes;
-                        case "context", "chosenContext" -> java.util.Optional.ofNullable(context);
+                        case "context", "chosenContext" -> Optional.ofNullable(context);
                         case "onChange" -> {
                           var listener = (Runnable) args[0];
                           listeners.add(listener);

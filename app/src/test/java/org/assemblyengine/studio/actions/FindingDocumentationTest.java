@@ -11,10 +11,12 @@ import java.awt.GraphicsEnvironment;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -34,7 +36,7 @@ final class FindingDocumentationTest {
 
   @Test
   void findingHelpExplainsVersionDifferencesAndOffersEngineSources() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     SwingUtilities.invokeAndWait(() -> panelRef.set(HelpDialogs.createFindingDocumentationPanel()));
     var panel = panelRef.get();
     var descriptions = findAll(panel, JTextArea.class);
@@ -71,7 +73,7 @@ final class FindingDocumentationTest {
 
   @Test
   void copyLinkFallsBackToSelectableExactUrlWhenClipboardIsUnavailable() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     SwingUtilities.invokeAndWait(() -> panelRef.set(HelpDialogs.createFindingDocumentationPanel()));
     var panel = panelRef.get();
     var copies =
@@ -118,7 +120,7 @@ final class FindingDocumentationTest {
   void browserFailureLeavesCopyableUrlAndRestoresTheOpenAction() throws Exception {
     var browserStarted = new CountDownLatch(1);
     var finishBrowser = new CountDownLatch(1);
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     var pendingState = new AtomicBoolean();
     SwingUtilities.invokeAndWait(() ->
         panelRef.set(
@@ -154,7 +156,7 @@ final class FindingDocumentationTest {
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
     for (var theme : Theme.values()) {
-      var imageRef = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
+      var imageRef = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var panel = HelpDialogs.createFindingDocumentationPanel();
@@ -176,7 +178,7 @@ final class FindingDocumentationTest {
   private static void awaitStatus(JLabel status, String expectedPart) throws Exception {
     var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
     while (System.nanoTime() < deadline) {
-      var current = new java.util.concurrent.atomic.AtomicReference<String>();
+      var current = new AtomicReference<String>();
       SwingUtilities.invokeAndWait(() -> current.set(status.getText()));
       if (current.get().contains(expectedPart)) return;
       Thread.sleep(10);
@@ -184,8 +186,8 @@ final class FindingDocumentationTest {
     throw new AssertionError("status did not contain: " + expectedPart);
   }
 
-  private static <T extends Component> java.util.List<T> findAll(Container root, Class<T> type) {
-    var matches = new java.util.ArrayList<T>();
+  private static <T extends Component> List<T> findAll(Container root, Class<T> type) {
+    var matches = new ArrayList<T>();
     if (type.isInstance(root)) matches.add(type.cast(root));
     for (var child : root.getComponents()) {
       if (child instanceof Container container) matches.addAll(findAll(container, type));

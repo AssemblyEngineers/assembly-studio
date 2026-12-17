@@ -28,6 +28,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.dnd.DnDConstants;
@@ -39,9 +40,11 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.beans.PropertyChangeListener;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -58,8 +61,10 @@ import javax.swing.JPopupMenu;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.Border;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
+import javax.xml.stream.XMLStreamException;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -108,7 +113,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   private final NewFloatingFrameListener frameListener = new FrameListener();
   private final DockingListener dockingListener = this::dockingChanged;
   private final MaximizeListener maximizeListener = this::maximizeChanged;
-  private final java.beans.PropertyChangeListener focusListener = event -> noteFocus();
+  private final PropertyChangeListener focusListener = event -> noteFocus();
   private String lastFocused;
   private JComponent focusedHeader;
   private Window window;
@@ -132,7 +137,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   private boolean released;
   private boolean disposed;
   private boolean unpinned;
-  private javax.swing.Timer refocusing;
+  private Timer refocusing;
   private long focusRequest;
   private Runnable arrangementChanged = () -> {};
   private boolean namingTabs;
@@ -342,7 +347,7 @@ final class DockingHost extends StudioPanel implements DockHost {
 
   /// The titles of the panes docked in a floating window, in registry order.
   private String paneTitles(JFrame frame) {
-    var titles = new java.util.ArrayList<String>();
+    var titles = new ArrayList<String>();
     for (var dockable : dockables) {
       if (Docking.isDocked(dockable) && SwingUtilities.getWindowAncestor(dockable) == frame) {
         titles.add(dockable.spec.title());
@@ -631,7 +636,7 @@ final class DockingHost extends StudioPanel implements DockHost {
     var tries = new int[1];
     // Only the latest move matters, so an earlier one stops asking.
     if (refocusing != null) refocusing.stop();
-    var timer = new javax.swing.Timer(REFOCUS_MILLIS, null);
+    var timer = new Timer(REFOCUS_MILLIS, null);
     refocusing = timer;
     timer.addActionListener(e -> {
       if (!dockables.contains(pane)) {
@@ -926,14 +931,14 @@ final class DockingHost extends StudioPanel implements DockHost {
     pane.putClientProperty(PaneResize.SAVE, commit);
     ui.getDivider()
         .addMouseListener(
-            new java.awt.event.MouseAdapter() {
+            new MouseAdapter() {
               @Override
-              public void mousePressed(java.awt.event.MouseEvent event) {
+              public void mousePressed(MouseEvent event) {
                 sizeRevision++;
               }
 
               @Override
-              public void mouseReleased(java.awt.event.MouseEvent event) {
+              public void mouseReleased(MouseEvent event) {
                 commit.run();
               }
             });
@@ -1356,7 +1361,7 @@ final class DockingHost extends StudioPanel implements DockHost {
       if (wrapper.getDockable() instanceof PaneDockable other && order.indexOf(other.spec) > at)
         later.add(wrapper);
     later.sort(
-        java.util.Comparator.comparingInt(
+        Comparator.comparingInt(
             wrapper -> order.indexOf(((PaneDockable) wrapper.getDockable()).spec)));
     for (var wrapper : later) {
       group.removePanel(wrapper);
@@ -1594,7 +1599,7 @@ final class DockingHost extends StudioPanel implements DockHost {
           .getLayoutPersistence()
           .saveLayoutToOutputStream(bytes, docking.getDockingState().getApplicationLayout());
       return new LayoutStore.Layout(bytes.toByteArray());
-    } catch (javax.xml.stream.XMLStreamException | RuntimeException failure) {
+    } catch (XMLStreamException | RuntimeException failure) {
       throw new IOException("Studio couldn’t capture this site’s layout.", failure);
     }
   }
@@ -1623,7 +1628,7 @@ final class DockingHost extends StudioPanel implements DockHost {
       columnChanged = true;
       updateColumn();
       nameTabsLater();
-    } catch (javax.xml.stream.XMLStreamException | RuntimeException failure) {
+    } catch (XMLStreamException | RuntimeException failure) {
       throw new IOException("Could not restore the saved layout.", failure);
     }
   }
@@ -1734,7 +1739,7 @@ final class DockingHost extends StudioPanel implements DockHost {
     }
 
     @Override
-    protected void paintChildren(java.awt.Graphics graphics) {
+    protected void paintChildren(Graphics graphics) {
       super.paintChildren(graphics);
       Tabs.paintFocusUnderline(this, graphics);
     }

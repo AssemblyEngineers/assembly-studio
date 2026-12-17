@@ -8,10 +8,12 @@ import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -23,9 +25,11 @@ import java.util.function.Function;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -35,12 +39,16 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.forms.ValueField;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -50,6 +58,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Popover;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
@@ -132,7 +141,7 @@ final class AllFindings {
       new JComboBox<>(new String[] {"Live and saved", "Live", "Saved"});
   // Narrows the rows by message, code, element, path or source. Next and Previous finding walk
   // what it leaves, so a builder fixing one kind of mistake is not sent to the others.
-  private final JTextField query = new org.assemblyengine.studio.forms.ValueField("", 14);
+  private final JTextField query = new ValueField("", 14);
   private final JButton reviewFixes = Buttons.secondary("Review fixes", Buttons.Height.COMPACT);
   private final JButton closeFixes = Buttons.quiet("Close fix review", Buttons.Height.COMPACT);
   private final JPanel fixActions = new StudioPanel(new CardLayout());
@@ -164,8 +173,8 @@ final class AllFindings {
   private final JPanel body;
   private final JScrollPane scroll;
   // In the drawer, an empty list says why it is empty instead of showing a blank box.
-  private final javax.swing.JLabel emptyTitle = new javax.swing.JLabel();
-  private final javax.swing.JLabel emptyMessage = new javax.swing.JLabel();
+  private final JLabel emptyTitle = new JLabel();
+  private final JLabel emptyMessage = new JLabel();
   private JComponent docBody;
   private final JComponent heading = Ui.heading("Findings");
 
@@ -274,16 +283,16 @@ final class AllFindings {
     query
         .getDocument()
         .addDocumentListener(
-            new javax.swing.event.DocumentListener() {
-              public void insertUpdate(javax.swing.event.DocumentEvent e) {
+            new DocumentListener() {
+              public void insertUpdate(DocumentEvent e) {
                 filterRows();
               }
 
-              public void removeUpdate(javax.swing.event.DocumentEvent e) {
+              public void removeUpdate(DocumentEvent e) {
                 filterRows();
               }
 
-              public void changedUpdate(javax.swing.event.DocumentEvent e) {
+              public void changedUpdate(DocumentEvent e) {
                 filterRows();
               }
             });
@@ -303,7 +312,7 @@ final class AllFindings {
         .put(
             "open-finding",
             new AbstractAction() {
-              public void actionPerformed(java.awt.event.ActionEvent e) {
+              public void actionPerformed(ActionEvent e) {
                 activate(list.getSelectedValue());
               }
             });
@@ -339,13 +348,13 @@ final class AllFindings {
     StudioTheme.fg(emptyMessage, "text-secondary");
     var empty = new StudioPanel();
     empty.setOpaque(false);
-    empty.setLayout(new javax.swing.BoxLayout(empty, javax.swing.BoxLayout.Y_AXIS));
+    empty.setLayout(new BoxLayout(empty, BoxLayout.Y_AXIS));
     empty.setBorder(Ui.pad(StudioTheme.px("space-4"), 0, 0, 0));
     empty.add(emptyTitle);
     empty.add(Box.createVerticalStrut(StudioTheme.px("space-2")));
     empty.add(emptyMessage);
     empty.setName("findingsEmpty");
-    var cards = new StudioPanel(new java.awt.CardLayout());
+    var cards = new StudioPanel(new CardLayout());
     cards.setOpaque(false);
     var parent = body.getParent();
     if (parent != null) {
@@ -409,7 +418,7 @@ final class AllFindings {
           case CommandReport.Render r -> "Earlier render";
           default -> "";
         };
-    List<org.assemblyengine.studio.contracts.EngineFinding> values =
+    List<EngineFinding> values =
         switch (report.observation()) {
           case CommandReport.Render r -> r.findings();
           case CommandReport.Check c when c.result() instanceof CheckEvents.NotChecked n ->
@@ -675,7 +684,7 @@ final class AllFindings {
       column = Ui.column(StudioTheme.px("space-6"), panel);
       var earlier = content.row().earlierNote();
       if (earlier != null) {
-        var note = org.assemblyengine.studio.ui.Prose.small(earlier, "text-secondary");
+        var note = Prose.small(earlier, "text-secondary");
         note.setName("findingEarlierNote");
         note.setAlignmentX(Component.LEFT_ALIGNMENT);
         column.add(note);
@@ -833,9 +842,9 @@ final class AllFindings {
 
   /// The words on the severity chips above the list, for tests.
   List<String> countChips() {
-    return java.util.Arrays.stream(counts.getComponents())
-        .filter(javax.swing.JLabel.class::isInstance)
-        .map(chip -> ((javax.swing.JLabel) chip).getText())
+    return Arrays.stream(counts.getComponents())
+        .filter(JLabel.class::isInstance)
+        .map(chip -> ((JLabel) chip).getText())
         .toList();
   }
 

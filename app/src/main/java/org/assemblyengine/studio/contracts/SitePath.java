@@ -9,7 +9,10 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.StringJoiner;
 
 /// Observes a site's files without following links and checks their identities around reads.
 public final class SitePath {
@@ -39,7 +42,7 @@ public final class SitePath {
   /// A site-relative path with `/` between its names, whatever the platform's separator. A name may
   /// hold a backslash on macOS, so it is never rewritten.
   public static String slashed(Path relative) {
-    var names = new java.util.StringJoiner("/");
+    var names = new StringJoiner("/");
     for (Path name : relative) names.add(name.toString());
     return names.toString();
   }
@@ -80,9 +83,8 @@ public final class SitePath {
   /// path cannot be a file and a directory. The message names both, as the engine's does.
   ///
   /// @param paths slash-separated paths of one store or one move, relative to the same directory
-  public static void requireNoFileDirectoryCollision(java.util.Collection<String> paths)
-      throws IOException {
-    var all = new java.util.HashSet<>(paths);
+  public static void requireNoFileDirectoryCollision(Collection<String> paths) throws IOException {
+    var all = new HashSet<>(paths);
     for (var path : all) {
       for (int slash = path.indexOf('/'); slash > 0; slash = path.indexOf('/', slash + 1)) {
         var parent = path.substring(0, slash);

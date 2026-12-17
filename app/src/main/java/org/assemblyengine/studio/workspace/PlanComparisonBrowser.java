@@ -7,15 +7,20 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.Box;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -82,7 +87,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   private final JButton swap = Buttons.secondary("Swap");
   private final JButton render = Buttons.secondary("Render…");
   private final JButton apply = Buttons.secondary("Review Apply…");
-  private final javax.swing.JLabel target = Ui.small("", "text-secondary");
+  private final JLabel target = Ui.small("", "text-secondary");
   private PlanRead destination;
   private String initialFrom, initialTo;
 
@@ -160,7 +165,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
                 StudioTheme.px("space-8"),
                 swap,
                 target,
-                javax.swing.Box.createHorizontalGlue(),
+                Box.createHorizontalGlue(),
                 render,
                 apply)));
     left.addActionListener(event -> selectionChanged());
@@ -366,7 +371,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   void refreshActions() {
-    for (var button : java.util.List.of(swap, render, apply)) {
+    for (var button : List.of(swap, render, apply)) {
       String reason = unavailable(button.getActionCommand());
       button.setVisible(backend != null);
       button.setEnabled(reason == null);
@@ -376,7 +381,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   void attachActions(ActionContext actions) {
-    this.actions = java.util.Objects.requireNonNull(actions);
+    this.actions = Objects.requireNonNull(actions);
     refreshActions();
     updateNext();
   }
@@ -668,10 +673,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   private record CompletedComparison(String text, String fingerprints) {}
 
-  private <T> void run(
-      java.util.concurrent.Callable<T> task,
-      java.util.function.Consumer<T> accept,
-      java.util.function.Consumer<Throwable> failed) {
+  private <T> void run(Callable<T> task, Consumer<T> accept, Consumer<Throwable> failed) {
     if (closed) return;
     cancel();
     long request = generation;

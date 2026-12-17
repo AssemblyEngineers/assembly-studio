@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Dimension;
+import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.ProcessRunner;
@@ -26,7 +28,7 @@ class RunSentenceTest {
   }
 
   private static ProcessRunner.Evidence evidence() {
-    return new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]);
+    return new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
   }
 
   @Test
@@ -111,7 +113,7 @@ class RunSentenceTest {
 
   @Test
   void screenshotsInEveryTheme() throws Exception {
-    var panes = new java.util.concurrent.atomic.AtomicReference<RunPane>();
+    var panes = new AtomicReference<RunPane>();
     SwingUtilities.invokeAndWait(() -> {
       var pane = new RunPane(log);
       var ok = log.start("Fetch snapshot", "ae --json fetch snapshot", null);

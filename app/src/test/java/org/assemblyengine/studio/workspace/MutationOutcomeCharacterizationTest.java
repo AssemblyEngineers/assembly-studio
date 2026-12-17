@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -14,13 +15,20 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.cli.Engine;
@@ -33,6 +41,7 @@ import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,8 +54,7 @@ class MutationOutcomeCharacterizationTest {
 
   @BeforeEach
   void installTheme() throws Exception {
-    SwingUtilities.invokeAndWait(
-        () -> StudioTheme.install(org.assemblyengine.studio.theme.Theme.DARK));
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
   }
 
   /// A finished command, as the panel shows it once the person opens the earlier runs.
@@ -147,8 +155,7 @@ class MutationOutcomeCharacterizationTest {
   private static void awaitRuns(MutationPanel panel, int count) throws Exception {
     SwingTestSignals.awaitState(
         () ->
-            ((javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory"))
-                    .getItemCount()
+            ((JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory")).getItemCount()
                 == count,
         "the history");
   }
@@ -156,7 +163,7 @@ class MutationOutcomeCharacterizationTest {
   private static Shown read(MutationPanel panel, MutationRuns.Run run) throws Exception {
     var shown = new AtomicReference<Shown>();
     SwingUtilities.invokeAndWait(() -> {
-      var history = (javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory");
+      var history = (JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory");
       history.setSelectedItem(run);
       var summary = (JTextComponent) ExtensionUiFixture.named(panel, "mutationSummary");
       var details = (JTextComponent) ExtensionUiFixture.named(panel, "mutationArguments");
@@ -183,9 +190,7 @@ class MutationOutcomeCharacterizationTest {
 
   private static ProcessRunner.Evidence cutOff(String stdout) {
     return new ProcessRunner.Evidence(
-        java.util.OptionalInt.empty(),
-        stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-        new byte[0]);
+        OptionalInt.empty(), stdout.getBytes(StandardCharsets.UTF_8), new byte[0]);
   }
 
   @Test
@@ -442,20 +447,17 @@ class MutationOutcomeCharacterizationTest {
               WorkspaceEngine.fixed(new Engine(exe)),
               MutationReview::capture));
       panel.get().onCompleted((operation, refresh, settlement) -> delivered.complete(operation));
-      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationConfiguration"))
+      ((JTextField) ExtensionUiFixture.named(panel.get(), "mutationConfiguration"))
           .setText(config.toString());
-      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationServer"))
-          .setText("sandbox");
-      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationArtifact"))
-          .setText(plan);
-      ((javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationReview")).doClick();
+      ((JTextField) ExtensionUiFixture.named(panel.get(), "mutationServer")).setText("sandbox");
+      ((JTextField) ExtensionUiFixture.named(panel.get(), "mutationArtifact")).setText(plan);
+      ((JButton) ExtensionUiFixture.named(panel.get(), "mutationReview")).doClick();
     });
-    var edit = (javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationEdit");
+    var edit = (JButton) ExtensionUiFixture.named(panel.get(), "mutationEdit");
     SwingTestSignals.awaitEnabled(edit);
     SwingUtilities.invokeAndWait(() -> {
-      ((javax.swing.JCheckBox) ExtensionUiFixture.named(panel.get(), "mutationAcknowledgement"))
-          .doClick();
-      ((javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationSubmit")).doClick();
+      ((JCheckBox) ExtensionUiFixture.named(panel.get(), "mutationAcknowledgement")).doClick();
+      ((JButton) ExtensionUiFixture.named(panel.get(), "mutationSubmit")).doClick();
       panel.get().close();
     });
     assertFalse(delivered.isDone());
@@ -471,7 +473,7 @@ class MutationOutcomeCharacterizationTest {
   /// The first command is refused at once. The second waits until the test lets it finish.
   private static MutationRuns refusedThenFinished(
       String plan, CountDownLatch started, CountDownLatch release) {
-    var count = new java.util.concurrent.atomic.AtomicInteger();
+    var count = new AtomicInteger();
     return MutationTestRuns.create(
         () ->
             new MutationRuns.Command() {
@@ -548,15 +550,13 @@ class MutationOutcomeCharacterizationTest {
       SwingUtilities.invokeAndWait(() -> {
         ExtensionUiFixture.named(panel.get(), "mutationHistory")
             .addPropertyChangeListener("model", event -> relisted.countDown());
-        ((javax.swing.AbstractButton)
-                ExtensionUiFixture.named(panel.get(), "mutationRefreshHistory"))
+        ((AbstractButton) ExtensionUiFixture.named(panel.get(), "mutationRefreshHistory"))
             .doClick(0);
       });
       assertTrue(relisted.await(10, TimeUnit.SECONDS), "The late result never reached the panel");
       var after = new AtomicReference<Shown>();
       SwingUtilities.invokeAndWait(() -> {
-        var history =
-            (javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
+        var history = (JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
         assertSame(one, history.getSelectedItem());
         assertSame(two, history.getItemAt(1));
         assertFalse(two.running());

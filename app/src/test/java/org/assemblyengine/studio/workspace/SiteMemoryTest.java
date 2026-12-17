@@ -4,14 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
@@ -57,7 +63,7 @@ class SiteMemoryTest {
     return SiteStateStore.open(root(), site0()).load();
   }
 
-  private void until(java.util.function.BooleanSupplier condition) throws Exception {
+  private void until(BooleanSupplier condition) throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
     while (!condition.getAsBoolean()) {
       if (System.nanoTime() > deadline) throw new AssertionError("The condition never held.");
@@ -220,7 +226,7 @@ class SiteMemoryTest {
     Thread.sleep(PAUSE * 5);
     onEventThread(() -> {});
     assertEquals(1, problems.size());
-    assertTrue(problems.getFirst() instanceof java.io.IOException);
+    assertTrue(problems.getFirst() instanceof IOException);
     Files.delete(root());
     choice.set("latest");
     onEventThread(retry.get());
@@ -236,13 +242,13 @@ class SiteMemoryTest {
     var memory = open();
     var logged = new CopyOnWriteArrayList<String>();
     var handler =
-        new java.util.logging.Handler() {
+        new Handler() {
           @Override
-          public void publish(java.util.logging.LogRecord record) {
+          public void publish(LogRecord record) {
             logged.add(
                 record.getMessage()
                     + " "
-                    + java.util.Arrays.toString(record.getParameters())
+                    + Arrays.toString(record.getParameters())
                     + " "
                     + record.getThrown());
           }
@@ -253,7 +259,7 @@ class SiteMemoryTest {
           @Override
           public void close() {}
         };
-    var logger = java.util.logging.Logger.getLogger(SiteMemory.class.getName());
+    var logger = Logger.getLogger(SiteMemory.class.getName());
     logger.addHandler(handler);
     try {
       var before = new AtomicReference<SiteState>();

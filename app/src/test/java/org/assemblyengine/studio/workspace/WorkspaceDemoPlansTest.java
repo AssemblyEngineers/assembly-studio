@@ -12,8 +12,13 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -29,6 +34,9 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -166,7 +174,7 @@ class WorkspaceDemoPlansTest {
             view.unavailableReason("go.newest-plan") == null
                 && view.unavailableReason("go.newest-receipt") == null);
         var pane = onEdt(() -> component(view, PlanPane.class));
-        for (var size : java.util.List.of(new Dimension(1440, 900), new Dimension(960, 640))) {
+        for (var size : List.of(new Dimension(1440, 900), new Dimension(960, 640))) {
           SwingUtilities.invokeAndWait(() -> {
             view.setSize(size);
             view.doLayout();
@@ -207,15 +215,13 @@ class WorkspaceDemoPlansTest {
   /// plan or a view it does not name.
   @Test
   void aFinishedRenderOfAnotherFormSaysOnlyThatItFinished() {
-    var other =
-        new org.assemblyengine.studio.cli.Invocation(
-            SITE.resolve("ae"), SITE, java.util.List.of("render", PLAN));
+    var other = new Invocation(SITE.resolve("ae"), SITE, List.of("render", PLAN));
     assertEquals(
         "Render finished. It shows in Render and under Renders in the Plan pane.",
-        FinishedPlans.renderSentence(java.util.List.of(other)));
+        FinishedPlans.renderSentence(List.of(other)));
     assertEquals(
         "Render finished: 2 views. They show in Render and under Renders in the Plan pane.",
-        FinishedPlans.renderSentence(java.util.List.of(other, other)));
+        FinishedPlans.renderSentence(List.of(other, other)));
   }
 
   /// The status bar identifies the finished render after the Render form closes.
@@ -230,35 +236,30 @@ class WorkspaceDemoPlansTest {
       WorkspaceTestSupport.awaitLoaded(view);
       var ae = SITE.resolve("ae");
       var both =
-          java.util.List.of(
-              org.assemblyengine.studio.cli.RenderGeneration.invocation(
-                  ae, SITE, PLAN, "assets.zip", "iso", "change"),
-              org.assemblyengine.studio.cli.RenderGeneration.invocation(
-                  ae, SITE, PLAN, "assets.zip", "top", "change"));
+          List.of(
+              RenderGeneration.invocation(ae, SITE, PLAN, "assets.zip", "iso", "change"),
+              RenderGeneration.invocation(ae, SITE, PLAN, "assets.zip", "top", "change"));
       var said =
-          java.util.Map.of(
+          Map.of(
               both,
               "Render finished: 2 views of plan p-6078b9ce. They show in Render and under Renders"
                   + " in the Plan pane.",
               both.subList(1, 2),
               "Render finished: the top view of plan p-6078b9ce. It shows in Render and under"
                   + " Renders in the Plan pane.");
-      for (var commands : java.util.List.of(both, both.subList(1, 2))) {
+      for (var commands : List.of(both, both.subList(1, 2))) {
         var entry =
             new LocalCommandRuns()
                 .submitBatch(
                     "renderAll",
                     commands,
                     new LocalCommandRuns.BatchRun() {
-                      public java.util.List<org.assemblyengine.studio.cli.Invocation>
-                          invocations() {
+                      public List<Invocation> invocations() {
                         return commands;
                       }
 
-                      public org.assemblyengine.studio.cli.RenderBatch.Result run(
-                          LocalCommandRuns.Entry progress) {
-                        return new org.assemblyengine.studio.cli.RenderBatch.Result(
-                            java.util.List.of(), false, false);
+                      public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                        return new RenderBatch.Result(List.of(), false, false);
                       }
 
                       public void cancel() {}
@@ -300,9 +301,9 @@ class WorkspaceDemoPlansTest {
 
       // A newer plan takes its place.
       var newer = plans.resolve("p-00000000000000aa");
-      java.nio.file.Files.createDirectories(newer);
-      for (var name : java.util.List.of("manifest.json", "order.json", "registry.json"))
-        java.nio.file.Files.copy(plans.resolve(PLAN).resolve(name), newer.resolve(name));
+      Files.createDirectories(newer);
+      for (var name : List.of("manifest.json", "order.json", "registry.json"))
+        Files.copy(plans.resolve(PLAN).resolve(name), newer.resolve(name));
       refreshSavedFiles(view);
       assertTrue(onEdt(() -> view.statusBar().message().isEmpty()), "a newer plan left it");
       assertFalse(onEdt(() -> view.statusBar().hasAction("status.dismiss")));
@@ -313,19 +314,16 @@ class WorkspaceDemoPlansTest {
       refreshSavedFiles(view);
       assertTrue(onEdt(() -> view.statusBar().message().contains("plan p-b2c9f0a4.")));
       var manifest = plans.resolve(other).resolve("manifest.json");
-      java.nio.file.Files.setLastModifiedTime(
-          manifest,
-          java.nio.file.attribute.FileTime.from(
-              java.nio.file.Files.getLastModifiedTime(manifest).toInstant().plusSeconds(60)));
+      Files.setLastModifiedTime(
+          manifest, FileTime.from(Files.getLastModifiedTime(manifest).toInstant().plusSeconds(60)));
       refreshSavedFiles(view);
       assertTrue(onEdt(() -> view.statusBar().message().isEmpty()), "a rewritten plan left it");
 
       // The plan is deleted.
       render(view, copy, PLAN);
       await(() -> view.statusBar().message().equals(said));
-      try (var files = java.nio.file.Files.walk(plans.resolve(PLAN))) {
-        for (var file : files.sorted(java.util.Comparator.reverseOrder()).toList())
-          java.nio.file.Files.delete(file);
+      try (var files = Files.walk(plans.resolve(PLAN))) {
+        for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
       }
       refreshSavedFiles(view);
       assertTrue(onEdt(() -> view.statusBar().message().isEmpty()), "a deleted plan left it");
@@ -336,8 +334,8 @@ class WorkspaceDemoPlansTest {
 
   private static void render(WorkspaceView view, Path site, String plan) throws Exception {
     var commands =
-        java.util.List.of(
-            org.assemblyengine.studio.cli.RenderGeneration.invocation(
+        List.of(
+            RenderGeneration.invocation(
                 site.resolve("ae"), site, plan, "assets.zip", "iso", "change"));
     var entry =
         new LocalCommandRuns()
@@ -345,14 +343,12 @@ class WorkspaceDemoPlansTest {
                 "renderAll",
                 commands,
                 new LocalCommandRuns.BatchRun() {
-                  public java.util.List<org.assemblyengine.studio.cli.Invocation> invocations() {
+                  public List<Invocation> invocations() {
                     return commands;
                   }
 
-                  public org.assemblyengine.studio.cli.RenderBatch.Result run(
-                      LocalCommandRuns.Entry progress) {
-                    return new org.assemblyengine.studio.cli.RenderBatch.Result(
-                        java.util.List.of(), false, false);
+                  public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                    return new RenderBatch.Result(List.of(), false, false);
                   }
 
                   public void cancel() {}

@@ -9,20 +9,36 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.artifacts.PlanCells;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -39,19 +55,12 @@ class WorkspaceAvailabilityTest {
       var view = new WorkspaceView(DemoSite.openLocal(root));
       var id = "p-0000000000000001";
       var result =
-          new org.assemblyengine.studio.artifacts.PlanInspection.Result(
-              org.assemblyengine.studio.artifacts.PlanInspection.Status.UNVERIFIED,
+          new PlanInspection.Result(
+              PlanInspection.Status.UNVERIFIED,
               "Observed",
-              new org.assemblyengine.studio.artifacts.PlanInspection.Manifest(
-                  id,
-                  false,
-                  0,
-                  new org.assemblyengine.studio.artifacts.PlanInspection.Provenance("m", "s", "e"),
-                  List.of()),
-              new org.assemblyengine.studio.artifacts.PlanCells.Result(
-                  org.assemblyengine.studio.artifacts.PlanCells.Status.AVAILABLE,
-                  "Observed",
-                  List.of()));
+              new PlanInspection.Manifest(
+                  id, false, 0, new PlanInspection.Provenance("m", "s", "e"), List.of()),
+              new PlanCells.Result(PlanCells.Status.AVAILABLE, "Observed", List.of()));
       assertNull(view.unavailableReason("view.zoom-in"));
       assertNotNull(view.unavailableReason("view.material"));
       view.showInspectedPlan(id, result);
@@ -85,7 +94,7 @@ class WorkspaceAvailabilityTest {
         assertNull(view.unavailableReason("slice.toggle-below"));
         view.run("slice.toggle-below");
         var slice = view.previewSlice();
-        assertEquals(org.assemblyengine.studio.schematic.SchematicView.Mode.PLAN, slice.mode());
+        assertEquals(SchematicView.Mode.PLAN, slice.mode());
         assertFalse(slice.layerBelow());
         view.run("slice.reset-filters");
         assertTrue(slice.layerBelow());
@@ -98,11 +107,10 @@ class WorkspaceAvailabilityTest {
   @Test
   void mutationActionsOpenFreshReviewWithoutSubmitting() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site\n");
-    var modes = new java.util.ArrayList<org.assemblyengine.studio.cli.MutationReview.Mode>();
-    var closes = new java.util.concurrent.atomic.AtomicInteger();
-    var owner = new org.assemblyengine.studio.cli.MutationRuns();
-    var prefs =
-        new org.assemblyengine.studio.settings.StudioPreferences(root.resolve("preferences.json"));
+    var modes = new ArrayList<MutationReview.Mode>();
+    var closes = new AtomicInteger();
+    var owner = new MutationRuns();
+    var prefs = new StudioPreferences(root.resolve("preferences.json"));
     var site = DemoSite.openLocal(root);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -129,7 +137,7 @@ class WorkspaceAvailabilityTest {
       view.run("server.apply");
       view.run("server.rollback");
       assertFalse(owner.active());
-      engines.use(new org.assemblyengine.studio.cli.Engine(root.resolve("ae")));
+      engines.use(new Engine(root.resolve("ae")));
       assertNull(view.unavailableReason("server.apply"));
       assertNull(view.unavailableReason("server.rollback"));
       view.configureMutationReview((openedSite, openedPrefs, openedOwner, mode, plan) -> {
@@ -142,11 +150,7 @@ class WorkspaceAvailabilityTest {
       });
       view.run("server.apply");
       view.run("server.rollback");
-      assertEquals(
-          List.of(
-              org.assemblyengine.studio.cli.MutationReview.Mode.APPLY,
-              org.assemblyengine.studio.cli.MutationReview.Mode.ROLLBACK),
-          modes);
+      assertEquals(List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK), modes);
       assertEquals(1, closes.get());
       assertFalse(owner.active());
       view.dispose();
@@ -349,8 +353,7 @@ class WorkspaceAvailabilityTest {
         assertLocalActions(view);
         assertZoomTargetsActivePreview(view);
         assertCommandReviewAndGuards(view);
-        assertEquals(
-            org.assemblyengine.studio.lsp.LanguageServer.State.UNAVAILABLE, site.lsp().state());
+        assertEquals(LanguageServer.State.UNAVAILABLE, site.lsp().state());
       });
       assertEquals("site = {}\n", Files.readString(root.resolve("site.ae")));
     } finally {
@@ -391,7 +394,7 @@ class WorkspaceAvailabilityTest {
 
   private static WorkspaceView openWithoutEngineNow(DemoSite site) {
     StudioTheme.install(Theme.DARK);
-    var runs = new org.assemblyengine.studio.cli.MutationRuns();
+    var runs = new MutationRuns();
     return new WorkspaceView(
         site,
         path -> {},
@@ -406,8 +409,8 @@ class WorkspaceAvailabilityTest {
   }
 
   private static void assertLocalActions(WorkspaceView view) {
-    var enabled = new java.util.HashSet<>(LOCAL_ENABLED);
-    var disabled = new java.util.HashSet<>(LOCAL_DISABLED);
+    var enabled = new HashSet<>(LOCAL_ENABLED);
+    var disabled = new HashSet<>(LOCAL_DISABLED);
     if (view.unavailableReason("agent.start") == null) {
       enabled.add("agent.start");
       disabled.remove("agent.start");
@@ -495,7 +498,7 @@ class WorkspaceAvailabilityTest {
   @Test
   void compareBeforeTheFirstCatalogReadSaysItIsReadingThePlans() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site = {}\n");
-    var held = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+    var held = new LinkedBlockingQueue<Runnable>();
     var views = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       views[0] = openWithoutEngineNow(DemoSite.openLocal(root));
@@ -509,7 +512,7 @@ class WorkspaceAvailabilityTest {
         assertEquals(KnownPlans.READING, view.unavailableReason("plan.compare"));
         assertNull(view.unavailableReason("plan.render"));
       });
-      var first = held.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+      var first = held.poll(30, TimeUnit.SECONDS);
       assertNotNull(first, "the first catalog read");
       SwingUtilities.invokeAndWait(() -> {
         first.run();
@@ -704,7 +707,7 @@ class WorkspaceAvailabilityTest {
     for (String id : toolRecoveries)
       assertNotNull(view.unavailableReason(id), "No current tool notice offers " + id);
     assertEquals(layerIds, classified, "each layer action needs an availability decision");
-    if (!java.awt.GraphicsEnvironment.isHeadless()) return;
+    if (!GraphicsEnvironment.isHeadless()) return;
     for (var id : focusIds) assertNull(view.unavailableReason(id), id);
     assertNull(view.unavailableReason("pane.focus-next"));
     assertNull(view.unavailableReason("pane.focus-previous"));
@@ -715,13 +718,12 @@ class WorkspaceAvailabilityTest {
     }
   }
 
-  private static boolean hasText(java.awt.Component component, String text) {
-    if (component instanceof javax.swing.JLabel label
+  private static boolean hasText(Component component, String text) {
+    if (component instanceof JLabel label
         && label.getText() != null
         && label.getText().contains(text)) return true;
-    if (component instanceof javax.swing.text.JTextComponent area && area.getText().contains(text))
-      return true;
-    if (component instanceof java.awt.Container container)
+    if (component instanceof JTextComponent area && area.getText().contains(text)) return true;
+    if (component instanceof Container container)
       for (var child : container.getComponents()) if (hasText(child, text)) return true;
     return false;
   }

@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -54,6 +55,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.kit.NumberField;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -147,7 +149,7 @@ class ModuleContextTest {
           commits.add(value);
           number.setValue(value);
         });
-        var field = (org.assemblyengine.studio.ui.kit.NumberField) number.component();
+        var field = (NumberField) number.component();
         field.input().setText("8");
         field.input().postActionEvent();
         assertEquals(8L, number.value());
@@ -199,12 +201,7 @@ class ModuleContextTest {
       try {
         var tool =
             new Contributions.ShapeTool(
-                "pad",
-                "Pad",
-                "Draw a pad footprint.",
-                "area",
-                java.util.Set.of("earthwork"),
-                "pads");
+                "pad", "Pad", "Draw a pad footprint.", "area", Set.of("earthwork"), "pads");
         services.shapeToolUnavailable = Optional.of("Select an earthwork first");
         var registration = context.shapeTool(tool);
         var action = context.actions().getFirst();
@@ -228,8 +225,7 @@ class ModuleContextTest {
   void pickersReceiveOnlyBoundSettingsAndStopReceivingCancellationsOnUnload() throws Exception {
     var services = new TestModuleServices();
     var settings = new Contributions.LevelSettings(Map.of("slope", "1/4"), Map.of());
-    var address =
-        new Jobs.Subject("grade", "pads", java.util.OptionalInt.of(0), Optional.of("level"));
+    var address = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
     var corners = Optional.of(new Contributions.Footprint(-4, 5, 8, 9));
     var calls = new ArrayList<String>();
     edt(() -> {
@@ -328,8 +324,7 @@ class ModuleContextTest {
     edt(() -> {
       var context = context();
       try {
-        var address =
-            new Jobs.Subject("grade", "pads", java.util.OptionalInt.of(0), Optional.of("level"));
+        var address = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
         assertEquals(Optional.empty(), context.levelRange(address, Optional.empty()));
 
         var registration =
@@ -373,8 +368,7 @@ class ModuleContextTest {
         context.levelRanges((address, footprint) -> {
           throw new IndexOutOfBoundsException("draft");
         });
-        var address =
-            new Jobs.Subject("grade", "pads", java.util.OptionalInt.of(1), Optional.of("level"));
+        var address = new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
         assertEquals(Optional.empty(), context.levelRange(address, Optional.empty()));
         assertEquals(
             "Test.module couldn’t update Studio. Reopen the site to try again.",
@@ -689,7 +683,7 @@ class ModuleContextTest {
         assertSame(services, jobs);
         assertSame(services, edits);
         var proposal = new ProposedEdits.Proposal("Local edit", List.of());
-        var job = jobs.start(new Jobs.Request("job", java.util.Map.of()));
+        var job = jobs.start(new Jobs.Request("job", Map.of()));
         edits.review(proposal);
         edits.oneUndoStep("tool", proposal);
         assertEquals(List.of(proposal), services.reviews);
@@ -703,7 +697,7 @@ class ModuleContextTest {
                     "area",
                     "worker",
                     "activate",
-                    java.util.Optional::empty,
+                    Optional::empty,
                     true));
         var hostTool = services.tools.getFirst();
         assertEquals("extension.test.module.tool.tool", hostTool.declaration.id());
@@ -722,15 +716,14 @@ class ModuleContextTest {
                         "area",
                         "worker",
                         "other",
-                        java.util.Optional::empty,
+                        Optional::empty,
                         true)));
         context.close();
         assertTrue(services.closed);
         assertEquals("cancelled", job.current().state());
         assertTrue(hostTool.closed);
         assertThrows(
-            IllegalStateException.class,
-            () -> jobs.start(new Jobs.Request("job", java.util.Map.of())));
+            IllegalStateException.class, () -> jobs.start(new Jobs.Request("job", Map.of())));
         assertThrows(IllegalStateException.class, () -> edits.review(proposal));
       } finally {
         context.close();

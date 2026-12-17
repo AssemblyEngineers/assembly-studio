@@ -676,8 +676,7 @@ public final class Annotations {
 
   private record Disk(byte[] bytes, FileTime modified) {
     boolean same(Disk other) {
-      return java.util.Objects.equals(modified, other.modified)
-          && Arrays.equals(bytes, other.bytes);
+      return Objects.equals(modified, other.modified) && Arrays.equals(bytes, other.bytes);
     }
   }
 

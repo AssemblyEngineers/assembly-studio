@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.tools;
 
 import java.io.Serial;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,9 +14,11 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.JobClient;
@@ -108,7 +113,7 @@ public final class ToolSession implements AutoCloseable {
   private Phase phase = Phase.IDLE;
   private ToolClient.ToolInfo tool;
   private final List<Point> drawing = new ArrayList<>();
-  private final List<Point> drawingView = java.util.Collections.unmodifiableList(drawing);
+  private final List<Point> drawingView = Collections.unmodifiableList(drawing);
   private SiteLimits limits = SiteLimits.UNKNOWN;
   private Point groundCorner;
   // A drawing the host writes, or null for a worker tool or none.
@@ -121,14 +126,14 @@ public final class ToolSession implements AutoCloseable {
   private Runnable retryStart;
   private String fileToOpen;
   private Notice notice;
-  private java.util.function.BiConsumer<List<Point>, Boolean> finished = (points, edited) -> {};
+  private BiConsumer<List<Point>, Boolean> finished = (points, edited) -> {};
 
   @FunctionalInterface
   private interface Reopen {
     CompletableFuture<ToolClient.Session> open(long owner, ToolClient client);
   }
 
-  public void onFinished(java.util.function.BiConsumer<List<Point>, Boolean> listener) {
+  public void onFinished(BiConsumer<List<Point>, Boolean> listener) {
     finished = Objects.requireNonNull(listener);
   }
 
@@ -233,7 +238,7 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        java.util.function.BiConsumer<List<Point>, Consumer<String>> print,
+        BiConsumer<List<Point>, Consumer<String>> print,
         HeightPrint heightPrint,
         String finishLabel) {
       this(
@@ -254,7 +259,7 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        java.util.function.BiConsumer<List<Point>, Consumer<String>> print,
+        BiConsumer<List<Point>, Consumer<String>> print,
         HeightPrint heightPrint) {
       this(title, instructions, pickLevel, placement, ghost, print, heightPrint, title);
     }
@@ -265,7 +270,7 @@ public final class ToolSession implements AutoCloseable {
         boolean pickLevel,
         ToolClient.Placement placement,
         List<Point> ghost,
-        java.util.function.BiConsumer<List<Point>, Consumer<String>> print) {
+        BiConsumer<List<Point>, Consumer<String>> print) {
       this(title, instructions, pickLevel, placement, ghost, print, null);
     }
 
@@ -273,7 +278,7 @@ public final class ToolSession implements AutoCloseable {
         String title,
         ToolClient.Placement placement,
         List<Point> ghost,
-        java.util.function.BiConsumer<List<Point>, Consumer<String>> print) {
+        BiConsumer<List<Point>, Consumer<String>> print) {
       this(title, "", false, placement, ghost, print);
     }
   }
@@ -351,7 +356,7 @@ public final class ToolSession implements AutoCloseable {
     return footprintLevel() != null && drawing.size() == 2;
   }
 
-  public void footprintGroundAt(java.util.function.BiFunction<Point, Point, Point> sample) {
+  public void footprintGroundAt(BiFunction<Point, Point, Point> sample) {
     levelChoice.groundAt(sample);
   }
 
@@ -1225,8 +1230,7 @@ public final class ToolSession implements AutoCloseable {
   public void scratch(
       ToolClient.ToolInfo info, String path, String kind, String name, String snapshot) {
     if (!available("scratch")) return;
-    if (!org.assemblyengine.studio.contracts.DesignFiles.acceptsElements(
-        java.nio.file.Path.of(path))) {
+    if (!DesignFiles.acceptsElements(Path.of(path))) {
       say("Open a design file other than site.ae before drawing.");
       return;
     }
@@ -1405,7 +1409,7 @@ public final class ToolSession implements AutoCloseable {
           null);
       return;
     }
-    var seen = new java.util.HashSet<String>();
+    var seen = new HashSet<String>();
     for (String element : elements) {
       if (!seen.add(element)) {
         problem(element + " is already selected. Choose a different element.", null, null);

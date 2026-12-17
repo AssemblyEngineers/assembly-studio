@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -28,6 +29,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.swing.JButton;
@@ -36,10 +39,13 @@ import javax.swing.JLabel;
 import javax.swing.JToggleButton;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -53,11 +59,13 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /// The whole workspace distinguishes a pending solve from an invalid source file or module.
 class NeedsSolveScreenshotTest {
@@ -343,8 +351,7 @@ class NeedsSolveScreenshotTest {
         assertTrue(notice.getText().contains("earthworks"));
         assertFalse(notice.getText().contains("9.0.0"));
         var details =
-            assertInstanceOf(
-                javax.swing.JToggleButton.class, named(view, "extensionLoadNoticeDetails"));
+            assertInstanceOf(JToggleButton.class, named(view, "extensionLoadNoticeDetails"));
         var output =
             assertInstanceOf(JTextComponent.class, named(view, "extensionLoadNoticeDetailsOutput"));
         assertTrue(output.getText().contains("9.0.0"));
@@ -380,15 +387,13 @@ class NeedsSolveScreenshotTest {
     });
   }
 
-  static java.util.stream.Stream<Theme> stopRepairThemes() {
+  static Stream<Theme> stopRepairThemes() {
     int repeats = Integer.parseInt(System.getenv().getOrDefault("STUDIO_STOP_REPAIR_REPEATS", "1"));
-    return java.util.stream.IntStream.range(0, repeats)
-        .boxed()
-        .flatMap(pass -> java.util.Arrays.stream(Theme.values()));
+    return IntStream.range(0, repeats).boxed().flatMap(pass -> Arrays.stream(Theme.values()));
   }
 
   @ParameterizedTest
-  @org.junit.jupiter.params.provider.MethodSource("stopRepairThemes")
+  @MethodSource("stopRepairThemes")
   void editedEarthworkShowsOnePendingSolveAndKeepsItsTopOutlines(Theme theme) throws Exception {
     var fixture = openEarthwork(theme, "earthworks");
     var view = fixture.view();
@@ -487,7 +492,7 @@ class NeedsSolveScreenshotTest {
       var finding = view.allFindings().live().getFirst();
       assertEquals("Changed since the last solve", FindingCopy.title(finding));
       assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
-      org.assemblyengine.studio.actions.MenuBars.dispatch(view, "plan.again");
+      MenuBars.dispatch(view, "plan.again");
       assertEquals("Solve grade first.", text(view, "statusMessage"));
       var recovery = assertInstanceOf(JButton.class, named(view, "statusRecovery"));
       assertTrue(recovery.isVisible());
@@ -608,7 +613,7 @@ class NeedsSolveScreenshotTest {
         assertTrue(properties.width >= inspectorMin, properties.toString());
         // Inspector is a task pane in the left slot, so it comes before the editor and the
         // preview. Below the roomy width the slot folds over the editor instead.
-        boolean roomy = size.width >= com.formdev.flatlaf.util.UIScale.scale(WorkspaceFit.ROOMY);
+        boolean roomy = size.width >= UIScale.scale(WorkspaceFit.ROOMY);
         if (roomy) assertTrue(properties.getMaxX() <= source.x, properties + " " + source);
         assertTrue(
             drawing.x >= source.getMaxX() || drawing.y >= source.getMaxY(), drawing + " " + source);
@@ -918,8 +923,8 @@ class NeedsSolveScreenshotTest {
     assertStopCleared(view, "is above what Area 1's slopes can reach");
   }
 
-  private static org.assemblyengine.studio.tools.DrawingPrompt prompt(Container root) {
-    return find(root, org.assemblyengine.studio.tools.DrawingPrompt.class);
+  private static DrawingPrompt prompt(Container root) {
+    return find(root, DrawingPrompt.class);
   }
 
   private static <T extends Component> T find(Container root, Class<T> type) {
@@ -1037,7 +1042,7 @@ class NeedsSolveScreenshotTest {
         assertTrue(
             reason.getVisibleRect().contains(end),
             () -> "The target Y must not clip: " + end + " in " + reason.getVisibleRect());
-      } catch (javax.swing.text.BadLocationException failure) {
+      } catch (BadLocationException failure) {
         throw new AssertionError(failure);
       }
       var slice = view.view3dPane().sliceView();
@@ -1152,20 +1157,20 @@ class NeedsSolveScreenshotTest {
 
   private static void aBrokenSolveObserverFallsBackToStudio(WorkspaceView view) throws Exception {
     var inspector = view.elementInspector();
-    var released = new java.util.concurrent.atomic.AtomicReference<Jobs.OwnedJob>();
+    var released = new AtomicReference<Jobs.OwnedJob>();
     var last = new AtomicReference<Jobs.Update>();
     SwingUtilities.invokeAndWait(() -> {
       var context = view.extensionSession().loadedModules().getFirst().context();
       var staleLabel = new JLabel("Solving");
       staleLabel.setName("brokenSolveState");
       context.inspector(
-          new org.assemblyengine.studio.api.Contributions.InspectorSection(
+          new Contributions.InspectorSection(
               "broken-status", "Solve status", () -> staleLabel, true));
       context.publishSolveStatus(
           Optional.of(
-              new org.assemblyengine.studio.api.Contributions.SolveStatus(
+              new Contributions.SolveStatus(
                   "grade",
-                  org.assemblyengine.studio.api.Contributions.SolveStanding.SOLVING,
+                  Contributions.SolveStanding.SOLVING,
                   Optional.of("solve"),
                   Optional.empty(),
                   Optional.empty())));

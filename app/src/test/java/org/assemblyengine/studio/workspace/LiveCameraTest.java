@@ -27,21 +27,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.swing.AbstractButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JSlider;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -178,8 +192,7 @@ class LiveCameraTest {
 
   /// Opens the fixture's site and waits until `opened` holds of its engine.
   private Earthwork openWorkspace(
-      Theme theme, Fixture fixture, java.util.function.Predicate<LanguageServerSession> opened)
-      throws Exception {
+      Theme theme, Fixture fixture, Predicate<LanguageServerSession> opened) throws Exception {
     return openWorkspace(Theme.DARK, fixture, opened, view -> {});
   }
 
@@ -188,8 +201,8 @@ class LiveCameraTest {
   private Earthwork openWorkspace(
       Theme theme,
       Fixture fixture,
-      java.util.function.Predicate<LanguageServerSession> opened,
-      java.util.function.Consumer<WorkspaceView> made)
+      Predicate<LanguageServerSession> opened,
+      Consumer<WorkspaceView> made)
       throws Exception {
     var site = fixture.site();
     var model = DemoSite.openLocal(site);
@@ -472,10 +485,10 @@ class LiveCameraTest {
     }
   }
 
-  private static java.awt.Point drawingCanvasPoint(WorkspaceView view) {
+  private static Point drawingCanvasPoint(WorkspaceView view) {
     var slice = view.view3dPane().sliceView();
     var bounds = slice.drawingBounds();
-    return new java.awt.Point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    return new Point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   }
 
   @Test
@@ -657,14 +670,8 @@ class LiveCameraTest {
                   .written()
                   .orElseThrow()
                   .value());
-      var row =
-          assertInstanceOf(org.assemblyengine.studio.serve.MemberValue.RecordsValue.class, written)
-              .rows()
-              .getLast();
-      var box =
-          assertInstanceOf(
-                  org.assemblyengine.studio.serve.MemberValue.BoxValue.class, row.get("box"))
-              .span();
+      var row = assertInstanceOf(MemberValue.RecordsValue.class, written).rows().getLast();
+      var box = assertInstanceOf(MemberValue.BoxValue.class, row.get("box")).span();
       assertEquals(placed.x(), box.min().x(), "The saved corner uses the selected drawable cell.");
       assertEquals(placed.z(), box.max().z());
       ReviewScreenshotTest.shootEveryTheme("camera-add-area-finished", view, WINDOW);
@@ -780,7 +787,7 @@ class LiveCameraTest {
           for (var pixel : first.pixels())
             assertTrue(
                 slice.drawingBounds().contains((int) pixel[0], (int) pixel[1]),
-                mode + " opens on the design: " + java.util.Arrays.toString(pixel));
+                mode + " opens on the design: " + Arrays.toString(pixel));
         });
         // The layer or section is the builder's to move; the grid stays.
         SwingUtilities.invokeAndWait(() -> {
@@ -812,10 +819,7 @@ class LiveCameraTest {
         for (int pass = 0; pass < 6; pass++) layout(view);
         var slice = view.view3dPane().sliceView();
         var bounds = slice.drawingBounds();
-        var frame =
-            slice
-                .rememberSlice(org.assemblyengine.studio.schematic.SchematicView.Mode.PLAN, true)
-                .frame();
+        var frame = slice.rememberSlice(SchematicView.Mode.PLAN, true).frame();
         assertNotNull(frame);
         for (double x : new double[] {frame.minX(), frame.maxX() + 1.0}) {
           for (double z : new double[] {frame.minZ(), frame.maxZ() + 1.0}) {
@@ -872,11 +876,9 @@ class LiveCameraTest {
     var out = new StringBuilder();
     for (var child : root.getComponents()) {
       if (!child.isVisible()) continue;
-      if (child instanceof javax.swing.JLabel label
-          && label.getText() != null
-          && !label.getText().isEmpty())
+      if (child instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
         out.append(label.getName()).append('=').append(label.getText()).append("; ");
-      if (child instanceof javax.swing.text.JTextComponent text && !text.getText().isEmpty())
+      if (child instanceof JTextComponent text && !text.getText().isEmpty())
         out.append(text.getName()).append('=').append(text.getText()).append("; ");
       if (child instanceof Container inner) out.append(shownTexts(inner));
     }
@@ -923,10 +925,10 @@ class LiveCameraTest {
     return text.toString();
   }
 
-  private static void texts(java.awt.Component root, StringBuilder text) {
-    if (root instanceof javax.swing.JLabel label && label.getText() != null)
+  private static void texts(Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null)
       text.append(label.getText()).append(" | ");
-    if (root instanceof java.awt.Container container)
+    if (root instanceof Container container)
       for (var child : container.getComponents()) texts(child, text);
   }
 
@@ -934,7 +936,7 @@ class LiveCameraTest {
     return edt(() -> {
       var notice = view.view3dPane().newElementsNotice();
       if (notice != null) return notice;
-      return named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JTextArea label
+      return named(view.view3dPane(), "previewOutOfView") instanceof JTextArea label
           ? label.getText()
           : null;
     });
@@ -999,10 +1001,9 @@ class LiveCameraTest {
       ReviewScreenshotTest.shootEveryTheme("camera-new-element-out-of-view", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> {
         var button = (AbstractButton) named(view.view3dPane(), "previewShowNewElements");
-        assertEquals(
-            org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT, button.getText());
+        assertEquals(View3dPane.SHOW_NEW_ELEMENT, button.getText());
         // The menu, palette and button agree on the singular action label.
-        var command = org.assemblyengine.studio.actions.Actions.get("view.show-new-elements");
+        var command = Actions.get("view.show-new-elements");
         assertEquals(button.getText(), view.actionName(command));
         assertEquals(button.getText(), view.paletteActionName(command));
         click(view, button);
@@ -1043,7 +1044,7 @@ class LiveCameraTest {
                 + edt(view.view3dPane()::camera));
     SwingUtilities.invokeAndWait(() ->
         assertEquals(
-            org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT,
+            View3dPane.SHOW_NEW_ELEMENT,
             ((AbstractButton) named(view.view3dPane(), "previewShowNewElements")).getText()));
     SwingUtilities.invokeAndWait(() -> {
       for (int pass = 0; pass < 6; pass++) layout(view);
@@ -1072,7 +1073,7 @@ class LiveCameraTest {
       for (int move = 1; move <= 2; move++) {
         int which = move;
         moveTheMarkerFromFarAway(live, far, which);
-        pressNotice(view, org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT);
+        pressNotice(view, View3dPane.SHOW_NEW_ELEMENT);
         await(
             () -> edt(() -> view.view3dPane().camera().distance()) < 100,
             () -> "Show the new element left the camera at " + edt(view.view3dPane()::camera));
@@ -1082,7 +1083,7 @@ class LiveCameraTest {
         if (which == 1) {
           // Undo puts the block back in site.ae, unsaved, ready to be moved a second time.
           var undone = edt(() -> view.editorPanel().replayDesign(false)).get(20, TimeUnit.SECONDS);
-          assertEquals(java.util.Optional.empty(), undone);
+          assertEquals(Optional.empty(), undone);
           await(() -> !Files.exists(fixture.site().resolve("marker.ae")));
           await(
               () ->
@@ -1133,20 +1134,17 @@ class LiveCameraTest {
     // command frames the new elements.
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
-          "Show in view: plan",
-          view.paletteActionName(
-              org.assemblyengine.studio.actions.Actions.get("view.show-selection")));
+          "Show in view: plan", view.paletteActionName(Actions.get("view.show-selection")));
       assertNull(view.unavailableReason("view.show-new-elements"));
       assertEquals(
-          org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS,
-          view.paletteActionName(
-              org.assemblyengine.studio.actions.Actions.get("view.show-new-elements")));
+          View3dPane.SHOW_NEW_ELEMENTS,
+          view.paletteActionName(Actions.get("view.show-new-elements")));
     });
     SwingUtilities.invokeAndWait(() -> {
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
     ReviewScreenshotTest.shootEveryTheme("camera-agent-new-elements-too-far", view, WINDOW);
-    pressNotice(view, org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS);
+    pressNotice(view, View3dPane.SHOW_NEW_ELEMENTS);
     // The button frames the posts in the 3D view; it does not open the plan in Top.
     await(
         () -> edt(() -> view.view3dPane().camera().distance()) < 100,
@@ -1262,23 +1260,22 @@ class LiveCameraTest {
       prepareMarkerMove(live, fixture);
       moveTheMarkerFromFarAway(live, far, 1);
       SwingUtilities.invokeAndWait(() -> {
-        javax.swing.JMenu viewMenu = null;
+        JMenu viewMenu = null;
         var bar = MenuBars.build(view);
         for (int i = 0; i < bar.getMenuCount(); i++)
           if ("View".equals(bar.getMenu(i).getText())) viewMenu = bar.getMenu(i);
         assertNotNull(viewMenu);
         for (var listener : viewMenu.getMenuListeners())
           listener.menuSelected(new MenuEvent(viewMenu));
-        var item =
-            find(viewMenu.getPopupMenu(), javax.swing.JMenuItem.class, "view.show-new-elements");
+        var item = find(viewMenu.getPopupMenu(), JMenuItem.class, "view.show-new-elements");
         assertNotNull(item);
         assertEquals(
-            org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT,
+            View3dPane.SHOW_NEW_ELEMENT,
             item.getText(),
             "The View menu named the command for more than one");
       });
       var undone = edt(() -> view.editorPanel().replayDesign(false)).get(20, TimeUnit.SECONDS);
-      assertEquals(java.util.Optional.empty(), undone);
+      assertEquals(Optional.empty(), undone);
       await(() -> !Files.exists(fixture.site().resolve("marker.ae")));
       await(
           () -> outOfView(view) == null,
@@ -1292,9 +1289,9 @@ class LiveCameraTest {
 
       // Redo puts back an element the builder already saw, so it stays out of the notice.
       var redone = edt(() -> view.editorPanel().replayDesign(true)).get(20, TimeUnit.SECONDS);
-      assertEquals(java.util.Optional.empty(), redone);
+      assertEquals(Optional.empty(), redone);
       awaitReported(live, List.of("grade", "marker"), List.of());
-      var saved = new java.util.concurrent.CompletableFuture<EditorPanel.SaveOutcome>();
+      var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
       SwingUtilities.invokeAndWait(() -> view.editorPanel().saveAll(saved::complete));
       assertNull(saved.get(20, TimeUnit.SECONDS).error(), "the design was not saved");
       await(() -> !edt(() -> view.editorPanel().isBusy()));
@@ -1313,7 +1310,7 @@ class LiveCameraTest {
 
   /// Repairing a file the engine could not read at open or renaming an existing element preserves
   /// its identity for new-element notices.
-  @org.junit.jupiter.api.Test
+  @Test
   void elementsThereAtOpenAreNotNewAfterAFileInErrorIsFixedOrOneIsRenamed() throws Exception {
     var fixture = fixture();
     var site = fixture.site();
@@ -1419,7 +1416,7 @@ class LiveCameraTest {
       // The empty view offers Fit to site while the status row keeps the camera distance.
       assertFalse(
           edt(() ->
-              named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JTextArea row
+              named(view.view3dPane(), "previewOutOfView") instanceof JTextArea row
                   && shownIn(view.view3dPane(), row)),
           "The row under the view says it as well");
       var fit = (AbstractButton) edt(() -> named(view.view3dPane(), "previewFitToSite"));
@@ -1898,8 +1895,8 @@ class LiveCameraTest {
   void theFirst3DViewOfTheUntouchedFixtureFillsTheFrame() throws Exception {
     // Every camera the 3D view takes, from the moment the window is built, with whether the
     // design's outlines were there when it took it.
-    var cameras = new java.util.concurrent.CopyOnWriteArrayList<Camera>();
-    var withoutOutlines = new java.util.concurrent.CopyOnWriteArrayList<Camera>();
+    var cameras = new CopyOnWriteArrayList<Camera>();
+    var withoutOutlines = new CopyOnWriteArrayList<Camera>();
     var live =
         openWorkspace(
             Theme.DARK,
@@ -2200,8 +2197,7 @@ class LiveCameraTest {
     Files.delete(fixture.site().resolve("grade.ae"));
     Files.delete(fixture.site().resolve("data/solved/grade.solved"));
     try (var store = Files.walk(fixture.site().resolve("data/stores"))) {
-      for (var file : store.sorted(java.util.Comparator.reverseOrder()).toList())
-        Files.delete(file);
+      for (var file : store.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
     }
     var narrow = new Dimension(1280, 900);
     var live =
@@ -2348,8 +2344,7 @@ class LiveCameraTest {
     await(
         () ->
             edt(() ->
-                named(view.elementInspector(), "field-pads-0-level")
-                        instanceof javax.swing.JTextField field
+                named(view.elementInspector(), "field-pads-0-level") instanceof JTextField field
                     && field.getText().trim().equals(Integer.toString(level))),
         () -> "Pad level did not become " + level + ": " + edt(view.statusBar()::message));
   }
@@ -2368,7 +2363,7 @@ class LiveCameraTest {
                 + ", "
                 + z
                 + " maps to "
-                + java.util.Arrays.toString(pixel)
+                + Arrays.toString(pixel)
                 + " outside "
                 + bounds);
     clickAt(slice, (int) pixel[0], (int) pixel[1]);
@@ -2381,8 +2376,7 @@ class LiveCameraTest {
     assertEquals(at, slider.getValue());
   }
 
-  private static <T extends javax.swing.JComponent> T find(
-      Component component, Class<T> type, String id) {
+  private static <T extends JComponent> T find(Component component, Class<T> type, String id) {
     if (type.isInstance(component)) {
       var control = type.cast(component);
       if (id.equals(control.getClientProperty("studio.actionId"))

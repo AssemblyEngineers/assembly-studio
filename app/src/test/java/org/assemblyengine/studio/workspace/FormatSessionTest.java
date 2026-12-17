@@ -9,12 +9,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -142,7 +149,7 @@ class FormatSessionTest {
     Files.writeString(site.resolve("site.ae"), "original");
     var ownership =
         new SiteCommandOwnership(path -> {
-          throw new java.io.IOException("offline");
+          throw new IOException("offline");
         });
     var operations = new SessionOperations();
     var session = new FormatSession(ownership, operations);
@@ -244,22 +251,22 @@ class FormatSessionTest {
     var operations = new SessionOperations();
     var session = new FormatSession(ownership, operations);
     var editor = open(session, operations, site);
-    var events = new java.util.concurrent.atomic.AtomicInteger();
+    var events = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
       area(editor).select(2, 6);
       area(editor)
           .getDocument()
           .addDocumentListener(
-              new javax.swing.event.DocumentListener() {
-                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+              new DocumentListener() {
+                public void insertUpdate(DocumentEvent e) {
                   events.incrementAndGet();
                 }
 
-                public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                public void removeUpdate(DocumentEvent e) {
                   events.incrementAndGet();
                 }
 
-                public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                public void changedUpdate(DocumentEvent e) {
                   events.incrementAndGet();
                 }
               });
@@ -382,24 +389,20 @@ class FormatSessionTest {
     var editor = open(session, operations, site);
     var reservation = reserve(session, site).reservation();
     var owner = new LocalCommandRuns(ownership);
-    var invocation =
-        new org.assemblyengine.studio.cli.Invocation(
-            Path.of("/unused-fixture"), site, java.util.List.of("--json", "fmt"));
+    var invocation = new Invocation(Path.of("/unused-fixture"), site, List.of("--json", "fmt"));
     var run =
         owner.submitReserved(
             "rewrite",
             invocation,
             new LocalCommandPanel.Run() {
-              public org.assemblyengine.studio.cli.CommandReport run(
-                  org.assemblyengine.studio.cli.Invocation checked) {
+              public CommandReport run(Invocation checked) {
                 assertEquals(invocation, checked);
                 try {
                   Files.writeString(site.resolve("site.ae"), "formatted");
-                } catch (java.io.IOException e) {
+                } catch (IOException e) {
                   throw new AssertionError(e);
                 }
-                return new org.assemblyengine.studio.cli.CommandReport(
-                    "fixture finished", "raw", "");
+                return new CommandReport("fixture finished", "raw", "");
               }
 
               public void cancel() {}

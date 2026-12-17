@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +39,7 @@ class CommandSupportLifecycleTest {
   @Test
   void reportWrappersPreserveLifecycle() {
     var lifecycle = ProcessLifecycleFixtures.unknown();
-    var observation = new CommandReport.Plan(new PlanEvents.Refused(java.util.List.of(), false));
+    var observation = new CommandReport.Plan(new PlanEvents.Refused(List.of(), false));
     var report = new CommandReport("summary", "stdout", "stderr", lifecycle, observation);
 
     var withStderr = CommandSupport.withStderr(report, "replacement stderr");
@@ -58,7 +60,7 @@ class CommandSupportLifecycleTest {
     var report =
         CommandSupport.report(
             new ProcessRunner.StartupFailure(
-                new java.io.IOException("Example exception with a private local path."),
+                new IOException("Example exception with a private local path."),
                 ProcessRunner.Lifecycle.notLaunched()),
             (stdout, exit) -> fail("No process started"));
     assertEquals("The command could not start.", report.headline());

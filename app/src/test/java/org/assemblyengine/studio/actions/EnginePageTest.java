@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.AccessibleTreeProbe;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -74,7 +75,7 @@ class EnginePageTest {
       var page = open(new Choice(engine), new Context());
       var refusal = named(page, "engineSettingsRefusal", Prose.class);
       assertEquals("", refusal.getText(), "Nothing has been refused on a first visit.");
-      var heard = org.assemblyengine.studio.AccessibleTreeProbe.heard(page.panel());
+      var heard = AccessibleTreeProbe.heard(page.panel());
       assertFalse(
           heard.stream().anyMatch(text -> text.contains("Engine not chosen")),
           () -> "An empty field named for a refusal that has not happened: " + heard);

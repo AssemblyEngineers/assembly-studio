@@ -1,10 +1,13 @@
 package org.assemblyengine.studio.ui.kit;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.util.function.BiConsumer;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 
 /// Three independently editable whole-block coordinates in X, Y, Z order.
@@ -33,8 +36,7 @@ public final class CoordinateField extends StudioPanel {
     }
     add(row, BorderLayout.CENTER);
     message.setFont(StudioTheme.font("ui-small"));
-    message.setIcon(
-        org.assemblyengine.studio.ui.Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
+    message.setIcon(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
     message.setIconTextGap(StudioTheme.px("space-4"));
     message.setVisible(false);
     add(message, BorderLayout.SOUTH);
@@ -42,8 +44,8 @@ public final class CoordinateField extends StudioPanel {
   }
 
   @Override
-  public java.awt.Dimension getMaximumSize() {
-    return new java.awt.Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+  public Dimension getMaximumSize() {
+    return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
   }
 
   public NumberField axis(int index) {
@@ -91,7 +93,7 @@ public final class CoordinateField extends StudioPanel {
         break;
       }
     }
-    message.setText(text == null ? "" : org.assemblyengine.studio.ui.Html.literal(text));
+    message.setText(text == null ? "" : Html.literal(text));
     message.getAccessibleContext().setAccessibleName(text);
     message.setVisible(text != null && !text.isEmpty());
     revalidate();

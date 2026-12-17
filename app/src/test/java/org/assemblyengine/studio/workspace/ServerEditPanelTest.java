@@ -16,20 +16,25 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import javax.accessibility.AccessibleText;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPasswordField;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -81,8 +86,7 @@ class ServerEditPanelTest {
         new Handler() {
           @Override
           public void publish(LogRecord record) {
-            logged.add(
-                record.getMessage() + " " + java.util.Arrays.toString(record.getParameters()));
+            logged.add(record.getMessage() + " " + Arrays.toString(record.getParameters()));
           }
 
           @Override
@@ -147,7 +151,7 @@ class ServerEditPanelTest {
     onEdt(() -> {
       field(panel, "serverEditName").setText(name);
       field(panel, "serverEditPort").setText(port);
-      ((javax.swing.JPasswordField) find(panel, "serverEditKey")).setText(key);
+      ((JPasswordField) find(panel, "serverEditKey")).setText(key);
       ((JTextArea) find(panel, "serverEditSites")).setText(sites);
     });
   }
@@ -172,7 +176,7 @@ class ServerEditPanelTest {
         out.append(accessible.getAccessibleDescription()).append('\n');
         if (accessible.getAccessibleText() != null) {
           var text = accessible.getAccessibleText();
-          out.append(text.getAtIndex(javax.accessibility.AccessibleText.SENTENCE, 0)).append('\n');
+          out.append(text.getAtIndex(AccessibleText.SENTENCE, 0)).append('\n');
         }
       }
     }
@@ -268,7 +272,7 @@ class ServerEditPanelTest {
 
     var changed = new AtomicBoolean();
     var again = panel(ServerEditPanel.Mode.EDIT_SERVER, "main", changed);
-    onEdt(() -> ((javax.swing.JPasswordField) find(again, "serverEditKey")).setText(TYPED_KEY));
+    onEdt(() -> ((JPasswordField) find(again, "serverEditKey")).setText(TYPED_KEY));
     onEdt(again::review);
     var text = onEdt(() -> treeText(again));
     assertTrue(text.contains("(old key hidden)") && text.contains("(new key hidden)"), text);
@@ -461,7 +465,7 @@ class ServerEditPanelTest {
       onEdt(panel::review);
       shoot(panel, output.resolve("server-edit-invalid-" + theme.id() + ".png"));
       onEdt(() -> {
-        ((javax.swing.JPasswordField) find(panel, "serverEditKey")).setText(TYPED_KEY);
+        ((JPasswordField) find(panel, "serverEditKey")).setText(TYPED_KEY);
         field(panel, "serverEditPort").setText("25600");
         ((JTextArea) find(panel, "serverEditSites"))
             .setText("/sites/harbor\n/sites/rail-yard\n/sites/depot");
@@ -515,8 +519,8 @@ class ServerEditPanelTest {
     return null;
   }
 
-  private static void waitFor(java.util.function.BooleanSupplier condition) throws Exception {
-    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+  private static void waitFor(BooleanSupplier condition) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     while (System.nanoTime() < deadline) {
       var satisfied = new AtomicBoolean();
       SwingUtilities.invokeAndWait(() -> satisfied.set(condition.getAsBoolean()));

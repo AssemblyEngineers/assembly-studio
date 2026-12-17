@@ -19,7 +19,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +30,7 @@ import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
@@ -37,9 +41,11 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
@@ -47,6 +53,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -369,7 +376,7 @@ class EarthworksPadReachLiveTest {
     }
   }
 
-  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> surveyedRanges() {
+  static Stream<Arguments> surveyedRanges() {
     return List.of(
             new ReachCase(
                 "terrace-on-held-edge",
@@ -421,9 +428,7 @@ class EarthworksPadReachLiveTest {
                 -60,
                 "exceeding the Height change limit of 0 blocks"))
         .stream()
-        .flatMap(test ->
-            java.util.Arrays.stream(Theme.values())
-                .map(theme -> org.junit.jupiter.params.provider.Arguments.of(theme, test)));
+        .flatMap(test -> Arrays.stream(Theme.values()).map(theme -> Arguments.of(theme, test)));
   }
 
   @ParameterizedTest
@@ -450,11 +455,7 @@ class EarthworksPadReachLiveTest {
       solveAndAccept(live.view());
       var range = new Contributions.LevelRange(test.low(), test.high());
       assertEquals(
-          "Level "
-              + test.refused()
-              + " can’t be reached. "
-              + org.assemblyengine.studio.shapes.LevelValidation.text(range)
-              + ".",
+          "Level " + test.refused() + " can’t be reached. " + LevelValidation.text(range) + ".",
           typeRefusedLevel(live, level, range, Integer.toString(test.refused())));
       ReviewScreenshotTest.shoot(
           "level-refusal-" + test.name(),
@@ -466,7 +467,7 @@ class EarthworksPadReachLiveTest {
             var refusal =
                 (JTextComponent) named(inspector, "refusal-pads-" + test.row() + "-level");
             assertEquals("inspector", live.view().dockHost().selectedTaskPane());
-            var bounds = new java.awt.Rectangle(refusal.getSize());
+            var bounds = new Rectangle(refusal.getSize());
             refusal.scrollRectToVisible(bounds);
             assertTrue(
                 !bounds.isEmpty() && refusal.getVisibleRect().contains(bounds),
@@ -633,7 +634,7 @@ class EarthworksPadReachLiveTest {
     var snapshot = Json.object(Json.read(dry));
     var chunk = Json.object(Json.array(snapshot.get("chunks")).getFirst());
     var palette = Json.array(chunk.get("palette"));
-    var water = new java.util.LinkedHashMap<String, Object>();
+    var water = new LinkedHashMap<String, Object>();
     water.put("block", "minecraft:water");
     water.put("properties", Map.of());
     palette.add(water);
@@ -791,7 +792,7 @@ class EarthworksPadReachLiveTest {
     }
   }
 
-  private static org.assemblyengine.studio.extensions.ModuleContext earthworks(WorkspaceView view) {
+  private static ModuleContext earthworks(WorkspaceView view) {
     return view.extensionSession().loadedModules().stream()
         .filter(module -> module.name().equals("earthworks"))
         .findFirst()
@@ -855,7 +856,7 @@ class EarthworksPadReachLiveTest {
 
   /// The visible texts under `root`, one per component.
   private static List<String> texts(Component root) {
-    var found = new java.util.ArrayList<String>();
+    var found = new ArrayList<String>();
     collectTexts(root, found);
     return found;
   }

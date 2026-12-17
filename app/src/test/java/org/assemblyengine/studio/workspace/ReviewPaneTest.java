@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -18,20 +21,29 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoChanges;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
+import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -71,8 +83,7 @@ class ReviewPaneTest {
     final List<Integer> lines = new ArrayList<>();
     final List<Finding> findings = new ArrayList<>();
     final List<ReviewView> views = new ArrayList<>();
-    final List<org.assemblyengine.studio.shapes.AddressChanges.Change> addresses =
-        new ArrayList<>();
+    final List<AddressChanges.Change> addresses = new ArrayList<>();
 
     @Override
     public void changeSelected(ChangeTree.Target target) {
@@ -101,7 +112,7 @@ class ReviewPaneTest {
     }
 
     @Override
-    public void addressSelected(org.assemblyengine.studio.shapes.AddressChanges.Change change) {
+    public void addressSelected(AddressChanges.Change change) {
       addresses.add(change);
     }
   }
@@ -184,7 +195,7 @@ class ReviewPaneTest {
       throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
     var heard = new Heard();
-    var made = new java.util.concurrent.atomic.AtomicReference<ReviewPane>();
+    var made = new AtomicReference<ReviewPane>();
     var review = demoReview();
     var floating =
         finding(
@@ -197,13 +208,12 @@ class ReviewPaneTest {
       var pane = new ReviewPane(new Context(), heard);
       made.set(pane);
       pane.showAgent(review, 2, Map.of(), "2 findings in the changed files.", null, false, false);
-      var keep = (javax.swing.JButton) action(pane, "proposal.accept");
+      var keep = (JButton) action(pane, "proposal.accept");
       assertFalse(find(pane, "agentFindingSection").isVisible(), "no findings, no list");
-      assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep), "no check is in yet");
+      assertEquals(Buttons.Role.SECONDARY, role(keep), "no check is in yet");
       pane.proposalFiles.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
+          Buttons.Role.PRIMARY,
           role(keep),
           "the first current check with nothing that stops a plan recommends Keep");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
@@ -211,22 +221,21 @@ class ReviewPaneTest {
       pane.proposalFiles.setFindings(List.of(unused), 0, ProposedFileCheck.Standing.CURRENT);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
+          Buttons.Role.PRIMARY,
           role(keep),
           "a warning does not stop a plan, so Keep is still the step");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
 
       pane.proposalFiles.setFindings(
           List.of(floating, unused), 0, ProposedFileCheck.Standing.CURRENT);
+      assertEquals("Findings  2", ((JLabel) find(pane, "agentFindingsTitle")).getText());
       assertEquals(
-          "Findings  2", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
-      assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
+          Buttons.Role.SECONDARY,
           role(keep),
           "Keep is not the pane's main action while a finding stops a plan");
       assertTrue(keep.isEnabled(), "and it is still there to choose");
       assertEquals("Keep changes", keep.getText());
-      var meaning = (javax.swing.text.JTextComponent) find(pane, "agentKeepMeaning");
+      var meaning = (JTextComponent) find(pane, "agentKeepMeaning");
       assertTrue(meaning.isVisible());
       assertEquals(ProposalFiles.keepMeaning(1, 0), meaning.getText());
       assertTrue(meaning.getText().startsWith("1 finding in these files stops a plan."));
@@ -237,20 +246,19 @@ class ReviewPaneTest {
     }
     SwingUtilities.invokeAndWait(() -> {
       var pane = made.get();
-      var list = (java.awt.Container) find(pane, "agentFindings");
+      var list = (Container) find(pane, "agentFindings");
       var second = rows(list).get(1);
-      ((javax.swing.JButton) find(second, "agentFinding")).doClick();
+      ((JButton) find(second, "agentFinding")).doClick();
       assertEquals(List.of(unused), heard.findings, "its line opens the finding");
       var message = find(rows(list).get(0), "agentFindingMessage");
       message.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              message, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 4, 4, 1, false));
+          new MouseEvent(message, MouseEvent.MOUSE_CLICKED, 0, 0, 4, 4, 1, false));
       assertEquals(List.of(unused, floating), heard.findings, "and so does its message");
 
       pane.proposalFiles.setFindings(List.of(unused), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
-          role((javax.swing.JButton) action(pane, "proposal.accept")),
+          Buttons.Role.PRIMARY,
+          role((JButton) action(pane, "proposal.accept")),
           "once nothing stops a plan, Keep is the step again");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
     });
@@ -292,11 +300,10 @@ class ReviewPaneTest {
   }
 
   /// The rows of a list of findings, without the gaps between them.
-  private static List<java.awt.Container> rows(java.awt.Container list) {
-    var rows = new ArrayList<java.awt.Container>();
+  private static List<Container> rows(Container list) {
+    var rows = new ArrayList<Container>();
     for (var child : list.getComponents())
-      if (find((java.awt.Container) child, "agentFinding") != null)
-        rows.add((java.awt.Container) child);
+      if (find((Container) child, "agentFinding") != null) rows.add((Container) child);
     return rows;
   }
 
@@ -308,7 +315,7 @@ class ReviewPaneTest {
       throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
     var context = new Context();
-    var made = new java.util.concurrent.atomic.AtomicReference<ReviewPane>();
+    var made = new AtomicReference<ReviewPane>();
     var review = demoReview();
     SwingUtilities.invokeAndWait(() -> {
       var pane = new ReviewPane(context, new Heard());
@@ -316,25 +323,23 @@ class ReviewPaneTest {
       pane.showAgent(review, 2, Map.of(), "No findings in the changed files.", null, false, false);
       pane.proposalFiles.setFindings(List.of(), 2, ProposedFileCheck.Standing.CURRENT);
       assertTrue(find(pane, "agentFindingSection").isVisible());
-      assertEquals(
-          "Findings  0", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
+      assertEquals("Findings  0", ((JLabel) find(pane, "agentFindingsTitle")).getText());
       assertEquals(
           "2 more outside these files stop a plan.",
-          ((javax.swing.text.JTextComponent) find(pane, "agentFindingsElsewhere")).getText());
-      var keep = (javax.swing.JButton) action(pane, "proposal.accept");
-      assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
+          ((JTextComponent) find(pane, "agentFindingsElsewhere")).getText());
+      var keep = (JButton) action(pane, "proposal.accept");
+      assertEquals(Buttons.Role.SECONDARY, role(keep));
       assertTrue(keep.isEnabled());
       assertEquals(
           "2 findings outside these files stop a plan. You can still keep the changes. Fix the"
               + " findings before planning the site.",
-          ((javax.swing.text.JTextComponent) find(pane, "agentKeepMeaning")).getText());
-      var all = (javax.swing.JButton) find(pane, "agentFindingsAll");
-      assertEquals(
-          org.assemblyengine.studio.actions.Actions.get("view.findings").name(), all.getText());
+          ((JTextComponent) find(pane, "agentKeepMeaning")).getText());
+      var all = (JButton) find(pane, "agentFindingsAll");
+      assertEquals(Actions.get("view.findings").name(), all.getText());
       all.doClick();
       assertEquals(List.of("view.findings"), context.ran, "the way to the other findings");
     });
-    for (var size : List.of(new java.awt.Dimension(460, 760), new java.awt.Dimension(300, 760)))
+    for (var size : List.of(new Dimension(460, 760), new Dimension(300, 760)))
       ReviewScreenshotTest.shoot(
           "review-agent-findings-elsewhere-" + size.width, theme, made.get(), size);
     SwingUtilities.invokeAndWait(() -> {
@@ -346,9 +351,7 @@ class ReviewPaneTest {
           "the way to them is inside the pane at 300: " + box);
       pane.proposalFiles.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertFalse(find(pane, "agentFindingSection").isVisible());
-      assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
-          role((javax.swing.JButton) action(pane, "proposal.accept")));
+      assertEquals(Buttons.Role.PRIMARY, role((JButton) action(pane, "proposal.accept")));
     });
     assertEquals("", ProposalFiles.keepMeaning(0, 0));
     assertEquals("1 more outside these files stops a plan.", ProposalFiles.elsewhereText(1));
@@ -367,7 +370,7 @@ class ReviewPaneTest {
   /// leaves most of the pane to the page.
   @Test
   void hiddenSectionsLeaveNoGapAndTheDecisionLeavesThePageMostOfANarrowPane() throws Exception {
-    var made = new java.util.concurrent.atomic.AtomicReference<ReviewPane>();
+    var made = new AtomicReference<ReviewPane>();
     var review = demoReview();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -383,10 +386,7 @@ class ReviewPaneTest {
     });
     for (int width : new int[] {300, 460}) {
       ReviewScreenshotTest.shoot(
-          "review-agent-layout-" + width,
-          Theme.DARK,
-          made.get(),
-          new java.awt.Dimension(width, 760));
+          "review-agent-layout-" + width, Theme.DARK, made.get(), new Dimension(width, 760));
       SwingUtilities.invokeAndWait(() -> {
         var pane = made.get();
         var section = find(pane, "agentFindingSection");
@@ -414,7 +414,7 @@ class ReviewPaneTest {
       var pane = new ReviewPane(new Context(), new Heard());
       var floating = finding("error", "AE4090", "platform_east is not supported.", 14);
       pane.showAgent(demoReview(), 2, Map.of(), "Checking the proposed files…", null, false, false);
-      var keep = (javax.swing.JButton) action(pane, "proposal.accept");
+      var keep = (JButton) action(pane, "proposal.accept");
       var files = pane.proposalFiles;
 
       files.setFindings(List.of(floating), 3, ProposedFileCheck.Standing.STALE);
@@ -422,34 +422,34 @@ class ReviewPaneTest {
           find(pane, "agentFindingSection").isVisible(),
           "what a check that is not current says is not shown as known");
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
+          Buttons.Role.SECONDARY,
           role(keep),
           "Keep is not recommended before the first check is current");
 
       files.setFindings(List.of(floating), 1, ProposedFileCheck.Standing.CURRENT);
-      assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
+      assertEquals(Buttons.Role.SECONDARY, role(keep));
       assertFalse(find(pane, "agentFindingsStanding").isVisible());
 
       // The check starts again and for a moment has nothing to say.
       files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
+          Buttons.Role.SECONDARY,
           role(keep),
           "Keep is not recommended again because a check is running");
       assertTrue(find(pane, "agentKeepMeaning").isVisible());
       assertEquals(
           ProposalFiles.keepMeaning(1, 1),
-          ((javax.swing.text.JTextComponent) find(pane, "agentKeepMeaning")).getText());
+          ((JTextComponent) find(pane, "agentKeepMeaning")).getText());
       assertTrue(find(pane, "agentFindingSection").isVisible());
-      assertEquals(1, rows((java.awt.Container) find(pane, "agentFindings")).size());
-      var standing = (javax.swing.text.JTextComponent) find(pane, "agentFindingsStanding");
+      assertEquals(1, rows((Container) find(pane, "agentFindings")).size());
+      var standing = (JTextComponent) find(pane, "agentFindingsStanding");
       assertTrue(standing.isVisible());
       assertEquals(ProposalFiles.STALE_NOTE, standing.getText());
       assertTrue(standing.getText().contains("some may already be fixed"), standing.getText());
 
       files.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
+          Buttons.Role.PRIMARY,
           role(keep),
           "a current check with nothing found is what recommends Keep again");
       assertFalse(find(pane, "agentFindingSection").isVisible());
@@ -457,14 +457,14 @@ class ReviewPaneTest {
       files.setFindings(List.of(floating), 2, ProposedFileCheck.Standing.HELD);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(ProposalFiles.HELD_NOTE, standing.getText());
-      org.junit.jupiter.api.Assertions.assertNotEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
+      Assertions.assertNotEquals(
+          Buttons.Role.PRIMARY,
           role(keep),
           "nothing is known while the changes are held, so Keep is not recommended");
       assertTrue(standing.isVisible());
-      assertEquals(0, rows((java.awt.Container) find(pane, "agentFindings")).size());
+      assertEquals(0, rows((Container) find(pane, "agentFindings")).size());
       assertFalse(find(pane, "agentFindingsElsewhere").getParent().isVisible());
-      assertEquals("Findings", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
+      assertEquals("Findings", ((JLabel) find(pane, "agentFindingsTitle")).getText());
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
     });
   }
@@ -485,7 +485,7 @@ class ReviewPaneTest {
       files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(1, rows((Container) find(pane, "agentFindings")).size());
-      assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
+      assertEquals(Buttons.Role.SECONDARY, role(keep));
 
       pane.showAgent(
           new Review(
@@ -510,25 +510,23 @@ class ReviewPaneTest {
       files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertFalse(find(pane, "agentFindingSection").isVisible());
       assertEquals(
-          org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
-          role(keep),
-          "a new review waits for its own first check");
+          Buttons.Role.SECONDARY, role(keep), "a new review waits for its own first check");
       files.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
-      assertEquals(org.assemblyengine.studio.ui.Buttons.Role.PRIMARY, role(keep));
+      assertEquals(Buttons.Role.PRIMARY, role(keep));
     });
   }
 
-  private static org.assemblyengine.studio.ui.Buttons.Role role(javax.swing.JButton button) {
-    return org.assemblyengine.studio.ui.Buttons.role(button);
+  private static Buttons.Role role(JButton button) {
+    return Buttons.role(button);
   }
 
   /// The button of an action in the agent's review.
-  private static java.awt.Component action(java.awt.Container root, String id) {
+  private static Component action(Container root, String id) {
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.JButton button
+      if (child instanceof JButton button
           && id.equals(button.getClientProperty("studio.actionId"))
           && SwingUtilities.getAncestorOfClass(ProposalFiles.class, button) != null) return child;
-      if (child instanceof java.awt.Container inner) {
+      if (child instanceof Container inner) {
         var found = action(inner, id);
         if (found != null) return found;
       }
@@ -552,16 +550,16 @@ class ReviewPaneTest {
             sample.before(),
             sample.after(),
             sample.annotations());
-    var shown = new java.util.concurrent.atomic.AtomicReference<ReviewPane>();
+    var shown = new AtomicReference<ReviewPane>();
     onEdt(() -> {
       StudioTheme.install(theme);
       var pane = new ReviewPane(new Context(), new Heard());
       pane.showReview(review, new ReviewPane.Source("Fit a road", "Paths"));
-      var note = (javax.swing.JTextArea) find(pane, "reviewDesignNote");
+      var note = (JTextArea) find(pane, "reviewDesignNote");
       assertTrue(note.isVisible());
       assertTrue(note.getText().contains(path));
       pane.showAgent(review, 2, Map.of(), "No findings.", null, false, false);
-      var applied = (javax.swing.JTextArea) find(pane, "agentApplied");
+      var applied = (JTextArea) find(pane, "agentApplied");
       assertTrue(applied.getText().contains(path));
       assertTrue(applied.getText().contains("Undo leaves this existing file in place"));
       shown.set(pane);
@@ -578,9 +576,8 @@ class ReviewPaneTest {
 
       pane.showReview(demoReview(), new ReviewPane.Source("Solve grade", "Earthworks"));
 
-      assertEquals("Solve grade", ((javax.swing.JLabel) find(pane, "reviewSourceTitle")).getText());
-      assertEquals(
-          "Earthworks", ((javax.swing.JLabel) find(pane, "reviewSourceExtension")).getText());
+      assertEquals("Solve grade", ((JLabel) find(pane, "reviewSourceTitle")).getText());
+      assertEquals("Earthworks", ((JLabel) find(pane, "reviewSourceExtension")).getText());
       assertFalse(find(pane, "reviewAgentControls").isVisible());
       assertEquals("Accept", pane.button("proposal.accept").getText());
       assertEquals("Reject…", pane.button("proposal.reject").getText());
@@ -644,7 +641,7 @@ class ReviewPaneTest {
           "language.retry-design-checks",
           false,
           false);
-      var step = (javax.swing.JButton) find(pane, "agentCheckStep");
+      var step = (JButton) find(pane, "agentCheckStep");
       assertEquals("Retry design checks", step.getText());
       step.doClick();
 
@@ -724,7 +721,7 @@ class ReviewPaneTest {
       assertTrue(pane.fileList().getScrollableTracksViewportWidth());
       var files = pane.fileList();
       var row =
-          (javax.swing.JComponent)
+          (JComponent)
               files
                   .getCellRenderer()
                   .getListCellRendererComponent(
@@ -732,10 +729,10 @@ class ReviewPaneTest {
       assertEquals("plots/east.ae · Changed", row.getToolTipText());
       assertEquals(
           "4 files: 2 changed, 1 added, 1 deleted.",
-          ((javax.swing.JLabel) find(pane, "reviewSummary")).getText());
-      var checkpoint = (javax.swing.JLabel) find(pane, "reviewCheckpoint");
+          ((JLabel) find(pane, "reviewSummary")).getText());
+      var checkpoint = (JLabel) find(pane, "reviewCheckpoint");
       assertEquals("Checkpoint 3", checkpoint.getText());
-      var savedAt = (javax.swing.JLabel) find(pane, "reviewCheckpointSavedAt");
+      var savedAt = (JLabel) find(pane, "reviewCheckpointSavedAt");
       assertEquals("Saved " + Dates.dayAndTime(pane.review().created()), savedAt.getText());
       var fullDate = "Saved " + Dates.format(pane.review().created());
       assertEquals(fullDate, savedAt.getAccessibleContext().getAccessibleName());
@@ -768,8 +765,7 @@ class ReviewPaneTest {
       assertNull(pane.diffView());
       assertNull(find(pane, "reviewNoDiff"));
       assertTrue(
-          ((javax.swing.JTextArea)
-                  find((java.awt.Container) pane.checkpointComparison(), "reviewNoDiff"))
+          ((JTextArea) find((Container) pane.checkpointComparison(), "reviewNoDiff"))
               .getText()
               .contains("isn’t text, so Studio can’t show a line-by-line comparison."));
     });
@@ -786,7 +782,7 @@ class ReviewPaneTest {
       pane.fileList()
           .getActionMap()
           .get("activateFile")
-          .actionPerformed(new java.awt.event.ActionEvent(pane.fileList(), 0, "activateFile"));
+          .actionPerformed(new ActionEvent(pane.fileList(), 0, "activateFile"));
 
       assertEquals(List.of("plots/east.ae"), heard.files);
       assertEquals(
@@ -851,8 +847,7 @@ class ReviewPaneTest {
       assertEquals(Optional.of("platform_deck"), onElement.element());
       assertEquals(Optional.empty(), onElement.file());
       assertEquals(
-          "About element platform_deck",
-          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
+          "About element platform_deck", ((JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.tabs().setSelectedIndex(1);
       pane.selectFile("plots/east.ae");
@@ -860,17 +855,14 @@ class ReviewPaneTest {
       assertEquals(Optional.empty(), onFile.element());
       assertEquals(Optional.of("plots/east.ae"), onFile.file());
       assertTrue(onFile.line().orElseThrow() > 1);
-      assertEquals(
-          "About plots/east.ae",
-          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
+      assertEquals("About plots/east.ae", ((JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.tabs().setSelectedIndex(2);
       var whole = pane.comment().orElseThrow();
       assertEquals(Optional.empty(), whole.element());
       assertEquals(Optional.empty(), whole.file());
       assertEquals(
-          "About the whole proposal",
-          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
+          "About the whole proposal", ((JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.clearComment();
       assertTrue(pane.comment().isEmpty());
@@ -930,8 +922,7 @@ class ReviewPaneTest {
     onEdt(() -> {
       var pane = new ReviewPane(new Context(), new Heard());
       pane.showNone(true);
-      assertEquals(
-          "Checkpoint saved", ((javax.swing.JLabel) find(pane, "reviewNoneTitle")).getText());
+      assertEquals("Checkpoint saved", ((JLabel) find(pane, "reviewNoneTitle")).getText());
       assertEquals("Review changes", ((JButton) find(pane, "reviewEmptyNext")).getText());
       var review = demoReview();
       String reason = "No world snapshot is chosen for design checks.";
@@ -988,15 +979,13 @@ class ReviewPaneTest {
 
       assertEquals(List.of(), heard.views, "nothing to show, so nothing is chosen");
       assertEquals(ReviewView.CHANGES, pane.view());
-      assertFalse(((javax.swing.JToggleButton) find(pane, "reviewViewBefore")).isEnabled());
-      assertFalse(((javax.swing.JToggleButton) find(pane, "reviewViewAfter")).isEnabled());
-      assertTrue(((javax.swing.JTextArea) find(pane, "reviewDesignNote")).isVisible());
-      assertEquals(
-          "No design file has changed.",
-          ((javax.swing.JLabel) find(pane, "reviewSummary")).getText());
-      var files = (javax.swing.JButton) find(pane, "reviewFilesButton");
+      assertFalse(((JToggleButton) find(pane, "reviewViewBefore")).isEnabled());
+      assertFalse(((JToggleButton) find(pane, "reviewViewAfter")).isEnabled());
+      assertTrue(((JTextArea) find(pane, "reviewDesignNote")).isVisible());
+      assertEquals("No design file has changed.", ((JLabel) find(pane, "reviewSummary")).getText());
+      var files = (JButton) find(pane, "reviewFilesButton");
       assertFalse(files.isVisible(), "The Files tab is the checkpoint's file navigator.");
-      var engine = (javax.swing.JButton) find(pane, "reviewEngineSettings");
+      var engine = (JButton) find(pane, "reviewEngineSettings");
       assertTrue(engine.isVisible());
       assertTrue(engine.isEnabled());
       engine.doClick();
@@ -1004,10 +993,10 @@ class ReviewPaneTest {
     });
   }
 
-  private static java.awt.Component find(java.awt.Container root, String name) {
+  private static Component find(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;
-      if (child instanceof java.awt.Container container) {
+      if (child instanceof Container container) {
         var found = find(container, name);
         if (found != null) return found;
       }

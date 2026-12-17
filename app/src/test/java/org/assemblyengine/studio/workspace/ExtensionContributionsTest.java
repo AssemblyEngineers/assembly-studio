@@ -23,14 +23,20 @@ import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
+import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JTabbedPane;
 import javax.swing.event.MenuEvent;
@@ -44,6 +50,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -329,7 +336,7 @@ class ExtensionContributionsTest {
     var view = opened.view();
     try {
       ExtensionUiFixture.edt(() -> {
-        var executed = new java.util.ArrayList<String>();
+        var executed = new ArrayList<String>();
         var groups =
             Actions.all().stream()
                 .map(action -> action.id().substring(0, action.id().indexOf('.')))
@@ -358,15 +365,15 @@ class ExtensionContributionsTest {
                 "extension-action-" + ExtensionPresentation.actionId("fixture.test", "greet")));
         var menus = MenuBars.build(view);
         var viewMenu =
-            java.util.stream.IntStream.range(0, menus.getMenuCount())
+            IntStream.range(0, menus.getMenuCount())
                 .mapToObj(menus::getMenu)
                 .filter(menu -> menu.getText().equals("View"))
                 .findFirst()
                 .orElseThrow();
         var menuAction =
-            java.util.stream.IntStream.range(0, viewMenu.getItemCount())
+            IntStream.range(0, viewMenu.getItemCount())
                 .mapToObj(viewMenu::getItem)
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .filter(item -> item.getText().equals("Test action in View"))
                 .findFirst()
                 .orElseThrow();
@@ -431,7 +438,7 @@ class ExtensionContributionsTest {
         JMenu viewMenu = viewMenu(MenuBars.build(view));
         for (var listener : viewMenu.getMenuListeners())
           listener.menuSelected(new MenuEvent(viewMenu));
-        var paneItems = new java.util.ArrayList<JMenuItem>();
+        var paneItems = new ArrayList<JMenuItem>();
         for (Component component : viewMenu.getMenuComponents()) {
           if (component instanceof JMenuItem item
               && paneAction.equals(item.getClientProperty("studio.actionId"))) {
@@ -592,7 +599,7 @@ class ExtensionContributionsTest {
         String primary = ExtensionPresentation.actionId("fixture.test", "greet");
         String secondary = ExtensionPresentation.actionId("fixture.inspection", "inspect");
         assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + primary));
-        ((javax.swing.AbstractButton)
+        ((AbstractButton)
                 ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + secondary))
             .doClick();
         assertEquals(1, heard.get());
@@ -608,12 +615,12 @@ class ExtensionContributionsTest {
         assertTrue(button.isEnabled());
         assertEquals(
             "Inspect extension data\nChoose a design file.",
-            ((javax.swing.JComponent) button).getToolTipText());
-        ((javax.swing.AbstractButton) button).doClick();
+            ((JComponent) button).getToolTipText());
+        ((AbstractButton) button).doClick();
         assertEquals(1, heard.get());
         unavailable.set(null);
         extra.refreshActionAvailability();
-        ((javax.swing.AbstractButton) button).doClick();
+        ((AbstractButton) button).doClick();
         assertEquals(2, heard.get());
         assertTrue(button.isVisible());
         assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + primary));
@@ -674,8 +681,7 @@ class ExtensionContributionsTest {
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
     var view = opened.view();
     var recorded =
-        org.assemblyengine.studio.demo.DemoSite.open(
-            Path.of(System.getProperty("studio.root"), "demo/sites/neotrains-east"));
+        DemoSite.open(Path.of(System.getProperty("studio.root"), "demo/sites/neotrains-east"));
     var element = recorded.lsp().elements().getFirst();
     var selected = new ElementSelection();
     var presentation =
@@ -730,7 +736,7 @@ class ExtensionContributionsTest {
     }
   }
 
-  private static JMenu viewMenu(javax.swing.JMenuBar bar) {
+  private static JMenu viewMenu(JMenuBar bar) {
     for (int index = 0; index < bar.getMenuCount(); index++) {
       JMenu menu = bar.getMenu(index);
       if (menu != null && menu.getText().equals("View")) return menu;

@@ -12,13 +12,14 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class FindingCopyTest {
   /// The title beside a finding's line is drawn as plain text, where the catalog's backticks showed
   /// as they are: "`site.ae` holds only the site block".
-  @org.junit.jupiter.api.Test
+  @Test
   void theInlineTitleShowsNoBackticks() {
     var finding =
         new Findings.Finding(
@@ -51,7 +52,7 @@ class FindingCopyTest {
     assertEquals(headline, FindingCopy.headline(Findings.fromDiagnostic(diagnostic)));
   }
 
-  @org.junit.jupiter.api.Test
+  @Test
   void aHeadlineEndsWhereTheEnginesFirstLineEnds() {
     var diagnostic =
         new Diagnostic(

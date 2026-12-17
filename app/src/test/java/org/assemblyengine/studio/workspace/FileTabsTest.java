@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -849,7 +850,7 @@ class FileTabsTest {
     boolean met() throws Exception;
   }
 
-  private static String onEdtQuiet(java.util.concurrent.Callable<String> c) {
+  private static String onEdtQuiet(Callable<String> c) {
     try {
       return onEdt(c);
     } catch (Exception e) {

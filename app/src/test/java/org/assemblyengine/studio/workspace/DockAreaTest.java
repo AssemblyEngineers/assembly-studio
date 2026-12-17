@@ -7,22 +7,33 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
+import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.KeyBindings;
@@ -31,8 +42,16 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Tabs;
+import org.assemblyengine.studio.view3d.ReviewMarks;
+import org.assemblyengine.studio.view3d.TestScene;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class DockAreaTest {
   @BeforeEach
@@ -227,18 +246,15 @@ class DockAreaTest {
           graphics.dispose();
           var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
           try {
-            java.nio.file.Files.createDirectories(output);
-            javax.imageio.ImageIO.write(
+            Files.createDirectories(output);
+            ImageIO.write(
                 image,
                 "png",
                 output
-                    .resolve(
-                        "dock-right-compact-"
-                            + theme.name().toLowerCase(java.util.Locale.ROOT)
-                            + ".png")
+                    .resolve("dock-right-compact-" + theme.name().toLowerCase(Locale.ROOT) + ".png")
                     .toFile());
-          } catch (java.io.IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
           }
         } finally {
           area.dispose();
@@ -261,7 +277,7 @@ class DockAreaTest {
                     PaneLayout.defaultNavigationWidth(1),
                     DockOverlay.px("dock-properties-width"),
                     false),
-                com.formdev.flatlaf.util.UIScale.scale(WorkspaceFit.ROOMY));
+                UIScale.scale(WorkspaceFit.ROOMY));
         resize(area, boundary);
         var site = registry.find("site").component();
         var editor = registry.find("editor").component();
@@ -331,7 +347,7 @@ class DockAreaTest {
           for (int width : List.of(960, 1440)) {
             layoutWorkspace(view, width, 900);
             var editor = findType(view, EditorPanel.class);
-            var preview = findType(view, org.assemblyengine.studio.view3d.View3dPane.class);
+            var preview = findType(view, View3dPane.class);
             assertTrue(
                 editor.getWidth() >= 200,
                 theme + " at " + width + ": editor width=" + editor.getWidth());
@@ -402,9 +418,7 @@ class DockAreaTest {
   }
 
   private static List<String> tabTitles(JTabbedPane tabs) {
-    return java.util.stream.IntStream.range(0, tabs.getTabCount())
-        .mapToObj(tabs::getTitleAt)
-        .toList();
+    return IntStream.range(0, tabs.getTabCount()).mapToObj(tabs::getTitleAt).toList();
   }
 
   static void assertTabNames(JTabbedPane tabs) {
@@ -573,11 +587,11 @@ class DockAreaTest {
 
   @Test
   void resizedWorkspaceKeepsActualEditorViewportUsableInEveryTheme() throws Exception {
-    var root = java.nio.file.Files.createTempDirectory("studio-dock-resize-");
-    java.nio.file.Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var root = Files.createTempDirectory("studio-dock-resize-");
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
     for (Theme theme : Theme.values()) {
       var view = new WorkspaceView[1];
-      var opened = new java.util.concurrent.CountDownLatch(1);
+      var opened = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         view[0] = new WorkspaceView(DemoSite.openLocal(root));
@@ -588,17 +602,15 @@ class DockAreaTest {
         editor.open(Path.of("site.ae"));
       });
       try {
-        assertTrue(opened.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(opened.await(5, TimeUnit.SECONDS));
         SwingUtilities.invokeAndWait(() -> {
           layoutWorkspace(view[0], 1440, 900);
           paintWorkspace(view[0]);
           layoutWorkspace(view[0], 960, 640);
           paintWorkspace(view[0]);
           layoutTree(view[0]);
-          var text = findType(view[0], org.fife.ui.rsyntaxtextarea.RSyntaxTextArea.class);
-          var viewport =
-              (javax.swing.JViewport)
-                  SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, text);
+          var text = findType(view[0], RSyntaxTextArea.class);
+          var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, text);
           assertTrue(
               viewport.getHeight() >= 4 * StudioTheme.px("row-height"),
               theme + " editor viewport height: " + viewport.getHeight());
@@ -610,10 +622,10 @@ class DockAreaTest {
           try {
             var path =
                 Path.of("build/screenshots/dock-resize-" + theme.name().toLowerCase() + ".png");
-            java.nio.file.Files.createDirectories(path.getParent());
-            javax.imageio.ImageIO.write(image, "png", path.toFile());
-          } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
+            Files.createDirectories(path.getParent());
+            ImageIO.write(image, "png", path.toFile());
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
           }
         });
       } finally {
@@ -660,8 +672,8 @@ class DockAreaTest {
 
   @Test
   void theInspectorIsPinnedOnTheRightOnlyWhereItFitsUnlessTheBuilderChose() throws Exception {
-    var root = java.nio.file.Files.createTempDirectory("studio-inspector-pin-");
-    java.nio.file.Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var root = Files.createTempDirectory("studio-inspector-pin-");
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -739,20 +751,18 @@ class DockAreaTest {
   /// closing it moves the preview back to the right column. The mode tabs are laid out again on the
   /// way back, through Swing's own validation, and the docking library's hidden tab row of a pane
   /// with its own header leaves them uncovered.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void previewModeTabsStayWholeIntoAndOutOfTheReviewLayout(Theme theme) throws Exception {
     var group = new JTabbedPane[1];
-    var preview = new org.assemblyengine.studio.view3d.View3dPane[1];
+    var preview = new View3dPane[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       var registry = registry(new ToolWindow("site", "Site", "folder"));
       var old = registry.find("view3d");
       registry.remove("view3d");
-      preview[0] =
-          new org.assemblyengine.studio.view3d.View3dPane(
-              new org.assemblyengine.studio.view3d.TestScene(), text -> {});
-      preview[0].toolControls(org.assemblyengine.studio.ui.Buttons.quiet("Tools…"));
+      preview[0] = new View3dPane(new TestScene(), text -> {});
+      preview[0].toolControls(Buttons.quiet("Tools…"));
       registry.register(
           new PaneSpec(
               old.id(),
@@ -775,7 +785,7 @@ class DockAreaTest {
             preview[0].compareReview(
                 review ? ReviewPaneTest.demoReview() : null,
                 List.of(),
-                org.assemblyengine.studio.view3d.ReviewMarks.NONE,
+                ReviewMarks.NONE,
                 null,
                 false);
           } catch (Exception e) {
@@ -793,15 +803,14 @@ class DockAreaTest {
         area.dispose();
       }
       // The docking library holds the preview alone in a tab group whose row is hidden.
-      group[0] = org.assemblyengine.studio.ui.Tabs.create();
-      org.assemblyengine.studio.ui.Tabs.namePages(group[0]);
+      group[0] = Tabs.create();
+      Tabs.namePages(group[0]);
       group[0].addTab("3D view", preview[0]);
-      org.assemblyengine.studio.ui.Tabs.namePages(group[0]);
-      org.assemblyengine.studio.ui.Tabs.ownHeader(group[0], true);
+      Tabs.namePages(group[0]);
+      Tabs.ownHeader(group[0], true);
     });
     try {
-      ReviewScreenshotTest.shoot(
-          "preview-after-review", theme, group[0], new java.awt.Dimension(500, 320));
+      ReviewScreenshotTest.shoot("preview-after-review", theme, group[0], new Dimension(500, 320));
       SwingUtilities.invokeAndWait(() -> {
         for (var tab : preview[0].headerDragArea().getComponents()) assertUncovered(tab, group[0]);
       });

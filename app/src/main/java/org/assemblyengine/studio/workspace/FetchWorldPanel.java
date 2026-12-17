@@ -1,11 +1,15 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
@@ -13,6 +17,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.TileGrid;
 import org.assemblyengine.studio.settings.SiteState;
@@ -68,7 +73,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
         "Fetch a world snapshot and block list from this server, in that order. Both are saved locally without changing the world.",
         "Fetch world",
         "Cancel fetch");
-    this.batches = java.util.Objects.requireNonNull(batches);
+    this.batches = Objects.requireNonNull(batches);
     defaultsPreferences(preferences);
   }
 
@@ -79,7 +84,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
         return frozen;
       }
 
-      public org.assemblyengine.studio.cli.RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+      public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
         return fetch.run(progress::fetchProgress);
       }
 
@@ -159,11 +164,11 @@ final class FetchWorldPanel extends LocalCommandPanel {
       regions.put(SITE, defaults.regions().current());
     regions.putAll(defaults.regions().named());
     var current = regionChoice.getSelectedItem();
-    var presets = new java.util.ArrayList<>(regions.keySet());
+    var presets = new ArrayList<>(regions.keySet());
     presets.add(CUSTOM);
     choosingRegion = true;
     try {
-      regionChoice.setModel(new javax.swing.DefaultComboBoxModel<>(presets.toArray(String[]::new)));
+      regionChoice.setModel(new DefaultComboBoxModel<>(presets.toArray(String[]::new)));
       if (current != null)
         regionChoice.setSelectedItem(presets.contains(current) ? current : CUSTOM);
     } finally {
@@ -223,7 +228,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
     try {
       if (!Path.of(configuration.getText()).isAbsolute())
         return "Choose an absolute path to a servers file.";
-    } catch (java.nio.file.InvalidPathException invalid) {
+    } catch (InvalidPathException invalid) {
       return "Choose a valid servers file.";
     }
     if (!ServerConfiguration.validName(server.getText())) return "Choose a valid server name.";

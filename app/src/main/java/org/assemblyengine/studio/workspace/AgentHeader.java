@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -178,7 +181,7 @@ final class AgentHeader extends StudioPanel {
       String siteName,
       Consumer<RuntimeException> failure,
       Runnable changed,
-      java.util.function.Function<String, String> availability,
+      Function<String, String> availability,
       Consumer<String> run,
       Consumer<Boolean> transcript) {
     super(new BorderLayout(StudioTheme.px("space-6"), 0));
@@ -201,8 +204,7 @@ final class AgentHeader extends StudioPanel {
     disconnect.addActionListener(event -> run.accept("agent.stop"));
     this.transcript.addActionListener(event -> transcript.accept(this.transcript.isSelected()));
     options.addActionListener(event -> {
-      for (var entry :
-          java.util.Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
+      for (var entry : Map.of("agent.configure", setup, "agent.stop", disconnect).entrySet()) {
         var reason = availability.apply(entry.getKey());
         entry.getValue().setEnabled(reason == null);
         entry.getValue().setToolTipText(reason);
@@ -244,7 +246,7 @@ final class AgentHeader extends StudioPanel {
       line.getAccessibleContext().setAccessibleName(connection.line());
     }
     var tooltip = connection.connected() ? command : null;
-    if (java.util.Objects.equals(tooltip, shownTooltip)) return;
+    if (Objects.equals(tooltip, shownTooltip)) return;
     shownTooltip = tooltip;
     line.setToolTipText(tooltip);
   }

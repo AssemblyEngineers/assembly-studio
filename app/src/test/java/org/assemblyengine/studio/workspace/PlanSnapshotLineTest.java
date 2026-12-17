@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
@@ -20,16 +21,25 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
@@ -233,7 +243,7 @@ class PlanSnapshotLineTest {
   void whatAPlanWasMadeFromComesFromItsManifestOrTheLastCreatePlan() throws Exception {
     Path site = Path.of("src/test/resources/contracts/plan-directory/one-box");
     var plan =
-        org.assemblyengine.studio.artifacts.SiteArtifacts.read(site).plans().stream()
+        SiteArtifacts.read(site).plans().stream()
             .filter(p -> p.id().equals(PLAN))
             .findFirst()
             .orElseThrow();
@@ -242,34 +252,29 @@ class PlanSnapshotLineTest {
     assertEquals(
         new CommandFlow.Inputs(MADE_FROM, LIST), CommandFlowFacts.lastMadeFrom(plan, null));
     var again =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
+        new SiteState.Planned(
             PLAN, "f".repeat(64), plan.modified().toEpochMilli() + 1, FETCHED_LATER, null);
     assertEquals(
         new CommandFlow.Inputs(FETCHED_LATER, LIST), CommandFlowFacts.lastMadeFrom(plan, again));
-    var other =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
-            "p-0000000000000000", "f".repeat(64), 1, FETCHED_LATER, null);
+    var other = new SiteState.Planned("p-0000000000000000", "f".repeat(64), 1, FETCHED_LATER, null);
     assertEquals(
         new CommandFlow.Inputs(MADE_FROM, LIST), CommandFlowFacts.lastMadeFrom(plan, other));
     assertEquals(CommandFlow.Inputs.UNKNOWN, CommandFlowFacts.lastMadeFrom(null, again));
     var facts =
         CommandFlowFacts.read(
-            site,
-            List.of(Path.of("site.ae"), Path.of("floor.ae")),
-            org.assemblyengine.studio.artifacts.SiteArtifacts.read(site),
-            null);
+            site, List.of(Path.of("site.ae"), Path.of("floor.ae")), SiteArtifacts.read(site), null);
     assertEquals(new CommandFlow.Inputs(MADE_FROM, LIST), facts.planInputs());
 
     // A manifest written after the confirmation is the later word, and the confirmation is passed
     // over: a later run made the plan's files anew.
     var before =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
+        new SiteState.Planned(
             PLAN, "f".repeat(64), plan.modified().toEpochMilli() - 1, FETCHED_LATER, null);
     assertNull(CommandFlowFacts.confirmation(plan, before));
     assertEquals(
         new CommandFlow.Inputs(MADE_FROM, LIST), CommandFlowFacts.lastMadeFrom(plan, before));
     var sameMoment =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
+        new SiteState.Planned(
             PLAN, "f".repeat(64), plan.modified().toEpochMilli(), FETCHED_LATER, null);
     assertEquals(sameMoment, CommandFlowFacts.confirmation(plan, sameMoment));
     assertNull(CommandFlowFacts.confirmation(plan, other));
@@ -284,12 +289,9 @@ class PlanSnapshotLineTest {
     var when = late.plus(1, ChronoUnit.MINUTES);
     var recordedFile = new StoredInputs.Stored(MADE_FROM, "manifest", early);
     var laterFile = new StoredInputs.Stored(FETCHED_LATER, "manifest", late);
-    var plan =
-        new org.assemblyengine.studio.artifacts.SiteArtifacts.Plan(
-            PLAN, early, false, true, MADE_FROM, LIST);
+    var plan = new SiteArtifacts.Plan(PLAN, early, false, true, MADE_FROM, LIST);
     var again =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
-            PLAN, "f".repeat(64), when.toEpochMilli(), FETCHED_LATER, LIST);
+        new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli(), FETCHED_LATER, LIST);
     var moved = new CommandFlow.Inputs(FETCHED_LATER, LIST);
     String confirmed =
         "Confirmed "
@@ -311,18 +313,12 @@ class PlanSnapshotLineTest {
     assertEquals(
         "", SnapshotAge.confirmation(plan, again, planned), "confirmed for a snapshot not in use");
     assertEquals("", SnapshotAge.confirmation(plan, again, CommandFlow.Inputs.UNKNOWN));
-    var same =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
-            PLAN, "f".repeat(64), when.toEpochMilli(), MADE_FROM, LIST);
+    var same = new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli(), MADE_FROM, LIST);
     assertEquals(
         "", SnapshotAge.confirmation(plan, same, planned), "the manifest already records it");
-    var unnamed =
-        new org.assemblyengine.studio.settings.SiteState.Planned(
-            PLAN, "f".repeat(64), when.toEpochMilli());
+    var unnamed = new SiteState.Planned(PLAN, "f".repeat(64), when.toEpochMilli());
     assertEquals("", SnapshotAge.confirmation(plan, unnamed, moved));
-    var rewritten =
-        new org.assemblyengine.studio.artifacts.SiteArtifacts.Plan(
-            PLAN, when.plusSeconds(1), false, true, MADE_FROM, LIST);
+    var rewritten = new SiteArtifacts.Plan(PLAN, when.plusSeconds(1), false, true, MADE_FROM, LIST);
     assertEquals(
         "",
         SnapshotAge.confirmation(rewritten, again, moved),
@@ -368,14 +364,12 @@ class PlanSnapshotLineTest {
     Files.setLastModifiedTime(snapshots.resolve(FETCHED_LATER + ".json"), FileTime.from(late));
     var designs = List.of(Path.of("site.ae"), Path.of("floor.ae"));
     var when = written.plus(1, ChronoUnit.MINUTES);
-    var preferences =
-        new org.assemblyengine.studio.settings.StudioPreferences(
-            temporary.resolve("config/preferences.properties"));
-    org.assemblyengine.studio.settings.SiteStateStore.open(preferences.siteStatesDirectory(), site)
+    var preferences = new StudioPreferences(temporary.resolve("config/preferences.properties"));
+    SiteStateStore.open(preferences.siteStatesDirectory(), site)
         .save(
-            org.assemblyengine.studio.settings.SiteState.empty()
+            SiteState.empty()
                 .withPlanned(
-                    new org.assemblyengine.studio.settings.SiteState.Planned(
+                    new SiteState.Planned(
                         PLAN,
                         DesignFingerprint.read(site, designs),
                         when.toEpochMilli(),
@@ -613,9 +607,7 @@ class PlanSnapshotLineTest {
         FileTime.from(Instant.now().minus(1, ChronoUnit.HOURS)));
     Files.writeString(site.resolve(".ae/snapshots").resolve(FETCHED_LATER + ".json"), "{}");
     var config = Files.createDirectories(root.resolve("config"));
-    var preferences =
-        new org.assemblyengine.studio.settings.StudioPreferences(
-            config.resolve("preferences.properties"));
+    var preferences = new StudioPreferences(config.resolve("preferences.properties"));
     Files.writeString(
         config.resolve("servers.json"),
         "{\"main\":{\"key\":\"ZnJvemVu\",\"port\":25575,\"sandbox\":true,\"sites\":[\""
@@ -632,23 +624,16 @@ class PlanSnapshotLineTest {
     var panel = new MutationPanel[1];
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      var defaults =
-          CommandDefaults.load(
-              site,
-              preferences,
-              null,
-              null,
-              null,
-              org.assemblyengine.studio.settings.SiteState.empty());
+      var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
       SwingUtilities.invokeAndWait(() -> {
         panel[0] =
             new MutationPanel(
                 site,
                 preferences,
-                new org.assemblyengine.studio.cli.MutationRuns(),
-                org.assemblyengine.studio.cli.MutationReview.Mode.APPLY,
-                WorkspaceEngine.fixed(new org.assemblyengine.studio.cli.Engine(exe)),
-                org.assemblyengine.studio.cli.MutationReview::capture);
+                new MutationRuns(),
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(exe)),
+                MutationReview::capture);
         view.mutationFormForTest(panel[0]);
         panel[0].open(defaults);
       });
@@ -670,7 +655,7 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() ->
           assertEquals(
               MutationPanel.INPUTS_MOVED,
-              ((javax.swing.text.JTextComponent) find(panel[0], "mutationSummary")).getText()));
+              ((JTextComponent) find(panel[0], "mutationSummary")).getText()));
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         if (panel[0] != null) panel[0].close();
@@ -725,7 +710,7 @@ class PlanSnapshotLineTest {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(PlanFreshness.PLAN_DATES_CURRENT, view.unavailableReason("plan.again"));
-        var rows = (javax.swing.JList<?>) find(view, "planRecords");
+        var rows = (JList<?>) find(view, "planRecords");
         assertEquals(2, rows.getModel().getSize());
         rows.setSelectedIndex(1);
       });
@@ -755,7 +740,7 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() ->
           assertNull(view.unavailableReason("server.apply"), "the older plan can be applied"));
       SwingUtilities.invokeAndWait(() -> {
-        var button = (javax.swing.JButton) find(view, "selectedPlanAgain");
+        var button = (JButton) find(view, "selectedPlanAgain");
         assertTrue(button.getParent().isVisible() && button.isEnabled());
         assertEquals("Open preferred plan", button.getText());
         button.doClick(0);
@@ -844,8 +829,7 @@ class PlanSnapshotLineTest {
         assertNoReapply(rolledBackSentence(view));
       });
       // With an engine Apply opens, and both say it can be applied again.
-      SwingUtilities.invokeAndWait(
-          () -> engines.use(new org.assemblyengine.studio.cli.Engine(site.resolve("ae"))));
+      SwingUtilities.invokeAndWait(() -> engines.use(new Engine(site.resolve("ae"))));
       awaitRow(view, name -> name.endsWith(". " + PlanList.APPLY_AGAIN));
       awaitRolledBack(view, line -> line.endsWith(" " + PlanList.APPLY_AGAIN));
       SwingUtilities.invokeAndWait(() -> {
@@ -878,15 +862,13 @@ class PlanSnapshotLineTest {
   // The words of the first plan row's status chip.
   @SuppressWarnings("unchecked")
   private static String rowChip(WorkspaceView view) {
-    var rows = (javax.swing.JList<Object>) find(view, "planRecords");
+    var rows = (JList<Object>) find(view, "planRecords");
     var row =
         (Container)
             rows.getCellRenderer()
                 .getListCellRendererComponent(
                     rows, rows.getModel().getElementAt(0), 0, false, false);
-    return ((javax.swing.JLabel)
-            ((java.awt.BorderLayout) row.getLayout())
-                .getLayoutComponent(java.awt.BorderLayout.EAST))
+    return ((JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST))
         .getText();
   }
 
@@ -899,7 +881,7 @@ class PlanSnapshotLineTest {
   }
 
   private static String rowName(WorkspaceView view) {
-    return ((javax.swing.JList<?>) find(view, "planRecords"))
+    return ((JList<?>) find(view, "planRecords"))
         .getAccessibleContext()
         .getAccessibleChild(0)
         .getAccessibleContext()
@@ -938,7 +920,7 @@ class PlanSnapshotLineTest {
       AtomicReference<String> list,
       CopyOnWriteArrayList<Runnable> listeners,
       AtomicReference<LanguageServer.State> state,
-      org.assemblyengine.studio.settings.StudioPreferences preferences)
+      StudioPreferences preferences)
       throws Exception {
     return open(site, used, list, listeners, state, preferences, WorkspaceEngine.none(), true);
   }
@@ -949,7 +931,7 @@ class PlanSnapshotLineTest {
       AtomicReference<String> list,
       CopyOnWriteArrayList<Runnable> listeners,
       AtomicReference<LanguageServer.State> state,
-      org.assemblyengine.studio.settings.StudioPreferences preferences,
+      StudioPreferences preferences,
       WorkspaceEngine engines,
       boolean withEngine)
       throws Exception {
@@ -985,7 +967,7 @@ class PlanSnapshotLineTest {
     var local =
         DemoSiteFixture.localWithFakeLanguage(
             site, language, List.of(Path.of("site.ae"), Path.of("floor.ae")));
-    var runs = new org.assemblyengine.studio.cli.MutationRuns();
+    var runs = new MutationRuns();
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -1001,16 +983,15 @@ class PlanSnapshotLineTest {
               new SessionOperations(),
               LanguageStartup::forWorkspace,
               engines);
-      if (withEngine) engines.use(new org.assemblyengine.studio.cli.Engine(site.resolve("ae")));
+      if (withEngine) engines.use(new Engine(site.resolve("ae")));
       view[0].setSize(1440, 900);
     });
     return view[0];
   }
 
   private static boolean says(Component root, String words) {
-    if (root instanceof javax.swing.JLabel label
-        && label.getText() != null
-        && label.getText().contains(words)) return true;
+    if (root instanceof JLabel label && label.getText() != null && label.getText().contains(words))
+      return true;
     if (root instanceof JTextComponent text && text.getText().contains(words)) return true;
     if (root instanceof Container container)
       for (var child : container.getComponents()) if (says(child, words)) return true;
@@ -1039,13 +1020,12 @@ class PlanSnapshotLineTest {
   }
 
   /// Waits for the first plan row's accessible name to be one `expected` accepts.
-  private static void awaitRow(WorkspaceView view, java.util.function.Predicate<String> expected)
-      throws Exception {
+  private static void awaitRow(WorkspaceView view, Predicate<String> expected) throws Exception {
     long deadline = System.nanoTime() + 20_000_000_000L;
     var shown = new String[1];
     while (System.nanoTime() < deadline) {
       SwingUtilities.invokeAndWait(() -> {
-        var rows = (javax.swing.JList<?>) find(view, "planRecords");
+        var rows = (JList<?>) find(view, "planRecords");
         shown[0] =
             rows.getModel().getSize() == 0
                 ? null
@@ -1061,8 +1041,8 @@ class PlanSnapshotLineTest {
   }
 
   /// Waits for the summary's roll back sentence to be one `expected` accepts.
-  private static void awaitRolledBack(
-      WorkspaceView view, java.util.function.Predicate<String> expected) throws Exception {
+  private static void awaitRolledBack(WorkspaceView view, Predicate<String> expected)
+      throws Exception {
     long deadline = System.nanoTime() + 20_000_000_000L;
     var shown = new String[1];
     while (System.nanoTime() < deadline) {
@@ -1120,7 +1100,7 @@ class PlanSnapshotLineTest {
 
   private static String text(Component root) {
     var all = new StringBuilder();
-    if (root instanceof javax.swing.JLabel label && label.getText() != null)
+    if (root instanceof JLabel label && label.getText() != null)
       all.append(label.getText()).append(' ');
     if (root instanceof JTextComponent text) all.append(text.getText()).append(' ');
     if (root instanceof Container container)
@@ -1133,9 +1113,8 @@ class PlanSnapshotLineTest {
     long deadline = System.nanoTime() + 20_000_000_000L;
     var shown = new String[1];
     while (System.nanoTime() < deadline) {
-      SwingUtilities.invokeAndWait(() ->
-          shown[0] =
-              ((javax.swing.JLabel) find(view.view3dPane(), "previewSourceState")).getText());
+      SwingUtilities.invokeAndWait(
+          () -> shown[0] = ((JLabel) find(view.view3dPane(), "previewSourceState")).getText());
       if (expected.equals(shown[0])) return;
       Thread.sleep(25);
     }

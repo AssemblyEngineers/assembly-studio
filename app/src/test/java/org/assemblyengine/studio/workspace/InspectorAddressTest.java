@@ -15,6 +15,7 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +23,11 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.json.Json;
@@ -38,6 +41,7 @@ import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
+import org.assemblyengine.studio.ui.kit.FormRow;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -291,13 +295,12 @@ class InspectorAddressTest {
     floor.setText("-58");
     floor.postActionEvent();
     assertEquals("Level -58 can’t be reached. Reachable levels: -64 to -60.", refusal.getText());
-    var row =
-        SwingUtilities.getAncestorOfClass(org.assemblyengine.studio.ui.kit.FormRow.class, floor);
+    var row = SwingUtilities.getAncestorOfClass(FormRow.class, floor);
     assertNotNull(row);
     assertFalse(
-        java.util.Arrays.stream(row.getComponents())
+        Arrays.stream(row.getComponents())
             .anyMatch(child ->
-                child instanceof javax.swing.JLabel label
+                child instanceof JLabel label
                     && label.isVisible()
                     && label.getText().contains("Enter a value from")),
         "The reachable levels are already explained below this row");
@@ -326,8 +329,7 @@ class InspectorAddressTest {
     @Override
     public LevelCheck reachableLevels(ElementShapes.LevelId id) {
       assertEquals(new ElementShapes.LevelId("floor", -1, null), id);
-      return new LevelCheck(
-          true, new org.assemblyengine.studio.api.Contributions.LevelRange(-64, -60));
+      return new LevelCheck(true, new Contributions.LevelRange(-64, -60));
     }
 
     public void changeHeight(ElementShapes.ShapeId id) {}

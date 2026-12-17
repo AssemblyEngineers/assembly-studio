@@ -13,30 +13,44 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -44,11 +58,14 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
+import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class MemberFormTest {
@@ -82,7 +99,7 @@ class MemberFormTest {
       assertNotNull(prose(form, "Flat ground at a fixed level."));
       var levelDescription = prose(form, "Elevation of the finished pad.");
       assertNotNull(levelDescription);
-      var pad = named(form, "shape-pads-0-box", javax.swing.JComponent.class);
+      var pad = named(form, "shape-pads-0-box", JComponent.class);
       assertNotNull(pad);
       assertFalse(SwingUtilities.isDescendingFrom(levelDescription, pad));
       form.dispose();
@@ -168,36 +185,24 @@ class MemberFormTest {
               null);
       formRef.set(form);
       var field = named(form, "field-bench_every", JTextField.class);
-      var source =
-          named(
-              form,
-              "source-bench_every--1-null",
-              org.assemblyengine.studio.ui.kit.ValueSource.class);
-      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE, source.source());
+      var source = named(form, "source-bench_every--1-null", ValueSource.class);
+      assertEquals(ValueSource.Source.SITE, source.source());
       assertEquals("6", field.getText());
       field.setText("8");
       field.postActionEvent();
       assertEquals(List.of(Optional.of(new MemberValue.IntegerValue(8))), edits);
-      source =
-          named(
-              form,
-              "source-bench_every--1-null",
-              org.assemblyengine.studio.ui.kit.ValueSource.class);
-      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.HERE, source.source());
+      source = named(form, "source-bench_every--1-null", ValueSource.class);
+      assertEquals(ValueSource.Source.HERE, source.source());
       var reset =
-          java.util.Arrays.stream(source.getComponents())
+          Arrays.stream(source.getComponents())
               .filter(JButton.class::isInstance)
               .map(JButton.class::cast)
               .findFirst()
               .orElseThrow();
       reset.doClick(0);
       assertEquals(Optional.empty(), edits.getLast());
-      source =
-          named(
-              form,
-              "source-bench_every--1-null",
-              org.assemblyengine.studio.ui.kit.ValueSource.class);
-      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE, source.source());
+      source = named(form, "source-bench_every--1-null", ValueSource.class);
+      assertEquals(ValueSource.Source.SITE, source.source());
       assertEquals("6", named(form, "field-bench_every", JTextField.class).getText());
       form.dispose();
     });
@@ -207,7 +212,7 @@ class MemberFormTest {
   void onlyWrittenMembersRenderAndThePickerFiltersAddsAndFocusesTheDefault() throws Exception {
     var edits = new ArrayList<Optional<MemberValue>>();
     var ref = new AtomicReference<MemberForm>();
-    var focus = new AtomicReference<javax.swing.JComponent>();
+    var focus = new AtomicReference<JComponent>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var fixture = new EarthworkFixture(false);
@@ -234,7 +239,7 @@ class MemberFormTest {
       var search = named(form, "settingSearch", JTextField.class);
       assertSame(search, focus.get());
       search.setText("flat step");
-      var list = named(form, "unsetSettings", javax.swing.JList.class);
+      var list = named(form, "unsetSettings", JList.class);
       assertEquals(2, list.getModel().getSize());
       search.getActionMap().get("DOWN").actionPerformed(null);
       assertEquals(1, list.getSelectedIndex());
@@ -252,7 +257,7 @@ class MemberFormTest {
       field.setText("21");
       field.postActionEvent();
       assertEquals("21", field.getText());
-      var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+      var number = (NumberField) field.getParent();
       assertEquals("Enter a value from 0 to 20.", number.invalidMessage());
       field.setText("-1");
       field.postActionEvent();
@@ -295,10 +300,9 @@ class MemberFormTest {
       grade.postActionEvent();
       assertEquals(new MemberValue.NumberValue("2/12"), sent.get());
       assertEquals("2/12", grade.getText(), "Studio never computes or canonicalizes exact numbers");
-      assertEquals(
-          "Invalid value", named(form, "refusal-grade", javax.swing.JTextArea.class).getText());
-      assertTrue(named(form, "refusal-grade", javax.swing.JTextArea.class).isVisible());
-      assertFalse(named(form, "refusal-mode", javax.swing.JTextArea.class).isVisible());
+      assertEquals("Invalid value", named(form, "refusal-grade", JTextArea.class).getText());
+      assertTrue(named(form, "refusal-grade", JTextArea.class).isVisible());
+      assertFalse(named(form, "refusal-mode", JTextArea.class).isVisible());
     });
   }
 
@@ -344,7 +348,7 @@ class MemberFormTest {
               null,
               null);
       var field = named(form, "field-slope", JTextField.class);
-      var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+      var number = (NumberField) field.getParent();
       assertEquals("3/2", field.getText());
       assertEquals("Default 3/2.", presentation.help());
       for (String input :
@@ -402,12 +406,9 @@ class MemberFormTest {
               null,
               null);
       @SuppressWarnings("unchecked")
-      var menu =
-          (org.assemblyengine.studio.ui.kit.DescribedMenu<String>)
-              named(form, "field-mode", org.assemblyengine.studio.ui.kit.DescribedMenu.class);
+      var menu = (DescribedMenu<String>) named(form, "field-mode", DescribedMenu.class);
       var combo = menu.combo();
-      var list =
-          new javax.swing.JList<org.assemblyengine.studio.ui.kit.DescribedMenu.Option<String>>();
+      var list = new JList<DescribedMenu.Option<String>>();
       var rendered =
           (JLabel)
               combo
@@ -431,26 +432,25 @@ class MemberFormTest {
               m -> new SettingChoice.OpenDraft(m),
               m -> fail(),
               () -> fail());
-      int inset = org.assemblyengine.studio.ui.PaneContent.inset();
+      int inset = PaneContent.inset();
       picker.setSize(420 - 2 * inset, 180);
       layout(picker);
       @SuppressWarnings("unchecked")
-      var list =
-          (javax.swing.JList<Member>) named(picker, "unsetSettings", javax.swing.JList.class);
+      var list = (JList<Member>) named(picker, "unsetSettings", JList.class);
       var renderer =
           (Container)
               list.getCellRenderer()
                   .getListCellRendererComponent(list, fixture.members.getFirst(), 0, true, false);
       renderer.setSize(list.getCellBounds(0, 0).getSize());
       layout(renderer);
-      var description = named(renderer, "settingDescription", javax.swing.JTextArea.class);
+      var description = named(renderer, "settingDescription", JTextArea.class);
       assertEquals(EarthworkFixture.POINTS_HELP, description.getText());
       try {
         var end = description.modelToView2D(description.getText().length());
         int line = description.getFontMetrics(description.getFont()).getHeight();
         assertEquals(line, (int) end.getY(), "The last word is on the second line");
         assertTrue(end.getMaxY() <= description.getHeight());
-      } catch (javax.swing.text.BadLocationException impossible) {
+      } catch (BadLocationException impossible) {
         throw new AssertionError(impossible);
       }
     });
@@ -458,7 +458,7 @@ class MemberFormTest {
 
   @Test
   void canvasSelectionRevealsItsRowWithoutTakingFocus() throws Exception {
-    var requestedFocus = new AtomicReference<javax.swing.JComponent>();
+    var requestedFocus = new AtomicReference<JComponent>();
     var formRef = new AtomicReference<MemberForm>();
     var viewport = new AtomicReference<JViewport>();
     var pad = new ElementShapes.ShapeId("pads", 0, "box");
@@ -554,11 +554,9 @@ class MemberFormTest {
       assertNull(named(form, "remove-pads--1", JButton.class));
       assertNotNull(named(form, "Pad 2 Min X", JTextField.class));
       var second = new ElementShapes.ShapeId("pads", 1, "box");
-      var row = named(form, "shape-pads-1-box", javax.swing.JPanel.class);
+      var row = named(form, "shape-pads-1-box", JPanel.class);
       assertFalse(row.isOpaque());
-      var enter =
-          new java.awt.event.MouseEvent(
-              row, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false);
+      var enter = new MouseEvent(row, MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false);
       for (var l : row.getMouseListeners()) l.mouseEntered(enter);
       assertEquals(Optional.of(second), shapes.hovered());
       shapes.hover(null, new Object());
@@ -873,8 +871,7 @@ class MemberFormTest {
       for (var invalid : List.of("1/0", "3e2", "1/02", "9223372036854775808")) {
         field.setText(invalid);
         field.postActionEvent();
-        assertNotNull(
-            ((org.assemblyengine.studio.ui.kit.NumberField) field.getParent()).invalidMessage());
+        assertNotNull(((NumberField) field.getParent()).invalidMessage());
         assertTrue(sent.isEmpty());
       }
       for (var value : List.of("2/6", "0.500", "0")) {
@@ -893,11 +890,11 @@ class MemberFormTest {
       assertTrue(refs.canRunAction("inspector.pickReference"));
       refs.runAction("inspector.pickReference");
       assertEquals(List.of(Map.of(), Map.of("face", "outside_site")), sent.getLast());
-      var list = (javax.swing.JList<?>) refs.focusTarget();
+      var list = (JList<?>) refs.focusTarget();
       list.setSelectedIndex(0);
       list.getActionMap()
           .get("inspector.removeReference")
-          .actionPerformed(new java.awt.event.ActionEvent(list, 0, ""));
+          .actionPerformed(new ActionEvent(list, 0, ""));
       assertEquals(List.of(Map.of(), Map.of()), sent.getLast());
       named(form, "add-rows", JButton.class).doClick();
       assertEquals(List.of(Map.of(), Map.of(), Map.of()), sent.getLast());
@@ -932,7 +929,7 @@ class MemberFormTest {
       var x = named(panel, "Area 1 Max X", JTextField.class);
       String written = x.getText();
       x.setText("111");
-      var number = (org.assemblyengine.studio.ui.kit.NumberField) x.getParent();
+      var number = (NumberField) x.getParent();
       x.postActionEvent();
       assertTrue(writes.isEmpty());
       assertEquals("Enter a value from 0 to 15.", number.invalidMessage());
@@ -947,7 +944,7 @@ class MemberFormTest {
       var height = named(panel, "field-pads-0-level", JTextField.class);
       String level = height.getText();
       height.setText("-65");
-      var padRefusal = named(panel, "refusal-pads-0-level", javax.swing.JTextArea.class);
+      var padRefusal = named(panel, "refusal-pads-0-level", JTextArea.class);
       assertEquals("Y -65 is outside the site, -64 to 10.", padRefusal.getText());
       height.postActionEvent();
       assertEquals(1, writes.size());
@@ -1002,7 +999,7 @@ class MemberFormTest {
 
   private static WorkspaceClient.Members conditionalLandform() {
     var reply =
-        org.assemblyengine.studio.json.Json.parse(
+        Json.parse(
             """
             {"compile":1,"snapshot":"%s","versions":{},"stale":false,
              "element":{"name":"berm","kind":"landform","component":"earthworks"},
@@ -1029,12 +1026,11 @@ class MemberFormTest {
             """
                 .formatted("f".repeat(64)));
     var channel =
-        new org.assemblyengine.studio.serve.ServeChannel() {
+        new ServeChannel() {
           @Override
-          public java.util.concurrent.CompletableFuture<Object> request(
-              String method, Map<String, Object> params) {
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
             assertEquals("ae/workspace/members", method);
-            return java.util.concurrent.CompletableFuture.completedFuture(reply);
+            return CompletableFuture.completedFuture(reply);
           }
 
           @Override
@@ -1043,8 +1039,7 @@ class MemberFormTest {
           }
 
           @Override
-          public Runnable subscribe(
-              String method, java.util.function.Consumer<Map<String, Object>> listener) {
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
             return () -> {};
           }
         };
@@ -1057,7 +1052,7 @@ class MemberFormTest {
     assertNotNull(inactive, "Written inactive fields remain visible");
     assertEquals("4", inactive.getText());
     assertFalse(inactive.isEnabled());
-    assertNull(named(form, "shape-notes-0-outline", javax.swing.JComponent.class));
+    assertNull(named(form, "shape-notes-0-outline", JComponent.class));
     var removeOutline = named(form, "remove-notes-0-outline", JButton.class);
     assertNotNull(removeOutline);
     removeOutline.doClick(0);
@@ -1076,10 +1071,10 @@ class MemberFormTest {
 
   private static void assertOnlyShapeCanBeAdded(MemberForm form) {
     named(form, "addSetting", JButton.class).doClick(0);
-    var choices = named(form, "unsetSettings", javax.swing.JList.class).getModel();
+    var choices = named(form, "unsetSettings", JList.class).getModel();
     assertEquals(
         List.of("shape"),
-        java.util.stream.IntStream.range(0, choices.getSize())
+        IntStream.range(0, choices.getSize())
             .mapToObj(index -> ((Member) choices.getElementAt(index)).name())
             .toList());
   }
@@ -1152,7 +1147,7 @@ class MemberFormTest {
       var member =
           new Member("count", MemberType.INTEGER, true, List.of(), List.of(), Optional.empty());
       var active = new AtomicReference<MemberForm>();
-      var finish = new AtomicReference<java.util.function.Consumer<MemberForm.Submission>>();
+      var finish = new AtomicReference<Consumer<MemberForm.Submission>>();
       var form =
           MemberForm.siteSettings(
               List.of(member),
@@ -1249,8 +1244,7 @@ class MemberFormTest {
     return levelDrawing(() -> reach);
   }
 
-  private static ShapeDrawing levelDrawing(
-      java.util.function.Supplier<Contributions.ReachableLevels> answer) {
+  private static ShapeDrawing levelDrawing(Supplier<Contributions.ReachableLevels> answer) {
     return new ShapeDrawing() {
       @Override
       public void redraw(ElementShapes.ShapeId id) {}
@@ -1301,9 +1295,9 @@ class MemberFormTest {
 
   /// Escape as the field's own key binding takes it.
   private static void escape(JTextField field) {
-    var key = javax.swing.KeyStroke.getKeyStroke("ESCAPE");
+    var key = KeyStroke.getKeyStroke("ESCAPE");
     var action = field.getActionMap().get(field.getInputMap().get(key));
     assertTrue(action.isEnabled(), "Escape has something to give back");
-    action.actionPerformed(new java.awt.event.ActionEvent(field, 0, null));
+    action.actionPerformed(new ActionEvent(field, 0, null));
   }
 }

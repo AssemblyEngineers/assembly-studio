@@ -28,8 +28,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
@@ -37,6 +41,8 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -51,11 +57,14 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /// The current address and the pad a builder draws, driven through the real workspace and the
 /// integration engine, with the pointer events the app receives. A component test alone did not
@@ -109,11 +118,10 @@ class LiveSelectionTest {
   }
 
   private Earthwork open(Theme theme) throws Exception {
-    return open(Theme.DARK, java.util.function.UnaryOperator.identity());
+    return open(Theme.DARK, UnaryOperator.identity());
   }
 
-  private Earthwork open(Theme theme, java.util.function.UnaryOperator<String> fixtureEdit)
-      throws Exception {
+  private Earthwork open(Theme theme, UnaryOperator<String> fixtureEdit) throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     var site = fixture.site();
     var design = site.resolve("grade.ae");
@@ -179,7 +187,7 @@ class LiveSelectionTest {
       // The builder presses the link: the button takes keyboard focus as it does in a window.
       SwingUtilities.invokeAndWait(() -> {
         var add = named(view.elementInspector(), "add-pads");
-        live.window().grant((javax.swing.JComponent) add);
+        live.window().grant((JComponent) add);
         click(view, add);
       });
       settle(view, area, "Add pad");
@@ -204,13 +212,13 @@ class LiveSelectionTest {
     var view = live.view();
     try {
       var area = new ShapeId("areas", 0, "box");
-      var pickLevel = org.assemblyengine.studio.actions.Actions.get("inspector.pickLevel");
+      var pickLevel = Actions.get("inspector.pickLevel");
       assertEquals("Pick pad level", edt(() -> view.actionName(pickLevel)));
       assertEquals("Select a pad first.", edt(() -> view.unavailableReason(pickLevel.id())));
       // Typing in a row's field gives that field focus, and the engine's reply to the edit
       // rebuilds the form, which hands the focus back to the field it had.
       SwingUtilities.invokeAndWait(() -> {
-        var max = (javax.swing.JTextField) named(view.elementInspector(), "Area 1 Max X");
+        var max = (JTextField) named(view.elementInspector(), "Area 1 Max X");
         live.window().grant(max);
         max.setText("10");
         max.postActionEvent();
@@ -225,7 +233,7 @@ class LiveSelectionTest {
       // The same edit in a pad's row keeps that pad current.
       var pad = new ShapeId("pads", 0, "box");
       SwingUtilities.invokeAndWait(() -> {
-        var max = (javax.swing.JTextField) named(view.elementInspector(), "Pad 1 Max Z");
+        var max = (JTextField) named(view.elementInspector(), "Pad 1 Max Z");
         live.window().grant(max);
         max.setText("8");
         max.postActionEvent();
@@ -238,7 +246,7 @@ class LiveSelectionTest {
       var level = new ShapeId("pads", 0, "level");
       var beforeRefusal = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       SwingUtilities.invokeAndWait(() -> {
-        var field = (javax.swing.JTextField) named(view.elementInspector(), "field-pads-0-level");
+        var field = (JTextField) named(view.elementInspector(), "field-pads-0-level");
         live.window().grant(field);
         field.setText("-58");
         field.postActionEvent();
@@ -256,7 +264,7 @@ class LiveSelectionTest {
             "The reachable range must wrap instead of clipping in the dock");
       });
       SwingUtilities.invokeAndWait(() -> {
-        var field = (javax.swing.JTextField) named(view.elementInspector(), "field-pads-0-level");
+        var field = (JTextField) named(view.elementInspector(), "field-pads-0-level");
         live.window().grant(field);
         field.setText("-61");
         field.postActionEvent();
@@ -294,8 +302,7 @@ class LiveSelectionTest {
           edt(() -> {
             viewport.setViewPosition(new java.awt.Point(0, 700));
             assertTrue(viewport.getViewPosition().y > 250);
-            var field =
-                (javax.swing.JTextField) named(view.elementInspector(), "field-pads-0-level");
+            var field = (JTextField) named(view.elementInspector(), "field-pads-0-level");
             live.window().grant(field);
             field.setText("-61");
             field.postActionEvent();
@@ -330,12 +337,12 @@ class LiveSelectionTest {
         assertEquals(value, source.getCaretPosition(), "Show source change goes to it");
         assertFalse(marker.isVisible());
         assertTrue(
-            java.util.Arrays.stream(source.getHighlighter().getHighlights())
+            Arrays.stream(source.getHighlighter().getHighlights())
                 .anyMatch(
                     mark -> mark.getStartOffset() == value && mark.getEndOffset() == value + 2));
         assertTrue(source.getText().contains(" ".repeat(45) + "level = -61 }\n"));
         assertFalse(source.getLineWrap());
-        var wrap = org.assemblyengine.studio.actions.Actions.get("view.soft-wrap-source");
+        var wrap = Actions.get("view.soft-wrap-source");
         assertNotNull(wrap.keyStroke());
         return null;
       });
@@ -379,13 +386,13 @@ class LiveSelectionTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             Optional.of(
-                new org.assemblyengine.studio.api.Contributions.UncheckedLevel(
+                new Contributions.UncheckedLevel(
                     "Pad 2 needs a ground survey in Area 2. Solve to check its level.")),
             earthworksContext(view)
                 .levelRange(
                     new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level")),
                     Optional.empty()));
-        var field = (javax.swing.JTextField) named(view.elementInspector(), "field-pads-1-level");
+        var field = (JTextField) named(view.elementInspector(), "field-pads-1-level");
         live.window().grant(field);
         field.setText("-54");
         field.postActionEvent();
@@ -590,7 +597,7 @@ class LiveSelectionTest {
       var pad = new ShapeId("pads", 0, "level");
       // A pad on the edge of the area at a level above the ground the area can reach.
       SwingUtilities.invokeAndWait(() -> {
-        var x = (javax.swing.JTextField) named(view.elementInspector(), "Pad 1 Min X");
+        var x = (JTextField) named(view.elementInspector(), "Pad 1 Min X");
         live.window().grant(x);
         x.setText("4");
         x.postActionEvent();
@@ -600,14 +607,12 @@ class LiveSelectionTest {
               edt(() ->
                   "4"
                       .equals(
-                          ((javax.swing.JTextField) named(view.elementInspector(), "Pad 1 Min X"))
-                              .getText())),
+                          ((JTextField) named(view.elementInspector(), "Pad 1 Min X")).getText())),
           () -> "The pad edit did not arrive.");
       // The builder goes back to Area 1: they click its row, and it keeps keyboard focus.
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(view.elementInspector().revealAddress(area));
-        live.window()
-            .grant((javax.swing.JComponent) named(view.elementInspector(), "shape-areas-0-box"));
+        live.window().grant((JComponent) named(view.elementInspector(), "shape-areas-0-box"));
       });
       settle(view, area, "Area 1 chosen");
       await(
@@ -641,10 +646,9 @@ class LiveSelectionTest {
         view.dockHost().showPane("inspector");
         view.setSize(WINDOW);
         for (int pass = 0; pass < 6; pass++) layout(view);
-        var header = (javax.swing.JLabel) named(view.elementInspector(), "inspectorElementName");
-        var selectedRegion =
-            (javax.swing.JComponent) named(view.elementInspector(), "inspectorSelectedRegion");
-        var message = (javax.swing.JComponent) named(view.elementInspector(), "inspectorMessage");
+        var header = (JLabel) named(view.elementInspector(), "inspectorElementName");
+        var selectedRegion = (JComponent) named(view.elementInspector(), "inspectorSelectedRegion");
+        var message = (JComponent) named(view.elementInspector(), "inspectorMessage");
         assertEquals("grade", header.getText());
         assertTrue(selectedRegion.isVisible());
         assertTrue(message.isVisible());
@@ -696,7 +700,7 @@ class LiveSelectionTest {
                   + edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText()));
       var design = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()).getText());
       var boxes =
-          java.util.regex.Pattern.compile(
+          Pattern.compile(
                   "min = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]\\s*"
                       + "max = \\[(-?\\d+), (-?\\d+), (-?\\d+)\\]\\s*}\\s*level = (-?\\d+)")
               .matcher(design.substring(design.indexOf("pads")));
@@ -769,7 +773,7 @@ class LiveSelectionTest {
     });
   }
 
-  @org.junit.jupiter.api.Test
+  @Test
   void clickedAndTypedPadLevelsUseTheSameEngineRange() throws Exception {
     var live = open(Theme.DARK);
     var view = live.view();
@@ -856,7 +860,7 @@ class LiveSelectionTest {
   }
 
   @ParameterizedTest
-  @org.junit.jupiter.params.provider.MethodSource("missingRangeCases")
+  @MethodSource("missingRangeCases")
   void aSidePickNamesAnUncheckedWriteOnlyWhenItsRangeCheckTimedOut(Theme theme, boolean hasProvider)
       throws Exception {
     var live = open(Theme.DARK);
@@ -906,16 +910,13 @@ class LiveSelectionTest {
     }
   }
 
-  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> missingRangeCases() {
-    return java.util.Arrays.stream(Theme.values())
-        .flatMap(theme ->
-            java.util.stream.Stream.of(
-                org.junit.jupiter.params.provider.Arguments.of(theme, true),
-                org.junit.jupiter.params.provider.Arguments.of(theme, false)));
+  static Stream<Arguments> missingRangeCases() {
+    return Arrays.stream(Theme.values())
+        .flatMap(theme -> Stream.of(Arguments.of(theme, true), Arguments.of(theme, false)));
   }
 
   @ParameterizedTest
-  @org.junit.jupiter.params.provider.MethodSource("sidePickCases")
+  @MethodSource("sidePickCases")
   void sideRowsReportAndWriteTheSameLevel(Theme theme, double borderPhase) throws Exception {
     // The sweep edits the pad repeatedly without re-solving. Keep the ground candidate intact
     // so it remains valid for level checks after each edit.
@@ -1059,16 +1060,14 @@ class LiveSelectionTest {
     SwingUtilities.invokeAndWait(() -> view.run("tools.cancel"));
   }
 
-  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> sidePickCases() {
+  static Stream<Arguments> sidePickCases() {
     int sweeps = Integer.parseInt(System.getenv().getOrDefault("STUDIO_SIDE_PICK_SWEEPS", "1"));
     double[] phases = {0.25, 0.5, 0.75, 0};
-    return java.util.stream.IntStream.range(0, sweeps)
+    return IntStream.range(0, sweeps)
         .boxed()
         .flatMap(run ->
-            java.util.Arrays.stream(Theme.values())
-                .map(theme ->
-                    org.junit.jupiter.params.provider.Arguments.of(
-                        theme, phases[run % phases.length])));
+            Arrays.stream(Theme.values())
+                .map(theme -> Arguments.of(theme, phases[run % phases.length])));
   }
 
   private static ModuleContext earthworksContext(WorkspaceView view) {
@@ -1103,13 +1102,13 @@ class LiveSelectionTest {
 
   private static int writtenPadLevel(WorkspaceView view) {
     var text = ExtensionUiFixture.currentEditor(view.editorPanel()).getText();
-    var setting = java.util.regex.Pattern.compile("\\blevel\\s*=\\s*(-?\\d+)").matcher(text);
+    var setting = Pattern.compile("\\blevel\\s*=\\s*(-?\\d+)").matcher(text);
     assertTrue(setting.find(), text);
     return Integer.parseInt(setting.group(1));
   }
 
-  static org.assemblyengine.studio.tools.DrawingPrompt drawingPrompt(Component root) {
-    if (root instanceof org.assemblyengine.studio.tools.DrawingPrompt prompt) return prompt;
+  static DrawingPrompt drawingPrompt(Component root) {
+    if (root instanceof DrawingPrompt prompt) return prompt;
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var prompt = drawingPrompt(child);

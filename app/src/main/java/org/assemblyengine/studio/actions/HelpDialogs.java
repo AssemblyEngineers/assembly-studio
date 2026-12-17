@@ -3,15 +3,22 @@ package org.assemblyengine.studio.actions;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.KeyboardFocusManager;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
 import javax.swing.RowFilter;
+import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.TableModel;
 import javax.swing.table.TableRowSorter;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -59,14 +66,12 @@ public final class HelpDialogs {
     table.setName("helpShortcutsTable");
     leadingHeaders(table);
     table.setFillsViewportHeight(true);
-    table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+    table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     table.setFocusTraversalKeysEnabled(true);
     table.setFocusTraversalKeys(
-        KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
-        java.util.Set.of(KeyStroke.getKeyStroke("TAB")));
+        KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("TAB")));
     table.setFocusTraversalKeys(
-        KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
-        java.util.Set.of(KeyStroke.getKeyStroke("shift TAB")));
+        KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("shift TAB")));
     table.getAccessibleContext().setAccessibleName("Keyboard shortcuts");
     var sorter = new TableRowSorter<>(table.getModel());
     table.setRowSorter(sorter);
@@ -98,8 +103,7 @@ public final class HelpDialogs {
                         : new RowFilter<>() {
                           @Override
                           public boolean include(
-                              Entry<? extends javax.swing.table.TableModel, ? extends Integer>
-                                  entry) {
+                              Entry<? extends TableModel, ? extends Integer> entry) {
                             return entry.getStringValue(0).toLowerCase(Locale.ROOT).contains(query)
                                 || (!key.isEmpty()
                                     && normalizeKey(entry.getStringValue(1)).contains(key));
@@ -164,14 +168,12 @@ public final class HelpDialogs {
     table.setName("helpViewControlsTable");
     leadingHeaders(table);
     table.setFillsViewportHeight(true);
-    table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+    table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     table.setFocusTraversalKeysEnabled(true);
     table.setFocusTraversalKeys(
-        KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
-        java.util.Set.of(KeyStroke.getKeyStroke("TAB")));
+        KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("TAB")));
     table.setFocusTraversalKeys(
-        KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
-        java.util.Set.of(KeyStroke.getKeyStroke("shift TAB")));
+        KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, Set.of(KeyStroke.getKeyStroke("shift TAB")));
     table.getAccessibleContext().setAccessibleName("Mouse and trackpad controls");
     // The table shares its width by these weights. The view names are the shortest column.
     var columns = table.getColumnModel();
@@ -209,8 +211,8 @@ public final class HelpDialogs {
       var rendered =
           headerRenderer.getTableCellRendererComponent(
               owner, value, selected, focused, row, column);
-      if (rendered instanceof javax.swing.JLabel label) {
-        label.setHorizontalAlignment(javax.swing.SwingConstants.LEADING);
+      if (rendered instanceof JLabel label) {
+        label.setHorizontalAlignment(SwingConstants.LEADING);
       }
       return rendered;
     });
@@ -265,10 +267,10 @@ public final class HelpDialogs {
   }
 
   private static final class ShortcutModel extends AbstractTableModel {
-    private final java.util.List<StudioAction> actions;
+    private final List<StudioAction> actions;
 
     ShortcutModel(ActionContext context) {
-      var shown = new java.util.ArrayList<>(Actions.all());
+      var shown = new ArrayList<>(Actions.all());
       shown.addAll(context.siteActions().actions());
       shown.removeIf(action -> Availability.hidden(context, action.id()) != null);
       actions = shown.stream().filter(action -> !Actions.shortcuts(action).isEmpty()).toList();

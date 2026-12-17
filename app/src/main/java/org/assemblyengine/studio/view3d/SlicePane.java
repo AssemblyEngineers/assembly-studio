@@ -1,21 +1,35 @@
 package org.assemblyengine.studio.view3d;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.Rectangle;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.geom.AffineTransform;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -25,6 +39,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.border.AbstractBorder;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.DesignState.Cells;
@@ -37,6 +52,8 @@ import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Mark;
 import org.assemblyengine.studio.schematic.SchematicView.Mode;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -79,17 +96,15 @@ final class SlicePane extends StudioPanel {
   private final JCheckBox below = new JCheckBox("Layer below");
   private final Map<Role, JCheckBox> roleBoxes = new EnumMap<>(Role.class);
   private final Popover filters;
-  private final javax.swing.JButton chooseArchive =
-      Buttons.quiet(
-          org.assemblyengine.studio.actions.Actions.get("scene.choose-assets").name(),
-          Buttons.Height.COMPACT);
+  private final JButton chooseArchive =
+      Buttons.quiet(Actions.get("scene.choose-assets").name(), Buttons.Height.COMPACT);
   private Consumer<String> requestFilter = this::runFilter;
   private Runnable toggleOutlines;
   private boolean worldShown = true;
   private DesignSlice.Conflict conflict;
   private final JLabel emptyTitle = Ui.title("No cells to show yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
-  private final javax.swing.JButton emptyAction =
+  private final JButton emptyAction =
       Buttons.secondary(Actions.get("engine.settings").name(), Buttons.Height.COMPACT);
   private Runnable fix;
   private Runnable newDesignFile;
@@ -108,7 +123,7 @@ final class SlicePane extends StudioPanel {
   private final JLabel legendText = Ui.small("Solid: writes · Hatched: clears", "text-secondary");
   private final PaneContent legend;
   private Runnable noticeChanged;
-  private final javax.swing.JButton nearestLayer =
+  private final JButton nearestLayer =
       Buttons.secondary("Show nearest design layer", Buttons.Height.COMPACT);
   private Consumer<String> requestNearest =
       id -> {
@@ -126,12 +141,11 @@ final class SlicePane extends StudioPanel {
   private final JLabel olderCells = View3dPane.olderCellsCaption();
   private final JLabel noCells = Ui.title("No cells to show yet");
   private final JLabel noCellsReason = Ui.small("", "text-secondary");
-  private final javax.swing.JButton findingAction =
-      Buttons.secondary("Open finding", Buttons.Height.COMPACT);
+  private final JButton findingAction = Buttons.secondary("Open finding", Buttons.Height.COMPACT);
   private final JPanel noCellsNotice =
       Ui.column(StudioTheme.px("space-4"), noCells, noCellsReason, findingAction);
   private OutlineLayer outlines;
-  private Consumer<java.awt.Graphics2D> grips;
+  private Consumer<Graphics2D> grips;
   private SliceSource.Extent selectedBounds;
   private SliceSource.Extent selectionFrame;
   private boolean selectedOutline;
@@ -139,7 +153,7 @@ final class SlicePane extends StudioPanel {
   // The views the builder already holds a frame in. A view is framed once, on its first arrival or
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
-  private final java.util.EnumSet<Mode> framedModes = java.util.EnumSet.noneOf(Mode.class);
+  private final EnumSet<Mode> framedModes = EnumSet.noneOf(Mode.class);
 
   /// A place to show, waiting for the view to have a size.
   private record PendingPlace(PlaceHandoff.Place place, int half) {}
@@ -147,14 +161,14 @@ final class SlicePane extends StudioPanel {
   private PendingPlace pendingPlace;
   // The views the builder has switched to. The pane reads its slice before it is ever shown, so a
   // frame made then is not one the builder has seen; the first switch frames the view again.
-  private final java.util.EnumSet<Mode> arrived = java.util.EnumSet.noneOf(Mode.class);
+  private final EnumSet<Mode> arrived = EnumSet.noneOf(Mode.class);
   private ExtensionOverlayLayer overlays;
   private SliceSource.Extent proposalExtent;
   private SolveSliceChanges proposalChanges;
-  private org.assemblyengine.studio.serve.Span stop;
-  private org.assemblyengine.studio.serve.Span stopSetting;
+  private Span stop;
+  private Span stopSetting;
 
-  void paintHandles(Consumer<java.awt.Graphics2D> painter) {
+  void paintHandles(Consumer<Graphics2D> painter) {
     grips = painter;
   }
 
@@ -177,8 +191,8 @@ final class SlicePane extends StudioPanel {
   private boolean findingHere;
   private int sliceRoles;
   private int shownRoles;
-  private final java.util.NavigableMap<Integer, Integer> planLayers = new java.util.TreeMap<>();
-  private final java.util.NavigableMap<Integer, Integer> planSections = new java.util.TreeMap<>();
+  private final NavigableMap<Integer, Integer> planLayers = new TreeMap<>();
+  private final NavigableMap<Integer, Integer> planSections = new TreeMap<>();
   private SliceSource source;
   private Cut installedCut;
   private DesignSlice compiledSlice;
@@ -187,7 +201,7 @@ final class SlicePane extends StudioPanel {
   private boolean batching;
   private boolean closed;
   private boolean showingEmpty;
-  private final java.util.EnumSet<Mode> initializedCuts = java.util.EnumSet.noneOf(Mode.class);
+  private final EnumSet<Mode> initializedCuts = EnumSet.noneOf(Mode.class);
   private boolean updating;
   private String emptyReason = "";
 
@@ -226,7 +240,7 @@ final class SlicePane extends StudioPanel {
           public void paintBorder(
               Component component, Graphics graphics, int x, int y, int w, int h) {
             if (!component.isFocusOwner()) return;
-            int stroke = com.formdev.flatlaf.util.UIScale.scale(StudioTheme.px("stroke-focus"));
+            int stroke = UIScale.scale(StudioTheme.px("stroke-focus"));
             graphics.setColor(StudioTheme.color("focus-ring"));
             graphics.fillRect(x, y, w, stroke);
             graphics.fillRect(x, y + h - stroke, w, stroke);
@@ -315,12 +329,12 @@ final class SlicePane extends StudioPanel {
     findingAction.addActionListener(event -> {
       if (openFinding != null) openFinding.run();
     });
-    var footer = new StudioPanel(new java.awt.GridBagLayout());
+    var footer = new StudioPanel(new GridBagLayout());
     footer.setOpaque(false);
-    var row = new java.awt.GridBagConstraints();
+    var row = new GridBagConstraints();
     row.gridx = 0;
     row.weightx = 1;
-    row.anchor = java.awt.GridBagConstraints.LINE_START;
+    row.anchor = GridBagConstraints.LINE_START;
     for (var entry :
         List.of(olderCells, noCellsNotice, legendText, emptyLayerText, recoveryActions)) {
       row.gridy++;
@@ -353,10 +367,10 @@ final class SlicePane extends StudioPanel {
         : null;
   }
 
-  List<org.assemblyengine.studio.api.Viewport.LegendEntry> visibleLegend() {
+  List<Viewport.LegendEntry> visibleLegend() {
     int drawn = view.paintedRoles();
     if (drawn == 0) return List.of();
-    var entries = new java.util.ArrayList<org.assemblyengine.studio.api.Viewport.LegendEntry>();
+    var entries = new ArrayList<Viewport.LegendEntry>();
     for (var role : Role.values()) {
       if ((drawn & (1 << role.ordinal())) == 0) continue;
       String token =
@@ -367,7 +381,7 @@ final class SlicePane extends StudioPanel {
             case HELD -> "cad-plan-held";
             case CONFLICT -> "cad-conflict";
           };
-      entries.add(new org.assemblyengine.studio.api.Viewport.LegendEntry(roleName(role), token));
+      entries.add(new Viewport.LegendEntry(roleName(role), token));
     }
     return entries;
   }
@@ -377,7 +391,7 @@ final class SlicePane extends StudioPanel {
     requestFilter = run;
   }
 
-  private void bindFilter(javax.swing.AbstractButton button, String id) {
+  private void bindFilter(AbstractButton button, String id) {
     button.putClientProperty("studio.actionId", id);
     button.addActionListener(event -> requestFilter.accept(id));
   }
@@ -521,7 +535,7 @@ final class SlicePane extends StudioPanel {
     overlaysChanged();
   }
 
-  static SliceSource.Extent stopExtent(org.assemblyengine.studio.serve.Span span) {
+  static SliceSource.Extent stopExtent(Span span) {
     var min = span.min();
     var max = span.max();
     return new SliceSource.Extent(
@@ -534,16 +548,12 @@ final class SlicePane extends StudioPanel {
   }
 
   /// What a stop and the setting it names fill together, so one framing shows both.
-  static SliceSource.Extent stopFrame(
-      org.assemblyengine.studio.serve.Span stop, org.assemblyengine.studio.serve.Span setting) {
+  static SliceSource.Extent stopFrame(Span stop, Span setting) {
     var frame = stopExtent(stop);
     return setting == null ? frame : union(frame, stopExtent(setting));
   }
 
-  void showStop(
-      org.assemblyengine.studio.serve.Span span,
-      org.assemblyengine.studio.serve.Span setting,
-      boolean frameHere) {
+  void showStop(Span span, Span setting, boolean frameHere) {
     stop = span;
     stopSetting = span == null ? null : setting;
     if (span != null && frameHere) {
@@ -645,7 +655,7 @@ final class SlicePane extends StudioPanel {
   }
 
   /// The pixel rectangle the selection covers in this slice, or null when there is no selection.
-  private java.awt.Rectangle selectionPixels(SliceSource.Extent bounds) {
+  private Rectangle selectionPixels(SliceSource.Extent bounds) {
     if (bounds == null) return null;
     double[] a, b;
     if (view.mode() == Mode.PLAN) {
@@ -659,7 +669,7 @@ final class SlicePane extends StudioPanel {
     int x = (int) Math.floor(Math.min(a[0], b[0])), y = (int) Math.floor(Math.min(a[1], b[1]));
     int width = (int) Math.ceil(Math.abs(a[0] - b[0])),
         height = (int) Math.ceil(Math.abs(a[1] - b[1]));
-    return new java.awt.Rectangle(x, y, Math.max(1, width), Math.max(1, height));
+    return new Rectangle(x, y, Math.max(1, width), Math.max(1, height));
   }
 
   /// Whether the selection is entirely outside the frame the builder holds, which the view never
@@ -812,7 +822,7 @@ final class SlicePane extends StudioPanel {
   /// The view sits below containers that this pass has sized but not yet laid out, so its own size
   /// is still the old one. Lay them out from the top so the place can be fitted in this pass.
   private void layoutDownToView() {
-    var chain = new java.util.ArrayDeque<java.awt.Container>();
+    var chain = new ArrayDeque<Container>();
     for (var parent = view.getParent();
         parent != null && parent != this;
         parent = parent.getParent()) chain.push(parent);
@@ -1031,7 +1041,7 @@ final class SlicePane extends StudioPanel {
 
   /// Reports the cell under the pointer as the readout's text and as a cell, both empty when the
   /// pointer is over none.
-  void onPointer(java.util.function.BiConsumer<String, View3dPane.Pointed> listener) {
+  void onPointer(BiConsumer<String, View3dPane.Pointed> listener) {
     view.onPointer(pointer -> {
       if (pointer == null) {
         listener.accept("", null);
@@ -1040,7 +1050,7 @@ final class SlicePane extends StudioPanel {
         listener.accept(
             "X " + pointer.x() + "  Y " + pointer.y() + "  Z " + pointer.z(),
             new View3dPane.Pointed(
-                new org.assemblyengine.studio.serve.Point(pointer.x(), pointer.y(), pointer.z()),
+                new Point(pointer.x(), pointer.y(), pointer.z()),
                 pointer.mark() == null ? null : pointer.mark().element()));
         hoverElement.accept(pointer.mark() == null ? null : pointer.mark().element());
       }
@@ -1051,14 +1061,13 @@ final class SlicePane extends StudioPanel {
     hoverElement = listener;
   }
 
-  void hoverFilter(java.util.function.Predicate<String> accepted) {
+  void hoverFilter(Predicate<String> accepted) {
     view.hoverFilter(accepted);
   }
 
-  private java.util.Map<org.assemblyengine.studio.api.Viewport.CellRole, String> roleNames =
-      java.util.Map.of();
+  private Map<Viewport.CellRole, String> roleNames = Map.of();
 
-  void roleNames(java.util.Map<org.assemblyengine.studio.api.Viewport.CellRole, String> names) {
+  void roleNames(Map<Viewport.CellRole, String> names) {
     if (roleNames.equals(names)) return;
     roleNames = names;
     roleBoxes.forEach((role, box) -> {
@@ -1079,13 +1088,13 @@ final class SlicePane extends StudioPanel {
     return contributed == null ? role.displayName().toLowerCase(Locale.ROOT) : contributed;
   }
 
-  private static org.assemblyengine.studio.api.Viewport.CellRole cellRole(Role role) {
+  private static Viewport.CellRole cellRole(Role role) {
     return switch (role) {
-      case WRITE -> org.assemblyengine.studio.api.Viewport.CellRole.WRITES;
-      case CLEAR -> org.assemblyengine.studio.api.Viewport.CellRole.CLEARS;
-      case ADOPT -> org.assemblyengine.studio.api.Viewport.CellRole.ADOPTED;
-      case HELD -> org.assemblyengine.studio.api.Viewport.CellRole.HELD;
-      case CONFLICT -> org.assemblyengine.studio.api.Viewport.CellRole.CONFLICTS;
+      case WRITE -> Viewport.CellRole.WRITES;
+      case CLEAR -> Viewport.CellRole.CLEARS;
+      case ADOPT -> Viewport.CellRole.ADOPTED;
+      case HELD -> Viewport.CellRole.HELD;
+      case CONFLICT -> Viewport.CellRole.CONFLICTS;
     };
   }
 
@@ -1557,7 +1566,7 @@ final class SlicePane extends StudioPanel {
     emptyAction.setVisible(emptyStep != null);
   }
 
-  private java.util.NavigableMap<Integer, Integer> planCuts() {
+  private NavigableMap<Integer, Integer> planCuts() {
     return view.mode() == Mode.PLAN ? planLayers : planSections;
   }
 

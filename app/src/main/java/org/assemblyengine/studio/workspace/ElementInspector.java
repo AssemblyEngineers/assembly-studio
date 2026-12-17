@@ -5,12 +5,14 @@ import static org.assemblyengine.studio.workspace.InspectorEdits.knownReason;
 import static org.assemblyengine.studio.workspace.InspectorEdits.unwrap;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
@@ -47,6 +49,7 @@ import org.assemblyengine.studio.api.Contributions.InspectorSection;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
@@ -56,6 +59,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.serve.Member;
@@ -70,6 +74,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.LevelValidation;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -140,8 +145,7 @@ final class ElementInspector extends ToolWindow {
   private final PaneContent detailContent = PaneContent.fill(details);
   private final JLabel emptyTitle = Ui.heading("");
   private final JLabel emptyText = Ui.small("", "text-secondary");
-  private final javax.swing.JButton emptyAction =
-      Buttons.secondary("Go to element…", Buttons.Height.COMPACT);
+  private final JButton emptyAction = Buttons.secondary("Go to element…", Buttons.Height.COMPACT);
   private final JPanel emptyProblem = new StudioPanel(new BorderLayout());
   private final JPanel emptyPage = new StudioPanel(new BorderLayout());
   private final JLabel stateNote = Ui.small("", "text-secondary");
@@ -867,7 +871,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   static MemberForm findForm(Container parent) {
-    var focus = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     MemberForm latest = null;
     for (var child : parent.getComponents()) {
       if (child instanceof MemberForm form) {
@@ -1673,11 +1677,8 @@ final class ElementInspector extends ToolWindow {
   private void observeForm(MemberForm form) {
     form.onInputChanged(memberEditNotice::refresh);
     form.onUncheckedLevel(() ->
-        SwingUtilities.invokeLater(() ->
-            designEdited.accept(
-                org.assemblyengine.studio.shapes.LevelValidation.UNCHECKED
-                    + " "
-                    + Actions.designUndoHint())));
+        SwingUtilities.invokeLater(
+            () -> designEdited.accept(LevelValidation.UNCHECKED + " " + Actions.designUndoHint())));
     form.onShapeFocus(this::showElementTab);
     form.onHelp(text -> {
       settingHelp.setText(text);
@@ -1856,7 +1857,7 @@ final class ElementInspector extends ToolWindow {
     var cause = unwrap(failure);
     // A request for the next snapshot will replace a superseded reply.
     if (cause instanceof ServeError.ContentModified) return null;
-    if (cause instanceof org.assemblyengine.studio.demo.RecordedServe.MissingRecording missing) {
+    if (cause instanceof RecordedServe.MissingRecording missing) {
       return new DesignMessage(
           DesignMessage.Kind.PROBLEM,
           "The demo does not include these settings.",
@@ -1886,7 +1887,7 @@ final class ElementInspector extends ToolWindow {
     var versions = lsp.fileVersions();
     return lsp.diagnostics().stream()
         .filter(Diagnostic::error)
-        .filter(finding -> !org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed())
+        .filter(finding -> !SolveStanding.of(finding).needed())
         .filter(finding ->
             !Objects.equals(retained.versions().get(finding.file()), versions.get(finding.file())))
         .filter(finding -> DiagnosticLocation.from(finding).isPresent())
@@ -2128,7 +2129,7 @@ final class ElementInspector extends ToolWindow {
     }
   }
 
-  static void replace(JPanel area, java.awt.Component component) {
+  static void replace(JPanel area, Component component) {
     area.removeAll();
     if (component != null) area.add(component, BorderLayout.CENTER);
     area.revalidate();
@@ -2192,7 +2193,7 @@ final class ElementInspector extends ToolWindow {
   private void showPlacement(Element element) {
     boolean blocked = false;
     for (var diagnostic : lsp.diagnostics()) {
-      if (org.assemblyengine.studio.lsp.SolveStanding.of(diagnostic).needed()) continue;
+      if (SolveStanding.of(diagnostic).needed()) continue;
       if ((diagnostic.file().equals(element.path())
               && diagnostic.line() >= element.first()
               && diagnostic.line() <= element.last())

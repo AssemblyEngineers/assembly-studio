@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.agent.AgentLimits;
@@ -43,8 +46,8 @@ final class AgentDiffs {
         }
       };
   // Who is told when a write has been compared, each once however often it asks while it waits.
-  private final Map<Change, java.util.Set<Runnable>> waiting = new LinkedHashMap<>();
-  private final java.util.function.Function<Change, String> compare;
+  private final Map<Change, Set<Runnable>> waiting = new LinkedHashMap<>();
+  private final Function<Change, String> compare;
   private final int millis;
 
   AgentDiffs() {
@@ -52,7 +55,7 @@ final class AgentDiffs {
   }
 
   /// @param compare what compares a write, which a test replaces with one that never finishes
-  AgentDiffs(java.util.function.Function<Change, String> compare, int millis) {
+  AgentDiffs(Function<Change, String> compare, int millis) {
     this.compare = compare;
     this.millis = millis;
   }
@@ -68,7 +71,7 @@ final class AgentDiffs {
       asked.add(again);
       return AgentToolText.uncompared(change, COMPARING);
     }
-    var callers = new java.util.LinkedHashSet<Runnable>();
+    var callers = new LinkedHashSet<Runnable>();
     callers.add(again);
     waiting.put(change, callers);
     Future<?> task =

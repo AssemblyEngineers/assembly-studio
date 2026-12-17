@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -11,9 +12,13 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
@@ -21,6 +26,7 @@ import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CheckEvents;
 import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.PlanGeneration;
@@ -127,9 +133,7 @@ public final class LocalCommandRuns {
     private volatile SiteCommandOwnership.Lease lease;
     private SiteCommandOwnership.Lease reservedLease;
     private SiteCommandOwnership.Claim reservedClaim;
-    private java.util.function.Function<
-            CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
-        reconciliation;
+    private Function<CommandReport, CompletionStage<CommandReport>> reconciliation;
     private ConfirmedPlan confirmedPlan;
 
     synchronized SiteState.Planned planConfirmation() {
@@ -459,9 +463,7 @@ public final class LocalCommandRuns {
     }
 
     String preview() {
-      return invocations.stream()
-          .map(Invocation::preview)
-          .collect(java.util.stream.Collectors.joining("\n\n"));
+      return invocations.stream().map(Invocation::preview).collect(Collectors.joining("\n\n"));
     }
 
     synchronized String resultText() {
@@ -499,7 +501,7 @@ public final class LocalCommandRuns {
     private long retainedText() {
       long size = report == null ? 0 : (batchCommand ? reportBytes(report) : reportSize(report));
       if (batchCommand) {
-        size += preview().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        size += preview().getBytes(StandardCharsets.UTF_8).length;
         if (batchReport != null)
           for (var child : batchReport.children())
             if (child.report() != null) size += reportBytes(child.report());
@@ -567,8 +569,8 @@ public final class LocalCommandRuns {
     }
 
     private void execute(int timeoutMillis) {
-      java.util.concurrent.ScheduledExecutorService timer = null;
-      java.util.concurrent.ScheduledFuture<?> alarm = null;
+      ScheduledExecutorService timer = null;
+      ScheduledFuture<?> alarm = null;
       activityChanged();
       CommandReport value = null;
       RenderBatch.Result batchValue = null;
@@ -986,9 +988,7 @@ public final class LocalCommandRuns {
       int timeoutMillis,
       Path canonical,
       SiteCommandOwnership.Lease lease,
-      java.util.function.Function<
-              CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
-          reconciliation) {
+      Function<CommandReport, CompletionStage<CommandReport>> reconciliation) {
     Objects.requireNonNull(operation);
     Objects.requireNonNull(invocation);
     Objects.requireNonNull(command);
@@ -1039,7 +1039,7 @@ public final class LocalCommandRuns {
     Objects.requireNonNull(batch);
     Objects.requireNonNull(preflight);
     var frozen = List.copyOf(invocations);
-    if (operation.equals("fetchWorld")) org.assemblyengine.studio.cli.FetchWorld.validate(frozen);
+    if (operation.equals("fetchWorld")) FetchWorld.validate(frozen);
     else new RenderBatch(frozen);
     if (!frozen.equals(batch.invocations()))
       throw new IllegalArgumentException("Batch does not match previewed commands.");
@@ -1219,12 +1219,12 @@ public final class LocalCommandRuns {
           case CommandReport.Plan p ->
               switch (p.result()) {
                 case PlanEvents.Finished f -> f.findings().size();
-                case org.assemblyengine.studio.cli.PlanEvents.Refused f -> f.findings().size();
+                case PlanEvents.Refused f -> f.findings().size();
                 default -> 0;
               };
           case CommandReport.Check c ->
               switch (c.result()) {
-                case org.assemblyengine.studio.cli.CheckEvents.NotChecked f -> f.findings().size();
+                case CheckEvents.NotChecked f -> f.findings().size();
                 default -> 0;
               };
           case CommandReport.Render render -> render.findings().size();
@@ -1238,9 +1238,9 @@ public final class LocalCommandRuns {
   }
 
   private static long reportBytes(CommandReport report) {
-    return (long) report.summary().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-        + report.stdout().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-        + report.stderr().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+    return (long) report.summary().getBytes(StandardCharsets.UTF_8).length
+        + report.stdout().getBytes(StandardCharsets.UTF_8).length
+        + report.stderr().getBytes(StandardCharsets.UTF_8).length
         + observationSize(report);
   }
 }

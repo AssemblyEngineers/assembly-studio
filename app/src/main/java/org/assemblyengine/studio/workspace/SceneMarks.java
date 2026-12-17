@@ -8,11 +8,13 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.FindingLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.PlanLayer;
+import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -222,9 +224,7 @@ final class SceneMarks {
     for (int i = 0; i < shown.size(); i++) {
       var cells = shown.get(i).cells().cells();
       // A pending solve is not a finding, so it leaves no finding marker.
-      if (cells.isEmpty()
-          || org.assemblyengine.studio.findings.Findings.NEEDS_SOLVE.equals(
-              shown.get(i).severity())) continue;
+      if (cells.isEmpty() || Findings.NEEDS_SOLVE.equals(shown.get(i).severity())) continue;
       list.add(
           new FindingLayer.Marker(
               i,
@@ -243,7 +243,7 @@ final class SceneMarks {
 
   /// Takes a click that lands on a marker, selecting its finding in the list. A click elsewhere is
   /// left to the design layer.
-  private boolean claim(org.assemblyengine.studio.view3d.Ray ray) {
+  private boolean claim(Ray ray) {
     if (closed) return false;
     var id = markers.pick(ray, pane.cutLevel());
     if (id.isEmpty() || id.get() >= shown.size()) return false;

@@ -12,13 +12,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
@@ -272,12 +276,10 @@ class SceneLayersTest {
 
   @Test
   void selectingAFindingMovesTheCameraToItAndAFindingWithNoCellsLeavesItAlone() throws Exception {
-    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
-    var without = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    var withCells = new Findings.Finding[1];
+    var without = new Findings.Finding[1];
     SwingUtilities.invokeAndWait(() -> {
-      for (var finding :
-          org.assemblyengine.studio.findings.Findings.of(
-              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN)) {
+      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN)) {
         if (finding.cells().isEmpty()) without[0] = finding;
         else withCells[0] = finding;
       }
@@ -299,11 +301,9 @@ class SceneLayersTest {
 
   @Test
   void theKeyboardActionMovesTheCameraToTheSelectedFindingOrSaysWhyNot() throws Exception {
-    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    var withCells = new Findings.Finding[1];
     SwingUtilities.invokeAndWait(() -> {
-      for (var finding :
-          org.assemblyengine.studio.findings.Findings.of(
-              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN))
+      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN))
         if (!finding.cells().isEmpty()) withCells[0] = finding;
       view.allFindings().select(withCells[0]);
       view.view3dPane().resetCamera();
@@ -325,8 +325,8 @@ class SceneLayersTest {
   void recordedAndUnknownFindingsKeepTheirMessageAndFrameAllCells() throws Exception {
     for (var code : List.of("AE4090", "AE4999")) {
       var engine =
-          org.assemblyengine.studio.contracts.EngineFinding.parse(
-              java.util.Map.of(
+          EngineFinding.parse(
+              Map.of(
                   "code",
                   code,
                   "cause",
@@ -345,8 +345,7 @@ class SceneLayersTest {
                       List.of(3L, 0L, 2L),
                       List.of(2L, 0L, 3L),
                       List.of(3L, 0L, 3L))));
-      var finding =
-          org.assemblyengine.studio.findings.Findings.fromEngine(List.of(engine)).getFirst();
+      var finding = Findings.fromEngine(List.of(engine)).getFirst();
       assertEquals(engine.message(), FindingCopy.title(finding));
       SwingUtilities.invokeAndWait(() -> {
         var marks = new SceneMarks(view.view3dPane(), view.sceneLayers());
@@ -364,12 +363,10 @@ class SceneLayersTest {
     WorkspaceTestSupport.awaitLoaded(view);
     until(() -> view.sceneLayers().findings().count() == 1);
     var pane = view.view3dPane();
-    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
-    var without = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    var withCells = new Findings.Finding[1];
+    var without = new Findings.Finding[1];
     SwingUtilities.invokeAndWait(() -> {
-      for (var finding :
-          org.assemblyengine.studio.findings.Findings.of(
-              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN)) {
+      for (var finding : Findings.of(site, Findings.Source.LIVE_AND_PLAN)) {
         if (finding.cells().isEmpty()) without[0] = finding;
         else withCells[0] = finding;
       }
@@ -395,7 +392,7 @@ class SceneLayersTest {
     assertFalse(readout.contains("AE4090"), "the selection does not expose a code as its headline");
   }
 
-  private static <T> T onUiThread(java.util.function.Supplier<T> read) throws Exception {
+  private static <T> T onUiThread(Supplier<T> read) throws Exception {
     var out = new Object[1];
     SwingUtilities.invokeAndWait(() -> out[0] = read.get());
     @SuppressWarnings("unchecked")

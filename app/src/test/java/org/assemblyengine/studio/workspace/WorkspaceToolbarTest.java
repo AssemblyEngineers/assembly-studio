@@ -18,6 +18,8 @@ import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,6 +50,7 @@ import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Dates;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceToolbarTest {
@@ -80,8 +83,8 @@ class WorkspaceToolbarTest {
                 image,
                 "png",
                 out.resolve("toolbar-states-" + theme.id() + "-" + width + ".png").toFile());
-          } catch (java.io.IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
           }
         });
   }
@@ -714,8 +717,8 @@ class WorkspaceToolbarTest {
             assertTrue(anchor.getText().startsWith("No world snapshot selected"));
             var popup = toolbar.snapshotMenu(files, null, file -> fail("Unavailable"));
             assertEquals(4, popup.getComponentCount());
-            var first = (javax.swing.JRadioButtonMenuItem) popup.getComponent(0);
-            var second = (javax.swing.JRadioButtonMenuItem) popup.getComponent(1);
+            var first = (JRadioButtonMenuItem) popup.getComponent(0);
+            var second = (JRadioButtonMenuItem) popup.getComponent(1);
             assertNotEquals(first.getText(), second.getText());
             assertFalse(first.isSelected());
             assertFalse(second.isSelected());
@@ -727,9 +730,7 @@ class WorkspaceToolbarTest {
             // Two fetches of one day read apart by their time.
             toolbar.snapshot(other.digest(), other, true, false);
             assertEquals(
-                "World snapshot · file modified "
-                    + org.assemblyengine.studio.ui.Dates.dayAndTime(date)
-                    + " ▾",
+                "World snapshot · file modified " + Dates.dayAndTime(date) + " ▾",
                 anchor.getText());
             assertTrue(anchor.getText().matches(".* \\d\\d:\\d\\d ▾"), anchor.getText());
 
@@ -744,7 +745,7 @@ class WorkspaceToolbarTest {
                 ((AbstractButton) unresolved.getComponent(4)).getText());
             var empty = toolbar.snapshotMenu(List.of(), null, ignored -> {});
             assertEquals(1, empty.getComponentCount());
-            assertInstanceOf(javax.swing.JMenuItem.class, empty.getComponent(0));
+            assertInstanceOf(JMenuItem.class, empty.getComponent(0));
             canSelect[0] = true;
 
             var accepted = toolbar.snapshotMenu(files, other.digest(), ignored -> {});

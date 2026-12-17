@@ -20,6 +20,7 @@ import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.assemblyengine.studio.contracts.SitePath;
 
 /** Captures bounded change-detection evidence; it neither confirms nor launches a mutation. */
 public final class MutationReview {
@@ -509,7 +510,7 @@ public final class MutationReview {
     Path within = null;
     for (Path name : root.relativize(changed)) {
       within = within == null ? name : within.resolve(name);
-      if (unread(org.assemblyengine.studio.contracts.SitePath.slashed(within), plan)) return true;
+      if (unread(SitePath.slashed(within), plan)) return true;
     }
     return false;
   }
@@ -585,7 +586,7 @@ public final class MutationReview {
   ///
   /// @param plan the plan an apply names, or null for a rollback
   static boolean unread(String name, String plan) {
-    if (org.assemblyengine.studio.contracts.SitePath.scratch(name)) return true;
+    if (SitePath.scratch(name)) return true;
     if (name.equals(".git") || name.equals(".claude") || name.equals(".ae/fetches")) return true;
     for (String store : CONTENT_NAMED) if (name.equals(store)) return true;
     if (!name.startsWith(".ae/plans/")) return false;
@@ -618,9 +619,7 @@ public final class MutationReview {
     try (var children = Files.newDirectoryStream(dir)) {
       for (Path child : children) {
         String key = root.relativize(child).toString();
-        if (unread(
-            org.assemblyengine.studio.contracts.SitePath.slashed(root.relativize(child)), plan))
-          continue;
+        if (unread(SitePath.slashed(root.relativize(child)), plan)) continue;
         if (entries.size() >= limits.entries())
           throw new ReviewException(
               Failure.LIMIT,

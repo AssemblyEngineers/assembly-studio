@@ -15,6 +15,8 @@ import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -29,33 +31,51 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.view3d.Bounds;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.Coordinates;
+import org.assemblyengine.studio.view3d.DesignLayer;
+import org.assemblyengine.studio.view3d.Ray;
+import org.assemblyengine.studio.view3d.SceneSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
+import org.assemblyengine.studio.view3d.TestScene;
+import org.assemblyengine.studio.view3d.TextureAtlas;
+import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,8 +120,7 @@ class LocalSceneTest {
   private final AtomicReference<LanguageContext> context = new AtomicReference<>();
   private final AtomicReference<List<LanguageServer.Element>> elements =
       new AtomicReference<>(List.of());
-  private final java.util.concurrent.atomic.AtomicBoolean elementsStale =
-      new java.util.concurrent.atomic.AtomicBoolean();
+  private final AtomicBoolean elementsStale = new AtomicBoolean();
   private final LanguageServer lsp = server(state, context, elements, elementsStale);
   private final SceneChannel channel = new SceneChannel();
   private final List<TileStreamer> made = new CopyOnWriteArrayList<>();
@@ -187,7 +206,7 @@ class LocalSceneTest {
   void theViewSaysItIsReadingTheSnapshotWhileOneIsBeingChosen() throws Exception {
     state.set(LanguageServer.State.UNAVAILABLE);
     start(Optional.empty());
-    var choosing = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var choosing = new AtomicBoolean(true);
     state.set(LanguageServer.State.READY);
     SwingUtilities.invokeAndWait(
         () -> scene.bindSetup(() -> true, choosing::get, () -> {}, () -> {}, () -> {}));
@@ -204,7 +223,7 @@ class LocalSceneTest {
   void eachSetupGateRunsItsImmediateCommand() throws Exception {
     state.set(LanguageServer.State.UNAVAILABLE);
     start(Optional.empty());
-    var trusted = new java.util.concurrent.atomic.AtomicBoolean(false);
+    var trusted = new AtomicBoolean(false);
     var trustCalls = new AtomicInteger();
     var engineCalls = new AtomicInteger();
     var snapshotCalls = new AtomicInteger();
@@ -898,8 +917,8 @@ class LocalSceneTest {
     var extent =
         SnapshotExtent.parse("{\"box\":{\"cx\":20,\"cz\":0,\"count_x\":8,\"count_z\":8}}")
             .orElseThrow();
-    var empty = mesh("empty", 0, new org.assemblyengine.studio.view3d.Bounds(0, 0, 0, 0));
-    var terrain = mesh("terrain", 1, new org.assemblyengine.studio.view3d.Bounds(0, 0, 60, 100));
+    var empty = mesh("empty", 0, new Bounds(0, 0, 0, 0));
+    var terrain = mesh("terrain", 1, new Bounds(0, 0, 60, 100));
 
     assertTrue(LocalScene.framing(Camera.initial(), extent, List.of(empty)).isEmpty());
 
@@ -926,35 +945,27 @@ class LocalSceneTest {
   }
 
   /// A tile at the origin with only the floor under it, the whole tile wide, at `y` blocks.
-  private static org.assemblyengine.studio.view3d.TileMesh wideFloor(int y) {
+  private static TileMesh wideFloor(int y) {
     var vertices =
-        java.nio.ByteBuffer.allocateDirect(
-                4 * org.assemblyengine.studio.view3d.TileMesh.VERTEX_BYTES)
-            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer.allocateDirect(4 * TileMesh.VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     int[][] corners = {{0, 0}, {0, 64}, {64, 64}, {64, 0}};
     for (var corner : corners) {
       vertices
           .putShort((short) (corner[0] * 64))
           .putShort((short) (y * 64))
           .putShort((short) (corner[1] * 64));
-      vertices
-          .putInt(0)
-          .putShort((short) org.assemblyengine.studio.view3d.VertexLayout.FLAG_BACKSTOP)
-          .putInt(-1);
+      vertices.putInt(0).putShort((short) VertexLayout.FLAG_BACKSTOP).putInt(-1);
     }
     vertices.flip();
-    return new org.assemblyengine.studio.view3d.TileMesh(
-        "floor", 0, vertices, 1, new org.assemblyengine.studio.view3d.Bounds(0, 0, 5, 5));
+    return new TileMesh("floor", 0, vertices, 1, new Bounds(0, 0, 5, 5));
   }
 
   @Test
   void framingUsesNearbySurfaceAndIncludesTheDesignHeight() {
     var extent = new SnapshotExtent(0, 0, 64, 64);
-    var underground =
-        mesh("underground", 1, new org.assemblyengine.studio.view3d.Bounds(31, 31, -64, 1));
-    var surface = mesh("surface", 1, new org.assemblyengine.studio.view3d.Bounds(31, 31, -64, 70));
-    var distantPeak =
-        mesh("peak", 1, new org.assemblyengine.studio.view3d.Bounds(640, 640, 0, 200));
+    var underground = mesh("underground", 1, new Bounds(31, 31, -64, 1));
+    var surface = mesh("surface", 1, new Bounds(31, 31, -64, 70));
+    var distantPeak = mesh("peak", 1, new Bounds(640, 640, 0, 200));
     var elements =
         List.of(
             new LanguageServer.Element(
@@ -1112,19 +1123,16 @@ class LocalSceneTest {
     });
   }
 
-  private static void layout(java.awt.Component component) {
-    if (component instanceof java.awt.Container container) {
+  private static void layout(Component component) {
+    if (component instanceof Container container) {
       container.doLayout();
       for (var child : container.getComponents()) layout(child);
     }
   }
 
-  private static org.assemblyengine.studio.view3d.TileMesh mesh(
-      String key, int quads, org.assemblyengine.studio.view3d.Bounds bounds) {
+  private static TileMesh mesh(String key, int quads, Bounds bounds) {
     var buffer =
-        java.nio.ByteBuffer.allocateDirect(
-                quads * 4 * org.assemblyengine.studio.view3d.TileMesh.VERTEX_BYTES)
-            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer.allocateDirect(quads * 4 * TileMesh.VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     for (int quad = 0; quad < quads; quad++) {
       for (int vertex = 0; vertex < 4; vertex++) {
         int x = vertex >= 2 ? 64 : 0;
@@ -1134,7 +1142,7 @@ class LocalSceneTest {
       }
     }
     buffer.flip();
-    return new org.assemblyengine.studio.view3d.TileMesh(key, 0, buffer, quads, bounds);
+    return new TileMesh(key, 0, buffer, quads, bounds);
   }
 
   @Test
@@ -1369,7 +1377,7 @@ class LocalSceneTest {
     var actions = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() ->
         scene.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 actions.add(id);
                 if (id.equals("scene.retry-preview")) scene.retry();
@@ -1423,22 +1431,21 @@ class LocalSceneTest {
 
   // ---- fixtures ----
 
-  private static final class Fixed implements org.assemblyengine.studio.view3d.SceneSource {
+  private static final class Fixed implements SceneSource {
     private final List<Runnable> listeners = new ArrayList<>();
-    private final org.assemblyengine.studio.view3d.TextureAtlas atlas =
-        new org.assemblyengine.studio.view3d.TestScene().atlas();
+    private final TextureAtlas atlas = new TestScene().atlas();
 
     void fire() {
       listeners.forEach(Runnable::run);
     }
 
     @Override
-    public org.assemblyengine.studio.view3d.TextureAtlas atlas() {
+    public TextureAtlas atlas() {
       return atlas;
     }
 
     @Override
-    public List<org.assemblyengine.studio.view3d.TileMesh> meshes() {
+    public List<TileMesh> meshes() {
       return List.of();
     }
 
@@ -1640,7 +1647,7 @@ class LocalSceneTest {
     double pixelsAtOneBlock = Camera.blockPixels(601, 1);
     // The middle of the top of the tile's one block, at 1, 1, 1.
     double[] face = {1.5, 2, 1.5};
-    var cell = new org.assemblyengine.studio.serve.Point(1, 1, 1);
+    var cell = new Point(1, 1, 1);
 
     // A block is 0.55 pixels: over the half pixel, so the tile the camera looks at is whole.
     SwingUtilities.invokeAndWait(() ->
@@ -1653,7 +1660,7 @@ class LocalSceneTest {
       var text = pane.readoutText();
       assertTrue(text.startsWith("Pointer X 1 Y 1 Z 1"), text);
       assertEquals(Optional.of(cell), pane.pointedCell());
-      org.junit.jupiter.api.Assertions.assertNull(pane.copyPositionUnavailable());
+      Assertions.assertNull(pane.copyPositionUnavailable());
     });
 
     // A little farther a block is 0.45 pixels, and the same tile is a skin.
@@ -1693,27 +1700,21 @@ class LocalSceneTest {
   /// floor under a tile is no cell in either.
   @Test
   void theSearchEveryScenesPointerUsesNamesNoCellOnTheFloorUnderATile() {
-    var down =
-        new org.assemblyengine.studio.view3d.Ray(
-            new double[] {4.5, 20, 4.5}, new double[] {0, -1, 0});
+    var down = new Ray(new double[] {4.5, 20, 4.5}, new double[] {0, -1, 0});
     var ground = square(5, 0);
-    var floor = square(5, org.assemblyengine.studio.view3d.VertexLayout.FLAG_BACKSTOP);
+    var floor = square(5, VertexLayout.FLAG_BACKSTOP);
 
     var named = LocalScene.pointerPick(down, null, List.of(ground), Optional.empty());
-    assertEquals(
-        new org.assemblyengine.studio.serve.Point(4, 4, 4),
-        named.find(() -> false).orElseThrow().cell());
+    assertEquals(new Point(4, 4, 4), named.find(() -> false).orElseThrow().cell());
     var none = LocalScene.pointerPick(down, null, List.of(floor), Optional.empty());
     assertEquals(Optional.empty(), none.find(() -> false));
   }
 
   /// A tile at the origin with one face that looks up, eight blocks square at `y` blocks, with
   /// `flags` in its vertices.
-  private static org.assemblyengine.studio.view3d.TileMesh square(int y, int flags) {
+  private static TileMesh square(int y, int flags) {
     var vertices =
-        java.nio.ByteBuffer.allocateDirect(
-                4 * org.assemblyengine.studio.view3d.TileMesh.VERTEX_BYTES)
-            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer.allocateDirect(4 * TileMesh.VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     int[][] corners = {{0, 0}, {0, 8}, {8, 8}, {8, 0}};
     for (var corner : corners) {
       vertices
@@ -1723,50 +1724,38 @@ class LocalSceneTest {
       vertices.putInt(0).putShort((short) flags).putInt(-1);
     }
     vertices.flip();
-    return new org.assemblyengine.studio.view3d.TileMesh(
-        "square", 0, vertices, 1, new org.assemblyengine.studio.view3d.Bounds(0, 0, y, y));
+    return new TileMesh("square", 0, vertices, 1, new Bounds(0, 0, y, y));
   }
 
   @Test
   void aCellOfTheDesignIsNamedOnlyWhenItIsInFrontOfTheWorldsFace() {
-    var ray =
-        new org.assemblyengine.studio.view3d.Ray(
-            new double[] {5.5, 20, 7.5}, new double[] {0, -1, 0});
-    var ground =
-        new org.assemblyengine.studio.view3d.WorldCellPick.Hit(
-            new org.assemblyengine.studio.serve.Point(5, 3, 7), 16, true);
-    java.util.function.IntFunction<Optional<org.assemblyengine.studio.view3d.DesignLayer.Picked>>
-        design =
-            y ->
-                Optional.of(
-                    new org.assemblyengine.studio.view3d.DesignLayer.Picked(
-                        5, y, 7, List.of("wall"), null, false, false));
+    var ray = new Ray(new double[] {5.5, 20, 7.5}, new double[] {0, -1, 0});
+    var ground = new WorldCellPick.Hit(new Point(5, 3, 7), 16, true);
+    IntFunction<Optional<DesignLayer.Picked>> design =
+        y -> Optional.of(new DesignLayer.Picked(5, y, 7, List.of("wall"), null, false, false));
     var wallAbove = LocalScene.nearest(ray, ground, design.apply(9)).orElseThrow();
-    assertEquals(new org.assemblyengine.studio.serve.Point(5, 9, 7), wallAbove.cell());
+    assertEquals(new Point(5, 9, 7), wallAbove.cell());
     assertEquals("wall", wallAbove.element(), "the element is the one the design layer holds");
     var buried = LocalScene.nearest(ray, ground, design.apply(1)).orElseThrow();
-    assertEquals(new org.assemblyengine.studio.serve.Point(5, 3, 7), buried.cell());
-    org.junit.jupiter.api.Assertions.assertNull(
-        buried.element(), "the ground hides a cell under it");
+    assertEquals(new Point(5, 3, 7), buried.cell());
+    Assertions.assertNull(buried.element(), "the ground hides a cell under it");
     assertEquals("wall", LocalScene.nearest(ray, null, design.apply(1)).orElseThrow().element());
-    org.junit.jupiter.api.Assertions.assertNull(
+    Assertions.assertNull(
         LocalScene.nearest(ray, ground, Optional.empty()).orElseThrow().element());
     assertEquals(Optional.empty(), LocalScene.nearest(ray, null, Optional.empty()));
     // The floor under a tile is no cell. It hides a cell of the design behind it, as the ground
     // does, and one in front of it is named.
-    var floor = new org.assemblyengine.studio.view3d.WorldCellPick.Hit(null, 16, false);
+    var floor = new WorldCellPick.Hit(null, 16, false);
     assertEquals(Optional.empty(), LocalScene.nearest(ray, floor, Optional.empty()));
     assertEquals(Optional.empty(), LocalScene.nearest(ray, floor, design.apply(1)));
     assertEquals("wall", LocalScene.nearest(ray, floor, design.apply(9)).orElseThrow().element());
     // Far ground keeps saying that its level is not a cell's.
-    var far =
-        new org.assemblyengine.studio.view3d.WorldCellPick.Hit(
-            new org.assemblyengine.studio.serve.Point(5, 3, 7), 16, false);
+    var far = new WorldCellPick.Hit(new Point(5, 3, 7), 16, false);
     assertFalse(LocalScene.nearest(ray, far, Optional.empty()).orElseThrow().exact());
     assertTrue(LocalScene.nearest(ray, far, design.apply(9)).orElseThrow().exact());
   }
 
-  private <T> T onEdt(java.util.function.Supplier<T> read) throws Exception {
+  private <T> T onEdt(Supplier<T> read) throws Exception {
     var value = new AtomicReference<T>();
     SwingUtilities.invokeAndWait(() -> value.set(read.get()));
     return value.get();
@@ -1786,7 +1775,7 @@ class LocalSceneTest {
 
   private static void collect(Component component, List<String> texts) {
     if (component instanceof JLabel label && label.getText() != null) texts.add(label.getText());
-    if (component instanceof javax.swing.text.JTextComponent text && text.getText() != null)
+    if (component instanceof JTextComponent text && text.getText() != null)
       texts.add(text.getText());
     if (component instanceof Container container)
       for (var child : container.getComponents()) collect(child, texts);
@@ -1949,14 +1938,14 @@ class LocalSceneTest {
   /// The test archive with the record `ae assets build` writes, naming `game`.
   private Path archiveFor(String game) throws Exception {
     var out = temp.resolve("built-" + game + ".zip");
-    try (var in = new java.util.zip.ZipFile(ARCHIVE.toFile());
-        var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(out))) {
-      zip.putNextEntry(new java.util.zip.ZipEntry("assembly-assets.json"));
+    try (var in = new ZipFile(ARCHIVE.toFile());
+        var zip = new ZipOutputStream(Files.newOutputStream(out))) {
+      zip.putNextEntry(new ZipEntry("assembly-assets.json"));
       zip.write(("{\"game\":\"" + game + "\",\"sources\":[]}").getBytes());
       zip.closeEntry();
       for (var entries = in.entries(); entries.hasMoreElements(); ) {
         var entry = entries.nextElement();
-        zip.putNextEntry(new java.util.zip.ZipEntry(entry.getName()));
+        zip.putNextEntry(new ZipEntry(entry.getName()));
         try (var bytes = in.getInputStream(entry)) {
           bytes.transferTo(zip);
         }
@@ -1993,7 +1982,7 @@ class LocalSceneTest {
       AtomicReference<LanguageServer.State> state,
       AtomicReference<LanguageContext> context,
       AtomicReference<List<LanguageServer.Element>> elements,
-      java.util.concurrent.atomic.AtomicBoolean elementsStale) {
+      AtomicBoolean elementsStale) {
     return (LanguageServer)
         Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),

@@ -2,7 +2,9 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.Insets;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -14,8 +16,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -26,6 +30,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.json.Json;
@@ -106,7 +111,7 @@ final class AgentDraft {
   private boolean locked;
   // A note's file changes outside Studio and nothing reports it, so an attachment that names a
   // file is compared with the disk while it is held. Notes report their own changes once watched.
-  private final javax.swing.Timer watch = new javax.swing.Timer(1_000, event -> poll());
+  private final Timer watch = new Timer(1_000, event -> poll());
   private Runnable stopNotes;
   // The disk is read off the event thread, since a network folder can take seconds to answer. One
   // read runs at a time, and its answer is dropped if the attachments changed or the draft closed
@@ -222,9 +227,9 @@ final class AgentDraft {
   /// Makes Ctrl and Enter, or Cmd and Enter, run `send`, since Enter alone writes a new line.
   void sendWith(Runnable send) {
     var action =
-        new javax.swing.AbstractAction() {
+        new AbstractAction() {
           @Override
-          public void actionPerformed(java.awt.event.ActionEvent event) {
+          public void actionPerformed(ActionEvent event) {
             send.run();
           }
         };
@@ -439,8 +444,7 @@ final class AgentDraft {
   }
 
   /// Offers the notes to attach.
-  void attachMenu(
-      JComponent invoker, Annotation selected, java.util.function.Consumer<Annotation> attach) {
+  void attachMenu(JComponent invoker, Annotation selected, Consumer<Annotation> attach) {
     var menu = new JPopupMenu();
     menu.getAccessibleContext().setAccessibleName("Attach");
     var all = notes.get();
@@ -566,7 +570,7 @@ final class AgentDraft {
     }
 
     @Override
-    protected void paintComponent(java.awt.Graphics graphics) {
+    protected void paintComponent(Graphics graphics) {
       super.paintComponent(graphics);
       if (getDocument().getLength() != 0) return;
       graphics.setColor(StudioTheme.color("text-muted"));

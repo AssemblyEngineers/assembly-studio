@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletionException;
 import java.util.function.UnaryOperator;
@@ -90,7 +91,7 @@ public final class SiteMemory {
         saved,
         new SiteState.Tabs(
             tabs.open().stream()
-                .filter(tab -> java.nio.file.Files.isRegularFile(site.resolve(tab.file())))
+                .filter(tab -> Files.isRegularFile(site.resolve(tab.file())))
                 .toList(),
             tabs.active()));
   }

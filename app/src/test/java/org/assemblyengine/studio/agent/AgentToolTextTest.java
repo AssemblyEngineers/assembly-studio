@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class AgentToolTextTest {
@@ -22,7 +24,7 @@ class AgentToolTextTest {
     return row.agents().isEmpty() ? row.studio() : row.studio() + " " + row.agents();
   }
 
-  private static java.util.Optional<String> subject(Map<String, Object> fields) {
+  private static Optional<String> subject(Map<String, Object> fields) {
     return AgentToolText.subject(AgentFields.of(fields), SITE).map(AgentSaid::code);
   }
 
@@ -462,9 +464,9 @@ class AgentToolTextTest {
     assertEquals("Look up stone", card.exact().orElseThrow().code());
     assertEquals(AgentToolText.HELPER_PERMISSIONS, card.caution());
     // A call named a helper that carries a command or a write is shown as what it carries.
-    var commanded = new java.util.HashMap<>(helper("Agent", Map.of("command", "rm -rf data")));
+    var commanded = new HashMap<>(helper("Agent", Map.of("command", "rm -rf data")));
     assertEquals(AgentToolText.Kind.TERMINAL, asked(commanded).kind());
-    var writing = new java.util.HashMap<>(helper("Agent", described));
+    var writing = new HashMap<>(helper("Agent", described));
     writing.put(
         "content",
         List.of(Map.of("type", "diff", "path", "/sites/gate/site.ae", "newText", "site gate {}")));
@@ -482,8 +484,8 @@ class AgentToolTextTest {
                 "read",
                 "_meta",
                 Map.of("claudeCode", Map.of("toolName", "Read", "parentToolUseId", "toolu_01"))));
-    assertEquals(java.util.Optional.of("toolu_01"), AgentToolText.parent(helped));
-    assertEquals(java.util.Optional.empty(), AgentToolText.parent(AgentFields.of(Map.of())));
+    assertEquals(Optional.of("toolu_01"), AgentToolText.parent(helped));
+    assertEquals(Optional.empty(), AgentToolText.parent(AgentFields.of(Map.of())));
     assertFalse(AgentToolText.helper(helped));
   }
 }

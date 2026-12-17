@@ -6,11 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -77,9 +80,7 @@ class RunOutcomeTest {
 
   private static ProcessRunner.Evidence cutOff(String stdout) {
     return new ProcessRunner.Evidence(
-        java.util.OptionalInt.empty(),
-        stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-        new byte[0]);
+        OptionalInt.empty(), stdout.getBytes(StandardCharsets.UTF_8), new byte[0]);
   }
 
   private record Ran(MutationRuns.Run run, StagedOperationFixture fixture) {}
@@ -169,7 +170,7 @@ class RunOutcomeTest {
   void aRefusalOrFailureLeavesTheWorldUnknown(@TempDir Path temporary) throws Exception {
     var refused =
         settled(
-            java.nio.file.Files.createDirectory(temporary.resolve("a")),
+            Files.createDirectory(temporary.resolve("a")),
             plan ->
                 new ProcessRunner.Nonzero(
                     1,
@@ -280,7 +281,7 @@ class RunOutcomeTest {
             fixture.config,
             "sandbox",
             plan.id());
-    java.nio.file.Files.writeString(fixture.site.resolve("site.ae"), "site = { changed = true }\n");
+    Files.writeString(fixture.site.resolve("site.ae"), "site = { changed = true }\n");
     var run = runs.submit(review);
     run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
     assertInstanceOf(RunOutcome.FailedNothingChanged.class, RunOutcome.of(run, null));
@@ -439,7 +440,7 @@ class RunOutcomeTest {
               throw RunOutcomeTest.<RuntimeException>unchecked(refusal);
             });
     for (int i = 0; i < endings.size(); i++) {
-      var folder = java.nio.file.Files.createDirectory(temporary.resolve("case-" + i));
+      var folder = Files.createDirectory(temporary.resolve("case-" + i));
       var run = settled(folder, endings.get(i), AGREE);
       assertFalse(run.observation().orElseThrow().commandNeverEntered());
       assertInstanceOf(RunOutcome.WorldUnknown.class, RunOutcome.of(run, null));

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
+import java.awt.event.ActionEvent;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -273,10 +275,10 @@ class AnnotationFormTest {
         return answer.get();
       });
       var dialog = form.scaffold();
-      var escape = dialog.getActionMap().get(org.assemblyengine.studio.ui.DialogScaffold.DISMISS);
+      var escape = dialog.getActionMap().get(DialogScaffold.DISMISS);
 
       note.setText("Drainage runs under the platform here.");
-      escape.actionPerformed(new java.awt.event.ActionEvent(dialog, 0, ""));
+      escape.actionPerformed(new ActionEvent(dialog, 0, ""));
       assertEquals(1, asked.size());
       assertFalse(dialog.dismissed(), "staying keeps the form open");
       assertEquals("Drainage runs under the platform here.", note.getText());

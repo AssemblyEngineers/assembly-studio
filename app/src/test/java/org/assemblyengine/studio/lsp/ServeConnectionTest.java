@@ -11,9 +11,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -152,7 +155,7 @@ class ServeConnectionTest {
       server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
       await(() -> server.status().isPresent() && !server.elementsStale());
       assertTrue(server.checkedWithChosenInputs(), "no inputs are chosen, so nothing is behind");
-      var seen = new java.util.concurrent.CopyOnWriteArrayList<String>();
+      var seen = new CopyOnWriteArrayList<String>();
       server.onChange(() -> {
         var chosen = server.context();
         if (chosen.isPresent() && chosen.get().generation() == 1)
@@ -183,7 +186,7 @@ class ServeConnectionTest {
       await(() -> session.connected() && session.state() != LanguageServer.State.RELOADING);
       session.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
       await(() -> !session.elementsStale());
-      var seen = new java.util.concurrent.CopyOnWriteArrayList<String>();
+      var seen = new CopyOnWriteArrayList<String>();
       session.onChange(() -> {
         var chosen = session.context();
         if (chosen.isPresent() && chosen.get().generation() == 1)
@@ -724,7 +727,7 @@ class ServeConnectionTest {
       await(() -> server.state() != LanguageServer.State.RELOADING);
       server.openDocument(Path.of("test.ae"), "x");
       // The stand-in answers none of these, so each keeps its place.
-      var tiles = new java.util.ArrayList<java.util.concurrent.CompletableFuture<Object>>();
+      var tiles = new ArrayList<CompletableFuture<Object>>();
       for (int i = 0; i < LiveLanguageServer.MAX_BACKGROUND; i++)
         tiles.add(server.backgroundRequest("ae/scene/tiles", Map.of()));
       for (var request : tiles) assertFalse(request.isDone(), "sent and waiting");
@@ -751,7 +754,7 @@ class ServeConnectionTest {
     }
   }
 
-  private static void assertBusy(java.util.concurrent.CompletableFuture<Object> request) {
+  private static void assertBusy(CompletableFuture<Object> request) {
     var refused = assertThrows(ExecutionException.class, () -> request.get(5, TimeUnit.SECONDS));
     assertEquals("The engine is busy.", refused.getCause().getMessage());
   }

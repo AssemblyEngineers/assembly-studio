@@ -24,6 +24,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -189,9 +190,7 @@ class FindingsDrawerStateTest {
     SwingUtilities.invokeAndWait(() -> {
       var findings = drawer(site).findings();
       var warning =
-          org.assemblyengine.studio.findings.Findings.of(
-                  site, org.assemblyengine.studio.findings.Findings.Source.PLAN)
-              .stream()
+          Findings.of(site, Findings.Source.PLAN).stream()
               .filter(finding -> finding.sourceLocation() == null)
               .findFirst()
               .orElseThrow();
@@ -221,15 +220,15 @@ class FindingsDrawerStateTest {
     });
   }
 
-  private static org.assemblyengine.studio.findings.Findings.Finding savedFinding() {
-    return new org.assemblyengine.studio.findings.Findings.Finding(
+  private static Findings.Finding savedFinding() {
+    return new Findings.Finding(
         "Plan", "warning", "AE7001", "no_cells", "no_cells", "No cells.", "Saved plan", null);
   }
 
   @Test
   void aSavedFindingWithNeitherASourceNorARunHasNoRoute() {
     var finding =
-        new org.assemblyengine.studio.findings.Findings.Finding(
+        new Findings.Finding(
             "Plan", "warning", "AE7001", "no_cells", "no_cells", "No cells.", "Saved plan", null);
     assertEquals(
         AllFindings.Route.NONE, new AllFindings.Row(finding, "Earlier check", null).route());

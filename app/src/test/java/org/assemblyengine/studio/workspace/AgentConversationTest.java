@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -19,19 +20,27 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JPanel;
+import javax.swing.JScrollBar;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.agent.AgentClient;
 import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.agent.AgentDiscovery;
 import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,7 +62,7 @@ class AgentConversationTest {
 
   @TempDir Path temporary;
 
-  @org.junit.jupiter.api.BeforeEach
+  @BeforeEach
   void canonicalSite() throws Exception {
     // The receipt inventory refuses a site reached through a link.
     temporary = temporary.toRealPath();
@@ -165,7 +174,7 @@ class AgentConversationTest {
             "Next: widen the steps", ((JTextArea) component(panel, "agentComposer")).getText());
         var row = component(panel, "agentCall:tool-11");
         assertTrue(row.isVisible(), "a failed call shows in context, not behind a summary");
-        var summary = (javax.swing.JToggleButton) component(panel, "agentActivityToggle");
+        var summary = (JToggleButton) component(panel, "agentActivityToggle");
         assertTrue(summary.getText().contains("1 failed"), summary.getText());
       });
     }
@@ -280,7 +289,7 @@ class AgentConversationTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void picturesOfTheSampleTheDraftAndTheTurnSummary(Theme theme) throws Exception {
-    var notes = new ArrayList<org.assemblyengine.studio.proposal.Annotation>();
+    var notes = new ArrayList<Annotation>();
     notes.add(note("a", "Headroom under the eaves looks tight here.", 4, 5, 5));
     notes.add(note("b", "Check the base of this pillar against the steps.", 11, 2, 10));
     var holder = new AtomicReference<AgentDraft>();
@@ -310,13 +319,13 @@ class AgentConversationTest {
     });
     for (var width : new int[] {280, 420}) {
       var name = width == 280 ? "-narrow" : "";
-      var frame = new javax.swing.JPanel(new java.awt.BorderLayout(0, 6));
+      var frame = new JPanel(new BorderLayout(0, 6));
       SwingUtilities.invokeAndWait(() -> {
-        frame.setBorder(javax.swing.BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        frame.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         StudioTheme.bg(frame, "surface-panel");
         frame.setOpaque(true);
-        frame.add(holder.get().view(), java.awt.BorderLayout.NORTH);
-        frame.add(holder.get().box(), java.awt.BorderLayout.CENTER);
+        frame.add(holder.get().view(), BorderLayout.NORTH);
+        frame.add(holder.get().box(), BorderLayout.CENTER);
       });
       ReviewScreenshotTest.shoot("agent-draft" + name, theme, frame, new Dimension(width, 330));
       ReviewScreenshotTest.shoot(
@@ -325,19 +334,18 @@ class AgentConversationTest {
     SwingUtilities.invokeAndWait(sample.get()::close);
   }
 
-  private static org.assemblyengine.studio.proposal.Annotation note(
-      String id, String words, int x, int y, int z) {
-    return new org.assemblyengine.studio.proposal.Annotation(
+  private static Annotation note(String id, String words, int x, int y, int z) {
+    return new Annotation(
         id,
-        java.util.Optional.empty(),
-        java.util.Optional.empty(),
-        java.util.Optional.of(new org.assemblyengine.studio.proposal.Annotation.Position(x, y, z)),
-        java.util.Optional.empty(),
-        org.assemblyengine.studio.proposal.Annotation.Status.OPEN,
-        java.util.Optional.empty(),
-        java.util.Optional.empty(),
-        java.util.Optional.empty(),
-        java.util.Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.of(new Annotation.Position(x, y, z)),
+        Optional.empty(),
+        Annotation.Status.OPEN,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
         words);
   }
 
@@ -485,14 +493,14 @@ class AgentConversationTest {
   private static String everyText(Container root) {
     var all = new StringBuilder();
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.text.JTextComponent area && !area.getText().isBlank())
+      if (child instanceof JTextComponent area && !area.getText().isBlank())
         all.append(area.getName()).append(": ").append(area.getText()).append('\n');
       if (child instanceof Container nested) all.append(everyText(nested));
     }
     return all.toString();
   }
 
-  private static boolean atBottom(javax.swing.JScrollBar bar) {
+  private static boolean atBottom(JScrollBar bar) {
     return bar.getValue() + bar.getVisibleAmount() >= bar.getMaximum() - 4;
   }
 
@@ -502,7 +510,7 @@ class AgentConversationTest {
 
   private static String textOf(AgentPanel panel, String name) {
     var found = component(panel, name);
-    return found instanceof javax.swing.text.JTextComponent area ? area.getText() : "";
+    return found instanceof JTextComponent area ? area.getText() : "";
   }
 
   private static Component component(Container root, String name) {

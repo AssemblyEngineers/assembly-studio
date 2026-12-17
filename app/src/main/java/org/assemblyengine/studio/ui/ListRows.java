@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.ui;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -12,6 +13,7 @@ import javax.swing.Icon;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.ListCellRenderer;
+import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -114,7 +116,7 @@ public final class ListRows {
   static <T> void install(JList<T> list, Function<T, Cell> cells, BooleanSupplier proxyFocus) {
     list.setCellRenderer(new Renderer<>(cells, proxyFocus));
     list.setFixedCellHeight(height());
-    list.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+    list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     ToolTipManager.sharedInstance().registerComponent(list);
   }
 
@@ -283,7 +285,7 @@ public final class ListRows {
           int inset = StudioTheme.px("space-4");
           int arc = StudioTheme.px("radius-md") * 2;
           graphics.setColor(StudioTheme.color("focus-ring"));
-          graphics.setStroke(new java.awt.BasicStroke(ring));
+          graphics.setStroke(new BasicStroke(ring));
           graphics.drawRoundRect(
               inset - ring / 2,
               ring / 2,

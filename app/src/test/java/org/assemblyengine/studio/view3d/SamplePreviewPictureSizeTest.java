@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
@@ -66,7 +67,7 @@ class SamplePreviewPictureSizeTest {
       View3dPaneTest.awaitFrame(pane[0]);
       Thread.sleep(1500);
       var image = View3dPaneTest.paint(pane[0]).getSubimage(0, TOP_CHROME, WIDTH, HEIGHT);
-      var out = new java.io.ByteArrayOutputStream();
+      var out = new ByteArrayOutputStream();
       ImageIO.write(image, "png", out);
       return out.toByteArray();
     }

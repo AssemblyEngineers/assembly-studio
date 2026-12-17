@@ -1,12 +1,21 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.BorderLayout;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -15,6 +24,7 @@ import javax.swing.text.AttributeSet;
 import javax.swing.text.DocumentFilter;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -62,7 +72,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
   private final ActionContext actions;
   private final JTextField archive = new JTextField();
   private final JButton clearArchive = Buttons.secondary("Remove asset archive");
-  private final javax.swing.JLabel engineInUse = Ui.label("", "text-primary");
+  private final JLabel engineInUse = Ui.label("", "text-primary");
   private final JComboBox<Choice> snapshot = new JComboBox<>();
   private final JComboBox<Choice> registry = new JComboBox<>();
   private final CommandBlock engineCommand = new CommandBlock("engine");
@@ -122,21 +132,16 @@ final class LanguageConnectionPanel extends DialogScaffold {
   /// @param choose sends the files the user chose here and remembers them for the site, so a file
   ///   Studio chose itself is never taken for one the user chose
   record Following(
-      java.util.function.Predicate<Boolean> chosen,
-      java.util.function.BiConsumer<Boolean, Boolean> follow,
-      java.util.function.BiFunction<
-              LanguageContext.Change,
-              LanguageContext.Change,
-              java.util.concurrent.CompletableFuture<LanguageContext>>
+      Predicate<Boolean> chosen,
+      BiConsumer<Boolean, Boolean> follow,
+      BiFunction<LanguageContext.Change, LanguageContext.Change, CompletableFuture<LanguageContext>>
           choose,
-      java.util.function.Supplier<String> rememberedSnapshot) {
+      Supplier<String> rememberedSnapshot) {
     Following(
-        java.util.function.Predicate<Boolean> chosen,
-        java.util.function.BiConsumer<Boolean, Boolean> follow,
-        java.util.function.BiFunction<
-                LanguageContext.Change,
-                LanguageContext.Change,
-                java.util.concurrent.CompletableFuture<LanguageContext>>
+        Predicate<Boolean> chosen,
+        BiConsumer<Boolean, Boolean> follow,
+        BiFunction<
+                LanguageContext.Change, LanguageContext.Change, CompletableFuture<LanguageContext>>
             choose) {
       this(chosen, follow, choose, () -> null);
     }
@@ -376,7 +381,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     var snapshotChoice = snapshot.getSelectedItem();
     var registryChoice = registry.getSelectedItem();
     for (var chooser : List.of(snapshot, registry)) {
-      var files = new java.util.ArrayList<Choice>();
+      var files = new ArrayList<Choice>();
       for (int i = 0; i < chooser.getItemCount(); i++)
         if (chooser.getItemAt(i).details() != null && chooser.getItemAt(i) != FOLLOW)
           files.add(chooser.getItemAt(i));
@@ -431,7 +436,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
           try {
             var found = StoredInputs.list(site);
             SwingUtilities.invokeLater(() -> finishStored(request, found, null));
-          } catch (java.io.IOException | SecurityException unreadable) {
+          } catch (IOException | SecurityException unreadable) {
             SwingUtilities.invokeLater(() -> finishStored(request, null, unreadable));
           }
         });
@@ -447,7 +452,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
           snapshot,
           StoredInputs.choices(
               found.snapshots(),
-              org.assemblyengine.studio.artifacts.SiteArtifacts.digest(
+              SiteArtifacts.digest(
                   session.context().map(used -> selector(used.snapshot())).orElse(null)),
               following == null ? null : following.rememberedSnapshot().get()));
       fill(registry, found.registries());
@@ -834,14 +839,14 @@ final class LanguageConnectionPanel extends DialogScaffold {
   }
 
   private static JPanel detailSlot() {
-    var slot = new StudioPanel(new java.awt.BorderLayout());
+    var slot = new StudioPanel(new BorderLayout());
     slot.setOpaque(false);
     slot.setVisible(false);
     return slot;
   }
 
   private static void showDetails(JPanel slot, String name, String details) {
-    if (java.util.Objects.equals(slot.getClientProperty("details"), details)) return;
+    if (Objects.equals(slot.getClientProperty("details"), details)) return;
     slot.putClientProperty("details", details);
     slot.removeAll();
     if (details != null && !details.isBlank()) slot.add(ProblemDetails.disclosure(name, details));

@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.text.BreakIterator;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Span;
 
@@ -61,7 +63,7 @@ record JobReport(
     return new JobReport(
         result.job(),
         received,
-        result.outcome().name().toLowerCase(java.util.Locale.ROOT),
+        result.outcome().name().toLowerCase(Locale.ROOT),
         result.report().summary(),
         stops,
         reason(result));
@@ -77,7 +79,7 @@ record JobReport(
           ? "The solve could not finish here."
           : element + " could not be solved here.";
     var reason = stop.reason().strip();
-    var sentences = java.text.BreakIterator.getSentenceInstance(java.util.Locale.ENGLISH);
+    var sentences = BreakIterator.getSentenceInstance(Locale.ENGLISH);
     sentences.setText(reason);
     int end = sentences.next();
     return reason.substring(0, end).stripTrailing();

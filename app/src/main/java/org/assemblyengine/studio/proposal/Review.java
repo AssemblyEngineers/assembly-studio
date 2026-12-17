@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.proposal;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -232,9 +233,7 @@ public record Review(
           text,
           before,
           after,
-          after == null
-              ? "deleted"
-              : Proposal.digest(after.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+          after == null ? "deleted" : Proposal.digest(after.getBytes(StandardCharsets.UTF_8)));
     }
 
     /// Whether the site still holds the bytes this row showed. A removed file must still be absent.

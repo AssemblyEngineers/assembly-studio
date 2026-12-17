@@ -1,8 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Path;
@@ -14,12 +20,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
@@ -254,7 +263,7 @@ final class ProposalController implements AutoCloseable {
   private boolean loaded;
   private boolean closed;
   private final AgentReviewTurn agent = new AgentReviewTurn();
-  private java.util.function.Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
+  private Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
   private Consumer<String> agentReviewNotice = notice -> {};
 
   /// The review's lifetime ends when the agent takes ownership, even if the checkpoint stays.
@@ -375,20 +384,20 @@ final class ProposalController implements AutoCloseable {
     if (!site.isDemo() && preferences != null) results.connect();
     // A pane that becomes visible shows what the site is now, not what it was when last looked at.
     pane.addHierarchyListener(event -> {
-      if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0) {
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
         comparison.show();
         if (pane.isShowing() && isOpen()) refreshSoon();
       }
     });
     pane.addComponentListener(
-        new java.awt.event.ComponentAdapter() {
+        new ComponentAdapter() {
           @Override
-          public void componentShown(java.awt.event.ComponentEvent e) {
+          public void componentShown(ComponentEvent e) {
             comparison.show();
           }
 
           @Override
-          public void componentHidden(java.awt.event.ComponentEvent e) {
+          public void componentHidden(ComponentEvent e) {
             comparison.show();
           }
         });
@@ -991,8 +1000,7 @@ final class ProposalController implements AutoCloseable {
     return finishAgentTurn(turn, () -> true);
   }
 
-  CompletableFuture<String> finishAgentTurn(
-      AgentTurn turn, java.util.function.BooleanSupplier openComparison) {
+  CompletableFuture<String> finishAgentTurn(AgentTurn turn, BooleanSupplier openComparison) {
     if (closed)
       return CompletableFuture.failedFuture(new IllegalStateException("The workspace is closed."));
     if (!agent.canFinish(turn))
@@ -1093,7 +1101,7 @@ final class ProposalController implements AutoCloseable {
     handoff = () -> next;
   }
 
-  void handoffForReview(java.util.function.Supplier<AgentHandoff> next) {
+  void handoffForReview(Supplier<AgentHandoff> next) {
     handoff = Objects.requireNonNull(next);
   }
 
@@ -1624,7 +1632,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private Optional<String> askJob(String suggested) {
-    var accepted = new java.util.concurrent.atomic.AtomicReference<String>();
+    var accepted = new AtomicReference<String>();
     Messages.askValidated(
         SwingUtilities.getWindowAncestor(pane),
         "Review job result",
@@ -2386,7 +2394,7 @@ final class ProposalController implements AutoCloseable {
     var root = site.root();
     EditorApproval approval =
         () -> {
-          var screen = new java.util.concurrent.atomic.AtomicReference<DecisionSubject.Moved>();
+          var screen = new AtomicReference<DecisionSubject.Moved>();
           var admitted =
               editor.reserveReviewedRevisions(
                   subject.editor(),
@@ -3285,11 +3293,11 @@ final class ProposalController implements AutoCloseable {
     item.setIcon(Icons.get("proposal", StudioTheme.px("icon-sm"), "accent-text"));
     item.setToolTipText(
         checkpointReviewOpen() ? "Review checkpoint changes" : "Review the proposal");
-    item.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+    item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
     item.addMouseListener(
-        new java.awt.event.MouseAdapter() {
+        new MouseAdapter() {
           @Override
-          public void mouseClicked(java.awt.event.MouseEvent event) {
+          public void mouseClicked(MouseEvent event) {
             links.actions().run(REVIEW);
           }
         });
@@ -3358,9 +3366,7 @@ final class ProposalController implements AutoCloseable {
     if (!unsaved.isEmpty()) {
       status.message(
           "Save or undo your edits to "
-              + unsaved.stream()
-                  .map(Path::toString)
-                  .collect(java.util.stream.Collectors.joining(", "))
+              + unsaved.stream().map(Path::toString).collect(Collectors.joining(", "))
               + " before recovering checkpoint "
               + recovery.id()
               + ".");

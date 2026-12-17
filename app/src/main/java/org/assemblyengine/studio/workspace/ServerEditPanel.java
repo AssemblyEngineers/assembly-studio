@@ -23,6 +23,7 @@ import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -316,7 +317,7 @@ final class ServerEditPanel extends DialogScaffold {
               private void clear() {
                 fieldRow.show(null);
                 problems.setVisible(false);
-                javax.swing.SwingUtilities.invokeLater(ServerEditPanel.this::fit);
+                SwingUtilities.invokeLater(ServerEditPanel.this::fit);
               }
             });
   }
@@ -401,7 +402,7 @@ final class ServerEditPanel extends DialogScaffold {
     return plan == null ? super.defaultButton() : null;
   }
 
-  private void chooseFolder(java.util.function.Consumer<Path> accept) {
+  private void chooseFolder(Consumer<Path> accept) {
     // Keep the link path so the confirmation can show how the site will be listed.
     FilePickers.folder(this, "Choose site folder", "Use site folder", null).ifPresent(accept);
   }

@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -221,10 +222,8 @@ class LanguageServerNotificationsTest {
     sendMove(session, x);
     var preview = previews.poll(5, TimeUnit.SECONDS);
     assertNotNull(preview);
-    var handles = org.assemblyengine.studio.json.Json.array(preview.get("handles"));
-    assertEquals(
-        List.of(x, 4000L, 8000L),
-        org.assemblyengine.studio.json.Json.object(handles.getFirst()).get("position"));
+    var handles = Json.array(preview.get("handles"));
+    assertEquals(List.of(x, 4000L, 8000L), Json.object(handles.getFirst()).get("position"));
   }
 
   private static void assertEvents(

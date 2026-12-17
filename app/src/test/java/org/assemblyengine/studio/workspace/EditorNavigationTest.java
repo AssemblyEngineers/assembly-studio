@@ -10,6 +10,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -50,7 +51,7 @@ class EditorNavigationTest {
     Files.writeString(directory.resolve("site.ae"), "site {\n}\n");
     var site = DemoSite.openLocal(directory);
     var panel = new AtomicReference<EditorPanel>();
-    var failure = new java.util.concurrent.CompletableFuture<String>();
+    var failure = new CompletableFuture<String>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       panel.set(

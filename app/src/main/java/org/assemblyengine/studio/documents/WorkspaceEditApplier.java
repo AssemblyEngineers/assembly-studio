@@ -15,12 +15,14 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.EditTransaction.Write;
@@ -363,14 +365,14 @@ public final class WorkspaceEditApplier {
     if (!subject.isEmpty() && Character.isUpperCase(subject.charAt(0)))
       return subject
           + " was changed after the "
-          + title.substring(0, space).toLowerCase(java.util.Locale.ROOT)
+          + title.substring(0, space).toLowerCase(Locale.ROOT)
           + done
           + tail;
     return "Text in " + file + " was changed after \"" + title + "\"" + done + tail;
   }
 
-  private static final java.util.regex.Pattern EMPTY_SETTINGS =
-      java.util.regex.Pattern.compile("(?s)\\s*(settings\\s+[^\\s{}]+\\s*\\{\\s*\\}\\s*)+");
+  private static final Pattern EMPTY_SETTINGS =
+      Pattern.compile("(?s)\\s*(settings\\s+[^\\s{}]+\\s*\\{\\s*\\}\\s*)+");
 
   /// Whether a document holds only empty settings blocks, which says nothing a missing file does
   /// not, and keeps no comment of the builder's.

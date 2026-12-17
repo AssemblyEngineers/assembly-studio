@@ -5,6 +5,7 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.time.Duration;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -37,7 +38,7 @@ final class WorkspaceLayout {
   private PaneResize resize;
   // A null choice lets the width decide. A narrow window suspends the pin without changing it.
   private Boolean inspectorPin;
-  private java.util.function.Consumer<Boolean> pinChosen = choice -> {};
+  private Consumer<Boolean> pinChosen = choice -> {};
 
   WorkspaceLayout(LayoutStore store, PaneRegistry panes, DockHost dock, StatusBar status) {
     this(store, panes, dock, status, BackgroundRead.readers());
@@ -126,7 +127,7 @@ final class WorkspaceLayout {
   }
 
   /// Hears each pin choice the builder makes, and one restored for this site.
-  void onPinChoice(java.util.function.Consumer<Boolean> listener) {
+  void onPinChoice(Consumer<Boolean> listener) {
     pinChosen = listener;
   }
 
