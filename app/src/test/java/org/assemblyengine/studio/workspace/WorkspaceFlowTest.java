@@ -257,9 +257,13 @@ class WorkspaceFlowTest {
               view.unavailableReason("plan.again"));
           assertFalse(view.toolbarCommands().contains("plan.again"));
           assertFalse(view.primaryCommand("plan.again"));
-          // Fetch world, Render and Apply run on saved files and need no design check.
-          for (var saved : java.util.List.of("server.fetch-world", "plan.render", "server.apply"))
+          // Fetch world, Render and Apply run on saved files and need no design check. This site
+          // has no saved plan yet, which is all that stops Render.
+          for (var saved : java.util.List.of("server.fetch-world", "server.apply"))
             assertNull(view.unavailableReason(saved), saved);
+          assertEquals(
+              "No saved plans to render yet. Create a plan first.",
+              view.unavailableReason("plan.render"));
         });
       }
 

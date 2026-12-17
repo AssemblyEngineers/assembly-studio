@@ -74,6 +74,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   private boolean updating;
   private CompletedComparison observation;
   private boolean listed;
+  private ComparablePlans listedPlans = ComparablePlans.NONE;
   private ActionContext actions;
   static final String SWAP = "plan.compare-swap";
   static final String RENDER = "plan.compare-render";
@@ -435,6 +436,14 @@ final class PlanComparisonBrowser extends DialogScaffold {
     return next.isVisible() ? next : closeButton();
   }
 
+  /// The site read its plans again. A plan that left the site, or was saved again under its ID, can
+  /// no longer stand for what this comparison read, so the listing and pair are read again. An
+  /// unchanged listing keeps the comparison as it is.
+  void catalogChanged() {
+    if (closed || backend == null || !listed) return;
+    if (!ComparablePlans.of(backend.catalog()).equals(listedPlans)) discover();
+  }
+
   private void discover() {
     if (closed || backend == null) return;
     listed = false;
@@ -442,6 +451,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     String a = (String) left.getSelectedItem();
     String b = (String) right.getSelectedItem();
     var catalog = backend.catalog();
+    listedPlans = ComparablePlans.of(catalog);
     progress("Refreshing plans.", this::discover);
     run(
         () -> readListing(catalog),
