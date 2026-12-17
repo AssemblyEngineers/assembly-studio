@@ -1254,7 +1254,10 @@ final class ElementInspector extends ToolWindow {
     else if (previous != null) retiredForm = previous;
     if (previous != null) previous.dispose();
     clearMembers();
-    mountSelectionStrip(Ui.small("Select a shape in the view or in the list", "text-secondary"));
+    // The strip belongs to a loaded form. Showing a placeholder while the next form loads would
+    // push
+    // the settings down and back, so a recompile keeps the strip and a new subject clears it.
+    if (!retain) mountSelectionStrip(null);
     replace(settingAction, null);
     settingHelp.setText(" ");
     settingHelp.setToolTipText(null);
@@ -2043,9 +2046,11 @@ final class ElementInspector extends ToolWindow {
           @Override
           public Dimension getPreferredSize() {
             int height = Math.max(name.getPreferredSize().height, what.getPreferredSize().height);
-            return new Dimension(
-                StudioTheme.px("space-8"),
-                Math.max(height, settingAction.getPreferredSize().height));
+            // The row keeps the height of the Add setting button even when no form offers one, so
+            // loading a different element never moves the settings below it.
+            int action =
+                Math.max(settingAction.getPreferredSize().height, Buttons.Height.COMPACT.pixels());
+            return new Dimension(StudioTheme.px("space-8"), Math.max(height, action));
           }
 
           @Override
