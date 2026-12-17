@@ -276,6 +276,56 @@ class ReviewDecisionSubjectTest {
     assertTold(APPROACH + " changed on disk after Review showed it. Nothing was undone.");
   }
 
+  @Test
+  void reviewSaysWhatIsLeftAndReturnsAfterARestartWithoutTheConversation() throws Exception {
+    startReview();
+    assertProgress(0, 2);
+    chooseFile(PLATFORM);
+    run("review.accept-change");
+    awaitState(() -> !review.busy() && pendingFiles().equals(List.of(APPROACH)), "one file left");
+    assertProgress(1, 2);
+    assertTold("Agent changes · 1 file to decide");
+
+    closeWorkspace();
+    openWindow();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("", agentText("agentTranscript").getText(), "the conversation is not restored");
+      var pending = named(agent, "agentPendingReview");
+      assertTrue(pending.isVisible());
+      assertEquals(
+          "Agent edits are ready to review.",
+          WorkspaceTestSupport.component(pending, JTextComponent.class).getText());
+    });
+    run("proposal.review");
+    awaitState(
+        () ->
+            review.pane().showingAgent()
+                && !review.busy()
+                && pendingFiles().equals(List.of(APPROACH)),
+        "the pending review to come back");
+    assertEquals(
+        Map.of(PLATFORM, FileDecision.KEPT), onEdt(() -> review.proposal().decidedFiles()));
+    assertProgress(1, 2);
+    assertSaved(PLATFORM, AFTER.get(PLATFORM));
+    assertSaved(APPROACH, AFTER.get(APPROACH));
+  }
+
+  private void assertProgress(int decided, int files) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var count =
+          assertInstanceOf(javax.swing.JLabel.class, named(review.pane(), "agentDecidedCount"));
+      var bar =
+          assertInstanceOf(javax.swing.JProgressBar.class, named(review.pane(), "agentProgress"));
+      var said = decided + " of " + files + " files decided";
+      assertEquals(said, count.getText());
+      assertTrue(count.isVisible() && bar.isVisible());
+      assertEquals(decided, bar.getValue());
+      assertEquals(files, bar.getMaximum());
+      assertEquals("Review progress", bar.getAccessibleContext().getAccessibleName());
+      assertEquals(said, bar.getAccessibleContext().getAccessibleDescription());
+    });
+  }
+
   // ---- fixture ----
 
   private void openWindow() throws Exception {

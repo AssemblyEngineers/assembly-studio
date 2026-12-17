@@ -17,6 +17,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
@@ -67,6 +68,11 @@ final class ProposalFiles extends StudioPanel {
       changesTitle = Ui.title("What changed"),
       remaining = Ui.small("", "text-secondary");
   private final Prose checked = Prose.small("", "text-primary");
+  // How far through this review's files the builder is. The bar and its sentence say the same, so
+  // the count reaches a screen reader and a reader who skips the bar.
+  private final JProgressBar progress = new JProgressBar();
+  private final JLabel decidedCount = Ui.small("", "text-secondary");
+  private final JPanel progressRow = Ui.row(StudioTheme.px("space-8"), progress, decidedCount);
   // The step that has a stopped check run again, beside the line that says it stopped.
   private final JButton checkStep = Buttons.secondary("", Buttons.Height.COMPACT);
   private String checkStepId;
@@ -257,10 +263,15 @@ final class ProposalFiles extends StudioPanel {
     comments.setOpaque(false);
     comments.setName("agentReviewComments");
     remaining.setName("agentRemaining");
+    progress.setName("agentProgress");
+    progress.setStringPainted(false);
+    progress.getAccessibleContext().setAccessibleName("Review progress");
+    decidedCount.setName("agentDecidedCount");
     var footer =
         Ui.stack(
             gap,
             Ui.row(gap, Ui.title("Your decision"), Box.createHorizontalGlue(), remaining),
+            progressRow,
             checkBlock,
             comments,
             decision);
@@ -539,6 +550,7 @@ final class ProposalFiles extends StudioPanel {
     var finish = reopened ? null : ReviewDecisions.finish(pending, decisions);
     remaining.setText(files(undecided) + " to decide");
     remaining.setVisible(!reopened && finish == null);
+    showProgress(rows.size() - undecided, rows.size(), !reopened && finish == null);
     rejectAll.setText(reopened ? "Undo changes" : "Undo changes…");
     acceptAll.setVisible(finish != Finish.UNCHANGED);
     rejectAll.setVisible(finish == null);
@@ -562,6 +574,16 @@ final class ProposalFiles extends StudioPanel {
     if (!finishAdvice.isEmpty()) help = finishAdvice + "\n" + help;
     decisionHelp.setText(help);
     decisionHelp.setVisible(!help.isEmpty());
+  }
+
+  private void showProgress(int decided, int total, boolean deciding) {
+    var said = decided + " of " + files(total) + " decided";
+    progress.setMaximum(total);
+    progress.setValue(decided);
+    progress.getAccessibleContext().setAccessibleDescription(said);
+    decidedCount.setText(said);
+    // One file has nothing to measure progress against. Its own Keep and Undo say enough.
+    progressRow.setVisible(deciding && total > 1);
   }
 
   private void showCheck(String check, String checkAction) {
