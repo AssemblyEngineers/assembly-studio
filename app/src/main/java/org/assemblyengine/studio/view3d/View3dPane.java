@@ -128,7 +128,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       new NewElementsNotice(
           () -> dispatchPreviewAction("view.show-new-elements", this::showNewElements),
           () -> dispatchPreviewAction("view.dismiss-new-elements", this::dismissNewElements));
-  private boolean selectedHasNoSolve;
+  private boolean selectedWithoutOwnSolve;
   private boolean siteOutOfView;
   private int sightRechecks;
   private final Timer sightRecheck = sightRecheck();
@@ -2441,10 +2441,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     repaint();
   }
 
-  /// The engine's references, narrowed to elements whose members declare a solve.
-  public void solvingElements(boolean noOwnSolve, java.util.List<String> owners) {
-    selectedHasNoSolve = noOwnSolve;
-    slices.selectedHasOwnSolve(!noOwnSolve);
+  /// Whether the selected element has no solve of its own, and the elements whose solve sets its
+  /// cells, as the engine's references name them.
+  public void solvingElements(boolean withoutOwnSolve, java.util.List<String> owners) {
+    selectedWithoutOwnSolve = withoutOwnSolve;
+    slices.selectedHasOwnSolve(!withoutOwnSolve);
     previewNotices.solveOwners(owners);
     refreshNoticeSlot();
   }
@@ -2478,7 +2479,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                         && !extensionOverlays.hasShadedCells()
                     ? DesignState.Cells.NONE
                     : DesignState.Cells.HERE),
-        !selectedHasNoSolve);
+        !selectedWithoutOwnSolve);
   }
 
   static JLabel olderCellsCaption() {

@@ -2489,8 +2489,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return lsp.elementsSnapshot().filter(snapshot::equals).isPresent();
   }
 
-  private void markSolvingElements(boolean looking, List<String> names) {
-    view3d.solvingElements(looking, names);
+  private void markSolvingElements(boolean withoutOwnSolve, List<String> names) {
+    view3d.solvingElements(withoutOwnSolve, names);
   }
 
   private void announceAvailability() {
