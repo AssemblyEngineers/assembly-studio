@@ -156,7 +156,8 @@ class PlanComparisonBrowserTest {
     SwingUtilities.invokeAndWait(() -> {
       var left = combo(browser, "planComparisonA");
       assertEquals("Plan files are missing.", rowDescription(left, 1));
-      assertEquals("Saved plan is invalid.", rowDescription(left, 2));
+      assertEquals(
+          "This saved plan isn’t valid. Its files may be damaged.", rowDescription(left, 2));
       left.setSelectedItem(null);
     });
   }

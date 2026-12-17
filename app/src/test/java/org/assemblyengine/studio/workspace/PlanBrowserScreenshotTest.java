@@ -116,7 +116,7 @@ class PlanBrowserScreenshotTest {
       copyRenders(selected);
 
       var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
-      assertRenderRefusal(browser, "The plan folder or manifest changed.");
+      assertRenderRefusal(browser, "The plan’s files changed.");
       awaitText(
           onEdt(() -> details(browser)),
           text -> text.startsWith("Saved plan "),

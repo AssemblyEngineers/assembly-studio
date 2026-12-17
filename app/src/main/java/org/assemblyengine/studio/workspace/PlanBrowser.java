@@ -172,8 +172,7 @@ public final class PlanBrowser extends ArtifactBrowser {
         if (version.equals(PlanDesignInputs.readManifest(manifest, id).manifestFingerprint()))
           return;
       } catch (IOException | IllegalArgumentException | SecurityException changed) {
-        throw new IOException(
-            "The plan folder or manifest changed. Refresh to inspect it again.", changed);
+        throw new IOException("The plan’s files changed. Refresh to inspect it again.", changed);
       }
       throw new IOException("The saved plan changed. Refresh to inspect it again.");
     }

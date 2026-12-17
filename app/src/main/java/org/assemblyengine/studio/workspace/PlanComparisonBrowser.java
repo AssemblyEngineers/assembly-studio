@@ -262,7 +262,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
       if (plan.result().usesOlderFormat()) return "Older plan format.";
       return switch (plan.result().status()) {
         case ABSENT, PARTIAL -> "Plan files are missing.";
-        case MALFORMED -> "Saved plan is invalid.";
+        case MALFORMED -> "This saved plan isn’t valid. Its files may be damaged.";
         case UNSUPPORTED -> "Unsupported plan format.";
         default -> "Studio couldn’t read this plan.";
       };

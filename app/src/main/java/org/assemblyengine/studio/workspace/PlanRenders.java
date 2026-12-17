@@ -58,7 +58,7 @@ final class PlanRenders extends StudioPanel {
         case ABSENT, UNVERIFIED -> null;
         case PENDING -> rendering ? null : "The saved renders are not ready to open.";
         case UNREADABLE -> "Studio couldn’t read the saved render list.";
-        case MALFORMED -> "The saved render list is invalid.";
+        case MALFORMED -> "The saved render list isn’t valid. Render again to replace it.";
         case UNSUPPORTED -> "Studio doesn’t support this saved render list.";
         case PARTIAL -> "Some saved render files are missing.";
         case REFUSED -> "Studio couldn’t open the saved render list.";
