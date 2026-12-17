@@ -161,6 +161,10 @@ final class InspectorNumberRangeScreenshotTest {
     input.postActionEvent();
     try {
       assertEquals("Enter at least 1.", number.invalidMessage());
+      // A number past the storage limit is refused too, and for being too large.
+      input.setText("9999999999");
+      input.postActionEvent();
+      assertEquals("Enter a smaller number.", number.invalidMessage());
     } finally {
       number.restore();
     }

@@ -74,15 +74,17 @@ final class MemberNumberInputs {
   }
 
   /// A kind often declares the integer storage limit as its other bound. The row's hint then reads
-  /// "At least 1", so the refusal names the same single bound instead of 2147483647.
+  /// "At least 1", so the refusal names the same single bound instead of 2147483647. A number past
+  /// the storage limit is told only which way to go.
   ///
   /// @return null when both bounds are real, so the field's own "from … to …" refusal stands
   private static LongFunction<String> openRangeRefusal(long low, long high) {
     boolean noFloor = low == Integer.MIN_VALUE || low == Long.MIN_VALUE;
     boolean noCeiling = high == Integer.MAX_VALUE || high == Long.MAX_VALUE;
     if (noFloor == noCeiling) return null;
-    String refusal = noCeiling ? "Enter at least " + low + "." : "Enter at most " + high + ".";
-    return value -> refusal;
+    String tooSmall = noFloor ? "Enter a larger number." : "Enter at least " + low + ".";
+    String tooLarge = noCeiling ? "Enter a smaller number." : "Enter at most " + high + ".";
+    return value -> value < low ? tooSmall : tooLarge;
   }
 
   private static void configureSubmission(NumberField number, MemberInputs.Binding binding) {
