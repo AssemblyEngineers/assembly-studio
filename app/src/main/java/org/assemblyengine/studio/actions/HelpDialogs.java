@@ -269,8 +269,8 @@ public final class HelpDialogs {
 
     ShortcutModel(ActionContext context) {
       var shown = new java.util.ArrayList<>(Actions.all());
-      shown.removeIf(action -> !Actions.visible(action.id(), context.demo()));
       shown.addAll(context.siteActions().actions());
+      shown.removeIf(action -> Availability.hidden(context, action.id()) != null);
       actions = shown.stream().filter(action -> !Actions.shortcuts(action).isEmpty()).toList();
     }
 

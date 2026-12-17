@@ -372,7 +372,9 @@ class ExtensionContributionsTest {
                 .orElseThrow();
         assertNull(menuAction.getAccelerator());
         for (String group : groups)
-          CommandPaletteTest.chooseWithoutShortcut(view, group + ".palette-only-test");
+          // A real site offers no Demo group action, so Find action leaves it out.
+          if (!group.equals("demo"))
+            CommandPaletteTest.chooseWithoutShortcut(view, group + ".palette-only-test");
         assertEquals(
             groups.stream()
                 // A real site cannot run the Demo group's actions.

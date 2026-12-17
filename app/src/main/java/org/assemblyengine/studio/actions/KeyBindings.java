@@ -119,9 +119,7 @@ public final class KeyBindings {
               pendingKey = KeyEvent.VK_UNDEFINED;
               var id = target.getInputMap(condition).get(KeyStroke.getKeyStrokeForEvent(event));
               if (id instanceof String actionId
-                  && (Actions.all().stream().anyMatch(action -> action.id().equals(actionId))
-                      || context.siteActions().has(actionId))
-                  && context.unavailableReason(actionId) == null) {
+                  && Availability.of(context, actionId) instanceof Availability.Ready) {
                 pendingKey = event.getKeyCode();
                 pendingModifiers = event.getModifiersEx();
               }
@@ -143,7 +141,7 @@ public final class KeyBindings {
           });
     }
     for (var action : Actions.all()) {
-      if (!Actions.visible(action.id(), context.demo())) continue;
+      if (Availability.hidden(context, action.id()) != null) continue;
       if (previewShortcut(action.id())) continue;
       // The native Preferences handler already handles Command-comma.
       if (nativeSettings && action.id().equals("app.settings")) continue;

@@ -920,7 +920,7 @@ public final class MenuBars {
     for (var id : ids) {
       if (id.equals(SEPARATOR)) {
         separator = menu.getMenuComponentCount() > 0;
-      } else if (surface.pathsOnly() || Actions.visible(id, context.demo())) {
+      } else if (surface.pathsOnly() || Availability.hidden(context, id) == null) {
         if (separator) menu.addSeparator();
         separator = false;
         var action = Actions.get(id);
@@ -1029,10 +1029,7 @@ public final class MenuBars {
 
   /// An editor context menu has a fixed text target and keeps shortcut labels on disabled rows.
   public static JMenuItem contextItem(String id, ActionContext context, JComponent target) {
-    var item = item(id, context, new Surface(() -> target, false, false));
-    if (item.getToolTipText() != null)
-      item.getAccessibleContext().setAccessibleDescription(item.getToolTipText());
-    return item;
+    return item(id, context, new Surface(() -> target, false, false));
   }
 
   private static JMenuItem item(String id, ActionContext context, Surface surface) {
@@ -1057,10 +1054,6 @@ public final class MenuBars {
     boolean layerAction = context.siteActions().has(id);
     var item = selectableItem(action);
     item.getAccessibleContext().setAccessibleName(item.getText());
-    item.getAccessibleContext()
-        .setAccessibleDescription(
-            String.join(
-                " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList()));
     item.putClientProperty("studio.actionId", id);
     item.putClientProperty(StudioAction.class, action);
     item.putClientProperty(KeyStroke.class, action.keyStroke());
@@ -1169,11 +1162,22 @@ public final class MenuBars {
     updateActionTitle(item, context, action, focusOwner);
     item.setEnabled(reason == null);
     item.setToolTipText(reason);
+    describe(item, action, reason);
     if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
       item.setSelected(selected(id, context));
     }
     updateFullScreenTitle(item, context, action);
     updateAccelerator(item, context, surface, id, reason, focusedEdit);
+  }
+
+  /// A screen reader names a disabled item without its tooltip, so the reason joins the shortcut in
+  /// the description it reads.
+  private static void describe(JMenuItem item, StudioAction action, String reason) {
+    var keys = Actions.shortcuts(action).stream().map(StudioAction::keyText).toList();
+    var shortcut = String.join(" / ", keys);
+    item.getAccessibleContext()
+        .setAccessibleDescription(
+            reason == null ? shortcut : shortcut.isEmpty() ? reason : reason + " " + shortcut);
   }
 
   private static void updateActionTitle(
