@@ -399,14 +399,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   static final int POINTER_TRAVEL_PIXELS = PreviewPointer.TRAVEL_PIXELS;
   private final PreviewPointer pointer =
       new PreviewPointer(this::sceneProjection, this::showReadout);
-  private final JLabel pickPromptText = Ui.small("", "text-primary");
-  private final JLabel pickInstructionText =
-      Ui.small("Point at an element or use arrow keys, then press Enter.", "text-secondary");
-  private final JLabel pickTargetText = Ui.small("", "cad-hover");
-  private final JButton cancelElementPick = Buttons.quiet("Cancel", Buttons.Height.COMPACT);
-  private final JPanel pickBannerBody =
-      new StudioPanel(new BorderLayout(StudioTheme.px("space-12"), 0));
-  private final PaneContent pickBanner = PaneContent.bar(pickBannerBody);
+  private final ElementPickBanner pickBanner = new ElementPickBanner(this::cancelElementPick);
   private boolean usedGripKeys;
   private final javax.swing.JLayeredPane canvas =
       new StudioLayers() {
@@ -426,12 +419,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           if (toolPrompt != null && toolPrompt.isVisible())
             toolPrompt.setBounds(0, getHeight() - promptHeight, available, promptHeight);
           int top = canvasContentTop() + gap;
-          if (pickBanner.isVisible()) {
-            var size = pickBanner.getPreferredSize();
+          if (pickBanner.bar().isVisible()) {
+            var size = pickBanner.bar().getPreferredSize();
             int width = Math.min(size.width, Math.max(0, available - left - 2 * gap));
             int height = Math.min(size.height, Math.max(0, getHeight() - top - gap));
             int x = left + (getWidth() - left - width) / 2;
-            pickBanner.setBounds(x, top, width, height);
+            pickBanner.bar().setBounds(x, top, width, height);
             top += height + gap;
           }
           if (newElementsNotice.isVisible()) {
@@ -987,31 +980,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncCameraHint();
   }
 
-  private void mountElementPickBanner() {
-    pickPromptText.setName("elementPickPrompt");
-    pickPromptText.setFont(StudioTheme.font("ui-caption"));
-    pickInstructionText.setName("elementPickInstruction");
-    pickTargetText.setName("elementPickTarget");
-    pickTargetText.getAccessibleContext().setAccessibleName("Current element");
-    pickTargetText.setVisible(false);
-    cancelElementPick.getAccessibleContext().setAccessibleName("Cancel picking from view");
-    cancelElementPick.addActionListener(event -> elementPicker.cancel());
-    pickBannerBody.setOpaque(false);
-    pickBannerBody.add(
-        Ui.column(StudioTheme.px("space-2"), pickPromptText, pickInstructionText),
-        BorderLayout.CENTER);
-    pickBannerBody.add(
-        Ui.row(StudioTheme.px("space-8"), pickTargetText, cancelElementPick), BorderLayout.EAST);
-    pickBanner.setName("elementPickBanner");
-    pickBanner.getAccessibleContext().setAccessibleName("Pick from view");
-    pickBanner
-        .getAccessibleContext()
-        .setAccessibleDescription(
-            "Point at an element or use arrow keys, then press Enter. Escape cancels.");
-    pickBanner.setVisible(false);
-    canvas.add(pickBanner, javax.swing.JLayeredPane.PALETTE_LAYER);
-  }
-
   private int canvasContentTop() {
     boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
     return slice
@@ -1217,7 +1185,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.add(center, javax.swing.JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
-    mountElementPickBanner();
+    canvas.add(pickBanner.bar(), javax.swing.JLayeredPane.PALETTE_LAYER);
     canvas.add(newElementsNotice, javax.swing.JLayeredPane.PALETTE_LAYER);
     add(canvas, BorderLayout.CENTER);
   }
@@ -2841,12 +2809,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         : sceneElementNames.get();
   }
 
+  private void cancelElementPick() {
+    elementPicker.cancel();
+  }
+
   private final class PickPresentation implements ElementPicker.Presentation {
     @Override
     public void showPrompt(String prompt, Predicate<String> accepts) {
-      pickPromptText.setText(prompt);
+      pickBanner.show(prompt);
       slices.hoverFilter(accepts);
-      pickBanner.setVisible(true);
       canvas.revalidate();
       canvas.doLayout();
       canvas.repaint();
@@ -2856,14 +2827,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     public void showTarget(ElementPicker.Target target) {
       String name = target == null ? null : target.name();
       outlines.hoverElement(name);
-      pickTargetText.setText(name == null ? "" : name);
-      pickTargetText.setVisible(name != null);
-      pickTargetText
-          .getAccessibleContext()
-          .setAccessibleDescription(
-              name == null
-                  ? "No accepted element is under the pointer."
-                  : "Current element " + name);
+      pickBanner.target(name);
       canvas.repaint();
       repaint();
       if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) sliceView().repaint();
@@ -2871,7 +2835,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
     @Override
     public void dismiss() {
-      pickBanner.setVisible(false);
+      pickBanner.hide();
       showTarget(null);
       slices.hoverFilter(ignored -> true);
       slices.select(selection.elementName());
@@ -3266,7 +3230,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (shownStop != null) outlines.paintStop(g, shownStop, pose.camera(), getWidth(), getHeight());
     var target = elementPicker.target();
     if (target != null && target.cell() != null) {
-      clipAwayFrom(g, pickBanner);
+      clipAwayFrom(g, pickBanner.bar());
       outlines.paintHoverCell(g, target.cell(), pose.camera(), getWidth(), getHeight());
     }
   }
