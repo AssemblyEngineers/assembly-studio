@@ -146,14 +146,22 @@ abstract class LocalCommandPanel extends DialogScaffold {
     updateResultAction();
   }
 
-  static void attachActions(JDialog dialog, WorkspaceView workspace) {
+  /// Connects a shown form to the window's commands and, for a form that asks for a server, to
+  /// where the site remembers its server and where a server it cannot use is put right.
+  ///
+  /// @param memory the site's remembered state, or null for a site that keeps none
+  static void attachActions(
+      JDialog dialog,
+      ActionContext actions,
+      SiteMemory memory,
+      Consumer<ServerInputs.Recovery> recover) {
     var panel = (LocalCommandPanel) dialog.getContentPane();
-    panel.attachActions(workspace);
+    panel.attachActions(actions);
     if (panel.serverInputs != null) {
-      panel.remember(workspace.siteMemory());
+      panel.remember(memory);
       panel.serverInputs.onRecovery(request -> {
         panel.dismiss();
-        workspace.recoverServerInputs(request);
+        recover.accept(request);
       });
     }
   }

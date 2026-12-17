@@ -165,7 +165,8 @@ final class CommandForms implements AutoCloseable {
         };
     if (dialog == null) return null;
     track(form, dialog);
-    LocalCommandPanel.attachActions(dialog, workspace);
+    LocalCommandPanel.attachActions(
+        dialog, workspace, workspace.siteMemory(), workspace::recoverServerInputs);
     var panel = (LocalCommandPanel) dialog.getContentPane();
     if (form == CommandForm.RENDER) panel.bindResultAction(workspace::commandResultAction);
     if (form == CommandForm.FETCH) panel.snapshotInUse(workspace::usesSnapshot);

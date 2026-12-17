@@ -3514,13 +3514,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void checkFormatting() {
     formatCheckDialog.show(
         () -> FormatCheckPanel.show(this, site.root(), localCommandRuns, engines),
-        dialog -> LocalCommandPanel.attachActions(dialog, this));
+        this::attachCommandActions);
   }
 
   private void rewriteFormatting() {
     formatRewriteDialog.show(
         () -> FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines),
-        dialog -> LocalCommandPanel.attachActions(dialog, this));
+        this::attachCommandActions);
+  }
+
+  private void attachCommandActions(JDialog dialog) {
+    LocalCommandPanel.attachActions(dialog, this, memory, siteCommands.servers()::recover);
   }
 
   private void bindNavigation() {
