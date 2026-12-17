@@ -101,7 +101,7 @@ public final class ToolSession implements AutoCloseable {
   private ToolClient.ToolInfo tool;
   private final List<Point> drawing = new ArrayList<>();
   private final List<Point> drawingView = java.util.Collections.unmodifiableList(drawing);
-  private Span bounds;
+  private SiteLimits limits = SiteLimits.UNKNOWN;
   private Point groundCorner;
   private HostDraft hostDraft;
   private CompletedRedraw completedRedraw;
@@ -405,7 +405,7 @@ public final class ToolSession implements AutoCloseable {
   private Heights footprintHeights() {
     var heights = hostDraft.footprint().heights();
     if (heights != null) return heights;
-    return bounds == null ? null : new Heights(bounds.min().y(), bounds.max().y());
+    return limits.wholeHeight();
   }
 
   public long footprintY() {
@@ -509,65 +509,31 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void siteBounds(Span value) {
-    if (Objects.equals(bounds, value)) return;
-    bounds = value;
+    var next = new SiteLimits(value);
+    if (limits.equals(next)) return;
+    limits = next;
     if (placement() instanceof ToolClient.Box && drawing.size() == 2) {
       drawingError = draftBoxError();
       changed();
     }
   }
 
-  private String heightError(long y) {
-    if (bounds == null || (y >= bounds.min().y() && y <= bounds.max().y())) return null;
-    return "Choose a height from Y " + bounds.min().y() + " to " + bounds.max().y() + ".";
-  }
-
-  private String footprintError(Point a, Point b) {
-    if (bounds != null
-        && (Math.max(a.x(), b.x()) < bounds.min().x()
-            || Math.min(a.x(), b.x()) > bounds.max().x()
-            || Math.max(a.z(), b.z()) < bounds.min().z()
-            || Math.min(a.z(), b.z()) > bounds.max().z()))
-      return "The box is outside the site. Pick a corner inside the site.";
-    return null;
-  }
-
-  private String boxError(Point a, Point b) {
-    String reason = footprintError(a, b);
-    if (reason == null) reason = heightError(a.y());
-    if (reason == null) reason = heightError(b.y());
-    return reason != null ? reason : a.y() == b.y() ? "Choose a top above the bottom." : null;
-  }
-
   private String draftBoxError() {
     var first = drawing.getFirst();
     var last = drawing.getLast();
-    if (redrawingBox() || drawingFootprint()) return footprintError(first, last);
-    if (heightOnly() && first.y() == last.y()) return heightError(first.y());
-    return boxError(first, last);
+    if (redrawingBox() || drawingFootprint()) return limits.footprintError(first, last);
+    if (heightOnly() && first.y() == last.y()) return limits.heightError(first.y());
+    return limits.boxError(first, last);
   }
 
   public String typedPointError(Point point) {
-    if (bounds == null) return null;
-    var min = bounds.min();
-    var max = bounds.max();
-    String reason = outside("X", point.x(), min.x(), max.x());
-    if (reason == null && (hostDraft == null || hostDraft.footprint() == null))
-      reason = outside("Y", point.y(), min.y(), max.y());
-    if (reason == null) reason = outside("Z", point.z(), min.z(), max.z());
-    return reason;
+    return limits.typedPointError(point, hostDraft == null || hostDraft.footprint() == null);
   }
 
   public String typedHeightError(long y) {
-    String reason = bounds == null ? null : outside("Y", y, bounds.min().y(), bounds.max().y());
+    String reason = limits.typedHeightError(y);
     boolean level = footprintLevelStep() || hostDraft != null && hostDraft.pickLevel();
     return reason == null && level ? levelError(y) : reason;
-  }
-
-  private static String outside(String axis, long value, long min, long max) {
-    return value >= min && value <= max
-        ? null
-        : axis + " " + value + " is outside the site, " + min + " to " + max + ".";
   }
 
   public String drawingError() {
@@ -675,8 +641,9 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     if (placement() instanceof ToolClient.Box) {
-      String reason = drawingFootprint() ? null : heightError(point.y());
-      if (reason == null && !drawing.isEmpty()) reason = footprintError(drawing.getFirst(), point);
+      String reason = drawingFootprint() ? null : limits.heightError(point.y());
+      if (reason == null && !drawing.isEmpty())
+        reason = limits.footprintError(drawing.getFirst(), point);
       if (reason != null) {
         drawingError(reason);
         return;
@@ -698,7 +665,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void pickFootprintLevel(Point point) {
-    var reason = heightError(point.y());
+    var reason = limits.heightError(point.y());
     if (reason == null) reason = levelError(point.y());
     if (reason != null) {
       drawingError(reason);
@@ -726,7 +693,7 @@ public final class ToolSession implements AutoCloseable {
     if (!adjustableHeight() || !available("place")) return;
     var last = drawing.getLast();
     long base = drawing.getFirst().y();
-    String reason = heightError(y);
+    String reason = limits.heightError(y);
     if (reason == null && (heightOnly() ? y < base : y <= base))
       reason = "Choose a top above the bottom.";
     refusedHeight = reason != null;
@@ -748,7 +715,7 @@ public final class ToolSession implements AutoCloseable {
     int index = (first.y() <= last.y()) == bottom ? 0 : 1;
     var current = drawing.get(index);
     long other = drawing.get(1 - index).y();
-    String reason = heightError(y);
+    String reason = limits.heightError(y);
     if (reason == null && ((bottom ? y > other : y < other) || y == other && !heightOnly()))
       reason = bottom ? "Choose a bottom below the top." : "Choose a top above the bottom.";
     refusedHeight = reason != null;
@@ -777,7 +744,7 @@ public final class ToolSession implements AutoCloseable {
       drawing.add(new Point(point.x(), old.getFirst().y(), point.z()));
       say("Place the opposite corner.");
     } else if (drawing.size() == 1) {
-      String reason = footprintError(drawing.getFirst(), point);
+      String reason = limits.footprintError(drawing.getFirst(), point);
       if (reason != null) {
         drawingError(reason);
         return;
@@ -797,8 +764,8 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     var first = drawing.getFirst();
-    String reason = footprintError(first, point);
-    if (reason == null && !drawingFootprint()) reason = heightError(point.y());
+    String reason = limits.footprintError(first, point);
+    if (reason == null && !drawingFootprint()) reason = limits.heightError(point.y());
     if (reason != null) {
       drawingError(reason);
       return;
@@ -811,9 +778,9 @@ public final class ToolSession implements AutoCloseable {
     if (heights != null) {
       floor = heights.floor();
       top = heights.ceiling();
-    } else if (bounds != null && !drawingFootprint()) {
-      floor = Math.max(floor, bounds.min().y());
-      top = Math.min(top, bounds.max().y());
+    } else if (limits.wholeHeight() != null && !drawingFootprint()) {
+      floor = Math.max(floor, limits.wholeHeight().floor());
+      top = Math.min(top, limits.wholeHeight().ceiling());
     }
     if (floor != first.y()) drawing.set(0, new Point(first.x(), floor, first.z()));
     var last = new Point(point.x(), top, point.z());
@@ -845,7 +812,7 @@ public final class ToolSession implements AutoCloseable {
       return "The box size is outside the coordinate range.";
     }
     String reason = typedPointError(next);
-    if (reason == null) reason = footprintError(first, next);
+    if (reason == null) reason = limits.footprintError(first, next);
     return reason;
   }
 
