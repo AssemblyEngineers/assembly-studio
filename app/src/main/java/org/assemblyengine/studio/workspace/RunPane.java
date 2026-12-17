@@ -249,8 +249,8 @@ final class RunPane extends ToolWindow {
             "command",
             Ui.heading("No runs to show"),
             Ui.small(
-                "Checks, fetches and other commands Studio runs appear here. Apply and Roll back"
-                    + " show their results in the plan.",
+                "Checks, fetches and other commands Studio runs appear here. An Apply or Roll back"
+                    + " has its receipt in the Plan pane.",
                 "text-secondary"),
             next);
     // One pane inset leaves room for the action in the short bottom dock.
