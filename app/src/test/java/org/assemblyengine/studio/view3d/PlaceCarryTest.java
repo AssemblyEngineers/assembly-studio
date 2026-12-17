@@ -82,7 +82,7 @@ class PlaceCarryTest {
     var pane = pane();
     try {
       onEdt(() -> {
-        pane.moveTo(new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50));
+        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
         pane.setMode(ViewMode.PLAN);
         layoutAll(pane);
         var view = pane.slicePane().view();
@@ -102,7 +102,7 @@ class PlaceCarryTest {
     var pane = pane();
     try {
       onEdt(() -> {
-        pane.moveTo(new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50));
+        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
         pane.setMode(ViewMode.ELEVATION);
         layoutAll(pane);
         assertEquals(40, pane.slicePane().view().sectionZ());
@@ -117,7 +117,7 @@ class PlaceCarryTest {
     var pane = pane();
     try {
       onEdt(() -> {
-        pane.moveTo(new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50));
+        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
         pane.setMode(ViewMode.PLAN);
         layoutAll(pane);
         pane.slicePane().view().setLayerY(80);
@@ -138,8 +138,8 @@ class PlaceCarryTest {
     var pane = pane();
     try {
       onEdt(() -> {
-        var camera = new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50);
-        pane.moveTo(camera);
+        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
+        var camera = pane.camera();
         pane.setMode(ViewMode.PLAN);
         layoutAll(pane);
         pane.setMode(ViewMode.SCENE);
@@ -155,7 +155,7 @@ class PlaceCarryTest {
     var pane = pane();
     try {
       onEdt(() -> {
-        pane.moveTo(new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50));
+        pane.goTo(new Coordinates(150.0, 72.5, 40.0));
         pane.setMode(ViewMode.PLAN);
         layoutAll(pane);
         var view = pane.slicePane().view();
@@ -166,6 +166,24 @@ class PlaceCarryTest {
         pane.setMode(ViewMode.SCENE);
         assertEquals(middle.x(), Math.floor(pane.camera().x()), 1.0);
         assertEquals(middle.z(), Math.floor(pane.camera().z()), 1.0);
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @Test
+  void fittingTheSceneIsNotAChoiceOfPlace() throws Exception {
+    var pane = pane();
+    try {
+      onEdt(() -> {
+        pane.setMode(ViewMode.PLAN);
+        layoutAll(pane);
+        pane.slicePane().view().setLayerY(66);
+        pane.setMode(ViewMode.SCENE);
+        pane.moveTo(new Camera(150, 80.5, 40, 0, Math.toRadians(40), 50));
+        pane.setMode(ViewMode.PLAN);
+        assertEquals(66, pane.slicePane().view().layerY());
       });
     } finally {
       onEdt(pane::close);

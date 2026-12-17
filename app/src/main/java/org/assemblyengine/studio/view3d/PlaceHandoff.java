@@ -1,11 +1,11 @@
 package org.assemblyengine.studio.view3d;
 
-/// Remembers where the 3D camera and the slices last agreed the builder was looking, so a switch
-/// between them can carry the place without overwriting a view the builder left on purpose.
+/// Carries the place the builder is looking at between the 3D camera and the slices, without
+/// overwriting a view the builder left on purpose.
 ///
-/// A view moves the other only when it has moved since the last handoff. A slice left untouched
-/// returns the camera exactly as it was, and a camera left where it was returns a slice as the
-/// builder left it. Event thread only.
+/// A view moves the other only when the builder has moved it since the last handoff. A slice left
+/// untouched returns the camera exactly as it was, and a camera not navigated since returns a slice
+/// as the builder left it. Event thread only.
 final class PlaceHandoff {
   /// A cell the builder is looking at.
   record Place(int x, int y, int z) {
@@ -40,16 +40,13 @@ final class PlaceHandoff {
   /// showed on entry. An axis the slice did not change keeps the camera's exact value.
   Camera fromSlice(Place now, Camera camera) {
     if (now == null || sliceHeld == null || now.equals(sliceHeld)) return null;
-    var next =
-        new Camera(
-            now.x() == sliceHeld.x() ? camera.x() : now.x() + 0.5,
-            now.y() == sliceHeld.y() ? camera.y() : now.y() + 0.5,
-            now.z() == sliceHeld.z() ? camera.z() : now.z() + 0.5,
-            camera.yaw(),
-            camera.pitch(),
-            camera.distance());
-    sceneHeld = Place.at(next);
-    return next;
+    return new Camera(
+        now.x() == sliceHeld.x() ? camera.x() : now.x() + 0.5,
+        now.y() == sliceHeld.y() ? camera.y() : now.y() + 0.5,
+        now.z() == sliceHeld.z() ? camera.z() : now.z() + 0.5,
+        camera.yaw(),
+        camera.pitch(),
+        camera.distance());
   }
 
   /// How far a slice shows on each side of the place, so it covers what the camera showed.

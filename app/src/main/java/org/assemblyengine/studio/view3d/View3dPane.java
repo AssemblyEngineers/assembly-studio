@@ -387,6 +387,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final PlaceHandoff placeHandoff = new PlaceHandoff();
+  private boolean navigated;
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
@@ -1563,14 +1564,18 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Moves the camera to `next` as a move by the user, as Go to coordinates does.
   public void moveTo(Camera next) {
-    setCamera(next);
+    framing.builderMoved();
+    place(next, null);
   }
 
   private void setCamera(Camera next) {
     setCamera(next, null);
   }
 
+  /// A move the builder made by orbiting, panning, zooming, flying or going to a place. Fitting and
+  /// framing go through [#moveTo], which is not a choice of place.
   private void setCamera(Camera next, PreviewPointer.ZoomAnchor anchor) {
+    navigated = true;
     framing.builderMoved();
     place(next, anchor);
   }
@@ -2081,7 +2086,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void carryPlaceIntoSlice(ViewMode from) {
     if (from == ViewMode.SCENE && !slices.isPlanShowing()) {
       layoutSlices();
-      var place = placeHandoff.toSlice(pose.camera(), framing.readyToDraw());
+      var place = placeHandoff.toSlice(pose.camera(), navigated);
+      navigated = false;
       if (place != null) slices.showPlace(place, PlaceHandoff.halfExtent(pose.camera()));
     }
     placeHandoff.sliceShows(from == ViewMode.SCENE ? slices.place() : null);
@@ -2091,7 +2097,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void carryPlaceOutOfSlice(ViewMode from) {
     if (from != ViewMode.PLAN && from != ViewMode.ELEVATION) return;
     var camera = placeHandoff.fromSlice(slices.place(), pose.camera());
-    if (camera != null) setCamera(camera);
+    if (camera == null) return;
+    framing.builderMoved();
+    place(camera);
   }
 
   private void layoutSlices() {
