@@ -5269,63 +5269,104 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
-    selectionReveal.close();
-    operationVerification.close();
-    findingFixes.close();
-    engineIssues.close();
-    if (startup != null) startup.close();
-    toolbar.closeSolveMenu();
-    solves.close();
-    elementRename.close();
-    designFileWorkflow.close();
-    closing.close();
-    documents.close();
-    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus);
-    workspaceLayout.finishResize();
-    engines.cancelDiscovery();
-    serverStatus.close();
-    tasks.close();
-    stopArtifactUpdates();
-    // Kit panes close first, so turning their extensions off doesn't ask about a closed window's
-    // painting a second time.
-    if (kitPanes != null) kitPanes.close();
-    if (extensions != null) extensions.close();
-    // While the editor, the layers and the camera still have what they show.
-    workspaceLayout.close();
-    presentation.close();
-    tools.close();
-    siteActions.close();
-    annotations.close();
-    agent.close();
-    inspector.dispose();
-    tree.dispose();
-    selection.dispose();
-    dock.dispose();
-    status.clear();
+    teardown().run();
+  }
+
+  /// The order this window releases what it owns. Each stage relies on the ones after it still
+  /// being open: work stops before the reads it would start, extensions retire before the panes
+  /// they painted into, panes close while what they show is still there, and the design session
+  /// that everything else reads closes last.
+  private Teardown teardown() {
+    return new Teardown()
+        .then(
+            "stop new work",
+            selectionReveal::close,
+            operationVerification::close,
+            findingFixes::close,
+            engineIssues::close,
+            () -> {
+              if (startup != null) startup.close();
+            },
+            toolbar::closeSolveMenu,
+            solves::close,
+            elementRename::close,
+            designFileWorkflow::close,
+            closing::close,
+            documents::close,
+            () ->
+                KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                    .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus),
+            workspaceLayout::finishResize,
+            engines::cancelDiscovery,
+            serverStatus::close,
+            tasks::close)
+        .then("stop reading the site", this::stopArtifactUpdates)
+        .then(
+            "retire extensions",
+            // Kit panes close first, so turning their extensions off doesn't ask about a closed
+            // window's painting a second time.
+            () -> {
+              if (kitPanes != null) kitPanes.close();
+            },
+            () -> {
+              if (extensions != null) extensions.close();
+            })
+        .then(
+            "close panes while their content is still there",
+            workspaceLayout::close,
+            presentation::close,
+            tools::close,
+            siteActions::close,
+            annotations::close,
+            agent::close,
+            inspector::dispose,
+            tree::dispose,
+            selection::dispose,
+            dock::dispose,
+            status::clear,
+            this::closeElementDialogs)
+        .then(
+            "close command windows and runs",
+            unsubscribeWorkspace::run,
+            // Plan requests end here, before the editor and session they read are released.
+            this::closeCommandDialogs,
+            // Cancels any streaming command and drops its listeners, so a late event changes
+            // nothing.
+            runPane::close,
+            runLog::dispose,
+            proposals::close)
+        .then(
+            "release rendering",
+            preview::close,
+            // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
+            () -> {
+              if (localScene != null) localScene.close();
+            },
+            // Ends the render thread and its GL context, so neither outlives the window.
+            view3d::close,
+            () -> {
+              if (recordedScene != null) recordedScene.close();
+            },
+            marks::close,
+            layers::close,
+            findings::close)
+        .then(
+            "release the design session",
+            editor::dispose,
+            lsp::close,
+            () -> formatSession.unregister(editor));
+  }
+
+  List<String> teardownOrder() {
+    return teardown().order();
+  }
+
+  private void closeElementDialogs() {
     if (elementDialog != null) elementDialog.dispose();
     if (languageDialog != null) {
       ((LanguageConnectionPanel) languageDialog.getContentPane()).close();
       languageDialog.dispose();
     }
-    unsubscribeWorkspace.run();
-    closeCommandDialogs();
-    // Cancels any streaming command and drops its listeners, so a late event changes nothing.
-    runPane.close();
-    runLog.dispose();
-    proposals.close();
-    preview.close();
-    // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
-    if (localScene != null) localScene.close();
-    // Ends the render thread and its GL context, so neither outlives the window.
-    view3d.close();
-    if (recordedScene != null) recordedScene.close();
-    marks.close();
-    layers.close();
-    findings.close();
-    editor.dispose();
-    lsp.close();
-    formatSession.unregister(editor);
   }
 
   private void stopArtifactUpdates() {
