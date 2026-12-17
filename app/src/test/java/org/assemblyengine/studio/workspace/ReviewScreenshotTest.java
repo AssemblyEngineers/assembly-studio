@@ -372,7 +372,11 @@ class ReviewScreenshotTest {
     preferences.setSiteTrust(site, false);
     return onEdt(() -> {
       StudioTheme.install(theme);
-      var view = new WorkspaceView(DemoSite.openLocal(site), p -> {}, t -> {}, null, preferences);
+      var view =
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(t -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().cellsForTest(cells::get);
       view.view3dPane().setSize(800, 520);
       return view;

@@ -45,19 +45,11 @@ class WelcomeWithDirtySiteTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       var workspace =
-          new WorkspaceView(
-              site,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       view.set(workspace);
       var editor = find(workspace, EditorPanel.class);
       workspace.onStateChanged(() -> {

@@ -63,7 +63,8 @@ class CheckpointReviewIoTest {
     view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          var workspace = new WorkspaceView(site, path -> {}, theme -> {}, null, preferences);
+          var workspace =
+              WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
           workspace.proposals().noticeForTest(text -> {});
           return workspace;
         });

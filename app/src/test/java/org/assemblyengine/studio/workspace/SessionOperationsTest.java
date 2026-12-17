@@ -175,19 +175,14 @@ class SessionOperationsTest {
         ExtensionUiFixture.edt(() -> {
           StudioTheme.install(Theme.DARK);
           var opened =
-              new WorkspaceView(
-                  site,
-                  ignored -> {},
-                  ignored -> {},
-                  () -> {},
-                  null,
-                  runs,
-                  new LocalCommandRuns(runs.ownership()),
-                  registry,
-                  LanguageStartup::forWorkspace,
-                  null,
-                  prompts,
-                  deliveries);
+              WorkspaceView.of(site)
+                  .changeTheme(ignored -> {})
+                  .onQuit(() -> {})
+                  .mutationRuns(runs)
+                  .operations(registry)
+                  .prompts(prompts)
+                  .deliveries(deliveries)
+                  .build();
           opened.stopWatchingSiteForTest();
           return opened;
         });
@@ -310,19 +305,14 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view[0] =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              () -> {},
-              null,
-              mutationRuns,
-              new LocalCommandRuns(mutationRuns.ownership()),
-              registry,
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .onQuit(() -> {})
+              .mutationRuns(mutationRuns)
+              .operations(registry)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       editor[0] = find(view[0], EditorPanel.class);
       view[0].onStateChanged(() -> {
         if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
@@ -385,19 +375,14 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view[0] =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              () -> {},
-              null,
-              mutationRuns,
-              new LocalCommandRuns(mutationRuns.ownership()),
-              registry,
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .onQuit(() -> {})
+              .mutationRuns(mutationRuns)
+              .operations(registry)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       editor[0] = find(view[0], EditorPanel.class);
       view[0].onStateChanged(() -> {
         if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();

@@ -764,15 +764,12 @@ class SolveAndCheckpointReviewLiveTest {
         edt(() -> {
           StudioTheme.install(theme);
           var runs = new MutationRuns();
-          return new WorkspaceView(
-              model,
-              path -> {},
-              t -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations);
+          return WorkspaceView.of(model)
+              .changeTheme(t -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .operations(operations)
+              .build();
         });
     loadGrade();
   }

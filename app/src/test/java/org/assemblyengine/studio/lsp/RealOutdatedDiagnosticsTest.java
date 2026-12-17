@@ -158,7 +158,7 @@ class RealOutdatedDiagnosticsTest {
           new FutureTask<>(() -> {
             StudioTheme.install(Theme.DARK);
             var model = DemoSiteFixture.localWithFakeLanguage(site, server, List.of(SITE_FILE));
-            return new WorkspaceView(model, path -> {}, theme -> {});
+            return WorkspaceView.of(model).changeTheme(theme -> {}).build();
           });
       SwingUtilities.invokeAndWait(openWorkspace);
       var view = openWorkspace.get();

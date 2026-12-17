@@ -350,7 +350,10 @@ class SolveOwnershipLiveTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, ignored -> {}, null, preferences);
+          return WorkspaceView.of(model)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       openElement(view, model.lsp(), PIERS, PIER);

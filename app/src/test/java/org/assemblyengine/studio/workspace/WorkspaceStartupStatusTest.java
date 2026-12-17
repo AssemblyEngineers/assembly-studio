@@ -56,16 +56,10 @@ class WorkspaceStartupStatusTest {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
       view.set(
-          new WorkspaceView(
-              localSite,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          WorkspaceView.of(localSite)
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -74,8 +68,9 @@ class WorkspaceStartupStatusTest {
                       (asked, reply) -> fail("a trusted site is not asked"),
                       Runnable::run,
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.fixed(installed)));
+                      report))
+              .engine(WorkspaceEngine.fixed(installed))
+              .build());
       // Before the service starts, the bar says so.
       assertTrue(statusText(view.get()).contains("Engine stopped"), statusText(view.get()));
     });
@@ -102,16 +97,10 @@ class WorkspaceStartupStatusTest {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
       var view =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -120,8 +109,9 @@ class WorkspaceStartupStatusTest {
                       (asked, reply) -> fail("a declined site must not prompt itself"),
                       Runnable::run,
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.none());
+                      report))
+              .engine(WorkspaceEngine.none())
+              .build();
       try {
         var engine = engineButton(view.statusBar());
         assertTrue(engine.isEnabled());
@@ -154,16 +144,10 @@ class WorkspaceStartupStatusTest {
         onEventThread(() -> {
           StudioTheme.install(theme);
           var runs = new MutationRuns();
-          return new WorkspaceView(
-              local,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          return WorkspaceView.of(local)
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -176,8 +160,9 @@ class WorkspaceStartupStatusTest {
                         task.run();
                       },
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.fixed(installed));
+                      report))
+              .engine(WorkspaceEngine.fixed(installed))
+              .build();
         });
     try {
       await(
@@ -313,16 +298,10 @@ class WorkspaceStartupStatusTest {
     return onEventThread(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          local,
-          ignored -> {},
-          StudioTheme::switchTo,
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          new SessionOperations(),
-          (path, session, stored, chosen, parent, report) ->
+      return WorkspaceView.of(local)
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .startups((path, session, stored, chosen, parent, report) ->
               new LanguageStartup(
                   path,
                   session,
@@ -331,8 +310,9 @@ class WorkspaceStartupStatusTest {
                   (asked, reply) -> fail("a trusted site is not asked"),
                   Runnable::run,
                   foreground,
-                  report),
-          engines);
+                  report))
+          .engine(engines)
+          .build();
     });
   }
 

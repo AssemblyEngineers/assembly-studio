@@ -58,7 +58,7 @@ class RunCancelTargetsTest {
     preferences.setSiteTrust(site.root(), false);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      view = new WorkspaceView(site, path -> {}, StudioTheme::switchTo, null, preferences);
+      view = WorkspaceView.of(site).preferences(preferences).build();
     });
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(() -> {

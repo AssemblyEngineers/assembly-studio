@@ -503,12 +503,11 @@ class StudioDeskTest {
             Theme.LIGHT,
             new Dimension(1280, 800),
             () ->
-                new WorkspaceView(
-                    DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()),
-                    path -> {},
-                    StudioTheme::switchTo,
-                    () -> {},
-                    preferences));
+                WorkspaceView.of(
+                        DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()))
+                    .onQuit(() -> {})
+                    .preferences(preferences)
+                    .build());
     try {
       await("workspace loaded", () -> !window.view().loading());
       verifyNamedLayoutDialogs(window, settings);
@@ -1303,16 +1302,11 @@ class StudioDeskTest {
     try {
       var runs = new MutationRuns();
       var owner =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              StudioTheme::switchTo,
-              () -> {},
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          WorkspaceView.of(site)
+              .onQuit(() -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -1321,8 +1315,9 @@ class StudioDeskTest {
                       trust,
                       Runnable::run,
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.none());
+                      report))
+              .engine(WorkspaceEngine.none())
+              .build();
       owner.proposals().holdWorkerForTest(recovery);
       return owner;
     } finally {
@@ -1545,8 +1540,7 @@ class StudioDeskTest {
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
           try {
-            return new WorkspaceView(
-                model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+            return WorkspaceView.of(model).onQuit(() -> {}).preferences(preferences).build();
           } finally {
             WorkspaceView.hostFactory = previous;
           }
@@ -1754,8 +1748,7 @@ class StudioDeskTest {
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
           try {
-            return new WorkspaceView(
-                model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+            return WorkspaceView.of(model).onQuit(() -> {}).preferences(preferences).build();
           } finally {
             WorkspaceView.hostFactory = previous;
           }

@@ -476,7 +476,10 @@ class FindingDestinationDeskTest {
     WorkspaceView.hostFactory = StudioDesk::new;
     try {
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
     } finally {
       WorkspaceView.hostFactory = previousHost;
     }

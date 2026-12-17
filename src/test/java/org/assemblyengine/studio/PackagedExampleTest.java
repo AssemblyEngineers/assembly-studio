@@ -593,8 +593,7 @@ class PackagedExampleTest {
 
     private static WorkspaceView openWorkspace(DemoSite site, StudioPreferences preferences)
         throws Exception {
-      return onEdt(
-          () -> new WorkspaceView(site, path -> {}, StudioTheme::switchTo, () -> {}, preferences));
+      return onEdt(() -> WorkspaceView.of(site).onQuit(() -> {}).preferences(preferences).build());
     }
 
     private static void closeWorkspace(WorkspaceView workspace) throws Exception {

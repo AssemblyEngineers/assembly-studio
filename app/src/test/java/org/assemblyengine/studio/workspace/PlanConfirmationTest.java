@@ -305,17 +305,13 @@ class PlanConfirmationTest {
       throws Exception {
     return SwingTestSignals.onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      return new WorkspaceView(
-          DemoSite.openLocal(site),
-          path -> {},
-          theme -> {},
-          null,
-          preferences,
-          mutations,
-          runs,
-          new SessionOperations(),
-          LanguageStartup::forWorkspace,
-          WorkspaceEngine.fixed(new Engine(site.resolve("ae"))));
+      return WorkspaceView.of(DemoSite.openLocal(site))
+          .changeTheme(theme -> {})
+          .preferences(preferences)
+          .mutationRuns(mutations)
+          .commandRuns(runs)
+          .engine(WorkspaceEngine.fixed(new Engine(site.resolve("ae"))))
+          .build();
     });
   }
 

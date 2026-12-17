@@ -206,17 +206,12 @@ class StarterPlacementWizardTest {
     var view =
         StartHarness.onEdt(() -> {
           var mutations = new MutationRuns();
-          return new WorkspaceView(
-              local,
-              path -> {},
-              theme -> {},
-              null,
-              wizard.preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.fixed(Engine.of(AE)));
+          return WorkspaceView.of(local)
+              .changeTheme(theme -> {})
+              .preferences(wizard.preferences)
+              .mutationRuns(mutations)
+              .engine(WorkspaceEngine.fixed(Engine.of(AE)))
+              .build();
         });
     try {
       wizard.await("both saved design tabs", () -> view.editorPanel().openTabs().size() == 2);

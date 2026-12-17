@@ -119,7 +119,10 @@ class WorkspaceStateRestorationLiveTest {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
           var workspace =
-              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
+              WorkspaceView.of(model)
+                  .changeTheme(t -> {})
+                  .preferences(fixture.preferences())
+                  .build();
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
@@ -749,8 +752,10 @@ class WorkspaceStateRestorationLiveTest {
 
     var reopened =
         edt(() ->
-            new WorkspaceView(
-                DemoSite.openLocal(live.site()), path -> {}, t -> {}, null, preferences));
+            WorkspaceView.of(DemoSite.openLocal(live.site()))
+                .changeTheme(t -> {})
+                .preferences(preferences)
+                .build());
     try {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(placed, reopened.savedWindowBounds(List.of(laptop, display)));

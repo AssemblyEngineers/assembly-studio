@@ -395,19 +395,13 @@ class MoveBlockUnsavedTest {
           panel.dispose();
           var runs = new MutationRuns();
           var workspace =
-              new WorkspaceView(
-                  site,
-                  ignored -> {},
-                  ignored -> {},
-                  null,
-                  null,
-                  runs,
-                  new LocalCommandRuns(runs.ownership()),
-                  operations,
-                  LanguageStartup::forWorkspace,
-                  null,
-                  answeredInFileDialogs(standIns.prompts()),
-                  standIns.deliveries());
+              WorkspaceView.of(site)
+                  .changeTheme(ignored -> {})
+                  .mutationRuns(runs)
+                  .operations(operations)
+                  .prompts(answeredInFileDialogs(standIns.prompts()))
+                  .deliveries(standIns.deliveries())
+                  .build();
           workspace.stopWatchingSiteForTest();
           panel = workspace.editorPanel();
           return workspace;

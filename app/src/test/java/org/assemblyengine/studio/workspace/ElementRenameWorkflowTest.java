@@ -57,19 +57,13 @@ class ElementRenameWorkflowTest {
           StudioTheme.install(Theme.DARK);
           var mutations = new MutationRuns();
           var workspace =
-              new WorkspaceView(
-                  site,
-                  file -> {},
-                  theme -> {},
-                  null,
-                  preferences,
-                  mutations,
-                  new LocalCommandRuns(mutations.ownership()),
-                  new SessionOperations(),
-                  LanguageStartup::forWorkspace,
-                  null,
-                  standIns.prompts(),
-                  standIns.deliveries());
+              WorkspaceView.of(site)
+                  .changeTheme(theme -> {})
+                  .preferences(preferences)
+                  .mutationRuns(mutations)
+                  .prompts(standIns.prompts())
+                  .deliveries(standIns.deliveries())
+                  .build();
           standIns.renameDialog.set(dialog -> prompt = dialog);
           return workspace;
         });

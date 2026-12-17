@@ -262,17 +262,12 @@ class PlanWorkflowLateResultTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       created.set(
-          new WorkspaceView(
-              local,
-              path -> {},
-              picked -> {},
-              null,
-              null,
-              mutations,
-              commands,
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
+          WorkspaceView.of(local)
+              .changeTheme(picked -> {})
+              .mutationRuns(mutations)
+              .commandRuns(commands)
+              .engine(engines)
+              .build());
       engines.use(new Engine(site.resolve("ae")));
     });
     var view = created.get();

@@ -46,19 +46,11 @@ class NewDesignFileWorkspaceTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       view[0] =
-          new WorkspaceView(
-              site,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              prompts,
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(prompts)
+              .deliveries(standIns.deliveries())
+              .build();
     });
     WorkspaceTestSupport.awaitLoaded(view[0]);
     return view[0];

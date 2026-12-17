@@ -73,17 +73,11 @@ class AgentPanelHeldSendTest {
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
           var mutations = new MutationRuns();
-          return new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          return WorkspaceView.of(DemoSite.openLocal(site))
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .engine(WorkspaceEngine.none())
+              .build();
         });
     agent = view.agentPanelForTest();
     WorkspaceTestSupport.awaitLoaded(view);

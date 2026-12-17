@@ -320,16 +320,11 @@ class StoppedEngineFetchTest {
     return onEventThread(() -> {
       StudioTheme.install(Theme.DARK);
       var view =
-          new WorkspaceView(
-              local,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              mutations,
-              runs,
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          WorkspaceView.of(local)
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .commandRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -338,8 +333,9 @@ class StoppedEngineFetchTest {
                       (asked, reply) -> fail("a trusted site is not asked"),
                       Runnable::run,
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.fixed(installed));
+                      report))
+              .engine(WorkspaceEngine.fixed(installed))
+              .build();
       view.setSize(1440, 900);
       return view;
     });

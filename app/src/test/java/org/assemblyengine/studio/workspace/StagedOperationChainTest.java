@@ -98,19 +98,14 @@ class StagedOperationChainTest {
     view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              fixture.engines,
-              standIns.prompts(),
-              standIns.deliveries());
+          return WorkspaceView.of(site)
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(fixture.engines)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
     awaitLoaded(view);
     awaitState(() -> EngineReadiness.accepts(site.lsp().state()), "the synthetic engine");

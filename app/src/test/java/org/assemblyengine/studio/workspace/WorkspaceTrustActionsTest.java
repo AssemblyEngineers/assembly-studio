@@ -24,9 +24,7 @@ class WorkspaceTrustActionsTest {
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      view[0] =
-          new WorkspaceView(
-              DemoSite.openLocal(root), ignored -> {}, StudioTheme::switchTo, null, preferences);
+      view[0] = WorkspaceView.of(DemoSite.openLocal(root)).preferences(preferences).build();
     });
     // The window asks about its site once it is up, which a window with no display cannot do.
     SwingUtilities.invokeAndWait(() -> {});

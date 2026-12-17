@@ -80,7 +80,10 @@ class WorkspaceDesignStatusLiveTest {
     var view =
         edt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
+          return WorkspaceView.of(model)
+              .changeTheme(t -> {})
+              .preferences(fixture.preferences())
+              .build();
         });
     var scenario =
         new DesignWords(theme, fixture.site(), view, (LanguageServerSession) model.lsp());

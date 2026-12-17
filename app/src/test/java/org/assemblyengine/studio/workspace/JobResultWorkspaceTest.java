@@ -135,17 +135,13 @@ class JobResultWorkspaceTest {
       var runs = new MutationRuns();
       operations = new SessionOperations();
       view =
-          new WorkspaceView(
-              model,
-              path -> {},
-              nextTheme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations,
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(model)
+              .changeTheme(nextTheme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .operations(operations)
+              .engine(WorkspaceEngine.none())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.proposals().confirmationForTest((plan, unsaved) -> true);

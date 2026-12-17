@@ -216,19 +216,13 @@ class LiveCameraTest {
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
           var mutations = new MutationRuns();
           var workspace =
-              new WorkspaceView(
-                  model,
-                  path -> {},
-                  t -> {},
-                  null,
-                  fixture.preferences(),
-                  mutations,
-                  new LocalCommandRuns(mutations.ownership()),
-                  new SessionOperations(),
-                  LanguageStartup::forWorkspace,
-                  null,
-                  standIns.prompts(),
-                  standIns.deliveries());
+              WorkspaceView.of(model)
+                  .changeTheme(t -> {})
+                  .preferences(fixture.preferences())
+                  .mutationRuns(mutations)
+                  .prompts(standIns.prompts())
+                  .deliveries(standIns.deliveries())
+                  .build();
           workspace.elementInspector().focusRequest(window::grant);
           made.accept(workspace);
           return workspace;

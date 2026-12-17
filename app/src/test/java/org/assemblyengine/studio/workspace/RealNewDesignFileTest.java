@@ -198,19 +198,13 @@ class RealNewDesignFileTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          site,
-          path -> {},
-          theme -> {},
-          null,
-          null,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          operations,
-          LanguageStartup::forWorkspace,
-          null,
-          standIns.prompts(),
-          standIns.deliveries());
+      return WorkspaceView.of(site)
+          .changeTheme(theme -> {})
+          .mutationRuns(runs)
+          .operations(operations)
+          .prompts(standIns.prompts())
+          .deliveries(standIns.deliveries())
+          .build();
     });
   }
 

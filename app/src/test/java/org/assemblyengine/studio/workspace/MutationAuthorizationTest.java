@@ -307,7 +307,11 @@ class MutationAuthorizationTest {
     var view =
         SwingTestSignals.onEdt(() -> {
           var workspace =
-              new WorkspaceView(opened, path -> {}, theme -> {}, null, null, runs, commands);
+              WorkspaceView.of(opened)
+                  .changeTheme(theme -> {})
+                  .mutationRuns(runs)
+                  .commandRuns(commands)
+                  .build();
           workspace.stopWatchingSiteForTest();
           open(MutationReview::capture);
           workspace.mutationFormForTest(panel);

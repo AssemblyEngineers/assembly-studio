@@ -1188,19 +1188,14 @@ final class OperationReadRunnerTest {
     var workspace =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.fixed(engine),
-              standIns.prompts(),
-              standIns.deliveries());
+          return WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .engine(WorkspaceEngine.fixed(engine))
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
     STAND_INS.put(workspace, standIns);
     try {

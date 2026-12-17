@@ -34,17 +34,12 @@ final class CameraHintWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       viewRef.set(
-          new WorkspaceView(
-              opened,
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none()));
+          WorkspaceView.of(opened)
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(WorkspaceEngine.none())
+              .build());
     });
     var view = viewRef.get();
     try {

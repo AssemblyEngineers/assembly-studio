@@ -148,7 +148,11 @@ class FindingSurfacesTest {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(model, path -> {}, t -> {}, () -> {}, preferences);
+          return WorkspaceView.of(model)
+              .changeTheme(t -> {})
+              .onQuit(() -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -951,19 +955,11 @@ class FindingSurfacesTest {
         StudioTheme.install(theme);
         var mutations = new MutationRuns();
         view =
-            new WorkspaceView(
-                site,
-                path -> {},
-                StudioTheme::switchTo,
-                null,
-                null,
-                mutations,
-                new LocalCommandRuns(mutations.ownership()),
-                new SessionOperations(),
-                LanguageStartup::forWorkspace,
-                null,
-                standIns.prompts(),
-                standIns.deliveries());
+            WorkspaceView.of(site)
+                .mutationRuns(mutations)
+                .prompts(standIns.prompts())
+                .deliveries(standIns.deliveries())
+                .build();
         view.setSize(WINDOW);
         editor = view.editorPanel();
       });

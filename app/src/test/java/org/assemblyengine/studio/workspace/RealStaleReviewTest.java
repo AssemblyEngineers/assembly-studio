@@ -75,7 +75,7 @@ class RealStaleReviewTest {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -95,8 +95,10 @@ class RealStaleReviewTest {
     var again =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              DemoSite.openLocal(site), path -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(t -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(again);

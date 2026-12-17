@@ -131,19 +131,13 @@ class ProposalWorkspaceTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       view =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.view3dPane().setSize(800, 520);
@@ -2387,19 +2381,13 @@ class ProposalWorkspaceTest {
     var other =
         ui(() -> {
           var mutations = new MutationRuns();
-          return new WorkspaceView(
-              DemoSite.openLocal(otherRoot),
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              otherStandIns.prompts(),
-              otherStandIns.deliveries());
+          return WorkspaceView.of(DemoSite.openLocal(otherRoot))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(otherStandIns.prompts())
+              .deliveries(otherStandIns.deliveries())
+              .build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(other);
@@ -3365,7 +3353,10 @@ class ProposalWorkspaceTest {
     var addition = "# typed during startup\n";
     SwingUtilities.invokeAndWait(() -> {
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().holdWorkerForTest(release);
       view.proposals().noticeForTest(message -> recovered.complete(null));
       view.stopWatchingSiteForTest();
@@ -3403,7 +3394,10 @@ class ProposalWorkspaceTest {
     var told = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
@@ -3422,7 +3416,10 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       // Before the first event runs, which opens the proposal.
       view.proposals().noticeForTest(told::add);
     });

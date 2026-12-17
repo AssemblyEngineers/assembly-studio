@@ -116,17 +116,12 @@ class WorkspaceAvailabilityTest {
       StudioTheme.install(Theme.DARK);
       var engines = WorkspaceEngine.none();
       var view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              prefs,
-              owner,
-              new LocalCommandRuns(owner.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines);
+          WorkspaceView.of(site)
+              .changeTheme(theme -> {})
+              .preferences(prefs)
+              .mutationRuns(owner)
+              .engine(engines)
+              .build();
       view.configureMutationReview((openedSite, openedPrefs, openedOwner, mode, plan) -> {
         fail("A missing engine must not open review");
         return () -> {};
@@ -411,19 +406,13 @@ class WorkspaceAvailabilityTest {
       DemoSite site, WorkspacePrompts prompts, WorkspaceDeliveries deliveries) {
     StudioTheme.install(Theme.DARK);
     var runs = new MutationRuns();
-    return new WorkspaceView(
-        site,
-        path -> {},
-        theme -> {},
-        null,
-        null,
-        runs,
-        new LocalCommandRuns(runs.ownership()),
-        new SessionOperations(),
-        LanguageStartup::forWorkspace,
-        WorkspaceEngine.none(),
-        prompts,
-        deliveries);
+    return WorkspaceView.of(site)
+        .changeTheme(theme -> {})
+        .mutationRuns(runs)
+        .engine(WorkspaceEngine.none())
+        .prompts(prompts)
+        .deliveries(deliveries)
+        .build();
   }
 
   private static void assertLocalActions(WorkspaceView view) {

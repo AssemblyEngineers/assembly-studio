@@ -426,19 +426,14 @@ class EmptyPlanDeskTest {
             StudioDesk.install();
             try {
               var mutations = new MutationRuns();
-              return new WorkspaceView(
-                  site,
-                  path -> {},
-                  theme -> {},
-                  null,
-                  preferences,
-                  mutations,
-                  new LocalCommandRuns(mutations.ownership()),
-                  new SessionOperations(),
-                  LanguageStartup::forWorkspace,
-                  WorkspaceEngine.fixed(new Engine(root.resolve("ae"))),
-                  standIns.prompts(),
-                  standIns.deliveries());
+              return WorkspaceView.of(site)
+                  .changeTheme(theme -> {})
+                  .preferences(preferences)
+                  .mutationRuns(mutations)
+                  .engine(WorkspaceEngine.fixed(new Engine(root.resolve("ae"))))
+                  .prompts(standIns.prompts())
+                  .deliveries(standIns.deliveries())
+                  .build();
             } finally {
               WorkspaceView.hostFactory = original;
             }

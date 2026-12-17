@@ -91,19 +91,11 @@ class AnnotationsPanelTest {
       StudioTheme.install(theme);
       var mutations = new MutationRuns();
       view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       panel = find(view, AnnotationsPanel.class);
       assertNotNull(panel);
     });
@@ -1103,7 +1095,7 @@ class AnnotationsPanelTest {
     var preferences = fixture.preferences(root.resolve("state"));
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+      view = WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
       panel = find(view, AnnotationsPanel.class);
     });
     WorkspaceTestSupport.awaitLoaded(view);

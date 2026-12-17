@@ -974,17 +974,12 @@ class PlanSnapshotLineTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view[0] =
-          new WorkspaceView(
-              local,
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines);
+          WorkspaceView.of(local)
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(engines)
+              .build();
       if (withEngine) engines.use(new Engine(site.resolve("ae")));
       view[0].setSize(1440, 900);
     });

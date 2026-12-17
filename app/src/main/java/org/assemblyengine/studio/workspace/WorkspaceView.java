@@ -281,169 +281,127 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private JDialog elementDialog;
 
   public WorkspaceView(DemoSite site) {
-    this(site, path -> {}, StudioTheme::switchTo);
+    this(new Builder(site));
   }
 
-  public WorkspaceView(DemoSite site, Consumer<Path> openSite, Consumer<Theme> changeTheme) {
-    this(site, openSite, changeTheme, null);
-  }
-
-  public WorkspaceView(
-      DemoSite site, Consumer<Path> openSite, Consumer<Theme> changeTheme, Runnable appQuit) {
-    this(site, openSite, changeTheme, appQuit, null);
-  }
-
-  public WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences) {
-    this(site, openSite, changeTheme, appQuit, preferences, new MutationRuns());
-  }
-
-  public WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns) {
+  private WorkspaceView(Builder built) {
     this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        new LocalCommandRuns(mutationRuns.ownership()));
+        built.site,
+        built.openSite,
+        built.changeTheme,
+        built.onQuit,
+        built.preferences,
+        built.mutationRuns,
+        built.commandRuns != null
+            ? built.commandRuns
+            : new LocalCommandRuns(built.mutationRuns.ownership()),
+        built.operations,
+        built.startups,
+        built.engine,
+        prepareSiteMemory(built.preferences, built.site, built.memory),
+        built.prompts,
+        built.deliveries);
   }
 
-  public WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns,
-      LocalCommandRuns localCommandRuns) {
-    this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        localCommandRuns,
-        new SessionOperations());
+  /// Starts building a window on `site`. What the builder is not given, the window does without: no
+  /// site opens from it, the theme changes Studio-wide, nothing is remembered, and it runs its own
+  /// command records.
+  public static Builder of(DemoSite site) {
+    return new Builder(site);
   }
 
-  public WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns,
-      LocalCommandRuns localCommandRuns,
-      SessionOperations operations) {
-    this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        localCommandRuns,
-        operations,
-        (SiteMemory.Prepared) null);
-  }
+  /// What a window is built from, given by name since most windows need only a few of them.
+  public static final class Builder {
+    private final DemoSite site;
+    private Consumer<Path> openSite = path -> {};
+    private Consumer<Theme> changeTheme = StudioTheme::switchTo;
+    private Runnable onQuit;
+    private StudioPreferences preferences;
+    private MutationRuns mutationRuns = new MutationRuns();
+    private LocalCommandRuns commandRuns;
+    private SessionOperations operations = new SessionOperations();
+    private SiteMemory.Prepared memory;
+    private LanguageStartup.Factory startups = LanguageStartup::forWorkspace;
+    private WorkspaceEngine engine;
+    private WorkspacePrompts prompts = WorkspacePrompts.DIALOGS;
+    private WorkspaceDeliveries deliveries = WorkspaceDeliveries.IMMEDIATE;
 
-  public WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns,
-      LocalCommandRuns localCommandRuns,
-      SessionOperations operations,
-      SiteMemory.Prepared siteMemory) {
-    this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        localCommandRuns,
-        operations,
-        LanguageStartup::forWorkspace,
-        null,
-        prepareSiteMemory(preferences, site, siteMemory),
-        WorkspacePrompts.DIALOGS,
-        WorkspaceDeliveries.IMMEDIATE);
-  }
+    private Builder(DemoSite site) {
+      this.site = Objects.requireNonNull(site);
+    }
 
-  /// @param startups builds what starts the language service, which a test replaces with one over
-  ///   stand-ins
-  /// @param engines the window's engine, which a test supplies, or null for the one found where the
-  ///   preferences say
-  WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns,
-      LocalCommandRuns localCommandRuns,
-      SessionOperations operations,
-      LanguageStartup.Factory startups,
-      WorkspaceEngine engines) {
-    this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        localCommandRuns,
-        operations,
-        startups,
-        engines,
-        WorkspacePrompts.DIALOGS,
-        WorkspaceDeliveries.IMMEDIATE);
-  }
+    /// Opens another site in place of this one.
+    public Builder openSite(Consumer<Path> openSite) {
+      this.openSite = Objects.requireNonNull(openSite);
+      return this;
+    }
 
-  /// @param prompts a test's answers to what the window asks, in place of its dialogs
-  /// @param deliveries where a test runs what the window's reads publish
-  WorkspaceView(
-      DemoSite site,
-      Consumer<Path> openSite,
-      Consumer<Theme> changeTheme,
-      Runnable appQuit,
-      StudioPreferences preferences,
-      MutationRuns mutationRuns,
-      LocalCommandRuns localCommandRuns,
-      SessionOperations operations,
-      LanguageStartup.Factory startups,
-      WorkspaceEngine engines,
-      WorkspacePrompts prompts,
-      WorkspaceDeliveries deliveries) {
-    this(
-        site,
-        openSite,
-        changeTheme,
-        appQuit,
-        preferences,
-        mutationRuns,
-        localCommandRuns,
-        operations,
-        startups,
-        engines,
-        prepareSiteMemory(preferences, site, null),
-        prompts,
-        deliveries);
+    public Builder changeTheme(Consumer<Theme> changeTheme) {
+      this.changeTheme = Objects.requireNonNull(changeTheme);
+      return this;
+    }
+
+    /// Quits Studio, which the window's Quit command asks for.
+    public Builder onQuit(Runnable onQuit) {
+      this.onQuit = onQuit;
+      return this;
+    }
+
+    public Builder preferences(StudioPreferences preferences) {
+      this.preferences = preferences;
+      return this;
+    }
+
+    /// The world changes Studio runs, which outlive the window. The window's own command runs share
+    /// their ownership unless `commandRuns` gives others.
+    public Builder mutationRuns(MutationRuns mutationRuns) {
+      this.mutationRuns = Objects.requireNonNull(mutationRuns);
+      return this;
+    }
+
+    public Builder commandRuns(LocalCommandRuns commandRuns) {
+      this.commandRuns = Objects.requireNonNull(commandRuns);
+      return this;
+    }
+
+    public Builder operations(SessionOperations operations) {
+      this.operations = Objects.requireNonNull(operations);
+      return this;
+    }
+
+    /// What the site remembered, read before the window opens. Without it the window reads it.
+    public Builder memory(SiteMemory.Prepared memory) {
+      this.memory = memory;
+      return this;
+    }
+
+    /// Builds what starts the language service, which a test replaces with one over stand-ins.
+    Builder startups(LanguageStartup.Factory startups) {
+      this.startups = Objects.requireNonNull(startups);
+      return this;
+    }
+
+    /// The window's engine, in place of the one found where the preferences say.
+    Builder engine(WorkspaceEngine engine) {
+      this.engine = engine;
+      return this;
+    }
+
+    /// A test's answers to what the window asks, in place of its dialogs.
+    Builder prompts(WorkspacePrompts prompts) {
+      this.prompts = Objects.requireNonNull(prompts);
+      return this;
+    }
+
+    /// Where a test runs what the window's reads publish.
+    Builder deliveries(WorkspaceDeliveries deliveries) {
+      this.deliveries = Objects.requireNonNull(deliveries);
+      return this;
+    }
+
+    public WorkspaceView build() {
+      return new WorkspaceView(this);
+    }
   }
 
   private WorkspaceView(

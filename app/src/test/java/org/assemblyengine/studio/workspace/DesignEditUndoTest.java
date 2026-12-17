@@ -45,15 +45,10 @@ class DesignEditUndoTest {
       StudioTheme.install(Theme.DARK);
       var runs = new org.assemblyengine.studio.cli.MutationRuns();
       viewRef.set(
-          new WorkspaceView(
-              DemoSite.openLocal(root),
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations));
+          WorkspaceView.of(DemoSite.openLocal(root))
+              .mutationRuns(runs)
+              .operations(operations)
+              .build());
     });
     var view = viewRef.get();
     WorkspaceTestSupport.awaitLoaded(view);
@@ -168,15 +163,10 @@ class DesignEditUndoTest {
       StudioTheme.install(Theme.DARK);
       var runs = new org.assemblyengine.studio.cli.MutationRuns();
       holder.set(
-          new WorkspaceView(
-              DemoSite.openLocal(root),
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations));
+          WorkspaceView.of(DemoSite.openLocal(root))
+              .mutationRuns(runs)
+              .operations(operations)
+              .build());
     });
     var view = holder.get();
     WorkspaceTestSupport.awaitLoaded(view);

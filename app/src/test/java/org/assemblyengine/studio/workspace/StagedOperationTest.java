@@ -1165,19 +1165,13 @@ class StagedOperationTest {
 
   private WorkspaceView workspace(MutationRuns mutations, DemoSite site) throws Exception {
     return onEdt(() -> {
-      return new WorkspaceView(
-          site,
-          path -> {},
-          theme -> {},
-          null,
-          null,
-          mutations,
-          new LocalCommandRuns(mutations.ownership()),
-          new SessionOperations(),
-          LanguageStartup::forWorkspace,
-          fixture.engines,
-          standIns.prompts(),
-          standIns.deliveries());
+      return WorkspaceView.of(site)
+          .changeTheme(theme -> {})
+          .mutationRuns(mutations)
+          .engine(fixture.engines)
+          .prompts(standIns.prompts())
+          .deliveries(standIns.deliveries())
+          .build();
     });
   }
 

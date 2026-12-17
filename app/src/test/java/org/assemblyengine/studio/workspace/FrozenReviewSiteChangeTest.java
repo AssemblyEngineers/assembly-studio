@@ -578,19 +578,11 @@ class FrozenReviewSiteChangeTest {
     SwingUtilities.invokeAndWait(() -> {
       var mutations = new MutationRuns();
       var view =
-          new WorkspaceView(
-              recording.site(),
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(recording.site())
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       // These cases check the writer's publication without eventual help from the watcher.
       view.stopWatchingSiteForTest();
       result.set(view);

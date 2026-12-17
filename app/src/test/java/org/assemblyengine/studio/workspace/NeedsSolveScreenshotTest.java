@@ -374,17 +374,12 @@ class NeedsSolveScreenshotTest {
     return edt(() -> {
       StudioTheme.install(theme);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          site,
-          path -> {},
-          t -> {},
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          new SessionOperations(),
-          LanguageStartup::forWorkspace,
-          WorkspaceEngine.none());
+      return WorkspaceView.of(site)
+          .changeTheme(t -> {})
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .engine(WorkspaceEngine.none())
+          .build();
     });
   }
 
@@ -1269,7 +1264,7 @@ class NeedsSolveScreenshotTest {
     var preferences = EarthworksSite.preferences(state, site.root(), allowed, engine);
     return edt(() -> {
       StudioTheme.install(theme);
-      return new WorkspaceView(site, path -> {}, t -> {}, null, preferences);
+      return WorkspaceView.of(site).changeTheme(t -> {}).preferences(preferences).build();
     });
   }
 

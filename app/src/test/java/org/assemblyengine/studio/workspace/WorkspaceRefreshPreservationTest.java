@@ -30,7 +30,7 @@ class WorkspaceRefreshPreservationTest {
     var opened = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var view = new WorkspaceView(site, ignored -> {}, StudioTheme::switchTo);
+      var view = new WorkspaceView(site);
       viewRef.set(view);
       panelRef.set(find(view, EditorPanel.class));
       view.onStateChanged(() -> {

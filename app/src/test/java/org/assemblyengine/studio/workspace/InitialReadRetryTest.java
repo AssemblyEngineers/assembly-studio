@@ -258,19 +258,14 @@ final class InitialReadRetryTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              fixture.engines,
-              standIns.prompts(),
-              standIns.deliveries());
+          return WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .engine(fixture.engines)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
     try {
       awaitLoaded(view);

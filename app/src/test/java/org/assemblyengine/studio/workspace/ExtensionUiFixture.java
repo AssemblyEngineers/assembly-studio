@@ -79,19 +79,14 @@ final class ExtensionUiFixture {
         edt(() -> {
           StudioTheme.install(theme);
           var runs = new MutationRuns();
-          return new WorkspaceView(
-              model,
-              path -> {},
-              StudioTheme::switchTo,
-              () -> {},
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engine == null ? WorkspaceEngine.none() : null,
-              prompts,
-              deliveries);
+          return WorkspaceView.of(model)
+              .onQuit(() -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(engine == null ? WorkspaceEngine.none() : null)
+              .prompts(prompts)
+              .deliveries(deliveries)
+              .build();
         });
     edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
     return new Open(model, view);

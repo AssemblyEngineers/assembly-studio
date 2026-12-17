@@ -111,9 +111,7 @@ class AgentTurnTest {
   private void openWindow(Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view =
-          new WorkspaceView(
-              DemoSite.openLocal(site), path -> {}, StudioTheme::switchTo, null, preferences);
+      view = WorkspaceView.of(DemoSite.openLocal(site)).preferences(preferences).build();
       pane = find(view, AgentPanel.class);
     });
     WorkspaceTestSupport.awaitLoaded(view);

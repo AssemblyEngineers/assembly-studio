@@ -63,19 +63,13 @@ class NewDesignFileGuardTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       view =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       // The dialog is kept open, as a builder leaves it open, so a later Create can be pressed.

@@ -165,8 +165,7 @@ class StartFromServerActionsTest {
       StudioTheme.install(Theme.DARK);
       var unavailable = new WorkspaceView(withoutSettings);
       try {
-        var available =
-            new WorkspaceView(withSettings, path -> {}, StudioTheme::switchTo, null, preferences);
+        var available = WorkspaceView.of(withSettings).preferences(preferences).build();
         try {
           assertNull(available.unavailableReason(ID));
           assertEquals(

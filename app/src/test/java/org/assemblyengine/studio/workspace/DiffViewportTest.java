@@ -294,8 +294,10 @@ final class DiffViewportTest {
     var workspace =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(
-              DemoSite.openLocal(root), path -> {}, value -> {}, null, preferences);
+          return WorkspaceView.of(DemoSite.openLocal(root))
+              .changeTheme(value -> {})
+              .preferences(preferences)
+              .build();
         });
     boolean opened = false;
     try {

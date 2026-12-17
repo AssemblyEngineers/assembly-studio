@@ -167,8 +167,7 @@ class CurrentDesignDeskTest {
           var original = WorkspaceView.hostFactory;
           StudioDesk.install();
           try {
-            return new WorkspaceView(
-                model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+            return WorkspaceView.of(model).onQuit(() -> {}).preferences(preferences).build();
           } finally {
             WorkspaceView.hostFactory = original;
           }

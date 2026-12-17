@@ -224,7 +224,11 @@ class WorkspaceCommandSitesTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var window =
-          new WorkspaceView(local, path -> {}, theme -> {}, null, null, mutations, commands);
+          WorkspaceView.of(local)
+              .changeTheme(theme -> {})
+              .mutationRuns(mutations)
+              .commandRuns(commands)
+              .build();
       // With the watcher stopped, command-triggered catalog reads are observable as they start.
       window.stopWatchingSiteForTest();
       return window;
@@ -236,19 +240,13 @@ class WorkspaceCommandSitesTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var window =
-          new WorkspaceView(
-              local,
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              mutations,
-              commands,
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(local)
+              .changeTheme(theme -> {})
+              .mutationRuns(mutations)
+              .commandRuns(commands)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       // With the watcher stopped, command-triggered catalog reads are observable as they start.
       window.stopWatchingSiteForTest();
       return window;

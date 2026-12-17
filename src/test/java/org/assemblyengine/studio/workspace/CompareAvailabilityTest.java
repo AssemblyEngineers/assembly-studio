@@ -374,19 +374,11 @@ class CompareAvailabilityTest {
         site,
         opening -> {
           var mutations = new MutationRuns();
-          return new WorkspaceView(
-              opening,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          return WorkspaceView.of(opening)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
   }
 

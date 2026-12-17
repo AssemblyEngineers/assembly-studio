@@ -67,7 +67,7 @@ class ExtensionEditsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var model = DemoSite.openLocal(site);
-      view = new WorkspaceView(model, path -> {}, theme -> {}, null, preferences);
+      view = WorkspaceView.of(model).changeTheme(theme -> {}).preferences(preferences).build();
       view.proposals()
           .cellsForTest(() -> {
             throw new IOException("No cells in this fixture.");

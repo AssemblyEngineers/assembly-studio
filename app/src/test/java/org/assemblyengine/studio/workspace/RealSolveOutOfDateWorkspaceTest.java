@@ -200,7 +200,7 @@ class RealSolveOutOfDateWorkspaceTest {
     view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
         });
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);

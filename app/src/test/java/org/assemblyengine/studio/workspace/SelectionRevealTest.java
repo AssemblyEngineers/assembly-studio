@@ -781,7 +781,7 @@ class SelectionRevealTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          var workspace = new WorkspaceView(local, path -> {}, StudioTheme::switchTo, null, null);
+          var workspace = new WorkspaceView(local);
           workspace.setSize(1440, 900);
           layout(workspace);
           workspace.view3dPane().moveTo(AWAY);

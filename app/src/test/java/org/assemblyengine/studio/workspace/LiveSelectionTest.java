@@ -133,7 +133,7 @@ class LiveSelectionTest {
     var view =
         edt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
         });
     var engine = (LanguageServerSession) model.lsp();
     var window = new Focus();

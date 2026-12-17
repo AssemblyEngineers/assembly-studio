@@ -395,19 +395,14 @@ class RecoveryPanelTest {
     var local = DemoSite.openLocal(site);
     return onEdt(() -> {
       var workspace =
-          new WorkspaceView(
-              local,
-              ignored -> {},
-              ignored -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none(),
-              prompts,
-              deliveries);
+          WorkspaceView.of(local)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(WorkspaceEngine.none())
+              .prompts(prompts)
+              .deliveries(deliveries)
+              .build();
       workspace.stopWatchingSiteForTest();
       return workspace;
     });

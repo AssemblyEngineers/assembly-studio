@@ -85,15 +85,12 @@ class EmptyAgentReviewTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       view =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              operations);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .operations(operations)
+              .build();
       review = view.proposals();
       view.stopWatchingSiteForTest();
       review.cellsForTest(EmptyAgentReviewTest::noCells);

@@ -163,16 +163,16 @@ public final class WorkspaceFrame extends JFrame {
       Supplier<CompletableFuture<Void>> pendingPreferences) {
     this.pendingPreferences = pendingPreferences;
     view =
-        new WorkspaceView(
-            site,
-            openSite,
-            changeTheme,
-            appQuit,
-            preferences,
-            mutationRuns,
-            localCommandRuns,
-            operations,
-            siteMemory);
+        WorkspaceView.of(site)
+            .openSite(openSite)
+            .changeTheme(changeTheme)
+            .onQuit(appQuit)
+            .preferences(preferences)
+            .mutationRuns(mutationRuns)
+            .commandRuns(localCommandRuns)
+            .operations(operations)
+            .memory(siteMemory)
+            .build();
     unregister =
         quit == null
             ? (Runnable) () -> {}

@@ -1322,19 +1322,14 @@ class PlanStagingWorkspaceTest {
           onEdt(() -> {
             StudioTheme.install(theme);
             var mutations = new MutationRuns();
-            return new WorkspaceView(
-                model,
-                path -> {},
-                changed -> {},
-                null,
-                preferences,
-                mutations,
-                new LocalCommandRuns(mutations.ownership()),
-                new SessionOperations(),
-                LanguageStartup::forWorkspace,
-                WorkspaceEngine.fixed(new Engine(root.resolve("ae"))),
-                standIns.prompts(),
-                standIns.deliveries());
+            return WorkspaceView.of(model)
+                .changeTheme(changed -> {})
+                .preferences(preferences)
+                .mutationRuns(mutations)
+                .engine(WorkspaceEngine.fixed(new Engine(root.resolve("ae"))))
+                .prompts(standIns.prompts())
+                .deliveries(standIns.deliveries())
+                .build();
           });
       STAND_INS.put(view, standIns);
       awaitLoaded(view);

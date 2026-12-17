@@ -54,15 +54,10 @@ class UndoEverywhereTest {
       StudioTheme.install(Theme.DARK);
       var runs = new org.assemblyengine.studio.cli.MutationRuns();
       var view =
-          new WorkspaceView(
-              DemoSite.openLocal(root),
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations);
+          WorkspaceView.of(DemoSite.openLocal(root))
+              .mutationRuns(runs)
+              .operations(operations)
+              .build();
       view.setSize(1100, 700);
       layout(view);
       viewRef.set(view);

@@ -58,16 +58,11 @@ class WorkspaceFetchedWorldTest {
   private WorkspaceView open(DemoSite local) {
     return onEventThread(() -> {
       StudioTheme.install(Theme.DARK);
-      return new WorkspaceView(
-          local,
-          ignored -> {},
-          StudioTheme::switchTo,
-          null,
-          preferences,
-          mutations,
-          runs,
-          new SessionOperations(),
-          (path, session, stored, engines, parent, report) ->
+      return WorkspaceView.of(local)
+          .preferences(preferences)
+          .mutationRuns(mutations)
+          .commandRuns(runs)
+          .startups((path, session, stored, engines, parent, report) ->
               new LanguageStartup(
                   path,
                   session,
@@ -76,8 +71,9 @@ class WorkspaceFetchedWorldTest {
                   (asked, reply) -> fail("a trusted site is not asked"),
                   Runnable::run,
                   SwingUtilities::invokeLater,
-                  report),
-          WorkspaceEngine.fixed(installed));
+                  report))
+          .engine(WorkspaceEngine.fixed(installed))
+          .build();
     });
   }
 

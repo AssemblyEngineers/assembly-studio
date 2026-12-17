@@ -51,15 +51,12 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     return onEdt(() -> {
       StudioTheme.install(theme);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          model,
-          path -> {},
-          changedTheme -> {},
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          operations);
+      return WorkspaceView.of(model)
+          .changeTheme(changedTheme -> {})
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .operations(operations)
+          .build();
     });
   }
 
@@ -71,19 +68,14 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     return onEdt(() -> {
       StudioTheme.install(theme);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          model,
-          path -> {},
-          changedTheme -> {},
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          operations,
-          LanguageStartup::forWorkspace,
-          null,
-          standIns.prompts(),
-          standIns.deliveries());
+      return WorkspaceView.of(model)
+          .changeTheme(changedTheme -> {})
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .operations(operations)
+          .prompts(standIns.prompts())
+          .deliveries(standIns.deliveries())
+          .build();
     });
   }
 

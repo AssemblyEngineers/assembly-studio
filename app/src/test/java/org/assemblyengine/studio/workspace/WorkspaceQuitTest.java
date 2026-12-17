@@ -790,19 +790,11 @@ class WorkspaceQuitTest {
         siteDirectory,
         site -> {
           var mutations = new MutationRuns();
-          return new WorkspaceView(
-              site,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              null,
-              prompts,
-              deliveries);
+          return WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(prompts)
+              .deliveries(deliveries)
+              .build();
         });
   }
 

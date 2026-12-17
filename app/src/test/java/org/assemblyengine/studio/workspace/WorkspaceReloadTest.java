@@ -1385,19 +1385,12 @@ class WorkspaceReloadTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       var view =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              operations,
-              LanguageStartup::forWorkspace,
-              null,
-              standIns.prompts(),
-              standIns.deliveries());
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .operations(operations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       ref.set(view);
       var editor = find(view, EditorPanel.class);
       view.onStateChanged(() -> {

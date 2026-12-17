@@ -281,7 +281,10 @@ class RealCheckpointEvidenceTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(site, path -> {}, changedTheme -> {}, null, preferences);
+          return WorkspaceView.of(site)
+              .changeTheme(changedTheme -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);

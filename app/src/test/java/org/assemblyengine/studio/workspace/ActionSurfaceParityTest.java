@@ -185,17 +185,12 @@ final class ActionSurfaceParityTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              new StudioPreferences(temporaryDirectory.resolve("preferences.json")),
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(site)
+              .changeTheme(theme -> {})
+              .preferences(new StudioPreferences(temporaryDirectory.resolve("preferences.json")))
+              .mutationRuns(runs)
+              .engine(WorkspaceEngine.none())
+              .build();
       view.configureMutationReview((openedSite, preferences, openedRuns, mode, plan) -> {
         reviewsOpened.incrementAndGet();
         throw new AssertionError("Unavailable mutation opened review: " + mode);
