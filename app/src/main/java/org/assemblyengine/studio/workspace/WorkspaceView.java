@@ -766,12 +766,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of saved plans and receipts. Only the window holds them together.
   private record Plans(
-      PlanConfirmations confirmations,
       PlanStanding standing,
       SavedPlanDisplay display,
       SavedFileRefresh savedFiles,
       PlanNotices notices,
-      PlanComparison comparison) {}
+      PlanComparison comparison,
+      ConfirmedPlan confirmed) {}
 
   private Plans createPlans() {
     var answers = new PlanCommandAnswers();
@@ -822,7 +822,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var comparison =
         new PlanComparison(
             site, savedArtifacts, this, this, this::openComparedPlan, this::comparedPlanReason);
-    return new Plans(confirmations, standing, display, savedFiles, notices, comparison);
+    var confirmed =
+        new ConfirmedPlan(
+            confirmations, memory, savedArtifacts, artifactReads, savedFiles, standing);
+    return new Plans(standing, display, savedFiles, notices, comparison, confirmed);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -2788,15 +2791,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void rememberFinishedPlans() {
-    for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
-      if (!entry.running()) plans.confirmations().finished(entry.id, entry.planConfirmation());
-    savePlanConfirmation();
-  }
-
-  private void savePlanConfirmation() {
-    var active = plans.confirmations().active();
-    if (memory != null && !Objects.equals(active, memory.state().planned()))
-      memory.update(state -> state.withPlanned(active));
+    plans.confirmed().finished(localCommandRuns.historyForCanonical(site.root(), "planGeneration"));
   }
 
   /// Runs on the EDT after the site's files changed on disk or a command finished. Open tabs follow
@@ -4426,28 +4421,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void openMatchingPlan(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay display) {
     if (disposed) return;
-    var previous = plans.confirmations().active();
-    if (!plans.confirmations().choose(confirmation)) return;
+    if (!plans.confirmed().choose(confirmation)) return;
     var id = display.plan().manifest().planId();
-    if (previous != plans.confirmations().active()) {
-      savedArtifacts.prefer(plans.confirmations().active());
-      savePlanConfirmation();
-      // A catalog already reading the previous active choice must not replace this decision.
-      if (artifactReads.scanning()) refreshArtifacts();
-    }
     plans.display().show(id, display);
     showPlanResult(id, display.plan().version(), "Opened the saved plan with these inputs.");
   }
 
   void observeStageOrigin(CommandForm.Selection selection) {
-    var freshness = planFreshness();
-    var target = selection.target();
-    if (!target.id().equals(freshness.stagingPlan())) return;
-    var previous = plans.confirmations().active();
-    plans.confirmations().learnOrigin(freshness.exactConfirmation(target), selection.plan());
-    if (previous != plans.confirmations().active())
-      savedArtifacts.prefer(plans.confirmations().active());
-    savePlanConfirmation();
+    plans.confirmed().observeStage(selection);
   }
 
   private void showPlanResult(String plan, String version, String text) {
