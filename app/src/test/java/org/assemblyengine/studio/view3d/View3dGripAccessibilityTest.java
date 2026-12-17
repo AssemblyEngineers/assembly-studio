@@ -35,20 +35,7 @@ class View3dGripAccessibilityTest {
           new RecordedServe(
               Path.of(System.getProperty("studio.root", ".."))
                   .resolve("fixtures/test-extension/recordings/tool-lifecycle"));
-      var session =
-          new ToolSession(
-              channel,
-              new ToolSession.Host() {
-                @Override
-                public String text(String path) {
-                  return "original";
-                }
-
-                @Override
-                public void apply(WorkspaceEdit edit, Consumer<String> done) {
-                  done.accept(null);
-                }
-              });
+      var session = toolSession(channel);
       try {
         var context = pane.getAccessibleContext();
         int components = context.getAccessibleChildrenCount();
@@ -118,6 +105,22 @@ class View3dGripAccessibilityTest {
         pane.close();
       }
     });
+  }
+
+  private static ToolSession toolSession(RecordedServe channel) {
+    return new ToolSession(
+        channel,
+        new ToolSession.Host() {
+          @Override
+          public String text(String path) {
+            return "original";
+          }
+
+          @Override
+          public void apply(WorkspaceEdit edit, Consumer<String> done) {
+            done.accept(null);
+          }
+        });
   }
 
   private static List<String> grips(View3dPane pane, int components) {

@@ -88,6 +88,16 @@ import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 /// The thread, and with it the context and the native libraries, start the first time the pane is
 /// on screen, so a workspace that never shows it never loads them. [#close] ends them with the
 /// workspace.
+///
+/// The pane composes parts that each own one decision: [ViewPose] where the camera is and what is
+/// cut, [DisplayedFrame] which drawn frame input resolves against, [PointerOwnership] which layer
+/// takes a pointer event, [ModeBar] the header row, [ReadoutNotes] and [ReadoutRow] what the
+/// readout says and how it fits, [PreviewNotices] and [OpeningPreview] the footer notices and the
+/// opening, [AccessibleGrips] the grips that assistive technology sees, [ProfileFeeds] the
+/// profile's sources, and [CanvasHints], [LegendShelf] and [ElementPickBanner] what floats over the
+/// canvas. The pane keeps the mode, the render thread's lifetime, and the order in which one change
+/// reaches each part, which is why the overlay painting and the empty and opening cards stay here:
+/// each reads several parts at once and owns no state of its own.
 public final class View3dPane extends StudioPanel implements CameraMouse.Target {
   // Terrain within this many blocks of the camera's target is drawn translucent when see-through
   // is on, which is wide enough to show a tunnel the camera is inside and narrow enough that the
