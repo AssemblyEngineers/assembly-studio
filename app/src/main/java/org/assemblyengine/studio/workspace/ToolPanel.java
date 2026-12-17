@@ -100,6 +100,7 @@ final class ToolPanel {
   private final ToolLayer layer;
   private List<ToolClient.ToolInfo> declared = List.of();
   private ElementInspector.MemberSelection selection;
+  private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
   private boolean closed;
   private Runnable changed = () -> {};
   private BooleanSupplier externalJobs = () -> false;
@@ -738,7 +739,7 @@ final class ToolPanel {
         if (session.tool() == null) {
           layer.title(declaration.title());
           session.drawingError(refusal.get());
-        }
+        } else context.status(refusal.get());
         return;
       }
       if (moduleToolOwner == this && session.tool() != null) {
@@ -747,9 +748,11 @@ final class ToolPanel {
         return;
       }
       var result = catalog.current();
-      if (result == null) return;
-      var choice = workerChoice(result);
-      if (choice == null) return;
+      var choice = result == null ? null : workerChoice(result);
+      if (choice == null) {
+        context.status(CHOOSE_AGAIN);
+        return;
+      }
       var requested = requestTool(choice, this);
       session.switchTool(() -> activate(requested));
     }
@@ -1313,7 +1316,10 @@ final class ToolPanel {
 
   private void startNew(ToolStart requested, NewDrawing draft) {
     String file = requested.scratchFile();
-    if (file.isBlank()) return;
+    if (file.isBlank()) {
+      context.status(ToolBlocker.NO_DESIGN_FILE.text());
+      return;
+    }
     rememberFocus();
     String source = text.apply(file);
     if (source != null) {
@@ -1343,8 +1349,14 @@ final class ToolPanel {
     if (pending == null) return;
     var requested = pending.start();
     var draft = pending.draft();
-    if (!ownsRequest(requested) || session.unavailableReason("scratch") != null) {
+    if (!ownsRequest(requested)) {
       openedDrawing = null;
+      return;
+    }
+    String busy = session.unavailableReason("scratch");
+    if (busy != null) {
+      openedDrawing = null;
+      context.status(busy);
       return;
     }
     if (catalog.waitingFor(requested.choice())) return;
@@ -1406,7 +1418,11 @@ final class ToolPanel {
   }
 
   private void startWorker(ToolStart requested, Runnable begin) {
-    if (session.unavailableReason("begin") != null) return;
+    String busy = session.unavailableReason("begin");
+    if (busy != null) {
+      context.status(busy);
+      return;
+    }
     moduleToolOwner = requested.owner();
     unboundChoice = requested.choice();
     worker.startWith(unboundChoice, begin);
