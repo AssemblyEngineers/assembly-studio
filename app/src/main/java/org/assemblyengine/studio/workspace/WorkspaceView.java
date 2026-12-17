@@ -2194,24 +2194,35 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
   }
 
-  private boolean hasPendingSolve() {
+  boolean hasPendingSolve() {
     var count = lsp.pendingSolveCount();
     return count.isPresent()
         ? count.getAsInt() > 0
         : lsp.diagnostics().stream().map(SolveStanding::of).anyMatch(SolveStanding::direct);
   }
 
-  private void showPlanSolveStep(List<String> names) {
+  /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
+  void offerPlanSolve(List<String> names) {
     String step = PlanEvents.solveNextStep(names);
     if (names.isEmpty()) status.message(step);
-    else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
+    else
+      status.message(
+          step, "solve.for-plan", "Solve", () -> commandForms.planning().solveForPlan(names));
+  }
+
+  List<String> solveElementsBlockingPlan() {
+    return solves.elementsBlockingPlan();
+  }
+
+  boolean trustedSite() {
+    return startup == null || startup.trusted();
   }
 
   private String planSolveStep() {
     return PlanEvents.solveNextStep(solves.elementsBlockingPlan());
   }
 
-  private void solveForPlan(List<String> names) {
+  void solveForPlan(List<String> names) {
     var target = solves.planTarget(names);
     if (target == null) status.message("The listed elements no longer need a solve.");
     else startSolveTarget(target);
@@ -2818,6 +2829,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     if (disposed) return;
+    for (var run : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
+      commandForms.planning().started(run);
     refreshLocalRunViews();
     if (change != LocalCommandRuns.HistoryChange.ACTIVITY) refreshLocalRunResults();
     if (change == LocalCommandRuns.HistoryChange.POSSIBLE_WRITE)
@@ -4708,9 +4721,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? null
                 : "No render can be stopped for the selected plan.");
     var planning = commandForms.planning();
-    commands.bind("plan.again", planning::create, this::createPlanReason);
+    commands.bind("plan.again", planning::create, planning::unavailableReason);
     commands.bind(CommandFlow.STAGING, commandForms::openStaging, this::stagingReason);
-    commands.bind("plan.repeat", planning::repeat, this::createPlanReason);
+    commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",
         plan -> commandForms.open(CommandForm.RENDER, plan),
@@ -4793,41 +4806,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else commandForms.openTarget(form, target);
   }
 
-  private String createPlanReason() {
-    return planDecision() instanceof PlanWorkflow.PlanDecision.Refused refused
-        ? refused.reason()
-        : null;
-  }
-
-  private PlanWorkflow.PlanDecision planDecision() {
-    var refusal = planPreparationReason();
-    if (refusal != null) return new PlanWorkflow.PlanDecision.Refused(refusal);
-    // A solve is an available next action, but it terminates this request to create a plan.
-    if (hasPendingSolve()) return PlanWorkflow.PlanDecision.Next.SOLVE;
-    refusal =
-        planFreshness()
-            .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
-    return refusal == null
-        ? PlanWorkflow.PlanDecision.Next.PROCEED
-        : new PlanWorkflow.PlanDecision.Refused(refusal);
-  }
-
-  boolean proceedToPlan(BooleanSupplier current) {
-    return switch (planDecision()) {
-      case PlanWorkflow.PlanDecision.Next.PROCEED -> current.getAsBoolean();
-      case PlanWorkflow.PlanDecision.Next.SOLVE -> {
-        var elements = solves.elementsBlockingPlan();
-        if (current.getAsBoolean()) showPlanSolveStep(elements);
-        yield false;
-      }
-      case PlanWorkflow.PlanDecision.Refused refused -> {
-        if (current.getAsBoolean()) status.message(refused.reason());
-        yield false;
-      }
-    };
-  }
-
-  private String planPreparationReason() {
+  /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
+  /// before a solve or the saved plans.
+  String planPreparationReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
@@ -4937,35 +4918,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : "Choose an engine before applying changes.";
   }
 
+  /// Opens what a finished command made. A result that arrives after the window closed is dropped.
   void commandResultAction(LocalCommandRuns.Entry entry) {
-    if (!entry.renderFindings().isEmpty()) {
-      findings.showEarlier(entry, status);
-    } else if (entry.report() != null
-        && entry.report().observation() instanceof CommandReport.Plan refusedPlan
-        && refusedPlan.result() instanceof PlanEvents.Refused refused
-        && refused.needsSolve()) {
-      solveForPlan(refused.solveElements());
-    } else if (entry.report() != null
-        && entry.report().observation() instanceof CommandReport.Plan plan
-        && plan.result() instanceof PlanEvents.Finished finished) {
-      openFinishedPlan(finished, entry.planConfirmation());
-    } else if (entry.operation.equals("renderAll")) {
-      openRenderResult(entry.invocations);
-    }
+    if (disposed) return;
+    if (!entry.renderFindings().isEmpty()) findings.showEarlier(entry, status);
+    else if (entry.operation.equals("renderAll")) openRenderResult(entry.invocations);
+    else commandForms.planning().followUp(entry);
   }
 
-  private void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed) {
+  /// Selects the plan a finished run made and says what came of it.
+  ///
+  /// @param note a sentence to add about the plan, or null
+  void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
     selectStoredPlan(finished.planId());
     // The form has closed, so warnings and cells already in place need a result here.
     int count = finished.problems().size();
     var version = observed == null ? null : observed.manifestFingerprint();
-    if (count > 0)
-      showPlanResult(
-          finished.planId(),
-          version,
-          "Plan created with " + (count == 1 ? "1 finding." : count + " findings."));
-    else if (!finished.findings().isEmpty())
-      showPlanResult(finished.planId(), version, "Plan created. " + finished.counted());
+    String said = null;
+    if (count > 0) said = "Plan created with " + (count == 1 ? "1 finding." : count + " findings.");
+    else if (!finished.findings().isEmpty()) said = "Plan created. " + finished.counted();
+    if (note != null) said = said == null ? note : said + " " + note;
+    if (said != null) showPlanResult(finished.planId(), version, said);
   }
 
   private void openRenderResult(List<Invocation> renders) {

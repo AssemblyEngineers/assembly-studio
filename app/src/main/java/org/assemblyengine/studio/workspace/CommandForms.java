@@ -191,6 +191,7 @@ final class CommandForms implements AutoCloseable {
     panel.onSubmitted((settings, run) -> {
       lastSettings = settings;
       lastPlan = run;
+      planning.started(run);
     });
     panel.bindResultAction(workspace::commandResultAction);
     if (planPanelForTest == null)
