@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractListModel;
@@ -48,6 +47,7 @@ import javax.swing.text.View;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -74,6 +74,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 /// merge writes. Polling also sees replacements made by an agent, not just in-place edits.
 final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private static final String EMPTY_TEXT = "Add a note for this site.";
+  private static final String DISCUSS = "agent.attach-annotation";
   private final DemoSite site;
   private final AnnotationLayer layer;
   private final View3dPane scene;
@@ -119,13 +120,20 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private Function<Ray, Optional<Annotation.Position>> picker = ray -> Optional.empty();
   private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
-  private Predicate<Annotation> declarationPresent = note -> true;
+  private Supplier<Optional<List<LanguageServer.Element>>> settledDesign = Optional::empty;
+  private final NoteLinks links = new NoteLinks();
+  private Annotations.Notes recorded = new Annotations.Notes(List.of(), Map.of());
   private Function<ShapeId, Optional<ElementShapes.Shape>> addressedShape =
       part -> Optional.empty();
   private BiConsumer<String, DesignHistory.Replay> history = (name, replay) -> {};
   private List<Annotation> notes = List.of();
-  private final Map<String, Annotation> observedLost = new LinkedHashMap<>();
-  private final java.util.Set<String> savingLost = new java.util.HashSet<>();
+
+  /// A link Studio saw go missing or become doubtful, kept until the file records it or the note's
+  /// association changes. A name that returns later does not restore a link seen missing.
+  private record Observed(Annotation note, NoteLink link) {}
+
+  private final Map<String, Observed> observed = new LinkedHashMap<>();
+  private final java.util.Set<String> savingLinks = new java.util.HashSet<>();
   private boolean loading = true;
   private Runnable changed = () -> {};
   private boolean writing;
@@ -146,7 +154,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     StudioTheme.bg(list, "surface-panel");
     list.setName("annotations-list");
     list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    list.setCellRenderer(new NoteRenderer(this::lost));
+    list.setCellRenderer(new NoteRenderer(this::linkText));
     list.setToolTipText("");
     list.addListSelectionListener(event -> {
       if (event.getValueIsAdjusting() || refreshingList) return;
@@ -273,6 +281,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     if (includeCopy) addNoteMenuItem(menu, target, "annotations.copy");
     addNoteMenuItem(menu, target, "annotations.edit");
     addNoteMenuItem(menu, target, "annotations.relink");
+    addNoteMenuItem(menu, target, DISCUSS);
     addNoteMenuItem(
         menu,
         target,
@@ -293,7 +302,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
           item.setToolTipText(reason);
           item.getAccessibleContext().setAccessibleDescription(reason);
         });
-    item.addActionListener(event -> withMenuTarget(target.id(), () -> actions.run(command)));
+    item.addActionListener(event -> {
+      // The agent attaches the selected note, so discussing a row first selects it.
+      if (command.equals(DISCUSS)) select(target.id());
+      withMenuTarget(target.id(), () -> actions.run(command));
+    });
     menu.add(item);
   }
 
@@ -340,75 +353,106 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     changed = listener;
   }
 
-  void declarationPresent(Predicate<Annotation> present) {
-    declarationPresent = present;
+  /// Supplies the elements of the design the engine last settled, or empty while it checks. Only a
+  /// settled design can establish that a note's element is gone or replaced.
+  void settledDesign(Supplier<Optional<List<LanguageServer.Element>>> design) {
+    settledDesign = design;
     elementsChanged();
   }
 
   void elementsChanged() {
-    rememberMissing();
+    rememberLinks();
     list.repaint();
     refreshButtons();
   }
 
+  /// What Studio can say about the element the note was made on.
+  NoteLink link(Annotation note) {
+    var seen = observed.get(note.id());
+    if (seen != null) return seen.link();
+    return links.judge(note, recorded.link(note.id()), settledDesign.get());
+  }
+
   /// Whether the note has lost its link to a declaration.
   boolean lost(Annotation note) {
-    return note.element().isPresent()
-        && (note.lostAssociation()
-            || observedLost.containsKey(note.id())
-            || !declarationPresent.test(note));
+    return link(note) instanceof NoteLink.Missing;
   }
 
-  private void rememberMissing() {
-    for (var note : notes) observeMissingLink(note);
-    observedLost.keySet().removeIf(id -> notes.stream().noneMatch(note -> note.id().equals(id)));
-    queueMissingLinks();
+  /// What the note's row says about its target: the element and design file, and what is known of
+  /// the link when it is not plainly there.
+  String linkText(Annotation note) {
+    var target = note.addressLabel() + note.file().map(file -> " · " + file).orElse("");
+    return switch (link(note)) {
+      case NoteLink.General general -> "";
+      case NoteLink.Linked linked -> target;
+      case NoteLink.Unsettled unsettled -> target;
+      case NoteLink.Missing missing -> "Was on " + target + ". Link it to an element again.";
+      case NoteLink.Uncertain uncertain ->
+          "On "
+              + target
+              + "? "
+              + uncertain.reason()
+              + " Select the element the note belongs to and link it.";
+    };
   }
 
-  private void observeMissingLink(Annotation note) {
-    var observed = observedLost.get(note.id());
-    if (observed != null && (note.lostAssociation() || !sameObservedAssociation(observed, note))) {
-      observedLost.remove(note.id());
-    }
-    if (!note.lostAssociation() && note.element().isPresent() && !declarationPresent.test(note)) {
-      observedLost.putIfAbsent(note.id(), note);
-    }
+  private void rememberLinks() {
+    var ids = notes.stream().map(Annotation::id).toList();
+    observed.keySet().retainAll(ids);
+    links.retain(ids);
+    for (var note : notes) observeLink(note);
+    queueLinks();
   }
 
-  private static boolean sameObservedAssociation(Annotation original, Annotation latest) {
-    // Match the merge guard in Annotations.markLost. Edits to the note or its status can coexist
-    // with a missing link, but a replacement or a relink must be observed on its own.
-    return original.created().equals(latest.created())
-        && original.proposal().equals(latest.proposal())
-        && original.element().equals(latest.element())
-        && original.file().equals(latest.file())
-        && original.memberAddress().equals(latest.memberAddress());
+  private void observeLink(Annotation note) {
+    var seen = observed.get(note.id());
+    if (seen != null
+        && (recordedState(note, seen.link()) || !Annotations.sameAssociation(seen.note(), note)))
+      observed.remove(note.id());
+    if (observed.containsKey(note.id())) return;
+    var link = links.judge(note, recorded.link(note.id()), settledDesign.get());
+    if ((link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain)
+        && !recordedState(note, link)) observed.put(note.id(), new Observed(note, link));
   }
 
-  private void queueMissingLinks() {
+  private boolean recordedState(Annotation note, NoteLink link) {
+    return note.lostAssociation()
+        || link instanceof NoteLink.Uncertain && recorded.link(note.id()).uncertain();
+  }
+
+  private void queueLinks() {
     if (closed || site.isDemo()) return;
-    var missing = observedLost.values().stream().filter(note -> savingLost.add(note.id())).toList();
-    if (missing.isEmpty()) return;
-    worker.execute(() -> persistMissingLinks(missing));
+    var pending =
+        observed.values().stream().filter(seen -> savingLinks.add(seen.note().id())).toList();
+    if (pending.isEmpty()) return;
+    worker.execute(() -> persistLinks(pending));
   }
 
-  private void persistMissingLinks(List<Annotation> missing) {
+  private void persistLinks(List<Observed> pending) {
+    var ids = pending.stream().map(seen -> seen.note().id()).toList();
     try {
-      Annotations.markLost(site.root(), missing);
+      Annotations.markLost(site.root(), notesWith(pending, NoteLink.Missing.class));
+      Annotations.markUncertain(site.root(), notesWith(pending, NoteLink.Uncertain.class));
       // Publish the refreshed notes before releasing the in-flight IDs on the event thread.
       load(null);
     } catch (IOException failure) {
-      SwingUtilities.invokeLater(() -> finishMissingLinks(missing, failure));
+      SwingUtilities.invokeLater(() -> finishLinks(ids, failure));
       return;
     }
-    SwingUtilities.invokeLater(() -> finishMissingLinks(missing, null));
+    SwingUtilities.invokeLater(() -> finishLinks(ids, null));
   }
 
-  private void finishMissingLinks(List<Annotation> missing, IOException failure) {
-    missing.forEach(note -> savingLost.remove(note.id()));
+  private static List<Annotation> notesWith(List<Observed> pending, Class<?> link) {
+    return pending.stream()
+        .filter(seen -> link.isInstance(seen.link()))
+        .map(Observed::note)
+        .toList();
+  }
+
+  private void finishLinks(List<String> ids, IOException failure) {
+    ids.forEach(savingLinks::remove);
     if (failure != null && !closed)
-      actions.status(
-          "Studio couldn't save the missing annotation link. Check the annotations file.");
+      actions.status("Studio couldn't save the annotation's link. Check the annotations file.");
   }
 
   void selection(Supplier<Optional<Annotations.Target>> supplier) {
@@ -488,10 +532,12 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
         if (writing) yield "Wait for the annotation to be saved.";
         var target = actionTarget();
         if (target == null) yield "Select an annotation first.";
-        if (savingLost.contains(target.id())) yield "Wait for the annotation to be saved.";
+        if (savingLinks.contains(target.id())) yield "Wait for the annotation to be saved.";
         var place = selection.get();
         if (place.isEmpty()) yield "Select the element to link the annotation to.";
-        if (!lost(target) && sameTarget(target, place.get()))
+        var link = link(target);
+        boolean doubted = link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain;
+        if (!doubted && sameTarget(target, place.get()))
           yield "The annotation is already on " + place.get().element() + ".";
         yield null;
       }
@@ -527,6 +573,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       case "annotations.relink" -> {
         var target = actionTarget();
         var place = selection.get().orElseThrow();
+        links.relinked(target.id());
         perform(
             id,
             "Annotation linked to " + place.label() + ".",
@@ -883,7 +930,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
 
   private void load(CompletableFuture<List<Annotation>> result) {
     try {
-      List<Annotation> next;
+      Annotations.Notes read;
       if (site.isDemo()) {
         var recording =
             site.root()
@@ -891,11 +938,13 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
                 .getParent()
                 .resolve("annotations")
                 .resolve(site.name() + ".json");
-        next = Annotations.parse(Files.readString(recording));
-      } else next = Annotations.read(site.root());
+        read = Annotations.parseNotes(Files.readString(recording));
+      } else read = Annotations.readNotes(site.root());
+      var next = read.annotations();
       SwingUtilities.invokeLater(() -> {
         if (!closed) {
           loading = false;
+          recorded = read;
           if (!notes.equals(next)) {
             var selected = list.getSelectedValue();
             notes = next;
@@ -908,7 +957,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
             }
             layer.show(next);
           }
-          rememberMissing();
+          rememberLinks();
+          list.repaint();
           cards.show(content, next.isEmpty() ? "empty" : "notes");
           showListActions(!next.isEmpty());
           empty.setText(EMPTY_TEXT);
@@ -1025,10 +1075,10 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     private int contentWidth;
     private boolean selected;
     private boolean focused;
-    private final java.util.function.Predicate<Annotation> lostNote;
+    private final Function<Annotation, String> linkText;
 
-    NoteRenderer(java.util.function.Predicate<Annotation> lostNote) {
-      this.lostNote = lostNote;
+    NoteRenderer(Function<Annotation, String> linkText) {
+      this.linkText = linkText;
       super(new BorderLayout(0, StudioTheme.px("space-2")));
       int vertical = StudioTheme.px("space-6");
       int horizontal = StudioTheme.px("space-4") + StudioTheme.px("space-8");
@@ -1063,10 +1113,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       context.setText(
           (note.status() == Annotation.Status.DONE ? "Done" : "Open")
               + (note.proposal().isPresent() ? " · Review comment" : ""));
-      address.setText(
-          lostNote.test(note)
-              ? "Was on " + note.addressLabel() + ". Link it to an element again."
-              : note.addressLabel());
+      address.setText(linkText.apply(note));
       address.setVisible(!address.getText().isEmpty());
       getAccessibleContext().setAccessibleName(note.note());
       getAccessibleContext()

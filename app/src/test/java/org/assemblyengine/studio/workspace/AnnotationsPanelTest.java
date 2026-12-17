@@ -133,7 +133,7 @@ class AnnotationsPanelTest {
   @Test
   void relinkUsesTheSelectedFileAndPreservesTheNoteAndPoint() throws Exception {
     open();
-    SwingUtilities.invokeAndWait(() -> panel.declarationPresent(note -> true));
+    SwingUtilities.invokeAndWait(() -> panel.settledDesign(Optional::empty));
     Files.createDirectories(Annotations.file(root).getParent());
     Files.writeString(
         Annotations.file(root),
@@ -173,7 +173,8 @@ class AnnotationsPanelTest {
     var present = new java.util.concurrent.atomic.AtomicBoolean(true);
     var target = new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty());
     SwingUtilities.invokeAndWait(() -> {
-      panel.declarationPresent(note -> present.get());
+      var awning = new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null);
+      panel.settledDesign(() -> Optional.of(present.get() ? List.of(awning) : List.of()));
       panel.selection(() -> Optional.of(target));
     });
     var note =
@@ -254,6 +255,119 @@ class AnnotationsPanelTest {
     assertEquals(Optional.of("b.ae"), linked.file());
     assertFalse(linked.lostAssociation());
     assertFalse(edt(() -> panel.lost(linked)));
+  }
+
+  /// Opens the site with `awning`, a `cells` element in a.ae, and a note on it.
+  private Annotation noteOnAwning(AnnotationDesign design) throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site example {}\n");
+    Files.writeString(root.resolve("a.ae"), "cells awning {}\n");
+    Files.writeString(root.resolve("b.ae"), "# Spare design file\n");
+    open(design.site(), Theme.DARK);
+    var note =
+        edt(
+                () -> {
+                  view.selectElementForTest("awning");
+                  return panel.addAt(new Annotation.Position(15, 88, 100), "Check the edge");
+                })
+            .get(5, TimeUnit.SECONDS);
+    assertEquals(Optional.of("awning"), note.element());
+    assertEquals(NoteLink.Linked.class, edt(() -> panel.link(note)).getClass());
+    assertEquals("awning · a.ae", edt(() -> panel.linkText(note)));
+    return note;
+  }
+
+  private Annotations.Link recordedLink(Annotation note) {
+    try {
+      return Annotations.readNotes(root).link(note.id());
+    } catch (java.io.IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void assertKept(Annotation original, Annotation latest) {
+    assertEquals(original.id(), latest.id());
+    assertEquals(original.note(), latest.note());
+    assertEquals(original.at(), latest.at());
+    assertEquals(original.status(), latest.status());
+  }
+
+  @Test
+  void aRenamedElementCarriesItsNoteWithTextAndCoordinates() throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    Files.writeString(root.resolve("a.ae"), "cells awning {}\n");
+    renameReplacement();
+    design.settle(new LanguageServer.Element("shelter", "cells", "core", "a.ae", 0, 0, null));
+    var renamed = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    assertKept(note, renamed);
+    assertEquals(Optional.of("shelter"), renamed.element());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(NoteLink.Linked.class, panel.link(renamed).getClass());
+      assertEquals("shelter · a.ae", panel.linkText(renamed));
+    });
+  }
+
+  @Test
+  void aDeletedElementLeavesTheNoteItsTextAndCoordinates() throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    Files.writeString(root.resolve("a.ae"), "cells gutter {}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      design.settle(new LanguageServer.Element("gutter", "cells", "core", "a.ae", 0, 0, null));
+      assertEquals(new NoteLink.Missing(), panel.link(note));
+      assertEquals("Was on awning · a.ae. Link it to an element again.", panel.linkText(note));
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> panel.notes().getFirst().lostAssociation()));
+    var lost = Annotations.read(root).getFirst();
+    assertKept(note, lost);
+    assertEquals(Optional.of("awning"), lost.element());
+  }
+
+  /// The engine names declarations but gives them no identity that lasts from one check to the
+  /// next. Its kind is the strongest evidence Studio has that a same-named element is another one.
+  @Test
+  void anElementDeletedAndRecreatedAsAnotherKindInOneUpdateLeavesTheLinkUncertain()
+      throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    Files.writeString(root.resolve("a.ae"), "road awning {}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      // One settled reply: the cells awning is gone and a road of the same name is in its place.
+      design.settle(
+          new LanguageServer.Element("awning", "road", "example.road", "a.ae", 0, 0, null));
+      assertEquals(NoteLink.Uncertain.class, panel.link(note).getClass());
+      assertEquals(
+          "On awning · a.ae? It is a road now, and the note was made on a cells element. Select the"
+              + " element the note belongs to and link it.",
+          panel.linkText(note));
+      panel.select(note.id());
+      view.selectElementForTest("awning");
+    });
+    // The doubt is saved, so reopening the site cannot attach the note silently.
+    awaitAnnotation(() -> recordedLink(note).uncertain());
+    assertKept(note, Annotations.read(root).getFirst());
+    awaitAnnotation(() -> edtUnchecked(() -> view.unavailableReason("annotations.relink") == null));
+
+    SwingUtilities.invokeAndWait(() -> view.run("annotations.relink"));
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    var linked = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    assertKept(note, linked);
+    assertFalse(recordedLink(note).uncertain());
+    assertEquals(Optional.of("road"), recordedLink(note).kind());
+    assertEquals(NoteLink.Linked.class, edt(() -> panel.link(linked)).getClass());
+  }
+
+  /// What cannot be detected: an element deleted and recreated with the same name, kind and file in
+  /// one settled update leaves no trace in what the engine reports, so the note stays on it.
+  @Test
+  void aSameKindReplacementInOneUpdateCannotBeTold() throws Exception {
+    var design = new AnnotationDesign();
+    var note = noteOnAwning(design);
+    Files.writeString(root.resolve("a.ae"), "cells awning { }\n");
+    SwingUtilities.invokeAndWait(() -> {
+      design.settle(new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null));
+      assertEquals(NoteLink.Linked.class, panel.link(note).getClass());
+    });
   }
 
   private void renameReplacement() throws Exception {

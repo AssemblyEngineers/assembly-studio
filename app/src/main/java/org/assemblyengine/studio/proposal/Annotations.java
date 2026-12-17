@@ -32,6 +32,10 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 public final class Annotations {
   private static final int ATTEMPTS = 5;
   private static final Pattern SNAPSHOT = Pattern.compile("sha256:[0-9a-f]{6,64}");
+  // Studio's own fields. The contract allows additional properties, which other readers ignore.
+  private static final String LOST = "studioAssociationLost";
+  private static final String UNCERTAIN = "studioAssociationUncertain";
+  private static final String KIND = "studioElementKind";
 
   private Annotations() {}
 
@@ -42,15 +46,63 @@ public final class Annotations {
     return site.resolve(".ae").resolve("studio").resolve("annotations.json");
   }
 
+  /// What Studio recorded about a note's link beyond the published contract.
+  ///
+  /// @param kind the kind of the element the note was made on or last linked to, when Studio knew
+  ///   it. The engine gives a declaration no identity that lasts between checks, so its kind is the
+  ///   strongest evidence that a same-named element is the one the note was made on.
+  /// @param uncertain whether Studio saw the noted element give way to another of the same name,
+  ///   and the builder has not yet linked the note again
+  public record Link(Optional<String> kind, boolean uncertain) {
+    static final Link NONE = new Link(Optional.empty(), false);
+  }
+
+  /// Validated notes with what Studio recorded about each link, by note ID.
+  public record Notes(List<Annotation> annotations, Map<String, Link> links) {
+    public Notes {
+      annotations = List.copyOf(annotations);
+      links = Map.copyOf(links);
+    }
+
+    public Link link(String id) {
+      return links.getOrDefault(id, Link.NONE);
+    }
+  }
+
   /// Reads validated notes, or none if the annotations file does not exist.
   public static List<Annotation> read(Path site) throws IOException {
+    return readNotes(site).annotations();
+  }
+
+  /// Reads validated notes and their recorded links, or none if the file does not exist.
+  public static Notes readNotes(Path site) throws IOException {
     var disk = disk(file(site));
-    return disk.bytes() == null ? List.of() : parse(decode(disk.bytes()));
+    return disk.bytes() == null ? new Notes(List.of(), Map.of()) : parseNotes(decode(disk.bytes()));
+  }
+
+  /// What Studio recorded about each note's link, by note ID.
+  public static Map<String, Link> readLinks(Path site) throws IOException {
+    return readNotes(site).links();
   }
 
   /// The same contract reader used for disk input and published examples.
   public static List<Annotation> parse(String text) throws IOException {
     return data(text).annotations();
+  }
+
+  public static Notes parseNotes(String text) throws IOException {
+    var data = data(text);
+    var links = new LinkedHashMap<String, Link>();
+    try {
+      for (var entry : data.entries().entrySet()) links.put(entry.getKey(), link(entry.getValue()));
+    } catch (RuntimeException malformed) {
+      throw new IOException("Invalid annotation", malformed);
+    }
+    return new Notes(data.annotations(), links);
+  }
+
+  private static Link link(Map<String, Object> entry) {
+    return new Link(optionalString(entry, KIND), Boolean.TRUE.equals(entry.get(UNCERTAIN)));
   }
 
   private record Data(
@@ -137,7 +189,7 @@ public final class Annotations {
           line,
           memberAddress,
           note,
-          Boolean.TRUE.equals(entry.get("studioAssociationLost")));
+          Boolean.TRUE.equals(entry.get(LOST)));
     } catch (RuntimeException malformed) {
       throw new IOException("Invalid annotation", malformed);
     }
@@ -199,8 +251,18 @@ public final class Annotations {
     return append(site, note, context, beforeMove).note();
   }
 
+  /// The element a note is placed on.
+  ///
+  /// @param kind the element's kind, when Studio knows it, kept as evidence of which element it was
   public record Target(
-      String element, Optional<String> file, Optional<Annotation.MemberAddress> part) {
+      String element,
+      Optional<String> file,
+      Optional<Annotation.MemberAddress> part,
+      Optional<String> kind) {
+    public Target(String element, Optional<String> file, Optional<Annotation.MemberAddress> part) {
+      this(element, file, part, Optional.empty());
+    }
+
     public String label() {
       return part.map(address -> address.inElement(element)).orElse(element);
     }
@@ -234,11 +296,8 @@ public final class Annotations {
     target.ifPresent(place -> {
       context.put("element", place.element());
       place.file().ifPresent(file -> context.put("file", file));
-      place
-          .part()
-          .ifPresent(part -> {
-            context.put("address", address(part));
-          });
+      place.part().ifPresent(part -> context.put("address", address(part)));
+      place.kind().ifPresent(kind -> context.put(KIND, kind));
     });
     return append(site, note, context, beforeMove);
   }
@@ -460,41 +519,60 @@ public final class Annotations {
           else next.remove("file");
           if (target.part().isPresent()) next.put("address", address(target.part().get()));
           else next.remove("address");
+          if (target.kind().isPresent()) next.put(KIND, target.kind().get());
+          else next.remove(KIND);
           next.remove("line");
-          next.remove("studioAssociationLost");
+          next.remove(LOST);
+          next.remove(UNCERTAIN);
           return changeEntry(
               current,
               entry,
               next,
-              List.of("element", "file", "line", "address", "studioAssociationLost"));
+              List.of("element", "file", "line", "address", KIND, LOST, UNCERTAIN));
         },
         NO_INTERLEAVING);
   }
 
   /// Records missing links only while their original association is still unchanged.
   public static void markLost(Path site, List<Annotation> missing) throws IOException {
-    if (missing.isEmpty()) return;
+    mark(site, missing, LOST);
+  }
+
+  /// Records that a same-named element may have replaced the one each note was on, only while the
+  /// note's association is still unchanged. The note keeps its element until the builder relinks.
+  public static void markUncertain(Path site, List<Annotation> doubted) throws IOException {
+    mark(site, doubted, UNCERTAIN);
+  }
+
+  private static void mark(Path site, List<Annotation> notes, String flag) throws IOException {
+    if (notes.isEmpty()) return;
     update(
         site,
         current -> {
           boolean changed = false;
-          for (var original : missing) {
+          for (var original : notes) {
             var entry = current.entries().get(original.id());
-            if (entry == null) continue;
+            if (entry == null || Boolean.TRUE.equals(entry.get(flag))) continue;
             var latest = annotation(entry);
             if (latest.lostAssociation()
                 || original.element().isEmpty()
-                || !original.created().equals(latest.created())
-                || !original.proposal().equals(latest.proposal())
-                || !original.element().equals(latest.element())
-                || !original.file().equals(latest.file())
-                || !original.memberAddress().equals(latest.memberAddress())) continue;
-            entry.put("studioAssociationLost", true);
+                || !sameAssociation(original, latest)) continue;
+            entry.put(flag, true);
             changed = true;
           }
           return new Change<Void>(null, changed);
         },
         NO_INTERLEAVING);
+  }
+
+  /// Whether `latest` is the same note on the same element as `original`. Edits to the text or the
+  /// status can coexist with a recorded link state, but a replacement or a relink cannot.
+  public static boolean sameAssociation(Annotation original, Annotation latest) {
+    return original.created().equals(latest.created())
+        && original.proposal().equals(latest.proposal())
+        && original.element().equals(latest.element())
+        && original.file().equals(latest.file())
+        && original.memberAddress().equals(latest.memberAddress());
   }
 
   /// Whether a declaration matches the note's saved element and design file. Notes saved without a

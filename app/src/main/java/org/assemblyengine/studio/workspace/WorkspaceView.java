@@ -754,12 +754,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     annotations.onChanged(() -> stateChanged.run());
     annotations.selection(this::annotationTarget);
     planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
-    // Only a settled binding can establish that a declaration is gone.
-    annotations.declarationPresent(note ->
-        !lsp.designCurrent()
-            || lsp.elements().stream()
-                .anyMatch(element ->
-                    Annotations.matchesDeclaration(note, element.name(), element.path())));
+    annotations.settledDesign(
+        () -> lsp.designCurrent() ? Optional.of(lsp.elements()) : Optional.empty());
     annotations.addressedShape(this::annotationShape);
     annotations.onHistory((name, replay) ->
         editor.rememberHistory(
@@ -1329,21 +1325,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                     .filter(candidate -> candidate.name().equals(element))
                     .findFirst()
                     .map(LanguageServer.Element::path));
+    // The kind is evidence of which element this is, if a same-named one later takes its place.
+    var kind =
+        (lsp.designCurrent() ? lsp.elements() : List.<LanguageServer.Element>of())
+            .stream()
+                .filter(candidate ->
+                    candidate.name().equals(element)
+                        && file.map(candidate.path()::equals).orElse(true))
+                .findFirst()
+                .map(LanguageServer.Element::kind);
     var selected = inspector.currentMembers();
     if (selected == null) selected = inspector.formMembers();
     // A retained reply can still identify the selected declaration while source is incomplete.
     // A matching name alone cannot carry an address over to a different design file.
     if (selected == null || !selected.members().element().name().equals(element))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
+      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
     var retainedFile = selected.target().path();
     if (file.isPresent() && !file.get().equals(retainedFile))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
+      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
     var part = inspector.currentAddress();
     var members = selected.members();
     var address =
         Optional.ofNullable(part)
             .map(id -> new Annotation.MemberAddress(id, MemberNames.address(members, id)));
-    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address));
+    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address, kind));
   }
 
   private Optional<ElementShapes.Shape> annotationShape(ElementShapes.ShapeId part) {
