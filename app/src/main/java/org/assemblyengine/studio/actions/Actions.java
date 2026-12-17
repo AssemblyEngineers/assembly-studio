@@ -190,6 +190,14 @@ public final class Actions {
     addKeyedLocal("view.inspector", "Inspector", "meta 2", "alt 2");
     // A per-site layout choice, from the View menu and the palette.
     addLocal("view.pin-inspector", "Pin Inspector on the right");
+    // Selected while the Inspector follows the selection. Turning it off holds the element shown,
+    // so caret moves leave it in place until a deliberate pick or this command again.
+    addKeyedLocal(
+        "view.inspector-follow",
+        "Inspector follows selection",
+        "shift meta 2",
+        "ctrl alt shift 2",
+        "hold keep pin element");
     addKeyedLocal("view.agent", "Agent", "meta 5", "alt 5");
     addKeyedLocal("view.3d", "Preview", "meta 7", "alt 7");
     addKeyedLocal("view.runs", "Run", "alt 1", "ctrl shift F9", "drawer output jobs");
@@ -343,6 +351,12 @@ public final class Actions {
     addLocal("annotations.add-at", "Add annotation at coordinates…");
     addLocal("annotations.add-by-click", "Add annotation by click");
     addLocal("annotations.copy", "Copy annotation with coordinates");
+    addKeyedLocal(
+        "annotations.frame",
+        "Frame annotation in preview",
+        "shift meta 6",
+        "ctrl alt shift 6",
+        "note show camera");
     addLocal("annotations.edit", "Edit annotation…");
     addLocal("annotations.relink", "Link to selected element");
     addLocal("file.add-example-design", "Add example design…");

@@ -8,6 +8,8 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
 import java.util.function.BooleanSupplier;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -92,6 +94,27 @@ final class StudioKit {
     private boolean offered = true;
     private Availability availability = Availability.READY;
     private Prose explanation;
+    private boolean toggle;
+
+    /// Makes this a toggle that shows whether its action is selected, as the menu's check mark
+    /// does, and reports it to assistive technology as a checked toggle button.
+    void showsSelection() {
+      toggle = true;
+      setSelected(owner.isActionSelected(id));
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+      if (accessibleContext == null)
+        accessibleContext =
+            new AccessibleJButton() {
+              @Override
+              public AccessibleRole getAccessibleRole() {
+                return toggle ? AccessibleRole.TOGGLE_BUTTON : super.getAccessibleRole();
+              }
+            };
+      return accessibleContext;
+    }
 
     void beforeDispatch(BooleanSupplier intercept) {
       handled = intercept;
@@ -120,6 +143,7 @@ final class StudioKit {
     /// @return why the action cannot run, or empty when it can
     String refresh() {
       availability = Availability.of(owner, id);
+      if (toggle) setSelected(owner.isActionSelected(id));
       super.setVisible(offered && !(availability instanceof Availability.Hidden));
       var reason = availability.reason();
       setEnabled(reason == null);

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -62,5 +63,38 @@ class ElementSelectionTest {
     SwingUtilities.invokeAndWait(() -> {});
     assertEquals(List.of(true), threads);
     assertEquals("a", selection.current());
+  }
+
+  @Test
+  void aPickIsHeardEvenWhenTheElementIsAlreadySelected() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var selection = new ElementSelection();
+      var changes = new ArrayList<String>();
+      var picks = new ArrayList<ElementSelection.Pick>();
+      selection.onChange(changes::add);
+      selection.onPick(picks::add);
+      var file = Path.of("design.ae");
+      selection.select("a", file, ElementSelection.Origin.FOLLOWED);
+      selection.select("a", file, ElementSelection.Origin.PICKED);
+      selection.select("b", null, ElementSelection.Origin.PICKED);
+      assertEquals(List.of("a", "b"), changes);
+      assertEquals(
+          List.of(new ElementSelection.Pick("a", file), new ElementSelection.Pick("b", null)),
+          picks);
+    });
+  }
+
+  @Test
+  void followingAndClearingAreNotPicks() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var selection = new ElementSelection();
+      var picks = new ArrayList<ElementSelection.Pick>();
+      selection.onPick(picks::add);
+      selection.select("a");
+      selection.select("b", null, ElementSelection.Origin.FOLLOWED);
+      selection.select(null, null, ElementSelection.Origin.PICKED);
+      assertEquals(List.of(), picks);
+      assertNull(selection.current());
+    });
   }
 }

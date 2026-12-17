@@ -591,6 +591,38 @@ class AnnotationsPanelTest {
   }
 
   @Test
+  void frameReturnsThePreviewToTheSelectedNoteAndExplainsANoteWithoutCoordinates()
+      throws Exception {
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(
+        Annotations.file(root),
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","at":[72,68,33],"note":"Ramp","status":"open"},
+          {"id":"a2","note":"Review all findings","status":"open"}
+        ]}
+        """);
+    open();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Select an annotation first.", view.unavailableReason("annotations.frame"));
+      panel.select("a1");
+      var camera = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(
+              new org.assemblyengine.studio.view3d.Camera(
+                  0, 0, 0, camera.yaw(), camera.pitch(), camera.distance()));
+      assertNull(view.unavailableReason("annotations.frame"));
+      view.run("annotations.frame");
+      assertEquals(72, view.view3dPane().camera().x());
+      assertEquals(33, view.view3dPane().camera().z());
+      panel.select("a2");
+      assertEquals(
+          "This annotation has no coordinates to frame.",
+          view.unavailableReason("annotations.frame"));
+    });
+  }
+
+  @Test
   void externalAtomicReplacementRefreshesTheListAndLayerWithoutAnExplicitReload() throws Exception {
     open();
     var changed = new CompletableFuture<List<Annotation>>();

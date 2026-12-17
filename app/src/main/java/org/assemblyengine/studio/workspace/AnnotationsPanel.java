@@ -160,8 +160,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       if (event.getValueIsAdjusting() || refreshingList) return;
       refreshButtons();
       var selected = list.getSelectedValue();
-      if (selected != null)
-        selected.at().ifPresent(at -> scene.goTo(new Coordinates(at.x(), (double) at.y(), at.z())));
+      if (selected != null) frame(selected);
     });
     installContextMenu();
     var add = Buttons.secondary("Add annotation…", Buttons.Height.COMPACT);
@@ -278,6 +277,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
 
   private JPopupMenu noteMenu(Annotation target, boolean includeCopy) {
     var menu = new JPopupMenu();
+    addNoteMenuItem(menu, target, "annotations.frame");
     if (includeCopy) addNoteMenuItem(menu, target, "annotations.copy");
     addNoteMenuItem(menu, target, "annotations.edit");
     addNoteMenuItem(menu, target, "annotations.relink");
@@ -527,6 +527,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
         yield null;
       }
       case "annotations.copy" -> actionTarget() == null ? "Select an annotation first." : null;
+      case "annotations.frame" -> {
+        var target = actionTarget();
+        if (target == null) yield "Select an annotation first.";
+        yield target.at().isEmpty() ? "This annotation has no coordinates to frame." : null;
+      }
       case "annotations.relink" -> {
         if (site.isDemo()) yield "Recorded annotations are read-only.";
         if (writing) yield "Wait for the annotation to be saved.";
@@ -569,6 +574,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
         else startPicking();
       }
       case "annotations.copy" -> copy(actionTarget());
+      case "annotations.frame" -> frame(actionTarget());
       case "annotations.edit" -> promptEdit(actionTarget());
       case "annotations.relink" -> {
         var target = actionTarget();
@@ -596,6 +602,11 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       default -> throw new IllegalArgumentException("Unknown annotation action: " + id);
     }
     refreshButtons();
+  }
+
+  private void frame(Annotation annotation) {
+    if (closed || annotation == null) return;
+    annotation.at().ifPresent(at -> scene.goTo(new Coordinates(at.x(), (double) at.y(), at.z())));
   }
 
   private void copy(Annotation annotation) {

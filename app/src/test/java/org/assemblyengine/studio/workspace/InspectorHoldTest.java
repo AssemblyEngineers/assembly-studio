@@ -1,0 +1,171 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Element;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+
+/// A held Inspector keeps its element through everything but a deliberate pick.
+class InspectorHoldTest {
+  private static final Element GRADE =
+      new Element("grade", "cells", "kernel", "grade.ae", 0, 0, null);
+  private static final Element PAD = new Element("pad", "cells", "kernel", "pad.ae", 0, 0, null);
+
+  private final List<Element> elements = new ArrayList<>(List.of(GRADE, PAD));
+  private final ElementSelection selection = new ElementSelection();
+
+  @Test
+  void caretMovesAndAClearedSelectionLeaveAHeldElement() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      selection.select("pad", Path.of("pad.ae"));
+      assertEquals("grade", shownName(inspector));
+      assertEquals("Held: grade. Selected: pad.", text(inspector, "inspectorHoldNote"));
+      selection.select(null);
+      assertEquals("grade", shownName(inspector));
+      assertEquals("Held: grade. Nothing is selected.", text(inspector, "inspectorHoldNote"));
+      assertFalse(inspector.following());
+    });
+  }
+
+  @Test
+  void aPickReplacesTheHeldElementEvenWhenItIsAlreadySelected() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      selection.select("pad", Path.of("pad.ae"));
+      selection.select("pad", Path.of("pad.ae"), ElementSelection.Origin.PICKED);
+      assertEquals("pad", shownName(inspector));
+      assertEquals("Held: pad.", text(inspector, "inspectorHoldNote"));
+      assertEquals(Optional.of("pad"), inspector.heldElement());
+    });
+  }
+
+  @Test
+  void followingShowsTheCurrentSelectionAtOnce() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      selection.select("pad", Path.of("pad.ae"));
+      inspector.follow();
+      assertTrue(inspector.following());
+      assertEquals("pad", shownName(inspector));
+      assertFalse(find(inspector, "inspectorHold").isVisible());
+      selection.select("grade", Path.of("grade.ae"));
+      assertEquals("grade", shownName(inspector));
+    });
+  }
+
+  @Test
+  void aHeldElementThatLeavesTheDesignIsReportedAndNotExchanged() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      selection.select("pad", Path.of("pad.ae"));
+      elements.remove(GRADE);
+      inspector.refresh();
+      assertEquals("grade", shownName(inspector));
+      var problem = find(inspector, "inspectorHoldProblem");
+      assertTrue(problem.isVisible());
+      assertTrue(
+          ((JTextComponent) problem).getText().startsWith("Studio can't find grade in the design."),
+          ((JTextComponent) problem).getText());
+      elements.add(GRADE);
+      inspector.refresh();
+      assertFalse(find(inspector, "inspectorHoldProblem").isVisible());
+      assertEquals("grade", shownName(inspector));
+    });
+  }
+
+  @Test
+  void holdingNeedsAnElementOnShow() throws Exception {
+    onEdt(inspector -> {
+      assertEquals("Select an element to keep it in the Inspector.", inspector.holdUnavailable());
+      inspector.hold();
+      assertTrue(inspector.following());
+      selection.select("grade", Path.of("grade.ae"));
+      assertNull(inspector.holdUnavailable());
+    });
+  }
+
+  private interface Check {
+    void run(ElementInspector inspector) throws Exception;
+  }
+
+  private void onEdt(Check check) throws Exception {
+    var failure = new Exception[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var inspector =
+          new ElementInspector(
+              languageServer(), new SchematicView(), selection, null, null, id -> {});
+      try {
+        check.run(inspector);
+      } catch (Exception | AssertionError thrown) {
+        failure[0] = thrown instanceof Exception e ? e : new Exception(thrown);
+      } finally {
+        inspector.dispose();
+      }
+    });
+    if (failure[0] != null) throw failure[0];
+  }
+
+  private static String shownName(ElementInspector inspector) {
+    return inspector.shownElement();
+  }
+
+  private static String text(ElementInspector inspector, String name) {
+    return ((JLabel) find(inspector, name)).getAccessibleContext().getAccessibleName();
+  }
+
+  private static Component find(Component root, String name) {
+    if (name.equals(root.getName())) return root;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private LanguageServer languageServer() {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "elementsSnapshot" -> Optional.empty();
+                  case "connectionGeneration", "elementsRevision", "designCheckRevision" -> 0L;
+                  case "fileVersions" -> Map.of("grade.ae", 1, "pad.ae", 1);
+                  case "checkingDesign" -> false;
+                  case "elements" -> List.copyOf(elements);
+                  case "components" ->
+                      List.of(new LanguageServer.Component("kernel", "1.0", "kernel"));
+                  case "elementCells" -> Optional.empty();
+                  case "diagnostics" -> List.of();
+                  case "toString" -> "test language server";
+                  default -> throw new AssertionError("Unexpected language server call: " + method);
+                });
+  }
+}

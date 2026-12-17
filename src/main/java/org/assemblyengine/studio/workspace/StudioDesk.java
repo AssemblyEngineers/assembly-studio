@@ -465,7 +465,10 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         case "run", "findings" ->
             drawerControls = mountDrawerControls(pane, actions, dockedControls);
         case "site" -> actions.add(command(owner, "file.new-design", "New file", "design-file"));
-        case "inspector" -> addDockedControl(actions, dockedControls, inspectorPinButton(pane));
+        case "inspector" -> {
+          actions.add(inspectorFollowButton());
+          addDockedControl(actions, dockedControls, inspectorPinButton(pane));
+        }
         case "annotations" ->
             actions.add(command(owner, "annotations.add-by-click", "Pin note", "annotation"));
         case "agent" -> actions.add(command(owner, "view.review", "Review", "proposal"));
@@ -529,6 +532,15 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private static void addDockedControl(JPanel toolbar, List<Command> docked, Command control) {
     toolbar.add(control);
     docked.add(control);
+  }
+
+  /// Pressed while the Inspector follows the selection, the same state the View menu checks.
+  private Command inspectorFollowButton() {
+    var control = command(owner, "view.inspector-follow", "Follow", "link");
+    String name = Actions.get("view.inspector-follow").name();
+    control.getAccessibleContext().setAccessibleName(name);
+    control.showsSelection();
+    return control;
   }
 
   private Command inspectorPinButton(PaneSpec pane) {

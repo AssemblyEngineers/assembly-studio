@@ -242,6 +242,7 @@ class WorkspaceAvailabilityTest {
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat
           review.close-unchanged
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
+          view.inspector-follow annotations.frame
           """);
 
   private static final Set<String> DEMO_ENABLED =
@@ -273,7 +274,7 @@ class WorkspaceAvailabilityTest {
           run.clear-finished
           demo.ready demo.paused demo.reloading demo.stopped
           window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
-          view.pin-inspector
+          view.pin-inspector view.inspector-follow
           """);
 
   private static final Set<String> DEMO_DISABLED =
@@ -333,6 +334,7 @@ class WorkspaceAvailabilityTest {
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat plan.repeat
           review.close-unchanged
           checkpoint.recover
+            annotations.frame
           """);
 
   @Test

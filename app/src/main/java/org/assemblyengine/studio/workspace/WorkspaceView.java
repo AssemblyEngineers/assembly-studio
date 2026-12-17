@@ -954,7 +954,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var file = Path.of(element.file().orElseThrow());
       editor.open(
           file, Math.toIntExact(position.line() + 1), Math.toIntExact(position.character() + 1));
-      selection.select(element.id(), file);
+      selection.select(element.id(), file, ElementSelection.Origin.PICKED);
     });
     if (localScene != null) {
       localScene.onTilesChanged(() -> {
@@ -1009,6 +1009,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           file -> site.designFiles().contains(file),
           designFileWorkflow::moveToExisting);
     inspector.onMemberWritten(this::memberWritten);
+    inspector.onHeldSubjectChanged(() -> {
+      clearHeldSubject();
+      notifyCommandAvailability();
+    });
     inspector.onLevelSettingsChanged(tools::levelSettingsChanged);
     inspector.onAddressChanged(() -> {
       messages.refresh();
@@ -1418,7 +1422,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void selectElementInPreview(String name) {
     if (preview.isPlanShowing()) return;
     rememberedSelection.supersede();
-    selection.select(name);
+    selection.select(name, null, ElementSelection.Origin.PICKED);
     if (name != null) revealSelectedElement(name);
   }
 
@@ -1443,8 +1447,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     shapeNavigation.elementSelected(name);
     rememberedSelection.selected(name);
     presentation.changed();
-    clearSolveOwners();
-    shapes.clear();
+    // A held Inspector keeps its element's shapes and solve owners until it shows another.
+    if (inspector.following()) clearHeldSubject();
     var file = selection.file();
     var extent =
         lsp.elements().stream()
@@ -1454,6 +1458,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             .findFirst()
             .orElse(null);
     view3d.selectElement(name, file, extent);
+  }
+
+  private void clearHeldSubject() {
+    clearSolveOwners();
+    shapes.clear();
   }
 
   private void selectPreviewDeclaration(View3dPane.DeclarationPick declaration) {
@@ -1470,12 +1479,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var location = ElementLocation.from(element, site.designFiles()).orElse(null);
       if (location == null) return;
       // The reveal captures the selection revision, so publish this pick before it starts reading.
-      selection.select(element.name(), location.file());
+      selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
       editor.reveal(element, location);
     } else {
       // With a refused binding, the pick's document symbol supplies the current source line.
       editor.open(declaration.file(), declaration.line() + 1, 1);
-      selection.select(declaration.name(), declaration.file());
+      selection.select(declaration.name(), declaration.file(), ElementSelection.Origin.PICKED);
     }
     inspector.showElementTab();
   }
@@ -1520,6 +1529,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
       case "view.pin-inspector" -> inspectorPinned();
+      case "view.inspector-follow" -> inspector.following();
       case "scene.toggle-world" ->
           localScene != null && localScene.hasScene() && localScene.worldShown();
       case "scene.toggle-design" ->
@@ -1736,7 +1746,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
       view3d.setMode(ViewMode.SCENE);
     // This choice owns the source read, so publish it before the editor captures its origin.
-    selection.select(element.name(), location.file());
+    selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
     editor.reveal(element, location);
     inspector.showElementTab();
   }
@@ -1745,7 +1755,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     rememberedSelection.supersede();
     editor.open(declaration.file(), declaration.first() + 1, 1);
     if (preview.isPlanShowing()) clearInspectedPlan();
-    selection.select(declaration.name(), declaration.file());
+    selection.select(declaration.name(), declaration.file(), ElementSelection.Origin.PICKED);
     inspector.showElementTab();
   }
 
@@ -3763,6 +3773,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? showInline(finding)
                 : null;
         var focus = card == null ? editor.revealDiagnosticCaret() : card;
+        // Opening a finding is a pick, so a held Inspector moves to the element it is in.
+        editor
+            .editorElementAtAction()
+            .ifPresent(element ->
+                selection.select(
+                    element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED));
         if (window != null && !window.isFocused()) {
           // A source link in a floating pane must return keyboard focus across windows.
           window.toFront();
@@ -3790,7 +3806,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         shownConflict = element;
         status.message(null);
         view3d.showConflict(element, preview.conflictRuns(element));
-        selection.select(element);
+        selection.select(element, null, ElementSelection.Origin.PICKED);
         dock.revealPreview();
       }
       case LIMIT_EXCEEDED -> status.message("This conflict is too large to show in the preview.");
@@ -4495,7 +4511,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (preview.isPlanShowing()) clearInspectedPlan();
           if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
             view3d.setMode(ViewMode.SCENE);
-          selection.select(element.name(), Path.of(element.path()));
+          selection.select(element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED);
           dock.revealPreview();
           inspector.showElementTab();
         });
@@ -4547,6 +4563,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? null
                 : "Select a plan in the Plan tab to view its material counts.");
     commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinned()));
+    commands.bind("view.inspector-follow", this::toggleInspectorFollow, inspector::holdUnavailable);
+    commands.bind(
+        "annotations.frame",
+        () -> {
+          dock.revealPreview();
+          annotations.run("annotations.frame");
+        },
+        () -> annotations.unavailableReason("annotations.frame"));
     commands.bind(
         "view.agent",
         () -> {
@@ -5249,6 +5273,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     workspaceLayout.pinInspector(pinned);
   }
 
+  private void toggleInspectorFollow() {
+    if (inspector.following()) inspector.hold();
+    else inspector.follow();
+    notifyCommandAvailability();
+  }
+
   /// The work surface, editor or preview, that last had the keys, for Escape in the drawer.
   private String lastWork = "editor";
 
@@ -5863,7 +5893,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     shapeNavigation.supersedeReveal();
     var request = new AddressAction(address, id);
     pendingAddressAction = null;
-    if (!address.element().equals(selection.current())) selection.select(address.element());
+    selection.select(address.element(), null, ElementSelection.Origin.PICKED);
     var part = address.part();
     if (part == null) {
       if (id.equals("finding.go-to-setting")) revealSelectedElement(address.element());

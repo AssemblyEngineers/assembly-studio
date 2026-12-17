@@ -24,7 +24,25 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 final class ElementSelection {
   static final String SELECT_TO_SOLVE = "Select an element to solve it.";
 
+  /// Why a surface reports an element. Only a pick may replace what a held Inspector shows.
+  enum Origin {
+    /// The builder chose the element: in the Site tree, by a click in the preview, with Go to or
+    /// the element navigator, or by opening a finding or a setting.
+    PICKED,
+    /// The selection moved with something else: the caret, a cleared selection, a restored session,
+    /// a review returning, or a surface that does not say why it selects.
+    FOLLOWED
+  }
+
+  /// An element the builder picked, with its source file when the picking surface knew it.
+  record Pick(String element, Path file) {
+    Pick {
+      Objects.requireNonNull(element, "element");
+    }
+  }
+
   private final List<Consumer<String>> listeners = new CopyOnWriteArrayList<>();
+  private final List<Consumer<Pick>> pickListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> solvedListeners = new CopyOnWriteArrayList<>();
   private Map<String, SolveState> solved = Map.of();
   private String element;
@@ -52,24 +70,37 @@ final class ElementSelection {
     navigationRevision++;
   }
 
-  /// Selects an element, or clears the selection with null. Listeners hear only a change, so a
-  /// listener that selects the same element back cannot loop.
+  /// Selects an element as [Origin#FOLLOWED], or clears the selection with null.
   void select(String name) {
-    select(name, null);
+    select(name, null, Origin.FOLLOWED);
   }
 
+  /// Selects an element in a known file as [Origin#FOLLOWED].
   void select(String name, Path source) {
+    select(name, source, Origin.FOLLOWED);
+  }
+
+  /// Selects an element, or clears the selection with null. Change listeners hear only a change, so
+  /// a listener that selects the same element back cannot loop. Pick listeners hear every pick of
+  /// an element after the change listeners, including a pick of the element already selected,
+  /// because a held Inspector may be showing another one.
+  void select(String name, Path source, Origin origin) {
     if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(() -> select(name, source));
+      SwingUtilities.invokeLater(() -> select(name, source, origin));
       return;
     }
     if (disposed) return;
-    if (Objects.equals(element, name) && (source == null || source.equals(file))) return;
-    navigationRevision++;
-    element = name;
-    file = source;
-    solved = Map.of();
-    for (var listener : listeners) listener.accept(name);
+    if (!Objects.equals(element, name) || source != null && !source.equals(file)) {
+      navigationRevision++;
+      element = name;
+      file = source;
+      solved = Map.of();
+      for (var listener : listeners) listener.accept(name);
+    }
+    if (origin == Origin.PICKED && name != null && !disposed) {
+      var pick = new Pick(name, file);
+      for (var listener : pickListeners) listener.accept(pick);
+    }
   }
 
   /// Calls the listener with the new selection each time it changes.
@@ -78,6 +109,14 @@ final class ElementSelection {
   Runnable onChange(Consumer<String> listener) {
     listeners.add(listener);
     return () -> listeners.remove(listener);
+  }
+
+  /// Calls the listener for each pick, as [#select(String, Path, Origin)] describes.
+  ///
+  /// @return a handle that removes the listener
+  Runnable onPick(Consumer<Pick> listener) {
+    pickListeners.add(listener);
+    return () -> pickListeners.remove(listener);
   }
 
   /// Publishes the selected element's immutable facts from the inspector's members reply.
@@ -123,6 +162,7 @@ final class ElementSelection {
     file = null;
     solved = Map.of();
     listeners.clear();
+    pickListeners.clear();
     solvedListeners.clear();
   }
 }
