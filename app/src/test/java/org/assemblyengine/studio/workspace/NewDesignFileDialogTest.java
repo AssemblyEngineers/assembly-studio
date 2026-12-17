@@ -638,7 +638,7 @@ class NewDesignFileDialogTest {
   void aRefusedMoveIsSaidInTheDialogWhichStaysOpen() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      refusal = "Studio couldn't move the block. platform.ae already exists.";
+      refusal = "Studio couldn’t move the block. platform.ae already exists.";
       var named = move(null, null);
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
@@ -662,7 +662,7 @@ class NewDesignFileDialogTest {
   void aMoveThatIsNotSavedIsSaidAndNotOfferedAgain() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      notSaved = "The block was moved, but Studio couldn't save site.ae.";
+      notSaved = "The block was moved, but Studio couldn’t save site.ae.";
       var named = move(null, SOURCE_UNSAVED);
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
@@ -714,7 +714,7 @@ class NewDesignFileDialogTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         paint(move(null, SOURCE_UNSAVED), output.resolve("move-block-new-" + theme.id() + ".png"));
-        refusal = "Studio couldn't move the block. platform.ae changed after it was read.";
+        refusal = "Studio couldn’t move the block. platform.ae changed after it was read.";
         var existing = move(Path.of("platform.ae"), BOTH_UNSAVED);
         existing.primaryButton().doClick();
         paint(existing, output.resolve("move-block-existing-" + theme.id() + ".png"));

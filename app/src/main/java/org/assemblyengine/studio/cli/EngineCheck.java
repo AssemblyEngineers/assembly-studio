@@ -66,7 +66,7 @@ public final class EngineCheck {
         case ProcessRunner.StartupFailure refused ->
             problem(
                 version,
-                "Studio can't run " + engine.executable() + ".",
+                "Studio can’t run " + engine.executable() + ".",
                 String.valueOf(refused.cause()));
         case ProcessRunner.Cancelled slow ->
             problem(
@@ -77,11 +77,11 @@ public final class EngineCheck {
                 null);
         case ProcessRunner.IoFailure failed ->
             problem(
-                version, "Studio could not read the program's answer.", failed.cause().toString());
+                version, "Studio could not read the program’s answer.", failed.cause().toString());
         case ProcessRunner.LimitExceeded ignored ->
             problem(version, "The program printed far more than a help text.", null);
         case ProcessRunner.InvalidUtf8 ignored ->
-            problem(version, "The program's answer is not text.", null);
+            problem(version, "The program’s answer is not text.", null);
         case ProcessRunner.DrainTimeout ignored ->
             problem(version, "The program kept running after it answered.", null);
       };

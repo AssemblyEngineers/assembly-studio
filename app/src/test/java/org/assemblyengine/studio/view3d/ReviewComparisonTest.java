@@ -610,7 +610,7 @@ class ReviewComparisonTest {
 
         comparison.showReview(
             review("", Optional.empty(), Optional.of(after)), List.of(), moved(), null, false);
-        assertFalse(retry.isVisible(), "today's cells were read");
+        assertFalse(retry.isVisible(), "today’s cells were read");
         assertEquals("", comparison.afterSays());
       } finally {
         comparison.close();

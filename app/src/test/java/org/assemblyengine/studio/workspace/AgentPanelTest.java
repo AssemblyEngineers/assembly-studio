@@ -656,13 +656,13 @@ class AgentPanelTest {
 
   private static void assertCompletedCallRows(AgentPanel panel) {
     var read = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:read-1"));
-    assertEquals("Read", read.title.getText(), "Studio's word for the call");
-    assertEquals("platform.ae", read.subject.getText(), "and the agent's, drawn apart");
+    assertEquals("Read", read.title.getText(), "Studio’s word for the call");
+    assertEquals("platform.ae", read.subject.getText(), "and the agent’s, drawn apart");
     assertEquals("Read: platform.ae", read.title.getAccessibleContext().getAccessibleName());
     assertEquals(
         "agentWords",
         read.subject.getParent().getName(),
-        "what the agent says is in the agent's block");
+        "what the agent says is in the agent’s block");
     var ran = assertInstanceOf(AgentThread.CallRow.class, component(panel, "agentCall:run-1"));
     assertEquals("Run", ran.title.getText());
     assertTrue(
@@ -703,13 +703,13 @@ class AgentPanelTest {
     var agents = label(panel, "agentChoiceLabels");
     assertTrue(
         agents.getText().contains("Allow once: " + LONG_CHOICE.substring(0, 40)), agents.getText());
-    assertFalse(agents.isShowing(), "the agent's labels are shown when asked for");
+    assertFalse(agents.isShowing(), "the agent’s labels are shown when asked for");
     var toggle = (JToggleButton) component(panel, "agentChoiceLabelsToggle");
     assertFalse(toggle.isSelected());
     var at = SwingUtilities.convertRectangle(toggle.getParent(), toggle.getBounds(), card);
     assertTrue(
         at.x >= 0 && at.x + at.width <= card.getWidth() && at.y + at.height <= card.getHeight(),
-        "the way to the agent's labels is inside the request at " + width + ": " + at);
+        "the way to the agent’s labels is inside the request at " + width + ": " + at);
   }
 
   private static void assertCommandScroll(AgentPanel panel, int width) {
@@ -1022,7 +1022,7 @@ class AgentPanelTest {
       assertEquals("ls -la (harmless)", described.getText());
       assertNotNull(
           SwingUtilities.getAncestorNamed("agentWords", described),
-          "the agent's description is in the agent's block");
+          "the agent’s description is in the agent’s block");
       ((JButton) component(panel, "agentReject")).doClick();
     });
     await(
@@ -1175,7 +1175,7 @@ class AgentPanelTest {
         "a write on a command is under its own file: " + content);
     assertTrue(
         content.contains("\n+ + File: harmless.ae"),
-        "a line of the agent's cannot pass for the heading of another file: " + content);
+        "a line of the agent’s cannot pass for the heading of another file: " + content);
     assertEquals(1, content.lines().filter(line -> line.startsWith("File: ")).count());
     assertEquals(
         "The agent says it will also write 1 file:",
@@ -1560,7 +1560,7 @@ class AgentPanelTest {
         SwingUtilities.invokeAndWait(() -> {
           assertEquals(
               "This site has Claude permission rules in .claude/settings.local.json. Studio"
-                  + " doesn't use them: the agent follows Studio's rules for this site. Studio"
+                  + " doesn’t use them: the agent follows Studio’s rules for this site. Studio"
                   + " leaves the file as it is.",
               label(panel, "agentIgnoredSettings").getText());
           int notes = 0;
@@ -2875,7 +2875,7 @@ class AgentPanelTest {
       else send(panel);
       saves.next().ready().run();
 
-      var reason = "couldn't check which servers files the agent must stay out of";
+      var reason = "couldn’t check which servers files the agent must stay out of";
       var transcript = onEdt(() -> label(panel, "agentTranscript"));
       var retry = review ? "agent.retry-review-send" : "agent.send";
       assertTrue(checkedOffEdt.get(5, TimeUnit.SECONDS));

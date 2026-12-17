@@ -118,7 +118,7 @@ public final class NewDesignFile {
               + " Choose another folder.");
     if (top.equalsIgnoreCase("index"))
       return new Refused(
-          "Studio doesn’t make design files in index, which holds the engine's ownership index."
+          "Studio doesn’t make design files in index, which holds the engine’s ownership index."
               + " Choose another folder.");
     return null;
   }

@@ -324,7 +324,7 @@ class CheckEvidencePanelTest {
         String boundary = area(panel.get(), "Boundary").getText();
         assertTrue(boundary.contains("world snapshot fetched after Apply"));
         assertTrue(boundary.contains("saved files only"));
-        assertTrue(boundary.contains("cannot confirm the server's current state"));
+        assertTrue(boundary.contains("cannot confirm the server’s current state"));
         LocalCommandPanel.withEngine(
             panel.get(),
             WorkspaceEngine.fixed(new Engine(temporary.resolve("ae executable").toAbsolutePath())));

@@ -32,7 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// remembers into the new files, closes the old review and says so once.
 class RealStaleReviewTest {
   private static final String CLOSED =
-      "This site's files changed outside Studio; earlier reviews for it were closed.";
+      "This site’s files changed outside Studio; earlier reviews for it were closed.";
   @TempDir Path temporary;
 
   @Test

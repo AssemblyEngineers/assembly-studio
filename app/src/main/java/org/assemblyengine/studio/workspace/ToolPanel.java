@@ -1867,7 +1867,7 @@ final class ToolPanel {
     field.setColumns(24);
     String id = insert ? "tools.insert" : "tools.coordinates";
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point's coordinates.");
+    scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point’s coordinates.");
     scaffold.closeLabel("Cancel").initialFocus(field);
     var refusal = ExactCoordinates.refusal();
     var submit = scaffold.primary(insert ? "Add point" : "Move point");

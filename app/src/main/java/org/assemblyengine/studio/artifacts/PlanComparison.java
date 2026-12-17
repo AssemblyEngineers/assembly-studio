@@ -8,7 +8,7 @@ public final class PlanComparison {
       String leftId, PlanInspection.Result left, String rightId, PlanInspection.Result right) {
     String header = "Plan A: " + leftId + "\nPlan B: " + rightId + "\n\n";
     if (left.manifest() == null || right.manifest() == null) {
-      return "Studio couldn't compare the selected plans.\n\n"
+      return "Studio couldn’t compare the selected plans.\n\n"
           + header
           + "Plan A: "
           + status(leftId, left)
@@ -42,7 +42,7 @@ public final class PlanComparison {
           id.equals(result.manifest().planId())
               ? "Saved plan read."
               : "Saved plan no longer matches this ID.";
-      default -> "Studio couldn't read the saved plan.";
+      default -> "Studio couldn’t read the saved plan.";
     };
   }
 

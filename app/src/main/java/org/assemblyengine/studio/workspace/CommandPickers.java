@@ -54,7 +54,7 @@ final class CommandPickers {
     var current = field.getText();
     if (existing == null) {
       if (!(field.getParent() instanceof FormLayout.Slot slot)) {
-        throw new IllegalStateException("A picker's field must sit in a FormLayout.slot.");
+        throw new IllegalStateException("A picker’s field must sit in a FormLayout.slot.");
       }
       picker.putClientProperty("choiceLabel", labelOf(slot, field));
       field.setVisible(false);

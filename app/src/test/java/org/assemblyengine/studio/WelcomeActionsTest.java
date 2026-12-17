@@ -217,7 +217,7 @@ final class WelcomeActionsTest {
           new Screens(ROOT).new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
       assertNull(actions.unavailableReason("engine.settings"));
       assertEquals(
-          "Studio can't save an engine choice without its settings folder.",
+          "Studio can’t save an engine choice without its settings folder.",
           actions.unavailableReason("language.choose-engine"));
     });
   }

@@ -302,9 +302,9 @@ class LocalSceneTest {
   @Test
   void readingTheWorldsTilesIsSaidApartFromWaitingForTheEngine() {
     assertEquals("Loading the world: 50%", LocalScene.worldMessage(false, 10, 5, false));
-    assertEquals("Reading the world's tiles: 50%", LocalScene.worldMessage(true, 10, 5, false));
+    assertEquals("Reading the world’s tiles: 50%", LocalScene.worldMessage(true, 10, 5, false));
     assertEquals(
-        "Still reading the world's tiles after 20 s: 50%",
+        "Still reading the world’s tiles after 20 s: 50%",
         LocalScene.worldMessage(true, 10, 5, true));
   }
 

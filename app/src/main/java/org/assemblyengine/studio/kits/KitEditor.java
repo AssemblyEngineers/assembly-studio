@@ -318,10 +318,10 @@ public final class KitEditor extends StudioPanel {
         return CompletableFuture.completedFuture(Optional.of("The kit is closed."));
       if (!roundTrips)
         return CompletableFuture.completedFuture(
-            failed("The extension wrote a kit that doesn't read back as painted. Nothing saved."));
+            failed("The extension wrote a kit that doesn’t read back as painted. Nothing saved."));
     } catch (RuntimeException | LinkageError failure) {
       return CompletableFuture.completedFuture(
-          failed("The extension couldn't write this kit. Nothing saved."));
+          failed("The extension couldn’t write this kit. Nothing saved."));
     } finally {
       serializing = false;
     }
@@ -365,7 +365,7 @@ public final class KitEditor extends StudioPanel {
               pending
                   .done()
                   .complete(
-                      failed("Studio couldn't save " + shownPath + ". Nothing changed on disk."));
+                      failed("Studio couldn’t save " + shownPath + ". Nothing changed on disk."));
             });
           }
         });
@@ -406,7 +406,7 @@ public final class KitEditor extends StudioPanel {
       choice = conflict.decide().applyAsInt(file);
     } catch (RuntimeException | LinkageError failure) {
       finishConflict(
-          pending, "Studio couldn't ask what to do with " + shownPath + ". Nothing saved.");
+          pending, "Studio couldn’t ask what to do with " + shownPath + ". Nothing saved.");
       return;
     }
     switch (choice) {
@@ -434,7 +434,7 @@ public final class KitEditor extends StudioPanel {
     try {
       pending.prompt().reload().run();
     } catch (RuntimeException | LinkageError failure) {
-      finishConflict(pending, "Studio couldn't reload " + shownPath + " from disk.");
+      finishConflict(pending, "Studio couldn’t reload " + shownPath + " from disk.");
       return;
     }
     pendingWrite = null;

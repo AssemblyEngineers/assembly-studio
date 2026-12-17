@@ -114,7 +114,7 @@ final class RegionStep implements WizardStep {
   @Override
   public String explanation() {
     return "Give the first corner and how many chunks to fetch each way. One chunk is 16 by 16"
-        + " blocks, and the fetch covers the dimension's whole height.";
+        + " blocks, and the fetch covers the dimension’s whole height.";
   }
 
   @Override
@@ -133,7 +133,7 @@ final class RegionStep implements WizardStep {
                 saveFailure = failure;
                 retrySave = retry;
                 saveProblem.setText(
-                    failure == null ? "" : "Studio couldn't save this region's name.");
+                    failure == null ? "" : "Studio couldn’t save this region’s name.");
                 saveDetails.setVisible(failure != null);
               });
       journey.memory.begin(state -> state);

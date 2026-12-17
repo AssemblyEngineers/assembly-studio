@@ -327,7 +327,7 @@ class MutationPanelTest {
       assertFalse(block.details().getText().contains("Studio checked"), block.details().getText());
       assertTrue(
           MutationPanel.LIMIT_LEFT_OUT.startsWith(
-              "Studio stopped before it had checked all of the site's saved files"));
+              "Studio stopped before it had checked all of the site’s saved files"));
       // The folder is named first, and the next step refers to it.
       assertTrue(block.details().getText().startsWith(expected), block.details().getText());
       assertTrue(

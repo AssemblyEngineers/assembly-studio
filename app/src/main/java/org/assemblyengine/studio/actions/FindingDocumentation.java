@@ -21,7 +21,7 @@ final class FindingDocumentation {
 
   static DialogScaffold createPanel(DocumentationPanel.Browser browser) {
     return DocumentationPanel.create(
-        "Find what the engine's findings mean.",
+        "Find what the engine’s findings mean.",
         "A finding is an engine message about your design or a command result. When it names a "
             + "file and line, open the finding to go to that location. Use the code to look up its "
             + "meaning and any suggested fixes.",

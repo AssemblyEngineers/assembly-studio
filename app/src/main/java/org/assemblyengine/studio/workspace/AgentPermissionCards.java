@@ -75,7 +75,7 @@ final class AgentPermissionCards {
           + " you allow it, what the command sends leaves your computer.";
 
   static final String ONLY_PERMANENT =
-      "The agent offered only permanent permission for this, which Studio doesn't grant.";
+      "The agent offered only permanent permission for this, which Studio doesn’t grant.";
 
   static final String SAME_IDS =
       "Studio refused this request. Two of its choices had the same id, so an answer would not"

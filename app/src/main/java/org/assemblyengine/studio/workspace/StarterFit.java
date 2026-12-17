@@ -210,7 +210,7 @@ final class StarterFit {
                 "There is no support for the post between Y %d and Y %d"
                         .formatted(span.minY(), span.maxY())
                     + spot);
-        case BLOCKED -> new Obstructed("A block in the post's way cannot support it" + spot);
+        case BLOCKED -> new Obstructed("A block in the post’s way cannot support it" + spot);
         case UNKNOWN -> new Unverified("support for the post" + spot);
         case STURDY -> aboveSupport(answer.hit().orElseThrow().y(), spot);
       };

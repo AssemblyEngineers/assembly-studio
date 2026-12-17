@@ -32,7 +32,7 @@ public record Invocation(
     executable = executable.normalize();
     directory = directory.normalize();
     if (engine != null && !executable.equals(engine.executable())) {
-      throw new IllegalArgumentException("executable must be the engine's executable");
+      throw new IllegalArgumentException("executable must be the engine’s executable");
     }
     arguments = List.copyOf(arguments);
     if (arguments.stream().anyMatch(argument -> argument.indexOf(0) >= 0)) {

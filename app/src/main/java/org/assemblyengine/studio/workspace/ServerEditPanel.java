@@ -334,7 +334,7 @@ final class ServerEditPanel extends DialogScaffold {
 
   private String heading() {
     return switch (mode) {
-      case ADD_SERVER -> "Enter the new server's details.";
+      case ADD_SERVER -> "Enter the new server’s details.";
       case EDIT_SERVER -> "Update the saved details for " + selected.name() + ".";
       case ADD_SITE -> "Choose a site to list under " + selected.name() + ".";
     };
@@ -477,7 +477,7 @@ final class ServerEditPanel extends DialogScaffold {
     if (mode == Mode.ADD_SITE) {
       var path = site.getText().strip();
       if (path.isEmpty()) {
-        found.add(new Problem(Field.SITES, "Enter the site's folder."));
+        found.add(new Problem(Field.SITES, "Enter the site’s folder."));
         return null;
       }
       return file.addSite(selected.name(), path);

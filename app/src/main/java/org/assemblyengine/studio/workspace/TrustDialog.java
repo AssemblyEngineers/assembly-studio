@@ -28,7 +28,7 @@ final class TrustDialog {
     scaffold.heading("Trust " + site.getFileName() + " to run the engine?");
     scaffold.intro(
         "The engine checks your designs and builds the preview. It receives unsaved edits "
-            + "and can run code from this site's extensions. Studio can also load extensions "
+            + "and can run code from this site’s extensions. Studio can also load extensions "
             + "you’ve already approved. Trust only sites you know.");
     scaffold.introText().getAccessibleContext().setAccessibleName("What trusting this site allows");
     var path = Prose.mono(site.toString(), "text-primary");

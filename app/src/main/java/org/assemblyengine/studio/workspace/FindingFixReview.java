@@ -38,7 +38,7 @@ final class FindingFixReview implements AutoCloseable {
   private static final Duration DECISION_LIMIT = Duration.ofSeconds(20);
   private static final String STALE =
       "The findings or design text changed. Review the fixes again.";
-  private static final String CHANGED_FIX = "The engine's fix changed. Review it again.";
+  private static final String CHANGED_FIX = "The engine’s fix changed. Review it again.";
 
   record Row(
       Diagnostic diagnostic,
@@ -275,7 +275,7 @@ final class FindingFixReview implements AutoCloseable {
             .openDesignText(expected.file())
             .filter(expected.source().text()::equals)
             .isEmpty()) {
-      finish("Studio couldn't open the reviewed design text. Review the fix again.");
+      finish("Studio couldn’t open the reviewed design text. Review the fix again.");
       return;
     }
     selected.selection = editor.sourceRevision();
@@ -362,7 +362,7 @@ final class FindingFixReview implements AutoCloseable {
           request = null;
           if (!current(scope)) finish(STALE);
           else if (failure != null)
-            done.accept(Prepared.excluded(finding, file, "The engine couldn't check this fix."));
+            done.accept(Prepared.excluded(finding, file, "The engine couldn’t check this fix."));
           else read(scope, finding, file, text.orElse(null), expected, reply, done);
         }));
   }
@@ -418,7 +418,7 @@ final class FindingFixReview implements AutoCloseable {
           finding, file, offer.fix(), source, offer.fix().snippets(source.text()), null);
     } catch (IOException unreadable) {
       return Prepared.excluded(
-          finding, file, "Studio couldn't safely read the finding's design file.");
+          finding, file, "Studio couldn’t safely read the finding’s design file.");
     } catch (IllegalArgumentException refused) {
       return Prepared.excluded(finding, file, refused.getMessage());
     }

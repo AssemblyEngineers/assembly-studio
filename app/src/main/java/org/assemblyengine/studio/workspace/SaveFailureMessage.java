@@ -12,7 +12,7 @@ final class SaveFailureMessage {
 
   static String create(Path target, IOException error) {
     var context = reason(error);
-    return "Studio couldn't save "
+    return "Studio couldn’t save "
         + target.getFileName()
         + ".\n"
         + "Your unsaved edits are still in the editor."
@@ -25,7 +25,7 @@ final class SaveFailureMessage {
     if (error instanceof AccessDeniedException)
       return "Restore write permission for the file or its folder.";
     if (error instanceof NoSuchFileException)
-      return "Studio couldn't find the folder for this file.";
+      return "Studio couldn’t find the folder for this file.";
     return null;
   }
 }

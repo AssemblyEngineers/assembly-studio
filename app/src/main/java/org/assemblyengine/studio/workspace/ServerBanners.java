@@ -96,7 +96,7 @@ final class ServerBanners {
           Banner.Kind.INFO,
           "The engine needs your permission.",
           "Trust this site to check designs and show the preview.",
-          "The engine can run code from the site's components. Trust only sites you know.",
+          "The engine can run code from the site’s components. Trust only sites you know.",
           null,
           trust);
     }
@@ -213,7 +213,7 @@ final class ServerBanners {
         recordedDemo ? "Recorded demo: component reload." : "The engine is updating.",
         recordedDemo
             ? "This is a recorded state. No engine is updating."
-            : "Loading the site's components to check your design.",
+            : "Loading the site’s components to check your design.",
         null,
         Ui.column(StudioTheme.px("space-8"), rows, bar),
         action(

@@ -329,8 +329,8 @@ final class DockActions {
   private String restorableLayout() {
     var reason = savable();
     if (reason != null) return reason;
-    if (restoring) return "Reading this site's saved layout.";
-    if (checkingLayout) return "Checking for this site's saved layout.";
+    if (restoring) return "Reading this site’s saved layout.";
+    if (checkingLayout) return "Checking for this site’s saved layout.";
     return null;
   }
 
@@ -391,7 +391,7 @@ final class DockActions {
       return;
     }
     restoring = true;
-    status.accept("Reading this site's saved layout…");
+    status.accept("Reading this site’s saved layout…");
     new BackgroundRead<>(BackgroundRead.readers(), Duration.ofSeconds(10), layouts::read)
         .result()
         .whenCompleteAsync(

@@ -476,7 +476,7 @@ final class ProposalController implements AutoCloseable {
     if (result != null && result.reopened()) history.adoptReopened(result);
     if (result != null && result.closedStaleReview())
       status.message(
-          "This site's files changed outside Studio; earlier reviews for it were closed.");
+          "This site’s files changed outside Studio; earlier reviews for it were closed.");
     if (result != null) {
       result.recovered().ifPresent(restore -> recovered(restore, files));
       result
@@ -679,7 +679,7 @@ final class ProposalController implements AutoCloseable {
   private String generalReason(String id) {
     if (site.isDemo())
       return id.equals(PREVIEW_JOB)
-          ? "A job's result is applied to the site's files, which requires a local site. The demo"
+          ? "A job’s result is applied to the site’s files, which requires a local site. The demo"
               + " changes no files."
           : "Proposals require a local site. The demo changes no files.";
     var setup = setupReason();
@@ -1321,7 +1321,7 @@ final class ProposalController implements AutoCloseable {
       throw new IllegalStateException("Job results must be offered on the event thread.");
     if (closed) return;
     if (jobId == null || !JOB_ID.matcher(jobId).matches())
-      throw new IllegalArgumentException("A job's id is 64 lowercase hexadecimal digits.");
+      throw new IllegalArgumentException("A job’s id is 64 lowercase hexadecimal digits.");
     results.suggest(jobId);
     var why = previewJob(jobId);
     if (why == null) return;
@@ -1470,7 +1470,7 @@ final class ProposalController implements AutoCloseable {
     }
     var id = chosen.get().strip();
     if (!JOB_ID.matcher(id).matches()) {
-      status.message("A job's id is 64 lowercase hexadecimal digits.");
+      status.message("A job’s id is 64 lowercase hexadecimal digits.");
       return;
     }
     var refusal = previewJob(id);

@@ -254,7 +254,7 @@ class EarthworksPadReachLiveTest {
               "A note stayed after the accepted solve checked the level: "
                   + edt(() -> text(view.elementInspector())));
       assertEquals(
-          "Level -60 can't be reached. Reachable levels: -61 only.",
+          "Level -60 can’t be reached. Reachable levels: -61 only.",
           typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.LevelRange(-61, -61), "-60"));
       ReviewScreenshotTest.shoot("edge-pad-checked-after-accept", theme, view, WINDOW);
     } finally {
@@ -452,7 +452,7 @@ class EarthworksPadReachLiveTest {
       assertEquals(
           "Level "
               + test.refused()
-              + " can't be reached. "
+              + " can’t be reached. "
               + org.assemblyengine.studio.shapes.LevelValidation.text(range)
               + ".",
           typeRefusedLevel(live, level, range, Integer.toString(test.refused())));
@@ -690,7 +690,7 @@ class EarthworksPadReachLiveTest {
         assertFalse(levelNote(view, "unchecked-pads-1-level"));
       });
       assertEquals(
-          "Level -61 can't be reached. No level is reachable here: " + reason,
+          "Level -61 can’t be reached. No level is reachable here: " + reason,
           typeRefusedLevel(live, PAD_TWO_LEVEL, new Contributions.NoLevel(reason), "-61"));
       ReviewScreenshotTest.shoot("pad-no-level-reachable", theme, view, WINDOW);
     } finally {

@@ -110,14 +110,14 @@ record JobReport(
               .refused()
               .map(refusal ->
                   switch (refusal) {
-                    case SYNTAX -> "Fix the syntax finding in the element's file and solve again.";
+                    case SYNTAX -> "Fix the syntax finding in the element’s file and solve again.";
                     case LOCKED_LIBRARY ->
                         "The element is in a locked library and cannot be changed here.";
                     case UNKNOWN_ELEMENT ->
                         "The design no longer has this element. Select an element and solve again.";
                     case CONTENT_MODIFIED ->
-                        "The element's file has changed since the job started. Solve again.";
-                    case STORE_MODIFIED -> "The solver's saved files changed. Solve again.";
+                        "The element’s file has changed since the job started. Solve again.";
+                    case STORE_MODIFIED -> "The solver’s saved files changed. Solve again.";
                   })
               .orElse("The job is done, but the engine offered no result to save.");
     };

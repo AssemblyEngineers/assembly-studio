@@ -337,7 +337,7 @@ class CheckpointStoreTest {
   void aRestoreACrashCutShortIsNotFinishedOnFilesItDidNotBeginOn() throws Exception {
     var store = CheckpointStore.open(cache, site, failingAfter(0, Integer.MAX_VALUE));
     store.create(Optional.empty());
-    write(site.resolve("floor.ae"), "the agent's text\n");
+    write(site.resolve("floor.ae"), "the agent’s text\n");
     assertEquals("crash", assertThrowsExactly(IOException.class, store::restore).getMessage());
     assertTrue(Files.exists(store.directory().resolve("restore.json")));
 

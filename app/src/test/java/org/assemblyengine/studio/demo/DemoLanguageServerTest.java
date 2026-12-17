@@ -69,7 +69,7 @@ class DemoLanguageServerTest {
 
     assertTrue(result.items().isEmpty());
     assertEquals(
-        "The road kind's members appear when neotrains.roads 0.5.0 has loaded (replacing 0.4.1).",
+        "The road kind’s members appear when neotrains.roads 0.5.0 has loaded (replacing 0.4.1).",
         result.note());
 
     server.setState(State.READY);

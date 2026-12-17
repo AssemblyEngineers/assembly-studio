@@ -66,7 +66,7 @@ class PlanWorldTest {
     assertEquals(PlanHistory.World.Kind.CHANGED, changed.kind());
     assertEquals(rollback, changed.receipt());
     assertEquals(
-        "Roll back r-2 changed the world after this plan's world snapshot was fetched. Fetch the"
+        "Roll back r-2 changed the world after this plan’s world snapshot was fetched. Fetch the"
             + " world again to see what it holds now.",
         changed.changed());
     // A run still under way may be writing to the world now.
@@ -74,7 +74,7 @@ class PlanWorldTest {
     var unfinished = PlanHistory.World.of(receipts(running), made, made, at(2_577_096L), "sandbox");
     assertEquals(PlanHistory.World.Kind.CHANGED, unfinished.kind());
     assertEquals(
-        "Apply r-3 hasn't finished, so the world may have changed after this plan's world"
+        "Apply r-3 hasn’t finished, so the world may have changed after this plan’s world"
             + " snapshot was fetched. Fetch the world again to see what it holds now.",
         unfinished.changed());
     // A receipt that records no run wrote nothing.
@@ -228,13 +228,13 @@ class PlanWorldTest {
     var world = PlanHistory.World.of(receipts(rollback), used, used, ticks.get(MADE), "sandbox");
     assertEquals(PlanHistory.World.Kind.CHANGED, world.kind());
     assertEquals(
-        "The world snapshot is older than Roll back r-2, so Studio can't tell whether these cells"
+        "The world snapshot is older than Roll back r-2, so Studio can’t tell whether these cells"
             + " are in place now.",
         world.olderSnapshot());
     var running = receipt("r-000000000003", "apply", Long.MAX_VALUE);
     assertEquals(
-        "Apply r-3 hasn't finished, so the world snapshot may be older than what it wrote. Studio"
-            + " can't tell whether these cells are in place now.",
+        "Apply r-3 hasn’t finished, so the world snapshot may be older than what it wrote. Studio"
+            + " can’t tell whether these cells are in place now.",
         PlanHistory.World.of(receipts(running), used, used, ticks.get(MADE), "sandbox")
             .olderSnapshot());
   }

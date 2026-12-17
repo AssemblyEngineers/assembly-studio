@@ -221,7 +221,7 @@ class ElementRenameWorkflowTest {
     awaitState(() -> draft().isEditable(), "the draft to become editable again");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("terrace", draft().getText());
-      assertEquals("Studio couldn't open grade.ae to rename grade.", hint());
+      assertEquals("Studio couldn’t open grade.ae to rename grade.", hint());
       assertTrue(prompt.primaryButton().isEnabled());
       assertFalse(prompt.dismissed());
     });

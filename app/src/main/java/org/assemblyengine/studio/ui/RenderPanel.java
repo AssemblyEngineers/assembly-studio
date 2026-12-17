@@ -528,7 +528,7 @@ public final class RenderPanel extends StudioPanel {
     if (backend == null) {
       emptyTitle.setText("No site open");
       clearEntries();
-      text("Open a local site to see this plan's renders.");
+      text("Open a local site to see this plan’s renders.");
       return completion;
     }
     String id = planId;

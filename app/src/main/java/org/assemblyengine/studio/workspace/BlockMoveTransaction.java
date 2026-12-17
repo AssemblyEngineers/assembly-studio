@@ -82,7 +82,7 @@ final class BlockMoveTransaction {
     try {
       editor.fileQueue().read(() -> read(source, target), this::prepare);
     } catch (RuntimeException notStarted) {
-      decline("Studio couldn't start the file operation. Try again.");
+      decline("Studio couldn’t start the file operation. Try again.");
     }
   }
 
@@ -173,7 +173,7 @@ final class BlockMoveTransaction {
     else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
   }
 
-  private static final String NOT_STARTED = "The file operation couldn't start. Try again.";
+  private static final String NOT_STARTED = "The file operation couldn’t start. Try again.";
 
   /// @param notStarted the result to go on with when the queue refuses the work, so each half
   ///   reports what the files hold at that point
@@ -186,11 +186,11 @@ final class BlockMoveTransaction {
   }
 
   private String inputProblem(Inputs inputs) {
-    if (inputs.source() == null) return "Studio couldn't read " + from() + ".";
+    if (inputs.source() == null) return "Studio couldn’t read " + from() + ".";
     if (inputs.destination() == null)
       return destination.createsFile()
           ? to() + " already exists. Choose another name."
-          : "Studio couldn't read " + to() + ".";
+          : "Studio couldn’t read " + to() + ".";
     var finding = offer.finding();
     return BlockMove.refusal(
         finding.stale(lsp), lsp.diagnostics(), finding.diagnostic(), inputs.source().text());
@@ -213,7 +213,7 @@ final class BlockMoveTransaction {
           ? applier.apply(plan.addition())
           : new WorkspaceEditApplier.Refused(problem);
     } catch (RuntimeException failure) {
-      return new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit.");
+      return new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit.");
     }
   }
 
@@ -227,7 +227,7 @@ final class BlockMoveTransaction {
       buffers.release();
       editor.recheckSiteFiles();
       done.accept(
-          new BlockMove.Outcome.Declined("Studio couldn't move the block. " + no.message()));
+          new BlockMove.Outcome.Declined("Studio couldn’t move the block. " + no.message()));
       return;
     }
     addition = (WorkspaceEditApplier.Applied) outcome;
@@ -280,7 +280,7 @@ final class BlockMoveTransaction {
       return new Removal(applier.apply(plan.removal()), false);
     } catch (RuntimeException failure) {
       return new Removal(
-          new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit."), false);
+          new WorkspaceEditApplier.Refused("Studio couldn’t apply the design edit."), false);
     }
   }
 
@@ -370,7 +370,7 @@ final class BlockMoveTransaction {
   }
 
   private void decline(String problem) {
-    done.accept(new BlockMove.Outcome.Declined("Studio didn't move the block. " + problem));
+    done.accept(new BlockMove.Outcome.Declined("Studio didn’t move the block. " + problem));
   }
 
   /// The move's own edits and their rollback use the approved tab identities. History replay

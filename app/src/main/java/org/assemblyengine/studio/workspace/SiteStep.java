@@ -198,7 +198,7 @@ final class SiteStep implements WizardStep {
             errors.add(
                 "The servers file "
                     + servers
-                    + " would be in this site's folder. A servers file holds a key and must"
+                    + " would be in this site’s folder. A servers file holds a key and must"
                     + " not be in a site folder. Choose another folder or name for the site.");
           }
           var site = errors.isEmpty() ? target(folder, siteName) : null;

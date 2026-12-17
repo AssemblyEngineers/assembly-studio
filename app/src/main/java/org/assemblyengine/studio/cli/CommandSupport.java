@@ -121,7 +121,7 @@ final class CommandSupport {
                       case OBSERVED_ALIVE_OR_UNKNOWN -> "Child processes may still be running. ";
                       case NOT_APPLICABLE -> "";
                     }
-                    + "Other child processes may still be running outside Studio's tracking.";
+                    + "Other child processes may still be running outside Studio’s tracking.";
     return new CommandReport(
         report.summary() + "\n" + state,
         report.stdout(),

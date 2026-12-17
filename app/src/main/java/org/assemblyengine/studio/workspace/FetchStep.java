@@ -57,7 +57,7 @@ final class FetchStep implements WizardStep {
           Prose.small("The commands Studio runs, in this order", "text-secondary"),
           commands,
           Prose.small(
-              "They read from the server and write only into this site's .ae folder. They change"
+              "They read from the server and write only into this site’s .ae folder. They change"
                   + " nothing in your world.",
               "text-secondary"));
   private final JProgressBar progress = new JProgressBar(0, 1);

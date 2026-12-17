@@ -164,7 +164,7 @@ final class LocalScene implements AutoCloseable {
   private record Opening(OpeningStage stage, int completed, int total, boolean reading) {}
 
   // Reading tile files can outlast the Engine request, especially when the view spans many tiles.
-  static final String READING_WORLD = "Reading the world's tiles";
+  static final String READING_WORLD = "Reading the world’s tiles";
 
   private static final ThreadPoolExecutor EXTENTS = previewWorkers(2, "studio-scene-extent-");
   private static final ThreadPoolExecutor FRAMING = previewWorkers(2, "studio-scene-framing-");

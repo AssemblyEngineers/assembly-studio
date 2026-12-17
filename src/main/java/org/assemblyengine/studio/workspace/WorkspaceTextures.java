@@ -119,7 +119,7 @@ final class WorkspaceTextures {
       return "Choose a readable block list before choosing textures.";
     var found = GameAssets.archiveGame(archive);
     if (found.isEmpty())
-      return "Studio couldn't read the game version from this archive. Choose a compatible archive.";
+      return "Studio couldn’t read the game version from this archive. Choose a compatible archive.";
     if (!game.equals(found.get()))
       return "This archive is for game version " + found.get() + ". Choose one for " + game + ".";
     return null;
@@ -192,7 +192,7 @@ final class WorkspaceTextures {
               if (!current(ticket, target, engine)) return;
               if (failure != null || state == null) {
                 owner.status(
-                    "Studio couldn't read the game version from the block list. Choose a readable block list and try again.");
+                    "Studio couldn’t read the game version from the block list. Choose a readable block list and try again.");
                 return;
               }
               var review =
@@ -336,7 +336,7 @@ final class WorkspaceTextures {
         return build.run(invocation, entry);
       } catch (IOException failure) {
         return new EngineOutcome.NotRun<>(
-            "Studio couldn't create a folder for the archive.", failure.toString());
+            "Studio couldn’t create a folder for the archive.", failure.toString());
       } catch (RuntimeException error) {
         return new EngineOutcome.NotRun<>("The command could not start.", error.toString());
       }

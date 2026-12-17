@@ -83,7 +83,7 @@ class FindingFixReviewTest {
         fixture.review.accept(row);
       });
       fixture.reply(ALPHA, "different edit, same title");
-      assertEquals("The engine's fix changed. Review it again.", fixture.settled().message());
+      assertEquals("The engine’s fix changed. Review it again.", fixture.settled().message());
       assertTrue(fixture.engine.requests.isEmpty());
       assertEquals(TEXT, onEdt(fixture.editor.source()::getText));
       assertEquals(TEXT, Files.readString(fixture.root.resolve(SITE)));

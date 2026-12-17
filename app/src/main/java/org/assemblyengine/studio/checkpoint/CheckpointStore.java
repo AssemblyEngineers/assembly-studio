@@ -1014,7 +1014,7 @@ public final class CheckpointStore {
         || !from.contains(file)
         || !to.contains(file))
       throw new IOException(
-          "Studio doesn't have both saved versions of " + file + ". Nothing changed.");
+          "Studio doesn’t have both saved versions of " + file + ". Nothing changed.");
     // Even an unchanged companion of the editor step must agree with the saved checkpoint.
     for (String path : discard.stepFiles()) {
       if (!changed.contains(path) && !path.equals(file))

@@ -380,7 +380,7 @@ class ArtifactBrowser extends DialogScaffold {
   private void discoveryFailed(String reason, String previous) {
     readControl("Retry", this::discover);
     publish(
-        "Studio couldn't read the "
+        "Studio couldn’t read the "
             + kind.toLowerCase(Locale.ROOT)
             + " folder."
             + (model.isEmpty() ? "" : " The list may be out of date.")
@@ -414,7 +414,7 @@ class ArtifactBrowser extends DialogScaffold {
         error -> {
           readControl("Retry", () -> inspect(id));
           publish(
-              "Studio couldn't read "
+              "Studio couldn’t read "
                   + kind.toLowerCase(Locale.ROOT)
                   + " "
                   + CommandDefaults.shortId(id)

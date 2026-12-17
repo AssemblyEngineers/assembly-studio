@@ -308,9 +308,9 @@ class ServerConfigurationPanelTest {
     Path real = file.toRealPath();
     String inSite =
         isDefault
-            + " This site's server is unchanged, because "
+            + " This site’s server is unchanged, because "
             + file.toRealPath()
-            + " is in this site's folder. A servers file holds keys and must not be in a site"
+            + " is in this site’s folder. A servers file holds keys and must not be in a site"
             + " folder.";
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(waiting, status(panel.get()));
@@ -334,7 +334,7 @@ class ServerConfigurationPanelTest {
       answers.get(3).accept(SiteServerChoice.Outcome.NOT_KEPT);
       assertEquals(
           isDefault
-              + " This site's server is unchanged, because Studio's preferences are"
+              + " This site’s server is unchanged, because Studio’s preferences are"
               + " unavailable.",
           status(panel.get()));
       button(panel.get(), "Remember").doClick();
@@ -344,7 +344,7 @@ class ServerConfigurationPanelTest {
       answers.get(4).accept(SiteServerChoice.Outcome.NOT_CHECKED);
       assertEquals(
           isDefault
-              + " This site's server is unchanged, because Studio could not check where "
+              + " This site’s server is unchanged, because Studio could not check where "
               + real
               + " is. Choose Use this server to try again.",
           status(panel.get()),
@@ -387,7 +387,7 @@ class ServerConfigurationPanelTest {
     waitFor(() -> status(panel.get()).contains("default"));
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
-          "alpha is now the default for sites that remember no server. This site's server is"
+          "alpha is now the default for sites that remember no server. This site’s server is"
               + " unchanged, because alpha does not list it. Choose Add site to use it here.",
           status(panel.get()));
       panel.get().close();

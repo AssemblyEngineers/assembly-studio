@@ -81,12 +81,12 @@ final class PlanHistory {
 
     /// A refused selection leaves no chosen snapshot for the Inspector to assess.
     static final String NO_SNAPSHOT_CHOSEN =
-        "No world snapshot is chosen, so Studio can't tell whether these cells are in place.";
+        "No world snapshot is chosen, so Studio can’t tell whether these cells are in place.";
 
     /// What the Inspector says, for [Kind#UNKNOWN], in place of the engine's word that an element's
     /// cells are already in place, as the Plan pane withholds "in world" then.
     static final String UNREAD_SNAPSHOT =
-        "Studio can't read when the site's world snapshot was fetched, so it can't tell whether"
+        "Studio can’t read when the site’s world snapshot was fetched, so it can’t tell whether"
             + " these cells are in place now.";
 
     /// @param made what the plan was made from
@@ -138,9 +138,9 @@ final class PlanHistory {
     String changed() {
       var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
       return (receipt.changedTick() == Long.MAX_VALUE
-              ? name + " hasn't finished, so the world may have changed"
+              ? name + " hasn’t finished, so the world may have changed"
               : name + " changed the world")
-          + " after this plan's world snapshot was fetched. Fetch the world again to see what it"
+          + " after this plan’s world snapshot was fetched. Fetch the world again to see what it"
           + " holds now.";
     }
 
@@ -151,11 +151,11 @@ final class PlanHistory {
       var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
       return receipt.changedTick() == Long.MAX_VALUE
           ? name
-              + " hasn't finished, so the world snapshot may be older than what it wrote. Studio"
-              + " can't tell whether these cells are in place now."
+              + " hasn’t finished, so the world snapshot may be older than what it wrote. Studio"
+              + " can’t tell whether these cells are in place now."
           : "The world snapshot is older than "
               + name
-              + ", so Studio can't tell whether these cells are in place now.";
+              + ", so Studio can’t tell whether these cells are in place now.";
     }
   }
 

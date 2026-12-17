@@ -888,7 +888,7 @@ class NeedsSolveScreenshotTest {
                 prompt(view)
                     .getAccessibleContext()
                     .getAccessibleDescription()
-                    .contains("Level -58 can't be reached. " + reach + ".")),
+                    .contains("Level -58 can’t be reached. " + reach + ".")),
         () -> edt(() -> prompt(view).getAccessibleContext().getAccessibleDescription()));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(
@@ -1180,7 +1180,7 @@ class NeedsSolveScreenshotTest {
       });
     });
     try {
-      var hint = "Solve stopped. The extension's solve controls are unavailable.";
+      var hint = "Solve stopped. The extension’s solve controls are unavailable.";
       await(
           () ->
               edt(() ->

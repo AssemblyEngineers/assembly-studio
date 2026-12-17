@@ -378,7 +378,7 @@ final class EditorFileOperations {
       return "Studio did not reload " + file + " because its editor changed or closed.";
     var document = tab.buffer.document();
     if (!document.adoptReload(snapshot.baseline(), read.staged()))
-      return "Studio did not reload " + file + " because the editor's saved version changed.";
+      return "Studio did not reload " + file + " because the editor’s saved version changed.";
     tab.buffer.saved(document.text());
     editor.showReloaded(tab);
     return "Reloaded " + file + ".";

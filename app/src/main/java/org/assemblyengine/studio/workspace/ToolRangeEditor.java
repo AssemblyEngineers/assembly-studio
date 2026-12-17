@@ -28,7 +28,7 @@ final class ToolRangeEditor extends DialogScaffold {
       ActionContext context,
       Runnable close) {
     super(Width.COMPACT, Risk.ORDINARY);
-    heading("Set the endpoints for the tool's range.");
+    heading("Set the endpoints for the tool’s range.");
     this.ranges = List.copyOf(ranges);
     range =
         new JComboBox<>(ranges.stream().map(ToolClient.RangeState::name).toArray(String[]::new));

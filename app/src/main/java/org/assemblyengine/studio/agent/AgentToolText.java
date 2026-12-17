@@ -300,19 +300,19 @@ public final class AgentToolText {
     var caution =
         switch (kind) {
           case TERMINAL ->
-              "Studio can't check what a command will do. Read it before you allow it.";
+              "Studio can’t check what a command will do. Read it before you allow it.";
           case WRITE, DELETE, MOVE ->
               "When the turn ends, Review shows changes to design files and files under data. It"
                   + " shows no other file.";
           case READ, SEARCH -> "What the agent reads is sent to its model.";
           case FETCH, WEB_SEARCH ->
               "This is a network request. If you allow it, what it names leaves your computer, and"
-                  + " what comes back is sent to the agent's model.";
+                  + " what comes back is sent to the agent’s model.";
           // The card already says what a network request is, in a sentence of its own.
           case NETWORK -> "";
           case HELPER -> HELPER_PERMISSIONS;
           case OTHER ->
-              "Studio can't check this. If you allow it, the agent does it with your permissions.";
+              "Studio can’t check this. If you allow it, the agent does it with your permissions.";
         };
     int more = 0;
     if (fields.tree().get("content") instanceof List<?> blocks

@@ -69,7 +69,7 @@ final class StartProblems {
               .append(finding.message());
         }
         if (tooOld(outcome))
-          text.append("\nThe command ae explain AE6018 prints the engine's full explanation.");
+          text.append("\nThe command ae explain AE6018 prints the engine’s full explanation.");
         yield text.toString();
       }
     };
@@ -100,7 +100,7 @@ final class StartProblems {
       case "AE6001 unknown_dimension" -> "The server has no dimension of that id.";
       case "AE6001 too_many_chunks" -> "Choose a smaller region.";
       case "AE8002 site_not_listed" ->
-          "The server's entry in servers.json does not list this site's folder.";
+          "The server’s entry in servers.json does not list this site’s folder.";
       case "AE8002 unknown" -> "servers.json has no server of that name.";
       default -> null;
     };

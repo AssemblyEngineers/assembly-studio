@@ -736,7 +736,7 @@ public final class HandleLayer {
     } catch (IllegalArgumentException | ArithmeticException failure) {
       String label = gripName(focused);
       cancel();
-      pane.notice(label + " didn't move. The new position is outside the coordinate range.");
+      pane.notice(label + " didn’t move. The new position is outside the coordinate range.");
       return;
     }
     release();
@@ -799,7 +799,7 @@ public final class HandleLayer {
     var current = text.apply(file);
     if (!before.equals(current)) {
       if (current == null)
-        pane.notice(label + " didn't move. Its design file is not active for editing.");
+        pane.notice(label + " didn’t move. Its design file is not active for editing.");
       else pane.leadingNotice(changedWhileDragging(file));
       clearPreview();
       return;
@@ -1103,7 +1103,7 @@ public final class HandleLayer {
     } catch (IllegalArgumentException | ArithmeticException failure) {
       String label = gripName(dragging);
       cancel();
-      pane.notice(label + " didn't move. The new position is outside the coordinate range.");
+      pane.notice(label + " didn’t move. The new position is outside the coordinate range.");
     }
   }
 

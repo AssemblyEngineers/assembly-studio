@@ -8,7 +8,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 record PlanUse(String id, PlanEvidence inspection, boolean reading) {
   static final String READING_PLAN = "Studio is reading this plan.";
   static final String PLAN_NEEDS_ATTENTION =
-      "This plan needs attention: its manifest can't be read or records findings that prevent"
+      "This plan needs attention: its manifest can’t be read or records findings that prevent"
           + " Apply.";
 
   boolean readWhole() {

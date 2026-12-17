@@ -3481,7 +3481,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::toggleReopenSites,
         () ->
             preferences == null
-                ? "Studio can't save preferences without its settings folder."
+                ? "Studio can’t save preferences without its settings folder."
                 : null);
     commands.bind("help.keymap", () -> HelpDialogs.showShortcuts(this, this));
     commands.bind("help.view-controls", () -> HelpDialogs.showViewControls(this, this));

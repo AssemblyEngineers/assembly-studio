@@ -421,7 +421,7 @@ public class DialogScaffold extends StudioPanel {
     if (dialog.getContentPane() instanceof DialogScaffold scaffold) {
       return scaffold;
     }
-    throw new IllegalArgumentException("The dialog's content is not a scaffold.");
+    throw new IllegalArgumentException("The dialog’s content is not a scaffold.");
   }
 
   @Override

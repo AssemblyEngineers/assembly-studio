@@ -12,7 +12,7 @@ final class ReloadFailureMessage {
 
   static String create(Path target, IOException error) {
     var context = reason(error);
-    return "Studio couldn't reload "
+    return "Studio couldn’t reload "
         + target.getFileName()
         + ".\n"
         + "Your unsaved edits are still in the editor."

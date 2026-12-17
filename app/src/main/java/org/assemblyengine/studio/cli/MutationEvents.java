@@ -284,7 +284,7 @@ public final class MutationEvents {
           status,
           stages,
           terminal,
-          "These events describe what the engine reported, not the world's current state.");
+          "These events describe what the engine reported, not the world’s current state.");
     }
 
     Evidence incomplete() {

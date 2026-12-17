@@ -102,7 +102,7 @@ final class MenuBarsTest {
         realItems.stream()
             .filter(i -> ownerOf(realBar, i).getText().equals("View"))
             .noneMatch(i -> id(i).startsWith("language.") || id(i).startsWith("engine.")),
-        "the engine's commands are not views");
+        "the engine’s commands are not views");
     assertEquals("Window", paths.get("window.bring-all-to-front"));
     assertEquals("Window", paths.get("window.next"));
     assertEquals("Window", paths.get("window.welcome"));

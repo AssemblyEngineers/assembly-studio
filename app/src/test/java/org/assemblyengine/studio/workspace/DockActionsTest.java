@@ -457,7 +457,7 @@ class DockActionsTest {
       fixture.run(DockActions.RESTORE_LAYOUT);
     });
     assertEquals(
-        "Reading this site's saved layout…",
+        "Reading this site’s saved layout…",
         fixture.outcomes().poll(5, java.util.concurrent.TimeUnit.SECONDS));
     assertEquals(
         "Restored the saved layout.",

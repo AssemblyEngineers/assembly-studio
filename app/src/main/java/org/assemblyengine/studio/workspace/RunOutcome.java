@@ -249,7 +249,7 @@ sealed interface RunOutcome {
           MutationEventDisplay.readChoice(choice) + live.map(text -> " " + text).orElse("");
       case NOT_REVIEWED ->
           subject.apply()
-              ? "This report does not prove the world's current state. Fetch a world snapshot and"
+              ? "This report does not prove the world’s current state. Fetch a world snapshot and"
                   + " check the Apply receipt."
               : "This result has no block comparison. Fetch a world snapshot to inspect the affected"
                   + " region.";

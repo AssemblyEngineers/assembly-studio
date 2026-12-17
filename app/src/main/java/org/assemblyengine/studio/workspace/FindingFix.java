@@ -83,7 +83,7 @@ record FindingFix(String title, Range reportedRange, String uri, List<TextEdit> 
   static SavedText readSaved(Path root, Path file) throws IOException {
     var observation = SitePath.observe(root, file);
     if (observation == null || !observation.attributes().isRegularFile())
-      throw new IOException("The finding's design file is unavailable.");
+      throw new IOException("The finding’s design file is unavailable.");
     if (observation.attributes().size() > MAX_SOURCE)
       throw new IOException("This design file is too large to review here.");
     var bytes = observation.readBytes(MAX_SOURCE);
@@ -173,7 +173,7 @@ record FindingFix(String title, Range reportedRange, String uri, List<TextEdit> 
       return new Offer(null, "This fix does not edit just one design file. Open its source.");
     var change = changes.entrySet().iterator().next();
     if (!(change.getKey() instanceof String uri) || !names(uri, expected))
-      return new Offer(null, "This fix does not edit the finding's design file. Open its source.");
+      return new Offer(null, "This fix does not edit the finding’s design file. Open its source.");
     var edits = readTextEdits(change.getValue());
     var reported =
         new Range(

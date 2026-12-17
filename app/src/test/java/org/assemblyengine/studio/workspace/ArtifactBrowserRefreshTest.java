@@ -119,7 +119,7 @@ class ArtifactBrowserRefreshTest {
           () -> ids(browser.get()).setSelectedValue("alpha", true));
       awaitDetails(
           browser.get(),
-          text -> text.startsWith("Studio couldn't read plan "),
+          text -> text.startsWith("Studio couldn’t read plan "),
           () -> refresh(browser.get()).doClick());
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(details(browser.get()).getText().contains("Previous result"));
@@ -131,7 +131,7 @@ class ArtifactBrowserRefreshTest {
           () -> refresh(browser.get()).doClick());
       awaitDetails(
           browser.get(),
-          text -> text.startsWith("Studio couldn't read plan "),
+          text -> text.startsWith("Studio couldn’t read plan "),
           () -> refresh(browser.get()).doClick());
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(details(browser.get()).getText().contains("Previous result may be out of date"));
@@ -170,7 +170,7 @@ class ArtifactBrowserRefreshTest {
           () -> ids(browser.get()).setSelectedValue("alpha", true));
       awaitDetails(
           browser.get(),
-          text -> text.startsWith("Studio couldn't read the plan folder."),
+          text -> text.startsWith("Studio couldn’t read the plan folder."),
           () -> refresh(browser.get()).doClick());
       awaitDetails(
           browser.get(),
@@ -178,11 +178,11 @@ class ArtifactBrowserRefreshTest {
           () -> ids(browser.get()).setSelectedValue("beta", true));
       awaitDetails(
           browser.get(),
-          text -> text.startsWith("Studio couldn't read the plan folder."),
+          text -> text.startsWith("Studio couldn’t read the plan folder."),
           () -> refresh(browser.get()).doClick());
       awaitDetails(
           browser.get(),
-          text -> text.startsWith("Studio couldn't read the plan folder."),
+          text -> text.startsWith("Studio couldn’t read the plan folder."),
           () -> refresh(browser.get()).doClick());
       SwingUtilities.invokeAndWait(() -> {
         String text = details(browser.get()).getText();
@@ -227,7 +227,7 @@ class ArtifactBrowserRefreshTest {
         awaitDetails(browser.get(), text -> text.startsWith("Select a"), () -> {});
         awaitDetails(
             browser.get(),
-            text -> text.startsWith("Studio couldn't read plan "),
+            text -> text.startsWith("Studio couldn’t read plan "),
             () -> ids(browser.get()).setSelectedValue(id, true));
         awaitDetails(
             browser.get(),
@@ -345,7 +345,7 @@ class ArtifactBrowserRefreshTest {
       throws Exception {
     awaitDetails(
         browser,
-        text -> text.startsWith("Studio couldn't read the plan folder."),
+        text -> text.startsWith("Studio couldn’t read the plan folder."),
         () -> refresh(browser).doClick());
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(List.of("beta", "gamma"), values(ids(browser)));

@@ -943,7 +943,7 @@ final class SlicePane extends StudioPanel {
     note.accept(
         cells.isEmpty()
             ? "No cells to show for the selected plan."
-            : "Showing the selected plan's cells. Use the left and right arrow keys to select a"
+            : "Showing the selected plan’s cells. Use the left and right arrow keys to select a"
                 + " cell.");
   }
 

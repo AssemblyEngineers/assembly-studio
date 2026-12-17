@@ -1115,7 +1115,7 @@ class LiveCameraTest {
       await(
           () -> edt(view::selectedPlanId) != null && edt(view::selectedElementForTest) == null,
           () ->
-              "Studio did not select the agent's plan alone: "
+              "Studio did not select the agent’s plan alone: "
                   + edt(view::selectedPlanId)
                   + " / "
                   + edt(view::selectedElementForTest));
@@ -1305,7 +1305,7 @@ class LiveCameraTest {
       keepAgentPosts(view);
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
-          () -> "Keep did not name only the agent's 2 elements: " + outOfView(view));
+          () -> "Keep did not name only the agent’s 2 elements: " + outOfView(view));
     } finally {
       live.close();
     }

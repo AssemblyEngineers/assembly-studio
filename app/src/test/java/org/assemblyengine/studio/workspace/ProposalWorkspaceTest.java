@@ -2952,7 +2952,7 @@ class ProposalWorkspaceTest {
 
     String title = agent ? "Keep agent changes" : "Keep changes";
     assertEquals(
-        "Studio can't redo " + title + " because gate.ae has changed. Your changes are kept.",
+        "Studio can’t redo " + title + " because gate.ae has changed. Your changes are kept.",
         result.get(5, TimeUnit.SECONDS));
     assertEquals(draft, ui(() -> view.editorPanel().currentText()));
     assertEquals(GATE, read("gate.ae"));
@@ -3089,7 +3089,7 @@ class ProposalWorkspaceTest {
     assertEquals("", ui(() -> pane.commentArea().getText()), "the box is empty once saved");
     String outcome = statusText();
     assertTrue(outcome.contains("saved the review comments in the annotations file"), outcome);
-    assertTrue(outcome.contains("couldn't send them without an agent connection"), outcome);
+    assertTrue(outcome.contains("couldn’t send them without an agent connection"), outcome);
     assertNull(reason("proposal.accept"));
   }
 

@@ -191,7 +191,7 @@ final class ReviewScene {
               : "Review: the checkpoint kept no cells.";
       case AFTER -> {
         if (review.after().isEmpty())
-          yield reasonInReview ? null : "Review: today's cells are not known.";
+          yield reasonInReview ? null : "Review: today’s cells are not known.";
         if (!reasonInReview && !review.designNote().isBlank()) yield review.designNote();
         yield "Review: the cells as they are now.";
       }

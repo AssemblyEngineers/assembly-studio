@@ -788,7 +788,7 @@ class PlanPaneTest {
     String reason = ((JTextArea) find(pane, "selectedPlanApplyReason")).getText();
     assertEquals(
         "This plan has no cells to apply. Roll back r-2 changed the world after this"
-            + " plan's world snapshot was fetched. Fetch the world again to see what it"
+            + " plan’s world snapshot was fetched. Fetch the world again to see what it"
             + " holds now.",
         reason);
     assertFalse(reason.contains("already in the world"));
@@ -1565,7 +1565,7 @@ class PlanPaneTest {
       edt(() -> {
         assertNull(find(pane, "renderListProblem"));
         var headline = (JTextArea) find(pane, "renderTileProblem:" + rendered.filename());
-        assertTrue(headline.getText().startsWith("Studio couldn't open"));
+        assertTrue(headline.getText().startsWith("Studio couldn’t open"));
         assertFalse(headline.getText().contains(image.reason()));
         openRenderDetails(pane, "renderDetails:" + rendered.filename(), image.reason());
         return null;

@@ -264,7 +264,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
         case ABSENT, PARTIAL -> "Plan files are missing.";
         case MALFORMED -> "Saved plan is invalid.";
         case UNSUPPORTED -> "Unsupported plan format.";
-        default -> "Studio couldn't read this plan.";
+        default -> "Studio couldn’t read this plan.";
       };
     }
 
@@ -497,7 +497,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
 
   private void discoveryFailed(String reason) {
     readControl("Retry", this::discover);
-    show("Studio couldn't list the saved plans." + earlier(false), withEarlierDetails(reason));
+    show("Studio couldn’t list the saved plans." + earlier(false), withEarlierDetails(reason));
   }
 
   private void setPickersEnabled(boolean enabled) {
@@ -564,7 +564,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
         error -> {
           readControl("Retry", this::compareSelected);
           show(
-              "Studio couldn't compare the selected plans." + earlier(false),
+              "Studio couldn’t compare the selected plans." + earlier(false),
               withEarlierDetails("Plan A: " + a + "\nPlan B: " + b + "\n\n" + error));
         });
   }
@@ -733,7 +733,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     return "\n\n"
         + (loading
             ? "Showing the last comparison while Studio reloads the plans."
-            : "Showing the last comparison. Studio couldn't check it again.")
+            : "Showing the last comparison. Studio couldn’t check it again.")
         + "\n\n"
         + observation.text();
   }

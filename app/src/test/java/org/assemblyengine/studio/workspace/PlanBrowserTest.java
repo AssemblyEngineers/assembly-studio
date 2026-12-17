@@ -179,7 +179,7 @@ class PlanBrowserTest {
     Path invalid = Files.createDirectory(temporary.resolve("not-a-plan"));
     assertStandaloneShows(
         invalid,
-        "Studio couldn't read plan",
+        "Studio couldn’t read plan",
         "file.open-plan",
         "Invalid plan directory name",
         theme,
@@ -459,7 +459,7 @@ class PlanBrowserTest {
           .getDocument()
           .addDocumentListener(
               listener(() -> {
-                if (details(panel).getText().startsWith("Studio couldn't read the plan folder."))
+                if (details(panel).getText().startsWith("Studio couldn’t read the plan folder."))
                   shown.countDown();
               }));
     });

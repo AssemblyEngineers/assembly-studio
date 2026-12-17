@@ -92,7 +92,7 @@ public final class StaleSolve {
       case ProcessRunner.Cancelled stopped -> stopped(stopped);
       default ->
           new StaleSolveEvents.Invalid(
-              "the engine's output could not be read: "
+              "the engine’s output could not be read: "
                   + result.getClass().getSimpleName()
                   + stderr(result));
     };

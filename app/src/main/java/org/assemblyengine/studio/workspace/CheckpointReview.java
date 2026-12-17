@@ -184,7 +184,7 @@ final class CheckpointReview {
   FinishedTurn finishTurn(Proposal proposal, ProposalController.AgentTurn turn)
       throws IOException, InterruptedException {
     if (proposal.checkpoint().orElseThrow().id() != turn.checkpoint())
-      throw new IllegalStateException("The agent turn's proposal checkpoint changed.");
+      throw new IllegalStateException("The agent turn’s proposal checkpoint changed.");
     if (proposal.hasChanges()) {
       // The first comparison can use a cached compile. The editor must adopt the files
       // before the live engine check can describe what the agent actually saved.

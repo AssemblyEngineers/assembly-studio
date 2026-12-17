@@ -56,7 +56,7 @@ class ToolPanelTest {
   private static final WorkspaceClient.ElementTarget PIECE =
       new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0));
   private static final String UNREACHABLE_LEVEL =
-      "Level -60 can't be reached. Reachable levels: -61 only.";
+      "Level -60 can’t be reached. Reachable levels: -61 only.";
   private static final String CHECKING_LEVEL = "Wait for the level check to finish.";
 
   enum FinishCommand {
@@ -292,7 +292,7 @@ class ToolPanelTest {
         newReach.answer = new LevelRange(-62, -61);
       });
 
-      String refusal = "Level -59 can't be reached. Reachable levels: -62 to -61.";
+      String refusal = "Level -59 can’t be reached. Reachable levels: -62 to -61.";
       var prompt = onEdt(() -> drawingPrompt(ui));
       awaitState(
           () -> refusal.equals(ui.unavailableReason("tools.commit")),

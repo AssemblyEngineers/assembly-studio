@@ -176,7 +176,7 @@ class PlaceCarryTest {
             org.assemblyengine.studio.lsp.DesignState.Facts.empty()
                 .withEngine(org.assemblyengine.studio.lsp.DesignState.Engine.CHECKING));
         assertEquals(
-            "Where ghost is isn't known yet. The engine is still checking the design.",
+            "Where ghost is isn’t known yet. The engine is still checking the design.",
             pane.selectionFramingUnavailable());
         pane.designFacts(org.assemblyengine.studio.lsp.DesignState.Facts.empty());
         assertEquals(

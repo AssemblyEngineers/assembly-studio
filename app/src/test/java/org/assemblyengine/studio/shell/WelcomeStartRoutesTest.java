@@ -214,11 +214,11 @@ final class WelcomeStartRoutesTest {
     SwingUtilities.invokeAndWait(() -> {
       var before = panel.initialFocus();
       panel.showFeedback(
-          "Studio couldn't open the example. You can still open a site or plan folder.");
+          "Studio couldn’t open the example. You can still open a site or plan folder.");
       assertTrue(
           hasLabel(
               panel,
-              "Studio couldn't open the example. You can still open a site or plan folder."));
+              "Studio couldn’t open the example. You can still open a site or plan folder."));
       assertSame(before, panel.initialFocus());
       for (var name : List.of("openSiteFolder", SAMPLE, "openPlanDirectory")) {
         assertTrue(button(panel, name).isEnabled(), name);
@@ -227,7 +227,7 @@ final class WelcomeStartRoutesTest {
       assertFalse(
           hasLabel(
               panel,
-              "Studio couldn't open the example. You can still open a site or plan folder."));
+              "Studio couldn’t open the example. You can still open a site or plan folder."));
     });
   }
 

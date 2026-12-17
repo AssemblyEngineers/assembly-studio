@@ -24,8 +24,8 @@ import org.assemblyengine.studio.ui.StatusBar;
 /// one write at a time and in order, so a slow disk never holds the window.
 public final class SiteMemory {
   private static final String SAVE_PROBLEM = "site.retry-save-view";
-  private static final String VIEW_NOT_SAVED = "Studio couldn't save this site's view settings.";
-  static final String SETTINGS_FOLDER = "Check that you can write to Studio's settings folder.";
+  private static final String VIEW_NOT_SAVED = "Studio couldn’t save this site’s view settings.";
+  static final String SETTINGS_FOLDER = "Check that you can write to Studio’s settings folder.";
 
   @FunctionalInterface
   interface SaveFeedback {

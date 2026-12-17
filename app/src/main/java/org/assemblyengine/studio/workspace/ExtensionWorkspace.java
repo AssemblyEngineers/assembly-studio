@@ -442,11 +442,11 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     if (engine != SolveEngine.READY) return "The engine is not ready.";
     if (solvers == null)
       return pending == PendingCatalog.FAILED
-          ? "Studio couldn't load solve options for " + name + "."
+          ? "Studio couldn’t load solve options for " + name + "."
           : "Loading solve options for " + name + ".";
     return declaresSolver(solvers, element)
         ? control == SolveControl.SOLVE
-            ? "The extension doesn't offer Solve in Studio for " + name + "."
+            ? "The extension doesn’t offer Solve in Studio for " + name + "."
             : "Studio has no solve options for " + name + "."
         : "There is nothing to solve for " + name + " (" + element.kind() + ").";
   }
@@ -613,7 +613,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
           hostSolveStatus(element.name(), standing),
           null,
           null,
-          "The extension's solve controls are unavailable.");
+          "The extension’s solve controls are unavailable.");
     }
     presentation.fallbackSolveState(null, null);
     // Site errors can block an owned solve. They cannot establish ownership.

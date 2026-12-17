@@ -169,7 +169,7 @@ class DrawingRestartTest {
   void aHostSaveThatSucceedsAfterARestartFinishesTheDrawing() throws Exception {
     edt(() -> {
       var save = savingHostDraft();
-      assertNotNull(session.unavailableReason("cancel"), "a save in progress can't be cancelled");
+      assertNotNull(session.unavailableReason("cancel"), "a save in progress can’t be cancelled");
 
       restart();
 

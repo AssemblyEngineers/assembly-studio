@@ -111,7 +111,7 @@ class WorkspaceStartupAndReviewLiveTest {
         () -> {
           states.add(edt(engine::state));
           for (var text : allText())
-            if (text.contains("is updating") || text.contains("Loading the site's components"))
+            if (text.contains("is updating") || text.contains("Loading the site’s components"))
               seen.add(text);
           return edt(engine::state) == LanguageServer.State.READY
               || edt(engine::state) == LanguageServer.State.PAUSED;

@@ -23,7 +23,7 @@ import org.assemblyengine.studio.ui.Ui;
 final class EngineNote extends StudioPanel {
   static final String CHOOSE_ENGINE = "language.choose-engine";
   static final String TEXT =
-      "Without one, Studio can't check designs, preview a local site or fetch a world snapshot."
+      "Without one, Studio can’t check designs, preview a local site or fetch a world snapshot."
           + " Opening a site and the sample still work.";
   private final Prose text = Prose.small(TEXT, "text-secondary");
   private final JButton choose;

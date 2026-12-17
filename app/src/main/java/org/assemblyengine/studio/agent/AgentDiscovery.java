@@ -71,7 +71,7 @@ public final class AgentDiscovery {
       }
       var executable = paths.find(command.getFirst());
       if (executable.isEmpty())
-        return new Missing("Studio couldn't find " + command.getFirst() + ".", INSTALL);
+        return new Missing("Studio couldn’t find " + command.getFirst() + ".", INSTALL);
       var resolved = new ArrayList<>(command);
       resolved.set(0, executable.get().toString());
       return new Found("Agent", executable.get(), resolved);
@@ -102,7 +102,7 @@ public final class AgentDiscovery {
         return new Missing("Node.js was found, but npx was not found on PATH.", INSTALL);
       return new Found("Claude agent", npx.get(), List.of(npx.get().toString(), "-y", ADAPTER));
     } catch (IOException | IllegalArgumentException failure) {
-      return new Missing("Studio couldn't check the Node.js version.", INSTALL, failure.toString());
+      return new Missing("Studio couldn’t check the Node.js version.", INSTALL, failure.toString());
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       return new Missing("Agent discovery was interrupted.", INSTALL);

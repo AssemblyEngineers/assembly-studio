@@ -271,7 +271,7 @@ final class EditorLanguageActions {
             Runnable retry = () -> request(actionId, method, arguments, positional, result);
             if (failure != null) {
               reportRequestProblem(
-                  actionId, "The engine couldn't complete this request.", failure, retry);
+                  actionId, "The engine couldn’t complete this request.", failure, retry);
               return;
             }
             try {
@@ -279,7 +279,7 @@ final class EditorLanguageActions {
             } catch (RuntimeException invalid) {
               if (current())
                 reportRequestProblem(
-                    actionId, "Studio couldn't read the engine's reply.", invalid, retry);
+                    actionId, "Studio couldn’t read the engine’s reply.", invalid, retry);
             }
           }));
     }
@@ -419,7 +419,7 @@ final class EditorLanguageActions {
             String reason;
             if (!request.current()) reason = "The editor has changed. Open the menu again.";
             else if (failure != null)
-              reason = "The engine couldn't check this location. Reopen the menu to retry.";
+              reason = "The engine couldn’t check this location. Reopen the menu to retry.";
             else reason = remember(action, value) ? null : "There is no result at this location.";
             setBlocked(action, item, reason);
           }));

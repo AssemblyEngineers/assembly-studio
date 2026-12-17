@@ -488,7 +488,7 @@ public final class ToolClient {
   /// would make, since a gesture tool may answer with no handles or overlay at all.
   public CompletableFuture<Preview> place(String session, Placement placement, List<Point> points) {
     if (points.size() < placement.min() || points.size() > placement.max())
-      throw new IllegalArgumentException("The number of points is outside this tool's range.");
+      throw new IllegalArgumentException("The number of points is outside this tool’s range.");
     var input =
         switch (placement) {
           case Box box ->

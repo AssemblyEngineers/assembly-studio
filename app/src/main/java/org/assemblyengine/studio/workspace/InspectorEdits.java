@@ -129,7 +129,7 @@ final class InspectorEdits {
     if (closed || !editable.test(request.source())) return changedDesign(request.label());
     if (!request.inputCurrent().getAsBoolean())
       return new Failure(
-          request.label() + " wasn't updated because the value changed during the edit.");
+          request.label() + " wasn’t updated because the value changed during the edit.");
     return null;
   }
 
@@ -253,7 +253,7 @@ final class InspectorEdits {
   }
 
   private static Failure changedDesign(String label) {
-    return new Failure(label + " wasn't updated because the design changed.");
+    return new Failure(label + " wasn’t updated because the design changed.");
   }
 
   private Failure printFailure(Attempt attempt, Throwable failure) {
@@ -294,7 +294,7 @@ final class InspectorEdits {
           " The engine sent more data than Studio could load.";
       case ServeError.Rejected error ->
           switch (error.getMessage()) {
-            case "Invalid value" -> " The engine couldn't use that value.";
+            case "Invalid value" -> " The engine couldn’t use that value.";
             case "Required member" -> " This setting needs a value.";
             default -> "";
           };

@@ -463,7 +463,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private void finishLinks(List<String> ids, IOException failure) {
     ids.forEach(savingLinks::remove);
     if (failure != null && !closed)
-      actions.status("Studio couldn't save the annotation's link. Check the annotations file.");
+      actions.status("Studio couldn’t save the annotation’s link. Check the annotations file.");
   }
 
   void selection(Supplier<Optional<Annotations.Target>> supplier) {
@@ -631,7 +631,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       org.assemblyengine.studio.ui.ProblemDetails.show(
           this,
           "Copy annotation",
-          "Studio couldn't copy the annotation.",
+          "Studio couldn’t copy the annotation.",
           null,
           unavailable.toString(),
           "annotations.copy",
@@ -884,7 +884,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
 
   private static String undoFailure(boolean redo, Throwable failure) {
     if (failure instanceof Annotations.Conflict) return failure.getMessage();
-    return "Studio couldn't "
+    return "Studio couldn’t "
         + (redo ? "redo" : "undo")
         + " the annotation change. Check the annotations file.";
   }
@@ -898,7 +898,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
             org.assemblyengine.studio.ui.ProblemDetails.show(
                 this,
                 title,
-                "Studio couldn't save the annotation change.",
+                "Studio couldn’t save the annotation change.",
                 null,
                 failure.toString(),
                 id,

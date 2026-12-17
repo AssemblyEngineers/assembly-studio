@@ -105,7 +105,7 @@ class NewDesignFileTest {
             + " Choose another folder.",
         refused("receipts/east"));
     assertEquals(
-        "Studio doesn’t make design files in index, which holds the engine's ownership index."
+        "Studio doesn’t make design files in index, which holds the engine’s ownership index."
             + " Choose another folder.",
         refused("index/east"));
   }

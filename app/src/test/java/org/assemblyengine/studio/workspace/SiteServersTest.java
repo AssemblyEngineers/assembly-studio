@@ -191,7 +191,7 @@ class SiteServersTest {
   private static String inSite(Path file) {
     return "The servers file "
         + file
-        + " is in this site's folder."
+        + " is in this site’s folder."
         + RULE
         + " Move it out of the site, then choose it again.";
   }
@@ -240,7 +240,7 @@ class SiteServersTest {
             + through
             + " leads to "
             + inside
-            + ", which is in this site's folder."
+            + ", which is in this site’s folder."
             + RULE
             + " Move "
             + inside
@@ -262,7 +262,7 @@ class SiteServersTest {
         dangling
             + " leads to "
             + target
-            + ", which would be in this site's folder."
+            + ", which would be in this site’s folder."
             + RULE
             + " Choose a place outside the site.",
         ServerFileLocation.refusal(site, dangling, false));
@@ -286,13 +286,13 @@ class SiteServersTest {
     // Not made yet, so there is nothing to move.
     var later = site.resolve("later.json");
     assertEquals(
-        later + " would be in this site's folder." + RULE + " Choose a place outside the site.",
+        later + " would be in this site’s folder." + RULE + " Choose a place outside the site.",
         ServerFileLocation.refusal(site, later, false));
     // A link in the site whose file is elsewhere: the file is not in the site, the link is.
     var link = Files.createSymbolicLink(site.resolve("linked.json"), outside);
     assertEquals(
         link
-            + " is a link in this site's folder to a file elsewhere."
+            + " is a link in this site’s folder to a file elsewhere."
             + RULE
             + " Choose the file itself, by the path it really has.",
         ServerFileLocation.refusal(site, link, false));
@@ -325,14 +325,14 @@ class SiteServersTest {
                 + linked
                 + " leads to "
                 + inside
-                + ", which is in this site's folder."
+                + ", which is in this site’s folder."
                 + RULE
                 + " Move "
                 + inside
                 + " out of the site, then choose it again.",
             missing,
             missing
-                + " would be in this site's folder."
+                + " would be in this site’s folder."
                 + RULE
                 + " Choose a place outside the site.");
     for (var file : List.of(inside, linked, missing)) {
@@ -506,7 +506,7 @@ class SiteServersTest {
         site,
         preferences,
         defaults,
-        "This site's servers file is no longer at " + gone + ".",
+        "This site’s servers file is no longer at " + gone + ".",
         new ServerInputs.Recovery(gone, ServerChoices.Trouble.FILE_GONE));
 
     // With its folder gone too, a new server goes in the file Studio makes by default.
@@ -514,7 +514,7 @@ class SiteServersTest {
     var folderGone = CommandDefaults.load(site, preferences, null, null, null, state);
     assertNull(folderGone.serverChoices().configuration());
     assertEquals(
-        "This site's servers file is no longer at " + gone + ".",
+        "This site’s servers file is no longer at " + gone + ".",
         folderGone.serverChoices().problem().message());
   }
 

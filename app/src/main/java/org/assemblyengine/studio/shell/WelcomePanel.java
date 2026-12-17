@@ -44,7 +44,7 @@ public final class WelcomePanel extends StudioPanel {
   private static final int BRAND_WIDTH = StudioTheme.px("dock-overlay-width");
   private static final int FILTER_THRESHOLD = 4;
   private static final String HISTORY_UNREADABLE =
-      "Studio couldn't read recent sites. Open a site below to continue.";
+      "Studio couldn’t read recent sites. Open a site below to continue.";
 
   private final Consumer<JComponent> focuser;
   private final RecentSiteList recents;

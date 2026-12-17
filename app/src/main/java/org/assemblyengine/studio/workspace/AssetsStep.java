@@ -120,7 +120,7 @@ final class AssetsStep implements WizardStep {
                 .field("Client jar of this game version", FormLayout.inline(client, chooseClient))
                 .full(clientHint)
                 .field(
-                    "Folder of the server's mods, if it has any",
+                    "Folder of the server’s mods, if it has any",
                     FormLayout.inline(mods, chooseMods)),
             command,
             Ui.row(StudioTheme.px("space-8"), run, Box.createHorizontalGlue()));
@@ -146,7 +146,7 @@ final class AssetsStep implements WizardStep {
     chooseMods.addActionListener(e ->
         journey
             .browser
-            .folder(panel, "Choose the server's mods folder", "Use mods folder", parentOf(mods))
+            .folder(panel, "Choose the server’s mods folder", "Use mods folder", parentOf(mods))
             .ifPresent(path -> mods.setText(path.toString())));
     buildNew.addActionListener(e -> openBuildForm());
   }

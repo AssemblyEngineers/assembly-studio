@@ -234,7 +234,7 @@ class ToolSessionTest {
       assertTrue(kept.isEmpty());
       assertNotNull(session.hostDraft(), "The pick stays open to try again");
       assertEquals(
-          "Level -58 can't be reached. Reachable levels: -61 to -59.", session.drawingError());
+          "Level -58 can’t be reached. Reachable levels: -61 to -59.", session.drawingError());
       assertEquals(
           session.drawingError(),
           session.typedHeightError(-58),
@@ -367,7 +367,7 @@ class ToolSessionTest {
 
       assertTrue(kept.isEmpty(), "The default level must not be rounded into range");
       assertEquals(
-          "Level -58.9 can't be reached. Reachable levels: -61 to -59.", session.drawingError());
+          "Level -58.9 can’t be reached. Reachable levels: -61 to -59.", session.drawingError());
       session.addCell(new Point(3, -60, 4));
       assertNull(session.drawingError());
       session.commit();
@@ -425,7 +425,7 @@ class ToolSessionTest {
       assertEquals(Optional.of(restricted), session.levelRange());
       session.commit();
       assertTrue(written.isEmpty());
-      assertEquals("Level 5 can't be reached. Reachable levels: 1 to 4.", session.drawingError());
+      assertEquals("Level 5 can’t be reached. Reachable levels: 1 to 4.", session.drawingError());
       session.addCell(new Point(2, 4, 3));
       session.commit();
       assertEquals(List.of(new MemberValue.IntegerValue(4)), written);

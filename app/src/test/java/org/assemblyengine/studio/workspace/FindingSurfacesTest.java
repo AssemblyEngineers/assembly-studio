@@ -564,7 +564,7 @@ class FindingSurfacesTest {
               && text.getAccessibleContext()
                   .getAccessibleName()
                   .equals(
-                      "The world snapshot is older than Roll back r-2, so Studio can't tell"
+                      "The world snapshot is older than Roll back r-2, so Studio can’t tell"
                           + " whether these cells are in place now."));
       edt(() -> {
         assertFalse(

@@ -252,7 +252,7 @@ final class ElementRenameWorkflow {
             field.getText(),
             EditorElementRename.Source.capture(lsp, site.root(), target.file()));
       } catch (IOException failure) {
-        refusal = "Studio couldn't verify " + target.file() + ". Reopen the file, then try again.";
+        refusal = "Studio couldn’t verify " + target.file() + ". Reopen the file, then try again.";
         refreshDraft();
         return null;
       }
@@ -295,7 +295,7 @@ final class ElementRenameWorkflow {
       if (!declarationOpen(declaration)) {
         finished(
             confirmation,
-            new Refused("Studio couldn't open " + declaration.file() + " to rename " + name + "."));
+            new Refused("Studio couldn’t open " + declaration.file() + " to rename " + name + "."));
         return;
       }
       if (lsp.checkingDesign()) {

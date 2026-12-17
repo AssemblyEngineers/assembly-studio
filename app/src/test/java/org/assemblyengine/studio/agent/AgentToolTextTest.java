@@ -211,13 +211,13 @@ class AgentToolTextTest {
   @Test
   void eachKindOfRequestSaysWhatMattersForIt() {
     assertEquals(
-        "Studio can't check what a command will do. Read it before you allow it.",
+        "Studio can’t check what a command will do. Read it before you allow it.",
         asked(Map.of("kind", "execute", "rawInput", Map.of("command", "ls"))).caution());
     assertTrue(asked(Map.of("kind", "edit")).caution().contains("Review shows changes"));
     assertEquals(
         "What the agent reads is sent to its model.", asked(Map.of("kind", "read")).caution());
     assertEquals(
-        "Studio can't check this. If you allow it, the agent does it with your permissions.",
+        "Studio can’t check this. If you allow it, the agent does it with your permissions.",
         asked(Map.of()).caution());
     for (var kind : List.of("execute", "edit", "read", "search", "fetch"))
       assertFalse(asked(Map.of("kind", kind)).caution().startsWith("Studio cannot"), kind);

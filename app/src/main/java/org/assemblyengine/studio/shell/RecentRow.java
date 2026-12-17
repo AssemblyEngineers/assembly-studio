@@ -196,7 +196,7 @@ final class RecentRow {
               ? null
               : warning("Site not found", "No readable site.ae was found at this location.");
       case UNREACHABLE ->
-          warning("Can't reach this folder", "Can't reach this folder: " + choice.site().path());
+          warning("Can’t reach this folder", "Can’t reach this folder: " + choice.site().path());
     };
   }
 

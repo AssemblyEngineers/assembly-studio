@@ -72,17 +72,17 @@ final class MutationPanel extends DialogScaffold {
 
   // What MutationReview.unread leaves out, in the words the review's details use.
   private static final String LEFT_OUT_FILES =
-      "caches and annotations, engine job files, stores named by their contents such as snapshots, unfinished fetches, the plan's renders, a top-level .git folder, and any plan this command does not apply";
+      "caches and annotations, engine job files, stores named by their contents such as snapshots, unfinished fetches, the plan’s renders, a top-level .git folder, and any plan this command does not apply";
 
   static final String LEFT_OUT =
-      "Studio checked the engine, the servers file and the site's saved files, and checks them again just before the command runs. It leaves out "
+      "Studio checked the engine, the servers file and the site’s saved files, and checks them again just before the command runs. It leaves out "
           + LEFT_OUT_FILES
           + ".";
 
   // A review that reached a limit did not finish, so it cannot say that Studio checked the files.
   // The limit's own message, shown first, names the folder or file where the review stopped.
   static final String LIMIT_LEFT_OUT =
-      "Studio stopped before it had checked all of the site's saved files, so this review cannot run the command. A review already leaves out "
+      "Studio stopped before it had checked all of the site’s saved files, so this review cannot run the command. A review already leaves out "
           + LEFT_OUT_FILES
           + ", so the limit was reached in files it has to check. Move the folder named above out of the site, or the files in it that do not belong to the site, then review the command again.";
 
@@ -1395,7 +1395,7 @@ final class MutationPanel extends DialogScaffold {
               "A later stage is still applied. Choose its receipt or roll back all completed"
                   + " stages.";
           case RECONCILIATION_REQUIRED ->
-              "Earlier receipts or the ownership index need repair. Inspect the site's records"
+              "Earlier receipts or the ownership index need repair. Inspect the site’s records"
                   + " before reviewing another world command. Studio has not repaired them.";
           case INVALID_INPUT -> "Check the paths, server name, and full plan or receipt ID.";
           default -> general;
@@ -1731,7 +1731,7 @@ final class MutationPanel extends DialogScaffold {
     commandBlock.show(CommandConfirmation.commands(java.util.List.of(review.invocation())));
     setDetails(
         (history.selectionEvicted() ? history.evictionNotice() + "\n\n" : "")
-            + "Saved command result. This does not prove the world's current state.\n"
+            + "Saved command result. This does not prove the world’s current state.\n"
             + status
             + "\n\nCommand:\n"
             + review.invocation().preview()
@@ -2001,7 +2001,7 @@ final class MutationPanel extends DialogScaffold {
         });
     if (notStarted) return text.toString();
     return text.append(
-            "\nThese process reports do not prove the current world or receipt state. Inspect the site's receipts and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
+            "\nThese process reports do not prove the current world or receipt state. Inspect the site’s receipts and fetch a world snapshot to check them. If the command may still be running, check and stop it and its child processes before trying again.")
         .toString();
   }
 

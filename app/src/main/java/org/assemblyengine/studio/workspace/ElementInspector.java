@@ -104,7 +104,7 @@ import org.assemblyengine.studio.workspace.InspectorEdits.Request;
 /// that leaves the design is reported where it was, never exchanged for another.
 final class ElementInspector extends ToolWindow {
   private static final String OUTDATED_SETTINGS =
-      "These settings can't be edited until the design errors are fixed.";
+      "These settings can’t be edited until the design errors are fixed.";
   private static final String RETRY_SETTINGS = "inspector.retry-settings";
   private static final String RETRY_EDIT = "inspector.retry-edit";
   private static final String RECOVER_SETTING = "inspector.recover-setting";
@@ -1029,7 +1029,7 @@ final class ElementInspector extends ToolWindow {
     holdProblem.setVisible(holding.missing());
     if (holding.missing()) {
       holdProblem.setText(
-          "Studio can't find "
+          "Studio can’t find "
               + element
               + " in the design. It may have been renamed or removed."
               + " Follow the selection to show another element.");
@@ -1462,7 +1462,7 @@ final class ElementInspector extends ToolWindow {
           read,
           loadProblem(
               failure,
-              "Studio couldn't load the settings for " + read.declaration().element().name() + ".",
+              "Studio couldn’t load the settings for " + read.declaration().element().name() + ".",
               () -> retryMembers(read)));
       return;
     }
@@ -1863,7 +1863,7 @@ final class ElementInspector extends ToolWindow {
   static String readOnlyReason(Diagnostic blocking) {
     return blocking != null
         ? OUTDATED_SETTINGS
-        : "These settings are from an earlier version of the design and can't be edited yet.";
+        : "These settings are from an earlier version of the design and can’t be edited yet.";
   }
 
   static Diagnostic blockingFinding(LanguageServer lsp, Retained retained) {
@@ -2052,7 +2052,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   static String lockedReason(String path) {
-    return displayPath(path) + " is in a locked library and can't be edited here.";
+    return displayPath(path) + " is in a locked library and can’t be edited here.";
   }
 
   private static JComponent formContent(JComponent form) {

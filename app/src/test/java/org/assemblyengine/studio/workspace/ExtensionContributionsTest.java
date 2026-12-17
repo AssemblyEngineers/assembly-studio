@@ -63,7 +63,7 @@ class ExtensionContributionsTest {
   private static final Path PIECE = Path.of("piece.ae");
   private static final String NO_OPTIONS = "Studio has no solve options for sample.";
   private static final String NO_STUDIO_SOLVE =
-      "The extension doesn't offer Solve in Studio for sample.";
+      "The extension doesn’t offer Solve in Studio for sample.";
   private static final String ELEMENT_LOADING =
       "Loading sample. Solve is offered when it has loaded.";
   private static final LanguageServer.Element SAMPLE =
@@ -256,7 +256,7 @@ class ExtensionContributionsTest {
         "The engine is starting.",
         missingSolveReason(STARTING, SAMPLE.name(), SAMPLE, null, FAILED, OPTIONS));
     assertEquals(
-        "Studio couldn't load solve options for sample.",
+        "Studio couldn’t load solve options for sample.",
         missingSolveReason(READY, SAMPLE.name(), SAMPLE, null, FAILED, OPTIONS));
     assertEquals(
         ELEMENT_LOADING,

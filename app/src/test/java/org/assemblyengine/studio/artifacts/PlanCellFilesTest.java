@@ -156,7 +156,7 @@ class PlanCellFilesTest {
     var result = PlanCellFiles.read(plan);
 
     assertEquals(PlanCellFiles.Status.UNAVAILABLE, result.status());
-    assertTrue(result.cells().isEmpty(), "no partial cells are offered as the plan's");
+    assertTrue(result.cells().isEmpty(), "no partial cells are offered as the plan’s");
   }
 
   @Test

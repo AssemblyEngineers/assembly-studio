@@ -107,7 +107,7 @@ public final class SolverAcceptance {
       throw invalid;
     } catch (IOException failure) {
       throw new IOException(
-          "Studio cannot open " + LOCK + ". Check the file's permissions.", failure);
+          "Studio cannot open " + LOCK + ". Check the file’s permissions.", failure);
     }
   }
 
@@ -142,7 +142,7 @@ public final class SolverAcceptance {
     DESIGN_MODIFIED("The saved design file changed."),
     BUFFER_MODIFIED("The open design differs from the saved file. Save your changes."),
     DESTINATION_MODIFIED("The earlier result was added, removed or changed."),
-    STORE_MODIFIED("The solver's saved files changed or could not be read."),
+    STORE_MODIFIED("The solver’s saved files changed or could not be read."),
     GUARD_MISMATCH("The saved files and the solve result came from different designs or solves."),
     STAGED_MODIFIED("A proposed file is missing or changed.");
 
@@ -521,7 +521,7 @@ public final class SolverAcceptance {
     require(
         sizes.size() <= 1024
             && sizes.values().stream().mapToLong(Long::longValue).sum() <= MAX_TOTAL,
-        "The solver's saved files exceed the store limit.");
+        "The solver’s saved files exceed the store limit.");
   }
 
   /// Directory markers participate in the fingerprint, but not in the file count or byte budget.
@@ -567,7 +567,7 @@ public final class SolverAcceptance {
         if (attributes.isDirectory()) {
           require(
               prefix.isEmpty() && SolverOffer.ELEMENT.matcher(name).matches(),
-              "Invalid folder in the solver's saved files: " + path);
+              "Invalid folder in the solver’s saved files: " + path);
           snapshot.hashes().put(name + "/", null);
           total = captureEntries(path, name + "/", snapshot, total);
         } else {
@@ -575,7 +575,7 @@ public final class SolverAcceptance {
               attributes.isRegularFile()
                   && SolverOffer.validName(name)
                   && snapshot.sizes().size() < 1024,
-              "The solver's saved files have invalid names or exceed the store limit: " + path);
+              "The solver’s saved files have invalid names or exceed the store limit: " + path);
           long remaining = Math.min(MAX_FILE, MAX_TOTAL - total);
           var copy =
               Check.STORE_MODIFIED.reading(path, false, () -> disk.copy(path, null, remaining));

@@ -242,7 +242,7 @@ class KitEditorTest {
       });
       assertEquals(
           Optional.of(
-              "The extension wrote a kit that doesn't read back as painted. Nothing saved."),
+              "The extension wrote a kit that doesn’t read back as painted. Nothing saved."),
           saved.get().get(10, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed(), "the paint stays"));
       assertEquals(before, Files.readString(file), "nothing written");
@@ -380,7 +380,7 @@ class KitEditorTest {
                 }));
       });
 
-      var failure = Optional.of("Studio couldn't reload " + KIT + " from disk.");
+      var failure = Optional.of("Studio couldn’t reload " + KIT + " from disk.");
       assertEquals(failure, saved.get().get(10, TimeUnit.SECONDS));
       assertEquals(failure, unload.get().get(10, TimeUnit.SECONDS));
       assertEquals(theirs, Files.readString(file));

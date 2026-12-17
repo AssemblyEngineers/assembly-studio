@@ -161,7 +161,7 @@ class WorkspaceDesignStatusLiveTest {
   }
 
   private enum CatalogOutcome {
-    FAILED("Needs solve. Studio couldn't load solve options for grade.", null),
+    FAILED("Needs solve. Studio couldn’t load solve options for grade.", null),
     NO_SOLVER("Needs solve. The engine offers no solver for grade.", null),
     CURRENT("Needs solve", "extension.earthworks.action.solve");
 

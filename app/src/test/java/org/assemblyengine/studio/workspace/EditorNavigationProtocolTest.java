@@ -270,7 +270,7 @@ class EditorNavigationProtocolTest {
       assertFalse(editor.hasTab(TARGET));
       assertTrue(result.isDone(), "the rename is waiting for the open result");
     });
-    assertTrue(result.get(5, TimeUnit.SECONDS).message().contains("couldn't open target.ae"));
+    assertTrue(result.get(5, TimeUnit.SECONDS).message().contains("couldn’t open target.ae"));
     assertEquals(DESIGN, Files.readString(root.resolve(TARGET)));
   }
 
@@ -389,7 +389,7 @@ class EditorNavigationProtocolTest {
     SwingUtilities.invokeAndWait(() -> editor.restore(saved, () -> done.complete(editor.places())));
     SwingUtilities.invokeAndWait(delivery());
     var failure = delivery.failure.get(5, TimeUnit.SECONDS);
-    assertEquals("Studio couldn't open target.ae.", failure.headline());
+    assertEquals("Studio couldn’t open target.ae.", failure.headline());
     onEdt(() -> {
       assertFalse(done.isDone());
       assertFalse(editor.restoring());

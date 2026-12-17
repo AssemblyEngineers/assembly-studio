@@ -86,7 +86,7 @@ class InspectorHoldTest {
       var problem = find(inspector, "inspectorHoldProblem");
       assertTrue(problem.isVisible());
       assertTrue(
-          ((JTextComponent) problem).getText().startsWith("Studio can't find grade in the design."),
+          ((JTextComponent) problem).getText().startsWith("Studio can’t find grade in the design."),
           ((JTextComponent) problem).getText());
       elements.add(GRADE);
       inspector.refresh();
@@ -121,7 +121,7 @@ class InspectorHoldTest {
       elements.remove(GRADE);
       inspector.refresh();
       assertEquals(
-          "Studio can't find grade in the design. It may have been renamed or removed."
+          "Studio can’t find grade in the design. It may have been renamed or removed."
               + " Follow the selection to show another element.",
           ((JTextComponent) find(inspector, "inspectorHoldProblem")).getText());
       assertTrue(((InspectorHold.Holding) inspector.holdState()).missing());

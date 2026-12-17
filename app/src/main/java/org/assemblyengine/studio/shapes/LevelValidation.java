@@ -10,7 +10,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 /// One reachable range and refusal for numeric fields, surface picks and drawing defaults.
 public final class LevelValidation {
   public static final String UNCHECKED =
-      "Reachable levels couldn't be checked; Solve will confirm it.";
+      "Reachable levels couldn’t be checked; Solve will confirm it.";
 
   private LevelValidation() {}
 
@@ -63,7 +63,7 @@ public final class LevelValidation {
   private static String unreachable(String level, ReachableLevels reach) {
     return "Level "
         + level
-        + " can't be reached. "
+        + " can’t be reached. "
         + text(reach)
         + (reach instanceof LevelRange ? "." : "");
   }

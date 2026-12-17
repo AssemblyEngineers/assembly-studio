@@ -32,7 +32,7 @@ class TrustDialogTest {
         assertEquals(DialogScaffold.Width.COMPACT.pixels(), scaffold.getWidth());
         var intro = scaffold.introText();
         assertNotNull(intro);
-        assertTrue(intro.getText().contains("can run code from this site's extensions"));
+        assertTrue(intro.getText().contains("can run code from this site’s extensions"));
         assertTrue(intro.getText().contains("you’ve already approved"));
         assertTrue(
             intro.getHeight() >= intro.getPreferredSize().height,

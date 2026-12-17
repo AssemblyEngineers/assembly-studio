@@ -234,7 +234,7 @@ final class SiteSettingsPage extends StudioPanel {
               ? null
               : loadProblem(
                   failure,
-                  "Studio couldn't load site settings.",
+                  "Studio couldn’t load site settings.",
                   () -> request(ReadState.capture(lsp, requested.trusted()), true));
       presentationChanged();
     } else {
@@ -425,12 +425,12 @@ final class SiteSettingsPage extends StudioPanel {
     if (group.block().isPresent() || group.supportsCreation()) return Access.EDITABLE;
     return navigation.hasSettingsFile().getAsBoolean()
         ? new Access(
-            "Add these site settings in settings.ae. This engine can't add them from the Inspector.",
+            "Add these site settings in settings.ae. This engine can’t add them from the Inspector.",
             null,
             null,
             navigation.openSettingsFile())
         : new Access(
-            "Create settings.ae before adding these site settings. This engine can't add them from the Inspector.");
+            "Create settings.ae before adding these site settings. This engine can’t add them from the Inspector.");
   }
 
   private void clearReply() {

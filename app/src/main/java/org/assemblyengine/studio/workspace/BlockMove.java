@@ -85,12 +85,12 @@ final class BlockMove {
       String why =
           switch (stop) {
             case SaveStop.ChangedOnDisk _ ->
-                "Studio couldn't save " + destination + " because it changed on disk";
+                "Studio couldn’t save " + destination + " because it changed on disk";
             case SaveStop.TabChanged _ ->
-                "Studio didn't save " + destination + " because its tab changed";
-            case SaveStop.Failed failed -> "Studio couldn't save " + destination + cause(failed);
+                "Studio didn’t save " + destination + " because its tab changed";
+            case SaveStop.Failed failed -> "Studio couldn’t save " + destination + cause(failed);
             case SaveStop.NotStarted _, SaveStop.DestinationLost _ ->
-                "Studio couldn't save " + destination + " yet";
+                "Studio couldn’t save " + destination + " yet";
           };
       String next =
           switch (stop) {
@@ -120,7 +120,7 @@ final class BlockMove {
     String sourceKept() {
       String source = SitePath.slashed(from);
       return SitePath.slashed(to)
-          + " now has the block, but Studio couldn't take it out of "
+          + " now has the block, but Studio couldn’t take it out of "
           + source
           + " and left that file as it is. Check "
           + source
@@ -134,7 +134,7 @@ final class BlockMove {
       return switch (stop) {
         case SaveStop.ChangedOnDisk _ ->
             destination
-                + " now has the block. Studio couldn't save "
+                + " now has the block. Studio couldn’t save "
                 + source
                 + " because it changed on disk, so "
                 + source
@@ -145,7 +145,7 @@ final class BlockMove {
                 + " with the disk version before you save it.";
         case SaveStop.Failed failed ->
             destination
-                + " now has the block. Studio couldn't save "
+                + " now has the block. Studio couldn’t save "
                 + source
                 + cause(failed)
                 + stillThere
@@ -155,7 +155,7 @@ final class BlockMove {
                 + " to finish the move.";
         case SaveStop.NotStarted _ ->
             destination
-                + " now has the block. Studio couldn't save "
+                + " now has the block. Studio couldn’t save "
                 + source
                 + " yet"
                 + stillThere
@@ -165,7 +165,7 @@ final class BlockMove {
                 + " to finish the move.";
         case SaveStop.TabChanged _ ->
             destination
-                + " now has the block. Studio didn't save "
+                + " now has the block. Studio didn’t save "
                 + source
                 + " because its tab changed"
                 + stillThere
@@ -175,7 +175,7 @@ final class BlockMove {
         case SaveStop.DestinationLost _ ->
             destination
                 + " changed on disk after Studio saved the block there, and it no longer has the"
-                + " block, so Studio didn't save "
+                + " block, so Studio didn’t save "
                 + source
                 + ". "
                 + source
@@ -232,9 +232,9 @@ final class BlockMove {
     if (stale || !current.contains(finding))
       return "The finding changed before the move. Wait for the check to finish, then try again.";
     var type = blockType(finding);
-    if (type == null) return "Studio couldn't tell which block the finding is about.";
+    if (type == null) return "Studio couldn’t tell which block the finding is about.";
     if (at(text, finding.line(), type) == null)
-      return "Studio couldn't find where the " + type + " block on that line ends.";
+      return "Studio couldn’t find where the " + type + " block on that line ends.";
     return null;
   }
 

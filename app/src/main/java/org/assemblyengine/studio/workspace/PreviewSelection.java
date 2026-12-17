@@ -71,7 +71,7 @@ final class PreviewSelection {
   private String unavailableReason() {
     if (planSelected()) {
       if (!preview.isPlan(plans.selectedPlanId())) return null;
-      if (!preview.isPlanAvailable()) return "Studio couldn't show this plan's cells.";
+      if (!preview.isPlanAvailable()) return "Studio couldn’t show this plan’s cells.";
       if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
       return previewShowing() && inPlanMode() ? "The plan is already in the preview." : null;
     }

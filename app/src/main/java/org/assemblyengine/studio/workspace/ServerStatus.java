@@ -211,7 +211,7 @@ final class ServerStatus {
               state.label,
               icon("warning", state.token),
               prose(
-                  "The engine can run code from this site's extensions. Start it only if you trust "
+                  "The engine can run code from this site’s extensions. Start it only if you trust "
                       + siteName
                       + "."),
               foot(

@@ -60,12 +60,12 @@ final class EditTransaction {
           }
         }
         var message =
-            (forward ? "Studio couldn't apply the edit to " : "Studio couldn't undo the edit to ")
+            (forward ? "Studio couldn’t apply the edit to " : "Studio couldn’t undo the edit to ")
                 + step.name()
                 + ".";
         if (!stuck.isEmpty())
           message +=
-              " Studio couldn't restore "
+              " Studio couldn’t restore "
                   + String.join(", ", stuck)
                   + ". Check those files before trying again.";
         else

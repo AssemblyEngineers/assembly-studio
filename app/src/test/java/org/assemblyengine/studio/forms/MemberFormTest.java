@@ -697,13 +697,13 @@ class MemberFormTest {
         answer.set(null);
         level.setText("-59");
         level.postActionEvent();
-        assertEquals("Level -59 can't be reached. Reachable levels: -61 only.", refusal.getText());
+        assertEquals("Level -59 can’t be reached. Reachable levels: -61 only.", refusal.getText());
         reads.set(0);
         answer.set(new Contributions.LevelRange(-62, -60));
         form.refreshDrawingAvailability();
         assertEquals(1, reads.get());
         assertEquals(
-            "Level -59 can't be reached. Reachable levels: -62 to -60.", refusal.getText());
+            "Level -59 can’t be reached. Reachable levels: -62 to -60.", refusal.getText());
         assertEquals("error", level.getClientProperty("JComponent.outline"));
         assertFalse(level.getAccessibleContext().getAccessibleDescription().contains("-61 only"));
 
@@ -720,7 +720,7 @@ class MemberFormTest {
         level.setText("-58");
         level.postActionEvent();
         assertEquals(
-            "Level -58 can't be reached. Reachable levels: -62 to -59.", refusal.getText());
+            "Level -58 can’t be reached. Reachable levels: -62 to -59.", refusal.getText());
       } finally {
         form.dispose();
       }
@@ -771,7 +771,7 @@ class MemberFormTest {
         var refusal = named(form, "refusal-level", JTextComponent.class);
         level.setText("6/4");
         level.postActionEvent();
-        assertEquals("Level 6/4 can't be reached. Reachable levels: 0 to 1.", refusal.getText());
+        assertEquals("Level 6/4 can’t be reached. Reachable levels: 0 to 1.", refusal.getText());
 
         answer.set(new Contributions.LevelRange(0, 2));
         form.refreshDrawingAvailability();
@@ -781,7 +781,7 @@ class MemberFormTest {
 
         answer.set(new Contributions.LevelRange(0, 1));
         level.postActionEvent();
-        assertEquals("Level 6/4 can't be reached. Reachable levels: 0 to 1.", refusal.getText());
+        assertEquals("Level 6/4 can’t be reached. Reachable levels: 0 to 1.", refusal.getText());
         assertTrue(sent.isEmpty());
 
         answer.set(new Contributions.UncheckedLevel("Solve to check the level."));

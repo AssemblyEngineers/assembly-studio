@@ -389,7 +389,7 @@ public final class DemoLanguageServer implements LanguageServer {
               reload.from().equals(reload.to()) ? "" : " (replacing " + reload.from() + ")";
           return "The "
               + kind.name()
-              + " kind's members appear when "
+              + " kind’s members appear when "
               + reload.id()
               + " "
               + reload.to()

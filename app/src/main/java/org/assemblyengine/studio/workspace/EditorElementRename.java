@@ -200,7 +200,7 @@ final class EditorElementRename {
       var declaration = request.declaration();
       refuse(
           request.original().source().current(lsp)
-              ? "Studio couldn't open "
+              ? "Studio couldn’t open "
                   + declaration.file()
                   + " to rename "
                   + declaration.element().name()
@@ -294,7 +294,7 @@ final class EditorElementRename {
       if (!edit.files().contains(file)) continue;
       if (!edit.expected(file, redo).equals(tab.buffer.liveText()) || tab.buffer.dirty()) {
         done.accept(
-            "Studio can't "
+            "Studio can’t "
                 + (redo ? "redo" : "undo")
                 + " Rename "
                 + edit.oldName()
@@ -381,7 +381,7 @@ final class EditorElementRename {
     if (!known || failure.getCause() != null || failure.getSuppressed().length > 0)
       failure.printStackTrace(new PrintWriter(details));
     return new Refused(
-        known ? failure.getMessage() : "Studio couldn't rename the element.",
+        known ? failure.getMessage() : "Studio couldn’t rename the element.",
         details.getBuffer().isEmpty() ? null : details.toString(),
         failure instanceof ElementRename.Refusal refusal ? refusal.command() : null);
   }

@@ -81,7 +81,7 @@ class MoveBlockPartialSaveTest {
     beforeWriting(DESTINATION, () -> Files.writeString(root.resolve(DESTINATION), OUTSIDE));
 
     assertEquals(
-        "The block is still in site.ae. Studio couldn't save platform.ae because it changed on"
+        "The block is still in site.ae. Studio couldn’t save platform.ae because it changed on"
             + " disk, so the copy of the block is only in its tab. Compare platform.ae with the"
             + " disk version and save it, then move the block again.",
         partial(move()));
@@ -121,7 +121,7 @@ class MoveBlockPartialSaveTest {
     beforeWriting(SOURCE, () -> Files.writeString(root.resolve(SOURCE), OUTSIDE));
 
     assertEquals(
-        "platform.ae now has the block. Studio couldn't save site.ae because it changed on disk,"
+        "platform.ae now has the block. Studio couldn’t save site.ae because it changed on disk,"
             + " so site.ae on disk is as the other program left it. Its tab shows site.ae without"
             + " the block. Compare site.ae with the disk version before you save it.",
         partial(move()));
@@ -139,7 +139,7 @@ class MoveBlockPartialSaveTest {
     SwingUtilities.invokeAndWait(destinationSaved);
 
     assertEquals(
-        "platform.ae now has the block, but Studio couldn't take it out of site.ae and left that"
+        "platform.ae now has the block, but Studio couldn’t take it out of site.ae and left that"
             + " file as it is. Check site.ae: if it still has the block, move the block again to"
             + " take it out.",
         partial(outcome));
@@ -152,7 +152,7 @@ class MoveBlockPartialSaveTest {
     failWriting(DESTINATION);
 
     assertEquals(
-        "The block is still in site.ae. Studio couldn't save platform.ae (Disk full), so the copy"
+        "The block is still in site.ae. Studio couldn’t save platform.ae (Disk full), so the copy"
             + " of the block is only in its tab. Save platform.ae, then move the block again.",
         partial(move()));
     assertFiles(ORIGINAL, TARGET);
@@ -164,7 +164,7 @@ class MoveBlockPartialSaveTest {
     failWriting(SOURCE);
 
     assertEquals(
-        "platform.ae now has the block. Studio couldn't save site.ae (Disk full), so site.ae on"
+        "platform.ae now has the block. Studio couldn’t save site.ae (Disk full), so site.ae on"
             + " disk still has its copy. Its tab shows site.ae without the block. Save site.ae to"
             + " finish the move.",
         partial(move()));
@@ -181,7 +181,7 @@ class MoveBlockPartialSaveTest {
     failWriting(DESTINATION);
 
     assertEquals(
-        "The block is still in site.ae. Studio couldn't save platform.ae (Disk full), so the copy"
+        "The block is still in site.ae. Studio couldn’t save platform.ae (Disk full), so the copy"
             + " of the block is only in its tab. Save platform.ae, then move the block again.",
         partial(move()));
     assertFiles(ORIGINAL, TARGET);

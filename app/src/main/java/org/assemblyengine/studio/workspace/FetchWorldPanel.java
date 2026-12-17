@@ -213,7 +213,7 @@ final class FetchWorldPanel extends LocalCommandPanel {
     var width = coordinateValue(countX, countXHint, true);
     var depth = coordinateValue(countZ, countZHint, true);
     boolean noDimension = dimension.getText().isBlank();
-    inputHint(dimensionHint, dimension, noDimension ? "Enter the world's dimension." : null, false);
+    inputHint(dimensionHint, dimension, noDimension ? "Enter the world’s dimension." : null, false);
     var regionProblems =
         x == null || z == null || width == null || depth == null
             ? List.<String>of()

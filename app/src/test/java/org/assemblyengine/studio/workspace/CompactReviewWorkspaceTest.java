@@ -72,7 +72,7 @@ class CompactReviewWorkspaceTest {
     var turn = onEdt(proposals::prepareAgentTurn).get(20, TimeUnit.SECONDS);
     for (var note : notes) Files.writeString(note, "After\n".repeat(20));
     onEdt(() -> proposals.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-    awaitState(() -> proposals.review() != null, "the agent's component store comparison");
+    awaitState(() -> proposals.review() != null, "the agent’s component store comparison");
     openCompactFiles(root);
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(proposals.pane().showingAgent());

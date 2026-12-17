@@ -238,7 +238,7 @@ class EnginePageTest {
   void aChoiceThatCannotBeSavedExplainsWhyChoosingIsOff() throws Exception {
     onEdt(() -> {
       var context = new Context();
-      context.unavailable = "Studio can't save an engine choice without its settings folder.";
+      context.unavailable = "Studio can’t save an engine choice without its settings folder.";
       var page = open(new Choice(null), context);
       var choose = named(page, "engineSettingsChoose", JButton.class);
       assertFalse(choose.isEnabled());

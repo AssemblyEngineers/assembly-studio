@@ -602,7 +602,7 @@ class ChangedOnDiskRealWorkspaceTest {
       assertTrue(
           edt(note::getText).startsWith("You changed grade.ae while the agent was working."));
       followDisk(view);
-      assertNull(edt(() -> diskBanner(view)), "Review alone reports the agent's write");
+      assertNull(edt(() -> diskBanner(view)), "Review alone reports the agent’s write");
       assertEquals(ownEdits, edt(() -> source(view).getText()));
       assertEquals(savedByAgent, Files.readString(grade));
     } finally {

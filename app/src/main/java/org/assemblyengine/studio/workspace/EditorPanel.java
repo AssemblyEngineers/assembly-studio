@@ -1442,7 +1442,7 @@ final class EditorPanel extends ToolWindow {
       } catch (IOException refused) {
         blocker = "Undo " + name + ": " + refused.getMessage();
       } catch (RuntimeException failed) {
-        blocker = "Studio couldn't check the files for Undo " + name + ". Nothing changed.";
+        blocker = "Studio couldn’t check the files for Undo " + name + ". Nothing changed.";
       }
       var reason = blocker;
       deliver.accept(
@@ -1536,7 +1536,7 @@ final class EditorPanel extends ToolWindow {
     if (disposed || isBusy() || drawingEdit != group) {
       done.accept(
           new WorkspaceEditApplier.Refused(
-              "Studio couldn't apply the edit while the editor was busy."));
+              "Studio couldn’t apply the edit while the editor was busy."));
       return;
     }
     fileQueue.submit(deliver -> {
@@ -1546,7 +1546,7 @@ final class EditorPanel extends ToolWindow {
       } catch (RuntimeException e) {
         outcome =
             new WorkspaceEditApplier.Refused(
-                "Studio couldn't apply the design edit.", e.toString());
+                "Studio couldn’t apply the design edit.", e.toString());
       }
       var result = outcome;
       deliver.accept(
@@ -1688,7 +1688,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Why no Move block can start now, or null.
   String moveBlocked() {
-    if (site.isDemo()) return "A recorded site's files are not changed.";
+    if (site.isDemo()) return "A recorded site’s files are not changed.";
     if (disposed || disposeRequested) return "This site is closed.";
     if (isBusy() || drawingEdit != null || designHistory.replaying())
       return "Wait for the current file operation.";
@@ -1752,7 +1752,7 @@ final class EditorPanel extends ToolWindow {
           var version = buffer.version();
           if (version.isEmpty())
             throw new IllegalStateException(
-                "The engine hasn't checked the latest version of " + file + ".");
+                "The engine hasn’t checked the latest version of " + file + ".");
           return new EditBuffer(buffer.text(), version.getAsLong());
         });
   }
@@ -2119,7 +2119,7 @@ final class EditorPanel extends ToolWindow {
       if (tab == null) continue;
       if (dirty(tab) && !designHistory.retainVisibleReplayDraft(tab.editor, redo)) {
         done.accept(
-            "Studio can't "
+            "Studio can’t "
                 + (redo ? "redo" : "undo")
                 + " "
                 + ProposalHistory.title(decision)
@@ -2848,7 +2848,7 @@ final class EditorPanel extends ToolWindow {
     if (!request.needsAvailableEditor()) {
       var failure =
           new EditorOpenDelivery.Failure(
-              "Studio couldn't open " + request.destination().file() + ".",
+              "Studio couldn’t open " + request.destination().file() + ".",
               openFailureReason(error),
               error.toString(),
               () -> retryLocation(attempt));
@@ -3197,7 +3197,7 @@ final class EditorPanel extends ToolWindow {
         || error.getCause() instanceof java.nio.file.NoSuchFileException)
       return "The file or its folder is missing.";
     if (error instanceof java.nio.file.AccessDeniedException)
-      return "Studio doesn't have permission to read the file.";
+      return "Studio doesn’t have permission to read the file.";
     if (error.getCause() instanceof java.nio.charset.CharacterCodingException)
       return "Save the file as UTF-8 before opening it.";
     return null;

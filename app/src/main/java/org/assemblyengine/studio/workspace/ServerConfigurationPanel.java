@@ -796,7 +796,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
     } else if (!selectedPath.equals(loadedPath) || !offered(server)) {
       status.setText(
           isDefault
-              + " This site's server is unchanged, because "
+              + " This site’s server is unchanged, because "
               + name
               + " does not list it. Choose Add site to use it here.");
     } else {
@@ -816,17 +816,17 @@ final class ServerConfigurationPanel extends DialogScaffold {
               + " Server readiness is not checked.";
       case IN_SITE ->
           isDefault
-              + " This site's server is unchanged, because "
+              + " This site’s server is unchanged, because "
               + selectedPath
-              + " is in this site's folder. A servers file holds keys and must"
+              + " is in this site’s folder. A servers file holds keys and must"
               + " not be in a site folder.";
       case NOT_KEPT ->
           isDefault
-              + " This site's server is unchanged, because Studio's"
+              + " This site’s server is unchanged, because Studio’s"
               + " preferences are unavailable.";
       case NOT_CHECKED ->
           isDefault
-              + " This site's server is unchanged, because Studio could not"
+              + " This site’s server is unchanged, because Studio could not"
               + " check where "
               + selectedPath
               + " is. Choose Use this server to try again.";

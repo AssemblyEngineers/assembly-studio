@@ -271,7 +271,7 @@ final class WelcomePanelTest {
     panel.recentsReady().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       var row = rows(panel).getFirst();
-      assertTrue(hasLabel(row, "Can't reach this folder"));
+      assertTrue(hasLabel(row, "Can’t reach this folder"));
       assertNull(named(row, JButton.class, "openRecentSite"));
       assertTrue(button(row, "locateRecentSite").isEnabled());
       var retry = button(row, "retryRecentSite");
@@ -343,14 +343,14 @@ final class WelcomePanelTest {
       var route = open.getParent();
       panel.recentsTimedOut();
       assertTrue(
-          hasLabel(panel, "Studio couldn't read recent sites. Open a site below to continue."));
+          hasLabel(panel, "Studio couldn’t read recent sites. Open a site below to continue."));
       assertSame(route, open.getParent(), "the button the message points to stays where it was");
       open.doClick();
       assertEquals(List.of("file.open-site"), actions.ran);
       panel.updateRecents(List.of(new RecentSite(present, OPENED, false)));
       assertSame(route, open.getParent());
       assertFalse(
-          hasLabel(panel, "Studio couldn't read recent sites. Open a site below to continue."));
+          hasLabel(panel, "Studio couldn’t read recent sites. Open a site below to continue."));
     });
     holder.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
   }

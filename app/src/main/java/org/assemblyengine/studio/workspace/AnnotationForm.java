@@ -169,7 +169,7 @@ final class AnnotationForm {
     failureDetails.add(
         Ui.column(
             StudioTheme.px("space-4"),
-            Prose.small("Studio couldn't save the annotation.", "danger-text"),
+            Prose.small("Studio couldn’t save the annotation.", "danger-text"),
             ProblemDetails.disclosure("annotationSaveDetails", failure.toString())));
     failureDetails.setVisible(true);
     scaffold.fit();

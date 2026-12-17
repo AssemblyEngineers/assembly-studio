@@ -160,7 +160,7 @@ public final class MutationOutcome {
               "Studio could not confirm that the command had stopped when it collected the result. If it is still running, stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
           case STARTUP_FAILURE -> "Process startup did not complete; outcome is unknown.";
           case REPORTED_SUCCESS ->
-              "The engine reported completion. This report does not prove the world's current state. Fetch a world snapshot and check the receipt.";
+              "The engine reported completion. This report does not prove the world’s current state. Fetch a world snapshot and check the receipt.";
           case REPORTED_REFUSAL ->
               "The engine reported a refusal. This report cannot prove that nothing changed in the world. Inspect the receipt before trying again.";
           case REPORTED_FAULT ->

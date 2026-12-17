@@ -113,7 +113,7 @@ public final class RenderImage {
       bytes = input.readNBytes(MAX_BYTES + 1);
     }
     if (bytes.length > MAX_BYTES)
-      return result(Status.REFUSED, "Render image exceeds Studio's byte limit");
+      return result(Status.REFUSED, "Render image exceeds Studio’s byte limit");
     try {
       var image = RenderPng.decode(bytes, imageHash);
       return new Result(

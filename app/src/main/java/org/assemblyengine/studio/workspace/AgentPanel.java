@@ -109,16 +109,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   /// Said when the agent can't start because its commands can't run in a sandbox.
   static final String NO_SANDBOX =
-      "The agent didn't start, because its commands can't run in a sandbox on this computer, and"
-          + " Studio doesn't run the agent without one. On Linux, install bubblewrap and socat,"
+      "The agent didn’t start, because its commands can’t run in a sandbox on this computer, and"
+          + " Studio doesn’t run the agent without one. On Linux, install bubblewrap and socat,"
           + " then connect again. On macOS the sandbox is part of the system: the details say what"
           + " stopped it.";
 
   /// Said under a request whose only way to allow is for good. Studio never grants that, since it
   /// would write a rule into the site for every later session.
   static final String ENGINE_SHUT =
-      "The engine's folder also holds your home folder or Studio's settings, so the agent's"
-          + " commands can't read it. The agent asks before each engine command, and the command"
+      "The engine’s folder also holds your home folder or Studio’s settings, so the agent’s"
+          + " commands can’t read it. The agent asks before each engine command, and the command"
           + " may fail.";
 
   static final String SERVERS_CHANGED =
@@ -181,7 +181,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final JPanel reviewSendProblem;
   private final JLabel displayNotice =
       Ui.small(
-          "Studio couldn't show the agent's messages. The session is still open.", "warning-text");
+          "Studio couldn’t show the agent’s messages. The session is still open.", "warning-text");
   private final JPanel displayRecovery = Ui.row(StudioTheme.px("space-6"), displayNotice);
   private final TranscriptCards threadView = new TranscriptCards();
   private final AgentText locationText =
@@ -538,10 +538,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
               if (epoch != discoveryGeneration) return;
               starting = false;
               discovering = false;
-              missingReason = "Studio couldn't check for an agent.";
+              missingReason = "Studio couldn’t check for an agent.";
               showProblem(
                   agentProblem,
-                  "Studio couldn't check for an agent.",
+                  "Studio couldn’t check for an agent.",
                   failure.toString(),
                   "Set up agent…",
                   "agent.configure",
@@ -653,7 +653,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             } catch (IOException | RuntimeException failure) {
               result =
                   new AgentDiscovery.Missing(
-                      "Studio couldn't save the agent command.", "", failure.toString());
+                      "Studio couldn’t save the agent command.", "", failure.toString());
             }
             var checked = result;
             edt(() -> {
@@ -671,7 +671,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                   details.add(ProblemDetails.disclosure("agentSetupDetails", missing.details()));
                   details.setVisible(true);
                 }
-                if (missing.reason().equals("Studio couldn't save the agent command."))
+                if (missing.reason().equals("Studio couldn’t save the agent command."))
                   connectButton.setText("Retry");
                 scaffold.fit();
               }
@@ -974,7 +974,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     var says =
         "This site has Claude permission rules in "
             + String.join(" and ", names)
-            + ". Studio doesn't use them: the agent follows Studio's rules for this site."
+            + ". Studio doesn’t use them: the agent follows Studio’s rules for this site."
             + (files.size() == 1
                 ? " Studio leaves the file as it is."
                 : " Studio leaves the files as they are.");
@@ -1048,7 +1048,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   private void reviewCommentsNotSent() {
     var note =
-        "Studio saved the review comments in the annotations file but couldn't send them"
+        "Studio saved the review comments in the annotations file but couldn’t send them"
             + " without an agent connection.";
     append("\n" + note + "\n");
     render(() -> actions.status(note));
@@ -1140,7 +1140,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         return;
       }
       showProblem(
-          agentProblem, "The agent couldn't finish this turn.", cause.toString(), null, null, null);
+          agentProblem, "The agent couldn’t finish this turn.", cause.toString(), null, null, null);
     } else if (ended.stopped()) {
       actions.status("Agent turn stopped.");
     }
@@ -1151,7 +1151,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     if (checked.problem() != null) {
       showProblem(
           receiptProblem,
-          "Studio couldn't check for new receipts. Check the world before applying again.",
+          "Studio couldn’t check for new receipts. Check the world before applying again.",
           rootCause(checked.problem()).toString(),
           "Retry",
           "agent.check-receipts",
@@ -1179,7 +1179,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     if (completed.problem() != null) {
       showProblem(
           agentProblem,
-          "The agent finished, but Studio couldn't open its changes for review.",
+          "The agent finished, but Studio couldn’t open its changes for review.",
           rootCause(completed.problem()).toString(),
           "Review changes",
           "proposal.review",
@@ -1208,7 +1208,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private void showCancelFailure(Throwable problem) {
     showProblem(
         agentProblem,
-        "Studio couldn't ask the agent to stop the turn.",
+        "Studio couldn’t ask the agent to stop the turn.",
         problem.toString(),
         "Disconnect agent",
         "agent.stop",
@@ -1335,7 +1335,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         agentProblem,
         needsLogin
             ? "Log in to your agent in a terminal, then reconnect."
-            : noSandbox ? NO_SANDBOX : "Studio couldn't connect to the agent.",
+            : noSandbox ? NO_SANDBOX : "Studio couldn’t connect to the agent.",
         (needsLogin ? "For Claude, run claude and then /login.\n" : "") + cause,
         "Connect agent",
         "agent.start",
@@ -1372,15 +1372,15 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     if (failed.review()) {
       var notice =
           step == null
-              ? "Studio couldn't send your review comments to the agent."
-              : "Studio couldn't " + step + ", so it didn't send your review comments.";
+              ? "Studio couldn’t send your review comments to the agent."
+              : "Studio couldn’t " + step + ", so it didn’t send your review comments.";
       showReviewSendFailure(notice, detail);
     } else {
       showProblem(
           agentProblem,
           step == null
-              ? "Studio couldn't send your message to the agent."
-              : "Studio couldn't " + step + ", so it didn't send your message.",
+              ? "Studio couldn’t send your message to the agent."
+              : "Studio couldn’t " + step + ", so it didn’t send your message.",
           detail,
           "Retry",
           "agent.send",

@@ -178,7 +178,7 @@ final class SolveResults {
     var at = query.received() == null ? Instant.now() : query.received();
     if (result != null && result.edit().isEmpty()) {
       if (!result.job().equals(id))
-        throw new IOException("The engine returned a different job's result.");
+        throw new IOException("The engine returned a different job’s result.");
       return new Fetched(JobReport.of(result, at), null, null);
     }
     var request =
@@ -299,7 +299,7 @@ final class SolveResults {
         + job.substring(0, SHORT_JOB)
         + ": "
         + words(cause)
-        + ". The accept stands, and the job's directory stays until the session ends.";
+        + ". The accept stands, and the job’s directory stays until the session ends.";
   }
 
   /// What a failure says, without a final period, for a sentence that goes on.

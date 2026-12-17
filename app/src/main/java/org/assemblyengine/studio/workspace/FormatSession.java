@@ -140,7 +140,7 @@ public final class FormatSession {
           }
         }
     } catch (IOException | RuntimeException e) {
-      error = "Studio could not find an open site's folder. Reopen the site before trying again.";
+      error = "Studio could not find an open site’s folder. Reopen the site before trying again.";
       details = e.toString();
     }
     var acquired = lease;

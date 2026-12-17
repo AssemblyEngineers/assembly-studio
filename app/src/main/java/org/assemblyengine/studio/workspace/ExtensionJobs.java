@@ -122,7 +122,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   @Override
   public OwnedJob start(Request request) {
     requireEdt();
-    if (closed) throw new IllegalStateException("The module's jobs are closed.");
+    if (closed) throw new IllegalStateException("The module’s jobs are closed.");
     requireRunningEngine();
     // A second request cannot replace the active solve or its notice.
     if (busy()) throw new IllegalStateException("This extension already has a solve in progress.");

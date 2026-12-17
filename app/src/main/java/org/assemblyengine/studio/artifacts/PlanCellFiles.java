@@ -94,11 +94,11 @@ public final class PlanCellFiles {
   static Result read(Path directory, int limit) {
     Path cells = directory.resolve("cells");
     if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(cells))
-      return unavailable("The plan's cell files are behind a symbolic link.");
+      return unavailable("The plan’s cell files are behind a symbolic link.");
     if (!Files.isDirectory(cells, LinkOption.NOFOLLOW_LINKS)) {
       return Files.notExists(cells, LinkOption.NOFOLLOW_LINKS)
           ? withoutCellDirectory(directory)
-          : unavailable("The plan's cells path is not a directory.");
+          : unavailable("The plan’s cells path is not a directory.");
     }
     var files = new TreeSet<String>();
     try {

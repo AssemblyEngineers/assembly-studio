@@ -55,8 +55,8 @@ class AgentReviewMenuTest {
   private static final String PLATFORM = "platform.ae";
   private static final String APPROACH = "approach.ae";
   private static final String MARKER = "marker.ae";
-  private static final String BEFORE = "# Before the agent's change\n";
-  private static final String AFTER = "# After the agent's change\n";
+  private static final String BEFORE = "# Before the agent’s change\n";
+  private static final String AFTER = "# After the agent’s change\n";
   private static final String UNDO_KEEP = "review.undo-keep";
 
   @TempDir Path temporary;
@@ -392,7 +392,7 @@ class AgentReviewMenuTest {
     onEdt(() -> review.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
     awaitState(
         () -> review.pane().showingAgent() && !review.agentOwnsDisk() && !review.busy(),
-        "the agent's three changed files in Review");
+        "the agent’s three changed files in Review");
   }
 
   private void keepFile(String path) throws Exception {

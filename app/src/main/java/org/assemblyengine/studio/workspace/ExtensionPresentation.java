@@ -309,7 +309,7 @@ final class ExtensionPresentation implements AutoCloseable {
                               "availability " + action.id(),
                               () -> action.unavailableReason().get().orElse(null),
                               () ->
-                                  "Studio couldn't check whether this extension action is available.")));
+                                  "Studio couldn’t check whether this extension action is available.")));
       return () -> owner.siteActions().remove(id);
     }
 
@@ -321,7 +321,7 @@ final class ExtensionPresentation implements AutoCloseable {
         region = PaneRegion.valueOf(pane.region().toUpperCase(java.util.Locale.ROOT));
       } catch (IllegalArgumentException invalid) {
         throw new ExtensionCalls.PaneProblem(
-            "Studio couldn't open a pane from " + extensionLabel + ".",
+            "Studio couldn’t open a pane from " + extensionLabel + ".",
             "Unknown extension pane region " + pane.region(),
             invalid);
       }
@@ -471,7 +471,7 @@ final class ExtensionPresentation implements AutoCloseable {
       owner.showWorkspaceProblem(
           "extension-remove-" + componentId,
           "Extension controls",
-          "Studio couldn't remove the extension's controls.",
+          "Studio couldn’t remove the extension’s controls.",
           failure,
           null);
     }

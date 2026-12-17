@@ -276,7 +276,7 @@ public final class PlanBrowser extends ArtifactBrowser {
                   case UNVERIFIED -> "Inspection record: Saved";
                   case ABSENT -> "No inspection record saved.";
                   case CANCELLED -> "Inspection stopped.";
-                  default -> "Studio couldn't read the inspection record.";
+                  default -> "Studio couldn’t read the inspection record.";
                 });
     if (result.status() != InspectionRecordInspection.Status.ABSENT) {
       text.append("\n").append(result.reason());
@@ -324,7 +324,7 @@ public final class PlanBrowser extends ArtifactBrowser {
     for (var fact : manifestFacts(manifest))
       text.append("\n\n").append(fact.label()).append(": ").append(fact.value());
     if (standalone)
-      text.append("\n\nStudio can't look up this plan's inspection record without its site.");
+      text.append("\n\nStudio can’t look up this plan’s inspection record without its site.");
     return text.toString();
   }
 
@@ -333,6 +333,6 @@ public final class PlanBrowser extends ArtifactBrowser {
     if (result.status() == PlanInspection.Status.ABSENT
         || result.status() == PlanInspection.Status.PARTIAL)
       return "Plan " + CommandDefaults.shortId(id) + " is missing files.";
-    return "Studio couldn't read plan " + CommandDefaults.shortId(id) + ".";
+    return "Studio couldn’t read plan " + CommandDefaults.shortId(id) + ".";
   }
 }

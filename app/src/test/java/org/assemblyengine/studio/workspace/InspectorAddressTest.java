@@ -290,7 +290,7 @@ class InspectorAddressTest {
     }
     floor.setText("-58");
     floor.postActionEvent();
-    assertEquals("Level -58 can't be reached. Reachable levels: -64 to -60.", refusal.getText());
+    assertEquals("Level -58 can’t be reached. Reachable levels: -64 to -60.", refusal.getText());
     var row =
         SwingUtilities.getAncestorOfClass(org.assemblyengine.studio.ui.kit.FormRow.class, floor);
     assertNotNull(row);

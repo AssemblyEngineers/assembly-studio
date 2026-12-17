@@ -61,7 +61,7 @@ class FieldSourceRealTest {
       "    { box = { min = [10, -60, 11] max = [11, -48, 12] } }\n  ]\n";
   private static final String CUT_SLOPE = "  cut_slope = 1/2\n";
   private static final String UNCHECKED =
-      "Reachable levels couldn't be checked; Solve will confirm it.";
+      "Reachable levels couldn’t be checked; Solve will confirm it.";
 
   @TempDir Path temporary;
 

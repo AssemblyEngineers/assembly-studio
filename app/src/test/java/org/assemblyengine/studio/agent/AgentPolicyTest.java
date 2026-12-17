@@ -600,7 +600,7 @@ class AgentPolicyTest {
     Files.writeString(shared, "{\"permissions\":{\"defaultMode\":\"acceptEdits\"}}");
     assertEquals(List.of(local, shared), AgentPolicy.ignoredSettings(site));
     Files.writeString(shared, "{ not json");
-    assertEquals(List.of(local, shared), AgentPolicy.ignoredSettings(site), "can't tell: say so");
+    assertEquals(List.of(local, shared), AgentPolicy.ignoredSettings(site), "can’t tell: say so");
     assertEquals(rules, Files.readString(local));
     assertEquals("{ not json", Files.readString(shared));
   }

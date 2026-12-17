@@ -46,8 +46,8 @@ final class PlanRenders extends StudioPanel {
         return "Render failed: " + view + " (" + kind + ").";
       return switch (imageStatus) {
         case ABSENT -> "The " + view + " render image is missing (" + kind + ").";
-        case UNREADABLE -> "Studio couldn't read the " + view + " render (" + kind + ").";
-        default -> "Studio couldn't open the " + view + " render (" + kind + ").";
+        case UNREADABLE -> "Studio couldn’t read the " + view + " render (" + kind + ").";
+        default -> "Studio couldn’t open the " + view + " render (" + kind + ").";
       };
     }
   }
@@ -57,11 +57,11 @@ final class PlanRenders extends StudioPanel {
       return switch (status) {
         case ABSENT, UNVERIFIED -> null;
         case PENDING -> rendering ? null : "The saved renders are not ready to open.";
-        case UNREADABLE -> "Studio couldn't read the saved render list.";
+        case UNREADABLE -> "Studio couldn’t read the saved render list.";
         case MALFORMED -> "The saved render list is invalid.";
-        case UNSUPPORTED -> "Studio doesn't support this saved render list.";
+        case UNSUPPORTED -> "Studio doesn’t support this saved render list.";
         case PARTIAL -> "Some saved render files are missing.";
-        case REFUSED -> "Studio couldn't open the saved render list.";
+        case REFUSED -> "Studio couldn’t open the saved render list.";
       };
     }
   }

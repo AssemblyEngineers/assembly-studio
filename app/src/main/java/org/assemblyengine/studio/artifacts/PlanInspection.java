@@ -339,7 +339,7 @@ public final class PlanInspection {
               files.get("registry.json") instanceof String registry ? registry : null);
       return new Result(
           Status.UNVERIFIED,
-          "This saved plan may not match your current design or what's in the world now.",
+          "This saved plan may not match your current design or what’s in the world now.",
           new Manifest(
               id,
               blocking,

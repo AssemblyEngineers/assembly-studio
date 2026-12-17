@@ -189,7 +189,7 @@ final class PlanGenerationPanel extends LocalCommandPanel {
     if (field.getText().isBlank()) return missing;
     return field.getText().matches("(?:sha256:)?[0-9a-f]{1,64}")
         ? null
-        : "Enter the saved file's digest.";
+        : "Enter the saved file’s digest.";
   }
 
   /// Calls `listener` with the inputs of each plan this form starts and its run.

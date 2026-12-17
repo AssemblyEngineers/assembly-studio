@@ -199,7 +199,7 @@ class MutationOutcomeCharacterizationTest {
             CONSISTENT);
     assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
     assertTrue(
-        shown.summary().contains("This report does not prove the world's current state."),
+        shown.summary().contains("This report does not prove the world’s current state."),
         shown.summary());
     assertTrue(shown.summary().contains("Receipt: "), shown.summary());
     assertFalse(shown.summary().contains("Inspect the saved command results"), shown.summary());

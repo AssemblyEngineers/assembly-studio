@@ -24,13 +24,13 @@ final class EngineDocumentation {
 
   static DialogScaffold createPanel(Browser browser) {
     return DocumentationPanel.create(
-        "Find the engine's commands and file formats.",
+        "Find the engine’s commands and file formats.",
         "The engine reads your site and design files. Open a finding to go to its location when "
             + "it names a file and line.",
         "Studio starts the engine when you open a trusted site. It checks designs while you edit "
             + "and uses a world snapshot and block list to preview your site. "
             + "Commands that reach a server or change a world are shown before you run them. "
-            + "Studio loads only an extension's Studio module, never its engine or authoring module.",
+            + "Studio loads only an extension’s Studio module, never its engine or authoring module.",
         "Engine documentation sources",
         "engineDocumentation",
         SOURCES,

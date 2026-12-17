@@ -540,7 +540,7 @@ class KitWorkspaceTest {
       assertFalse(dialog.closeButton().isVisible(), "no Cancel");
       var buttons = new java.util.ArrayList<String>();
       collect(dialog, buttons);
-      assertEquals(java.util.List.of("Don't save", "Save"), buttons);
+      assertEquals(java.util.List.of("Don’t save", "Save"), buttons);
       var escape =
           dialog
               .getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)

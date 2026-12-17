@@ -32,6 +32,11 @@ class InterfaceGuardTest {
               + "|TABBED_PANE_(TAB_(TYPE|HEIGHT|INSETS|WIDTH_MODE)|MINIMUM_TAB_WIDTH)");
   private static final Pattern TAB_SUBCLASS =
       Pattern.compile("extends\\s+(javax\\.swing\\.)?JTabbedPane\\b");
+
+  /// A straight apostrophe inside a word, in a string.
+  private static final Pattern APOSTROPHE =
+      Pattern.compile("\"(?:\\\\.|[^\"\\\\])*?[A-Za-z0-9]'[a-z](?:\\\\.|[^\"\\\\])*\"");
+
   private static final Pattern PANEL =
       Pattern.compile(
           "new\\s+(javax\\.swing\\.)?(JPanel|JLayeredPane)\\s*\\("
@@ -109,6 +114,15 @@ class InterfaceGuardTest {
                 + String.join("\n", found));
   }
 
+  /// The agent's instructions are read by a model, so they are not interface text.
+  @Test
+  void interfaceTextUsesTypographicApostrophes() throws Exception {
+    assertEquals(
+        List.of(),
+        violations(APOSTROPHE, "org/assemblyengine/studio/agent/AgentPolicy.java"),
+        "Write ’ in text people read");
+  }
+
   @Test
   void builtInPanesUseTheirSharedPrimitives() throws Exception {
     var found = new ArrayList<String>();
@@ -147,6 +161,8 @@ class InterfaceGuardTest {
           Object h = new JLayeredPane();
           class Layers extends JLayeredPane {}
           Object i = new StudioPanel();
+          String j = "Studio couldn't" + "a shell's ' quote";
+          String k = "Studio couldn’t" + "sh -c 'ae'";
           // a comment about JOptionPane and new JButton("x") is not code
           /// nor is this one, about SimpleDateFormat
         }
@@ -158,6 +174,7 @@ class InterfaceGuardTest {
     assertEquals(2, count(TAB, dir));
     assertEquals(1, count(TAB_SUBCLASS, dir));
     assertEquals(4, count(PANEL, dir));
+    assertEquals(1, count(APOSTROPHE, dir));
     assertTrue(!code("  // JOptionPane here\n  int x;").contains("JOptionPane"));
   }
 

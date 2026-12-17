@@ -273,7 +273,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
   private void prepareIntroduction() {
     intro(
         "The engine checks designs and builds the preview. It receives unsaved edits and "
-            + "can run code from this site's extensions. Trust only engines and sites you know.");
+            + "can run code from this site’s extensions. Trust only engines and sites you know.");
     var about = introText();
     about.getAccessibleContext().setAccessibleName("About the engine");
     // Assistive tools set an area's text without asking whether it is editable, so the document
@@ -310,7 +310,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     var archiveHelp =
         Prose.small(
             "Without an archive, 3D shows blocks in plain colors. Render needs an archive"
-                + " for the game's version.",
+                + " for the game’s version.",
             "text-secondary");
     archiveHelp.setName("engineAssetHelp");
     form.full(contextControls)

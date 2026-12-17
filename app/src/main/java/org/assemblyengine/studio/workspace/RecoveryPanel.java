@@ -94,7 +94,7 @@ final class RecoveryPanel extends DialogScaffold {
     refresh.addActionListener(e -> inspectRecords());
     onDismiss(this::close);
     records.setText(
-        "Select Inspect local records to read the site's local files. No inspection has run.");
+        "Select Inspect local records to read the site’s local files. No inspection has run.");
     list.addListSelectionListener(e -> {
       if (!e.getValueIsAdjusting()) {
         cancelInspection();

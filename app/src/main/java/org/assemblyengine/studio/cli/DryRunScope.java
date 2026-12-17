@@ -18,7 +18,7 @@ public sealed interface DryRunScope {
   /// The site's records do not say whether the plan is staged or which stage is pending.
   record Unknown() implements DryRunScope {}
 
-  String NOT_COMPARED = "The result doesn't say how many positions were compared with the server.";
+  String NOT_COMPARED = "The result doesn’t say how many positions were compared with the server.";
 
   /// The sentence a passed dry run is reported with, in every place it is reported.
   static String passed(long planCells, DryRunScope scope) {
@@ -38,7 +38,7 @@ public sealed interface DryRunScope {
           "Dry run passed. "
               + cells
               + " Nothing changed. A staged plan is checked only for its first pending stage. "
-              + "Studio couldn't identify a stage for this run. "
+              + "Studio couldn’t identify a stage for this run. "
               + NOT_COMPARED;
     };
   }

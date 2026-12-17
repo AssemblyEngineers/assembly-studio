@@ -64,7 +64,7 @@ class MutationOutcomeTest {
     assertEquals(MutationOutcome.Status.REPORTED_SUCCESS, completed.status());
     assertEquals(MutationOutcome.Completeness.COMPLETE, completed.completeness());
     assertEquals(
-        "These events describe what the engine reported, not the world's current state.",
+        "These events describe what the engine reported, not the world’s current state.",
         completed.reportedEvents().reason());
     assertTrue(completed.summary().contains("does not prove"));
 

@@ -72,7 +72,7 @@ class PreviewNoticePriorityTest {
         assertEquals(NO_PLACE, find(pane, "previewNoPlace").getText());
         pane.designFacts(DesignState.Facts.empty().withEngine(DesignState.Engine.CHECKING));
         assertEquals(
-            "Where ghost is isn't known yet. The engine is still checking the design.",
+            "Where ghost is isn’t known yet. The engine is still checking the design.",
             find(pane, "previewNoPlace").getText());
         pane.selectElement(null, null);
         assertFalse(shows(pane, "previewNoPlace"));

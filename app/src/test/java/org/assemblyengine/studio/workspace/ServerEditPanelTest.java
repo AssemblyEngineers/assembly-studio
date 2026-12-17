@@ -309,7 +309,7 @@ class ServerEditPanelTest {
     assertTrue(portError.getText().contains("port"), portError.getText());
     fill(panel, "main", "25590", "", "/a");
     onEdt(panel::review);
-    assertTrue(keyError.getText().contains("Enter the server's key"), keyError.getText());
+    assertTrue(keyError.getText().contains("Enter the server’s key"), keyError.getText());
     fill(panel, "main", "25590", TYPED_KEY, "/a");
     onEdt(panel::review);
     assertTrue(nameError.getText().contains("already exists"), nameError.getText());

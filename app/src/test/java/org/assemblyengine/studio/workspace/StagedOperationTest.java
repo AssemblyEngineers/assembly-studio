@@ -509,7 +509,7 @@ class StagedOperationTest {
             + stage
             + ". The plan has "
             + total
-            + " cells. Nothing changed. The result doesn't say how many positions were compared"
+            + " cells. Nothing changed. The result doesn’t say how many positions were compared"
             + " with the server.";
     String events =
         """
@@ -677,7 +677,7 @@ class StagedOperationTest {
             "Roll back completed stages on sandbox. The total is unknown.", panel.headingText());
         acknowledge(panel).doClick(0);
         assertEquals(
-            "Studio can't name every stage this would roll back. Roll back one receipt instead.",
+            "Studio can’t name every stage this would roll back. Roll back one receipt instead.",
             panel.button("mutationSubmit").getToolTipText());
         assertFalse(panel.button("mutationSubmit").isEnabled());
         panel.button("mutationSubmit").doClick(0);

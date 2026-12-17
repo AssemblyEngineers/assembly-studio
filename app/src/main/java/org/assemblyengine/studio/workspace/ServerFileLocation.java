@@ -34,7 +34,7 @@ final class ServerFileLocation {
     }
     boolean spelledInside = plain.startsWith(folder) || plain.startsWith(realFolder);
     if (where == null && !spelledInside) return null;
-    String place = named ? "the site folder " + folder : "this site's folder";
+    String place = named ? "the site folder " + folder : "this site’s folder";
     String rule = " A servers file holds keys and must not be in a site folder.";
     if (where == null) {
       return file

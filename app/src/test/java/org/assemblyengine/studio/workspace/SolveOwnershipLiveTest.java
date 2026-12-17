@@ -507,7 +507,7 @@ class SolveOwnershipLiveTest {
       assertEquals("grade", view.elementInspector().shownElement());
       assertEquals("Solve grade", solve(view).getText());
       assertEquals(
-          "Needs solve. The extension doesn't offer Solve in Studio for grade.",
+          "Needs solve. The extension doesn’t offer Solve in Studio for grade.",
           solve(view).getToolTipText());
       assertFalse(solve(view).isEnabled());
       assertNull(solve(view).getClientProperty("studio.actionId"));

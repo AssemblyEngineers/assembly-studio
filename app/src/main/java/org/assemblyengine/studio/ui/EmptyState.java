@@ -55,7 +55,7 @@ public final class EmptyState extends StudioPanel {
     super(null);
     if (action != null && !currentStep && Buttons.role(action) == Buttons.Role.PRIMARY) {
       throw new IllegalArgumentException(
-          "An empty state's action is a secondary button unless it is the toolbar's next step.");
+          "An empty state’s action is a secondary button unless it is the toolbar’s next step.");
     }
     setLayout(new UpperThird(message, this::fit));
     setOpaque(false);

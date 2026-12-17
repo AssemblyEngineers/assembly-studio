@@ -46,7 +46,7 @@ final class FindingCopy {
       case "AE3004" -> "Overlapping cells";
       case "AE3005" ->
           "invalid".equals(f.cause())
-              ? "Studio couldn't read the solve result"
+              ? "Studio couldn’t read the solve result"
               : "Problem with the solve";
       case "AE5007" ->
           switch (f.cause()) {
@@ -55,7 +55,7 @@ final class FindingCopy {
             case null, default -> "No cells written";
           };
       case "AE7001" ->
-          "no_cells".equals(f.cause()) ? "No cells to render" : "Studio couldn't render the plan";
+          "no_cells".equals(f.cause()) ? "No cells to render" : "Studio couldn’t render the plan";
       default -> f.message();
     };
   }

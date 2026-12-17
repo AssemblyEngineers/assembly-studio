@@ -58,7 +58,7 @@ class AgentCodeTest {
             throw new AssertionError(impossible);
           }
         }
-      assertTrue(forged > 20, "the agent's heading did wrap to the start of a row: " + forged);
+      assertTrue(forged > 20, "the agent’s heading did wrap to the start of a row: " + forged);
     });
   }
 

@@ -318,7 +318,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     boolean refused =
         archiveDecision != null && archiveDecision.eligibility() == Eligibility.REFUSED;
     inputHint(archiveHint, assets, hint, invalid || mismatch != null || (refused && missing));
-    if (mismatch != null) return "Choose an archive for the saved plan's game version.";
+    if (mismatch != null) return "Choose an archive for the saved plan’s game version.";
     return missing || invalid ? "Choose an asset archive before rendering." : null;
   }
 
@@ -337,7 +337,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     if (archive != null && archive.game() == null && planGame() != null)
       return "This asset archive does not report a game version.";
     return missing
-        ? "Choose the game's asset archive (.zip) to use its textures in the render."
+        ? "Choose the game’s asset archive (.zip) to use its textures in the render."
             + " The 3D view works without it."
         : null;
   }

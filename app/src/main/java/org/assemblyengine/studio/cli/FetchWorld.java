@@ -88,7 +88,7 @@ public final class FetchWorld {
     if (!snapshot.executable().equals(executable)
         || !snapshot.directory().equals(site)
         || !snapshot.arguments().get(6).equals(server))
-      throw new IllegalArgumentException("The reads must match the reviewed operation's target.");
+      throw new IllegalArgumentException("The reads must match the reviewed operation’s target.");
     return snapshot;
   }
 

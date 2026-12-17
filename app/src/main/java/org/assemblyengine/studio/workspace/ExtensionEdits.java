@@ -78,7 +78,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
 
   private void request(String toolId, Proposal proposal) {
     requireEdt();
-    if (closed) throw new IllegalStateException("The extension's edits are closed.");
+    if (closed) throw new IllegalStateException("The extension’s edits are closed.");
     Objects.requireNonNull(proposal);
     if (pending) {
       notice.accept(new Notice("The extension is still preparing an edit.", null));
@@ -324,7 +324,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
 
   private static void expected(String file, String text, String expected) throws IOException {
     if (text == null || expected == null || !text.equals(expected))
-      throw new IOException(file + " no longer matches the proposal's original text.");
+      throw new IOException(file + " no longer matches the proposal’s original text.");
   }
 
   private void refused(String step, String details) {

@@ -750,14 +750,14 @@ public final class Screens {
           && previous != null
           && previous.getContentPane() instanceof WelcomePanel panel) {
         panel.showFeedback(
-            "Studio couldn't open the example. You can still open a site or plan folder.");
+            "Studio couldn’t open the example. You can still open a site or plan folder.");
         return;
       }
       boolean timedOut = failure instanceof TimeoutException;
       ProblemDetails.show(
           previous,
           "Open site",
-          (timedOut ? "Studio couldn't finish reading " : "Studio couldn't open ")
+          (timedOut ? "Studio couldn’t finish reading " : "Studio couldn’t open ")
               + selection.path()
               + ".",
           readFailureAdvice(timedOut),
@@ -862,8 +862,8 @@ public final class Screens {
           ProblemDetails.show(
               owner,
               "Save Studio preferences",
-              "Studio couldn't save your preferences.",
-              "Check that you can write to Studio's settings folder.",
+              "Studio couldn’t save your preferences.",
+              "Check that you can write to Studio’s settings folder.",
               cause == null ? failure.toString() : failure + "\n" + cause,
               "status.retry",
               () -> persist(owner, write, current));
@@ -1063,11 +1063,11 @@ public final class Screens {
         case "file.start-from-server" -> serverUnavailableReason();
         case "app.reopen-sites" ->
             preferences == null
-                ? "Studio can't save preferences without its settings folder."
+                ? "Studio can’t save preferences without its settings folder."
                 : null;
         case "language.choose-engine" ->
             preferences == null
-                ? "Studio can't save an engine choice without its settings folder."
+                ? "Studio can’t save an engine choice without its settings folder."
                 : null;
         case "language.use-default-engine" -> engine.defaultEngineUnavailable();
         case "file.open-recent-site", "file.locate-recent-site", "file.retry-recent-site" ->
@@ -1076,7 +1076,7 @@ public final class Screens {
             panel != null && panel.hasMissingGroup() ? null : "No group of missing sites is shown.";
         case "file.remove-missing-site" ->
             preferences == null
-                ? "Studio can't save the list of sites without its settings folder."
+                ? "Studio can’t save the list of sites without its settings folder."
                 : panel == null
                         || panel.selectedRecent() == null
                         || !panel.selectedRecent().missing()
@@ -1084,7 +1084,7 @@ public final class Screens {
                     : null;
         case "file.remove-missing-sites" ->
             preferences == null
-                ? "Studio can't save the list of sites without its settings folder."
+                ? "Studio can’t save the list of sites without its settings folder."
                 : panel == null || panel.missingSites().isEmpty()
                     ? "No missing site matches the current list."
                     : null;
@@ -1123,7 +1123,7 @@ public final class Screens {
             recent.available()
                 ? null
                 : recent.unreachable()
-                    ? "Can't reach this folder: " + recent.site().path()
+                    ? "Can’t reach this folder: " + recent.site().path()
                     : recent.checking()
                         ? "Checking this site folder."
                         : "Choose the folder that contains site.ae.";
@@ -1132,7 +1132,7 @@ public final class Screens {
                 ? null
                 : recent.checking()
                     ? "Checking this site folder."
-                    : "Retry is available only when Studio can't reach the folder.";
+                    : "Retry is available only when Studio can’t reach the folder.";
         default -> recent.available() ? "The site folder is available." : null;
       };
     }

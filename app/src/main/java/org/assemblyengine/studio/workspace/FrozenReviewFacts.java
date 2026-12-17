@@ -133,7 +133,7 @@ final class FrozenReviewFacts extends StudioPanel {
     } else if (scope instanceof DryRunScope.Unknown) {
       facts.control(
           Prose.small(
-              "Studio couldn't identify the first pending stage from the saved receipts.",
+              "Studio couldn’t identify the first pending stage from the saved receipts.",
               "text-secondary"));
     }
   }
@@ -170,8 +170,8 @@ final class FrozenReviewFacts extends StudioPanel {
             ? RollbackReport.cells(total.getAsLong()) + " across " + stages(scope.stages().size())
             : "Total unknown. "
                 + (scope.complete()
-                    ? "A receipt's cell count is not recorded."
-                    : "The site's records do not account for every completed stage, so"
+                    ? "A receipt’s cell count is not recorded."
+                    : "The site’s records do not account for every completed stage, so"
                         + " Studio cannot name everything this would roll back."));
     for (var stage : scope.stages())
       facts.exact(

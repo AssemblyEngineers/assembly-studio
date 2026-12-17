@@ -2304,7 +2304,7 @@ class JobResultWorkspaceTest {
 
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertTrue(
-        statusText().contains("The element's file has changed since the job started"),
+        statusText().contains("The element’s file has changed since the job started"),
         statusText());
   }
 
@@ -2388,7 +2388,7 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> window[0] = new WorkspaceView(demo));
     try {
       assertEquals(
-          "A job's result is applied to the site's files, which requires a local site. The demo"
+          "A job’s result is applied to the site’s files, which requires a local site. The demo"
               + " changes no files.",
           ui(() -> window[0].unavailableReason("job.preview-result")));
     } finally {

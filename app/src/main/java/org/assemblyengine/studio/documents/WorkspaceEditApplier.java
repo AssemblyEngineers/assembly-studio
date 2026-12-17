@@ -428,7 +428,7 @@ public final class WorkspaceEditApplier {
       return siteRoot.toRealPath();
     } catch (IOException e) {
       throw new Refusal(
-          "Studio couldn't apply the edit because the site folder is unavailable.", e.toString());
+          "Studio couldn’t apply the edit because the site folder is unavailable.", e.toString());
     }
   }
 
@@ -560,7 +560,7 @@ public final class WorkspaceEditApplier {
         throw new IOException("the document to create already exists");
       return new LocalStep(root, file, change, buffer != null);
     } catch (IOException e) {
-      throw new Refusal("Studio couldn't prepare the change to " + name(file) + ".", e.toString());
+      throw new Refusal("Studio couldn’t prepare the change to " + name(file) + ".", e.toString());
     }
   }
 
@@ -570,10 +570,10 @@ public final class WorkspaceEditApplier {
     try {
       var parsed = URI.create(uri);
       if (!"file".equals(parsed.getScheme()))
-        throw new Refusal("The edit doesn't point to a design file.", uri);
+        throw new Refusal("The edit doesn’t point to a design file.", uri);
       absolute = Path.of(parsed).toAbsolutePath().normalize();
     } catch (IllegalArgumentException | FileSystemNotFoundException e) {
-      throw new Refusal("The edit points to a file Studio couldn't reach.", uri + "\n" + e);
+      throw new Refusal("The edit points to a file Studio couldn’t reach.", uri + "\n" + e);
     }
     var lexical = siteRoot.toAbsolutePath().normalize();
     var base = absolute.startsWith(root) ? root : absolute.startsWith(lexical) ? lexical : null;
@@ -614,7 +614,7 @@ public final class WorkspaceEditApplier {
     if (buffer.isPresent()) {
       if (!buffer.get().editable())
         throw new Refusal(
-            "Studio can't edit " + name(file) + " while another file operation is in progress.");
+            "Studio can’t edit " + name(file) + " while another file operation is in progress.");
       var changedOnDisk = diskRefusal(name(file), buffer.get().checkDisk());
       if (changedOnDisk != null) throw new Refusal(changedOnDisk);
       var text = buffer.get().text();
@@ -626,7 +626,7 @@ public final class WorkspaceEditApplier {
       requireNotInLibrary(root, root.relativize(document.path()));
       return new Working(file, null, document.text());
     } catch (IOException e) {
-      throw new Refusal("Studio couldn't open " + name(file) + " to apply the edit.", e.toString());
+      throw new Refusal("Studio couldn’t open " + name(file) + " to apply the edit.", e.toString());
     }
   }
 

@@ -63,7 +63,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
         deadlineMillis,
         "checkEvidence",
         "Check a completed Apply against a later world snapshot.",
-        "Compare the receipt with a world snapshot fetched after Apply, covering the same area. This reads saved files only, so it cannot confirm the server's current state.",
+        "Compare the receipt with a world snapshot fetched after Apply, covering the same area. This reads saved files only, so it cannot confirm the server’s current state.",
         "Check receipt",
         "Cancel");
   }

@@ -187,7 +187,7 @@ final class DocumentDialogs {
         };
     dialog.heading(message);
     dialog.closeButton().setVisible(false);
-    var dontSave = Buttons.secondary("Don't save");
+    var dontSave = Buttons.secondary("Don’t save");
     dontSave.setName("messageOption0");
     dontSave.addActionListener(event -> {
       answered[0] = true;

@@ -146,7 +146,7 @@ final class ElementRename {
     if (problem != null) throw new Refusal(problem);
     if (!NAME.matcher(element.name()).matches())
       throw new Refusal(
-          "Correct the element's existing name in the design file before renaming it.");
+          "Correct the element’s existing name in the design file before renaming it.");
     var siteIdentity = SitePath.observe(site, Path.of(""));
     siteIdentity.verify();
     var root = site.toRealPath();
@@ -202,7 +202,7 @@ final class ElementRename {
     }
     if (!hasDeclaration)
       throw new Refusal(
-          "The engine couldn't find where " + oldName + " is defined. Check " + file + ".");
+          "The engine couldn’t find where " + oldName + " is defined. Check " + file + ".");
     return editsByFile;
   }
 
@@ -239,7 +239,7 @@ final class ElementRename {
           .join();
     } catch (CompletionException e) {
       throw new Refusal(
-          "The engine couldn't find the references. Submit Rename again when it is ready.", e);
+          "The engine couldn’t find the references. Submit Rename again when it is ready.", e);
     }
   }
 
@@ -249,7 +249,7 @@ final class ElementRename {
     if (absolute.startsWith(root)) return root.relativize(absolute);
     if (absolute.startsWith(lexical)) return lexical.relativize(absolute);
     throw new Refusal(
-        "Studio can't rename this element because a file outside the site refers to it.");
+        "Studio can’t rename this element because a file outside the site refers to it.");
   }
 
   private static Position position(Object raw) {
@@ -314,12 +314,12 @@ final class ElementRename {
     for (int index = 0; index < file.getNameCount() - 1; index++)
       if (file.getName(index).toString().startsWith("."))
         throw new Refusal(
-            "Studio can't update the reference in "
+            "Studio can’t update the reference in "
                 + file
                 + " because it is in a locked library or a hidden folder.");
     var observed = SitePath.observe(root, file);
     if (observed == null || !observed.attributes().isRegularFile())
-      throw new Refusal("Studio couldn't find a saved design file at " + file + ".");
+      throw new Refusal("Studio couldn’t find a saved design file at " + file + ".");
     return new FileRevision(root, file, observed);
   }
 
@@ -384,7 +384,7 @@ final class ElementRename {
     var entry = attributes(root, from);
     if (entry == null || !(directory ? entry.isDirectory() : entry.isRegularFile()))
       throw new Refusal(
-          "Studio can't move "
+          "Studio can’t move "
               + from
               + " because it is no longer a "
               + (directory ? "folder." : "file."));
@@ -407,7 +407,7 @@ final class ElementRename {
   private static String digest(Path root, Path file) throws IOException {
     var observation = SitePath.observe(root, file);
     if (observation == null || !observation.attributes().isRegularFile())
-      throw new Refusal("Studio couldn't find a saved file at " + file + ".");
+      throw new Refusal("Studio couldn’t find a saved file at " + file + ".");
     try {
       var hash = MessageDigest.getInstance("SHA-256");
       observation.read(input -> {
@@ -551,7 +551,7 @@ final class ElementRename {
     }
     if (!unrestored.isEmpty())
       throw new Refusal(
-          "Studio couldn't finish the rename or restore "
+          "Studio couldn’t finish the rename or restore "
               + unrestored
               + ". Check those files before trying again.",
           failed);
@@ -566,7 +566,7 @@ final class ElementRename {
   private Map<Path, SavedDesign> checkedDocuments(boolean forward, DesignHistory.Discard discard)
       throws IOException {
     if (discard != null && (forward || !changes.containsKey(discard.file())))
-      throw new Refusal("Studio doesn't have the earlier text of " + discard.file() + ".");
+      throw new Refusal("Studio doesn’t have the earlier text of " + discard.file() + ".");
     siteIdentity.verify();
     requireReservedSpelling(root);
     var documents = new LinkedHashMap<Path, SavedDesign>();
@@ -608,7 +608,7 @@ final class ElementRename {
           var file = attributes(root, root.relativize(child));
           if (file == null || !file.isRegularFile())
             throw new Refusal(
-                "Studio couldn't find a saved file at " + root.relativize(child) + ".");
+                "Studio couldn’t find a saved file at " + root.relativize(child) + ".");
         }
       }
     }

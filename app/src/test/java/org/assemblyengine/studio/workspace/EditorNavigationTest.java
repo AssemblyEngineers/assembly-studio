@@ -63,7 +63,7 @@ class EditorNavigationTest {
       panel.get().open(Path.of("missing.ae"), 1, 1);
     });
     try {
-      assertEquals("Studio couldn't open missing.ae.", failure.get(5, TimeUnit.SECONDS));
+      assertEquals("Studio couldn’t open missing.ae.", failure.get(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> assertNull(panel.get().currentFile()));
     } finally {
       SwingUtilities.invokeAndWait(panel.get()::dispose);

@@ -79,7 +79,7 @@ class CommandSupportLifecycleTest {
             new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.unknown()),
             (stdout, exit) -> new CommandReport("Checked.", stdout, ""));
     assertTrue(
-        unsure.summary().contains("may still be running outside Studio's tracking"),
+        unsure.summary().contains("may still be running outside Studio’s tracking"),
         unsure.summary());
   }
 }

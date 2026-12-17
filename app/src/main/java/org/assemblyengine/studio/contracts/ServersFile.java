@@ -152,7 +152,7 @@ public final class ServersFile {
           List.of(
               new Problem(
                   Field.FILE,
-                  "Studio couldn't prepare this change. The servers file hasn't changed.")));
+                  "Studio couldn’t prepare this change. The servers file hasn’t changed.")));
     }
     boolean keyChanged = current != null && !current.key().equals(server.key());
     return new Plan(
@@ -198,7 +198,7 @@ public final class ServersFile {
       problems.add(new Problem(Field.NAME, "A server named " + server.name() + " already exists."));
     }
     if (server.key() == null) {
-      problems.add(new Problem(Field.KEY, "Enter the server's key."));
+      problems.add(new Problem(Field.KEY, "Enter the server’s key."));
     } else if (!ServerKey.valid(server.key().reveal())) {
       problems.add(
           new Problem(
@@ -633,7 +633,7 @@ public final class ServersFile {
           now = ServerConfiguration.readBytes(target);
         } catch (ReadException e) {
           throw new WriteException(
-              "Studio couldn't read the servers file, so it didn't save this change.",
+              "Studio couldn’t read the servers file, so it didn’t save this change.",
               e.reason().name());
         }
         if (!Arrays.equals(now, file.bytes)) throw new ChangedException();
@@ -680,7 +680,7 @@ public final class ServersFile {
     private static WriteException writeFailure(Exception failure) {
       // Keep the technical detail without carrying any path or file contents into the dialog.
       return new WriteException(
-          "Studio couldn't save the servers file.", failure.getClass().getSimpleName());
+          "Studio couldn’t save the servers file.", failure.getClass().getSimpleName());
     }
 
     @Override

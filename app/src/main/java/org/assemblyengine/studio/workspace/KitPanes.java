@@ -101,7 +101,7 @@ final class KitPanes implements AutoCloseable {
 
     private CompletableFuture<Void> listed(String ending, List<Path> files, Throwable failure) {
       if (format().isPresent()) {
-        if (failure != null) owner.status("Studio couldn't list this site's kit files.");
+        if (failure != null) owner.status("Studio couldn’t list this site’s kit files.");
         else if (files.isEmpty()) owner.status("This site has no " + ending + " kit files.");
         else if (files.size() == 1) return open(files.getFirst());
         else showPicker(files);
@@ -136,7 +136,7 @@ final class KitPanes implements AutoCloseable {
               (document, failure) -> {
                 if (format().isPresent()) {
                   if (failure == null) show(relative, document);
-                  else owner.status("Studio couldn't read " + display(relative) + ".");
+                  else owner.status("Studio couldn’t read " + display(relative) + ".");
                 }
                 return null;
               },
@@ -166,11 +166,11 @@ final class KitPanes implements AutoCloseable {
         if (format().isPresent())
           owner.status(
               refused.getMessage() == null
-                  ? display(relative) + " isn't a kit this extension can read."
+                  ? display(relative) + " isn’t a kit this extension can read."
                   : refused.getMessage());
       } catch (RuntimeException | LinkageError failure) {
         if (format().isPresent())
-          owner.status("The extension couldn't read " + display(relative) + ".");
+          owner.status("The extension couldn’t read " + display(relative) + ".");
       }
       return null;
     }

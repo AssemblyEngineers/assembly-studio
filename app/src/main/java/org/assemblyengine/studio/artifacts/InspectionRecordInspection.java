@@ -113,7 +113,7 @@ public final class InspectionRecordInspection {
   private static void checkSnapshot(String saved, String manifest) throws Failure {
     if (manifest == null) throw new Failure(Status.PARTIAL, "Plan world snapshot is unavailable");
     if (!saved.equals(manifest))
-      throw new Failure(Status.MALFORMED, "The inspection's world snapshot differs from the plan");
+      throw new Failure(Status.MALFORMED, "The inspection’s world snapshot differs from the plan");
   }
 
   private static List<Render> verifyRenders(Path site, String planId, List<?> entries)

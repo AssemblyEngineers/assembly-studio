@@ -286,9 +286,9 @@ final class ViewSelection {
     var geometry = outlines.selection();
     if (geometry.horizontal() || geometry.bounds() != null) return null;
     return switch (engine) {
-      case OFF -> "Studio can't tell where " + elementName + " is while the engine is not running.";
+      case OFF -> "Studio can’t tell where " + elementName + " is while the engine is not running.";
       case CHECKING ->
-          "Where " + elementName + " is isn't known yet. The engine is still checking the design.";
+          "Where " + elementName + " is isn’t known yet. The engine is still checking the design.";
       case READY ->
           "The engine reports no cells or outline for "
               + elementName

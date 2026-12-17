@@ -63,7 +63,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 class LiveSelectionTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final String OUTSIDE_PAD_LEVEL =
-      "Level -58 can't be reached. Reachable levels: -62 to -60.";
+      "Level -58 can’t be reached. Reachable levels: -62 to -60.";
   private static final String WAIT_FOR_LEVEL_CHECK = "Wait for the level check to finish.";
   private static final Jobs.Subject PAD_LEVEL =
       new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
@@ -398,7 +398,7 @@ class LiveSelectionTest {
                           .contains("level = -54")
                       && view.statusBar()
                           .message()
-                          .contains("Reachable levels couldn't be checked")),
+                          .contains("Reachable levels couldn’t be checked")),
           () -> edt(() -> view.statusBar().message()));
       ReviewScreenshotTest.shootEveryTheme("exact-level-unchecked", view, WINDOW);
     } finally {
@@ -866,7 +866,7 @@ class LiveSelectionTest {
       awaitReachablePadLevels(view);
       String checking = "Checking reachable levels…";
       String result = "Pad 1 set to -64.";
-      String warning = "Reachable levels couldn't be checked; Solve will confirm it.";
+      String warning = "Reachable levels couldn’t be checked; Solve will confirm it.";
       SwingUtilities.invokeAndWait(() -> {
         var earthworks = earthworksContext(view);
         var unavailable = earthworks.levelRanges((address, footprint) -> Optional.empty());
@@ -1043,7 +1043,7 @@ class LiveSelectionTest {
 
   private static void assertLevelRefused(WorkspaceView view, RowPixel pixel, int before, int hoverY)
       throws Exception {
-    String expected = "Level " + hoverY + " can't be reached. Reachable levels: -62 to -60.";
+    String expected = "Level " + hoverY + " can’t be reached. Reachable levels: -62 to -60.";
     // An extension reload can start after the readiness check. A queued pick must still refuse
     // the level and leave the source unchanged when the range is available again.
     await(

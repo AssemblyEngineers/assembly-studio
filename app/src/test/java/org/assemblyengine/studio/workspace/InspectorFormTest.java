@@ -557,7 +557,7 @@ class InspectorFormTest {
               refusal::complete);
       locked.inspector().dispose();
     });
-    assertEquals("piece.ae is in a locked library and can't be edited here.", refusal.get());
+    assertEquals("piece.ae is in a locked library and can’t be edited here.", refusal.get());
     assertEquals(0, lockedChannel.prints.get());
   }
 

@@ -300,7 +300,7 @@ final class SceneMarks {
       return false;
     }
     if (finding.cells().isEmpty()) {
-      showSourceAction(finding, "This finding doesn't name a world cell.", findingDetails(finding));
+      showSourceAction(finding, "This finding doesn’t name a world cell.", findingDetails(finding));
       return false;
     }
     pane.setMode(ViewMode.SCENE);

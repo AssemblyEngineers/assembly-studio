@@ -419,7 +419,7 @@ final class RecentSiteList implements RecentRow.Owner {
             + SPACE_8;
     int status =
         Math.max(
-            new Chip("Can't reach this folder", Chip.Kind.WARN).getPreferredSize().width,
+            new Chip("Can’t reach this folder", Chip.Kind.WARN).getPreferredSize().width,
             new Chip("Checking site folder…", Chip.Kind.INFO).getPreferredSize().width);
     int date =
         Math.max(

@@ -152,7 +152,7 @@ class PlanComparisonBrowserTest {
     });
     pickerScreenshots(browser);
     SwingUtilities.invokeAndWait(() -> combo(browser, "planComparisonA").setSelectedItem(A));
-    await(() -> details(browser).getText().startsWith("Studio couldn't compare"));
+    await(() -> details(browser).getText().startsWith("Studio couldn’t compare"));
     SwingUtilities.invokeAndWait(() -> {
       var left = combo(browser, "planComparisonA");
       assertEquals("Plan files are missing.", rowDescription(left, 1));
@@ -391,7 +391,7 @@ class PlanComparisonBrowserTest {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(details(ref.get()).getText().contains(A));
       assertTrue(details(ref.get()).getText().contains(B));
-      assertTrue(details(ref.get()).getText().startsWith("Studio couldn't compare"));
+      assertTrue(details(ref.get()).getText().startsWith("Studio couldn’t compare"));
       assertFalse(details(ref.get()).getText().contains("Manifest absent"));
       assertTrue(rawDetails(ref.get()).getText().contains("Manifest absent"));
       var choose = (JButton) find(ref.get(), "planComparisonNext");
@@ -435,7 +435,7 @@ class PlanComparisonBrowserTest {
     var refused = new PlanInspection.Result(PlanInspection.Status.REFUSED, "Refused path", null);
     String failure = PlanComparison.describe(A, first, B, refused);
     assertFalse(failure.contains("Refused path"));
-    assertTrue(failure.startsWith("Studio couldn't compare"));
+    assertTrue(failure.startsWith("Studio couldn’t compare"));
     assertFalse(failure.contains("Blocking findings: different"));
     assertTrue(PlanComparison.describe(B, first, B, second).contains("no longer matches"));
   }
@@ -480,7 +480,7 @@ class PlanComparisonBrowserTest {
               listener(() -> {
                 String text = details(panel).getText();
                 if (text.startsWith("Choose Plan A, then")) ready.countDown();
-                if (text.contains("Plan A: " + B) && text.startsWith("Studio couldn't compare"))
+                if (text.contains("Plan A: " + B) && text.startsWith("Studio couldn’t compare"))
                   latest.countDown();
               }));
     });
@@ -620,7 +620,7 @@ class PlanComparisonBrowserTest {
   private static void assertFailureBeforeSelection(
       PlanComparisonBrowser browser, ComparisonCatalog backend) throws Exception {
     backend.state = CatalogState.LISTING_FAILED;
-    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    refreshUntilDetailsStartWith(browser, "Studio couldn’t list");
     SwingUtilities.invokeAndWait(
         () -> assertFalse(details(browser).getText().contains("Showing the last comparison")));
     backend.state = CatalogState.AVAILABLE;
@@ -638,7 +638,7 @@ class PlanComparisonBrowserTest {
   private static void assertFailedRefreshKeepsComparison(
       PlanComparisonBrowser browser, ComparisonCatalog backend) throws Exception {
     backend.state = CatalogState.LISTING_FAILED;
-    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    refreshUntilDetailsStartWith(browser, "Studio couldn’t list");
     String failedText =
         onEdt(() -> {
           assertEquals(A, combo(browser, "planComparisonA").getSelectedItem());
@@ -654,7 +654,7 @@ class PlanComparisonBrowserTest {
                   .startsWith("java.lang.IllegalStateException: read failed\n/path/to/plans"));
           return text;
         });
-    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    refreshUntilDetailsStartWith(browser, "Studio couldn’t list");
     assertEquals(failedText, onEdt(() -> details(browser).getText()));
     screenshots(browser, "refresh-failure");
     SwingUtilities.invokeAndWait(() -> {

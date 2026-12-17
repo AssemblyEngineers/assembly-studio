@@ -74,7 +74,7 @@ public final class MutationReview {
 
     private ReviewException(Path path) {
       super(
-          "Studio won't use "
+          "Studio won’t use "
               + path
               + " because its path contains a symbolic link. Choose the file or folder again.");
       this.reason = Failure.LINK;

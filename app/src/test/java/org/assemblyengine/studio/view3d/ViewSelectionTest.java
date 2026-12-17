@@ -184,10 +184,10 @@ class ViewSelectionTest {
 
     selection.select("post", null, null);
     assertEquals(
-        "Studio can't tell where post is while the engine is not running.",
+        "Studio can’t tell where post is while the engine is not running.",
         selection.absence(scene, DesignState.Engine.OFF));
     assertEquals(
-        "Where post is isn't known yet. The engine is still checking the design.",
+        "Where post is isn’t known yet. The engine is still checking the design.",
         selection.absence(scene, DesignState.Engine.CHECKING));
     assertEquals(
         "The engine reports no cells or outline for post, so there is nothing to show.",
