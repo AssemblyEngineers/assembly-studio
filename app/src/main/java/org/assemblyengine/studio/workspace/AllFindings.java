@@ -76,8 +76,11 @@ final class AllFindings {
     String earlierNote() {
       if (live()) return null;
       String kind = source.startsWith("Earlier ") ? source.substring("Earlier ".length()) : null;
-      return (kind == null ? "From a saved result" : "From an earlier " + kind)
-          + ". The design may have changed since, so open it to see whether it still applies.";
+      String from = kind == null ? "From a saved result" : "From an earlier " + kind;
+      return route() == Route.NONE
+          ? from + ". It names no place to open, and the design may have changed since."
+          : from
+              + ". The design may have changed since, so open it to see whether it still applies.";
     }
 
     String place(SourceRange range) {
@@ -86,8 +89,8 @@ final class AllFindings {
     }
   }
 
-  /// Where a finding leads. A finding with no route has nothing to fix from here, so the list
-  /// leaves it out.
+  /// Where a finding leads. One with no route stays in the list and the count, since it is still
+  /// true of the design, and its details say there is no place to open.
   enum Route {
     /// The design file or the place the engine named.
     SOURCE,
@@ -364,7 +367,7 @@ final class AllFindings {
   }
 
   private void activate(Row row) {
-    if (row == null) return;
+    if (row == null || row.route() == Route.NONE) return;
     popover.dismiss();
     switch (row.route()) {
       case SOURCE -> open.accept(row.finding());
@@ -389,7 +392,7 @@ final class AllFindings {
         var batch = entry.batchReport();
         if (batch != null) for (var child : batch.children()) addReport(all, entry, child.report());
       }
-    rows = all.stream().filter(row -> row.route() != Route.NONE).toList();
+    rows = List.copyOf(all);
     filterRows();
     shown.accept(rows.stream().map(Row::finding).toList());
   }

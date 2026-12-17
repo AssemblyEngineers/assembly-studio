@@ -176,6 +176,7 @@ final class AgentThread extends StudioPanel {
       pane.setSlantStrong(true);
       reply = new AgentMarkdown(pane, failure, changed);
       var title = Ui.title(runOn ? "Agent" : role);
+      title.setName("agentSpeaker");
       var turn =
           runOn
               ? Ui.column(gap, title, runOnNote(), agents(pane))

@@ -49,6 +49,8 @@ class WorkspaceHeaderTest {
   }
 
   private static int titleLabels(Component component, String title) {
+    // The conversation names who is speaking above each reply, and that name is "Agent" too.
+    if ("agentSpeaker".equals(component.getName())) return 0;
     int count = component instanceof JLabel label && title.equals(label.getText()) ? 1 : 0;
     if (component instanceof Container container) {
       for (var child : container.getComponents()) count += titleLabels(child, title);

@@ -1,8 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -103,18 +101,25 @@ class FindingsDrawerStateTest {
     });
   }
 
+  /// The demo's saved plan warns about a view and names no file. It must be listed and counted like
+  /// any other finding: leaving it out would say the plan has no warning.
   @Test
-  void everyListedFindingHasARouteToItsSource() throws Exception {
+  void aFindingWithNoPlaceToOpenIsListedAndSaysSo() throws Exception {
     var site = site();
     SwingUtilities.invokeAndWait(() -> {
-      var drawer = drawer(site);
-      var list = WorkspaceTestSupport.component(drawer.cards(), JList.class);
-      assertTrue(list.getModel().getSize() > 0);
-      for (int i = 0; i < list.getModel().getSize(); i++) {
-        var row = (AllFindings.Row) list.getModel().getElementAt(i);
-        assertNotNull(row.route(), row.toString());
-        assertFalse(row.route() == AllFindings.Route.NONE, row.place());
-      }
+      var findings = drawer(site).findings();
+      var warning =
+          org.assemblyengine.studio.findings.Findings.of(
+                  site, org.assemblyengine.studio.findings.Findings.Source.PLAN)
+              .stream()
+              .filter(finding -> finding.sourceLocation() == null)
+              .findFirst()
+              .orElseThrow();
+      var row = new AllFindings.Row(warning, "Saved plan", null);
+      assertEquals(AllFindings.Route.NONE, row.route());
+      assertTrue(findings.select(warning), "the warning is in the list");
+      assertTrue(findings.countChips().contains("1 warning"), findings.countChips()::toString);
+      assertTrue(row.earlierNote().contains("names no place to open"), row.earlierNote());
     });
   }
 
