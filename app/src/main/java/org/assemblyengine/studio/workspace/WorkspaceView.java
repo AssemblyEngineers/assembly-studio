@@ -250,10 +250,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ElementInspector inspector;
   private final HostShapeDrawing shapeDrawing;
   private final DesignMessages messages;
-  private AddressAction pendingAddressAction;
-
-  private record AddressAction(DesignAddress address, String actionId) {}
-
   private Map<String, Integer> formVersions = Map.of();
   private final PaneRegistry panes = new PaneRegistry();
   private final RunLog runLog = new RunLog();
@@ -672,9 +668,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  /// The owners of what a pick does to the shared selection, and of showing it in the preview. Only
-  /// the window holds them together.
-  private record Selections(SourceSelection source, PreviewSelection preview) {}
+  /// The owners of what a pick does to the shared selection, of showing it in the preview and of
+  /// acting at an address in it. Only the window holds them together.
+  private record Selections(
+      SourceSelection source, PreviewSelection preview, AddressActions addresses) {}
 
   private Selections createSelections() {
     var source =
@@ -692,7 +689,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var inPreview =
         new PreviewSelection(
             selection, plans.display(), preview, view3d, dock, previewCommands, selectionReveal);
-    return new Selections(source, inPreview);
+    var addresses =
+        new AddressActions(
+            selection,
+            inspector,
+            shapes,
+            shapeNavigation,
+            () -> dock.focusPane("inspector"),
+            source::reveal,
+            this);
+    return new Selections(source, inPreview, addresses);
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -1292,11 +1298,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       inline.sync();
       // A newly loaded Inspector message may have selected its own setting after the rebuild.
       if (selected != null) shapeNavigation.restoreReviewAddress();
-      if (selected != null && pendingAddressAction != null) {
-        var pending = pendingAddressAction;
-        // The member callback updates geometry before the Inspector has installed the rows.
-        SwingUtilities.invokeLater(() -> finishAddressAction(pending, selected));
-      }
+      // The Inspector reports its first, empty members while the window is still being built.
+      if (selected != null) selections.addresses().membersLoaded(selected);
     });
     shapes.listen(shapeNavigation::shapesChanged);
     return createSelectionReveal();
@@ -1603,11 +1606,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
     selections.source().link(localScene);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
-    // An address action waits only while its element stays selected.
-    selection.onChange(name -> {
-      if (pendingAddressAction != null && !pendingAddressAction.address().element().equals(name))
-        pendingAddressAction = null;
-    });
   }
 
   private void showSelectedElement(String name) {
@@ -4247,6 +4245,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
             built(findingNavigation, () -> findingNavigation.close()),
+            built(selections, () -> selections.addresses().close()),
             extensionManagement::close,
             built(plans, () -> plans.display().close()),
             built(plans, () -> plans.savedFiles().close()),
@@ -4255,9 +4254,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
             built(siteCommands, () -> siteCommands.snapshots().close()),
-            () -> {
-              if (startup != null) startup.close();
-            },
+            built(startup, () -> startup.close()),
             built(toolbar, () -> toolbar.closeSolveMenu()),
             built(solves, () -> solves.close()),
             built(elementRename, () -> elementRename.close()),
@@ -4625,44 +4622,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void runAt(DesignAddress address, String id) {
-    shapeNavigation.supersedeReveal();
-    var request = new AddressAction(address, id);
-    pendingAddressAction = null;
-    selection.select(address.element(), null, ElementSelection.Origin.PICKED);
-    var part = address.part();
-    if (part == null) {
-      if (id.equals("finding.go-to-setting")) selections.source().reveal(address.element());
-      return;
-    }
-    var members = inspector.currentMembers();
-    if (members == null || !members.members().element().name().equals(address.element())) {
-      pendingAddressAction = request;
-      if (id.equals("finding.go-to-setting")) dock.focusPane("inspector");
-      return;
-    }
-    applyAddressAction(request);
-  }
-
-  private void finishAddressAction(AddressAction request, ElementInspector.MemberSelection loaded) {
-    if (disposed || pendingAddressAction != request || inspector.currentMembers() != loaded) return;
-    pendingAddressAction = null;
-    if (request.address().element().equals(selection.current())
-        && request.address().element().equals(loaded.members().element().name())) {
-      applyAddressAction(request);
-    }
-  }
-
-  private void applyAddressAction(AddressAction request) {
-    var address = request.address();
-    var id = request.actionId();
-    var part = address.part();
-    if (id.equals("finding.go-to-setting")) {
-      dock.focusPane("inspector");
-      if (!inspector.revealAddress(part)) selections.source().reveal(address.element());
-    } else if (shapes.contains(part)) {
-      shapes.select(part, this);
-      MenuBars.dispatch(this, id);
-    } else selections.source().reveal(address.element());
+    selections.addresses().run(address, id);
   }
 
   private String shapeEditRefusal() {
