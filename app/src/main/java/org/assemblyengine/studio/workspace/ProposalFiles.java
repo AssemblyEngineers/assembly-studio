@@ -25,6 +25,7 @@ import javax.swing.Scrollable;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
@@ -656,7 +657,7 @@ final class ProposalFiles extends StudioPanel {
     standingNote.setVisible(held);
     elsewhere.setText(elsewhereText(stoppingElsewhere));
     elsewhereRow.setVisible(stoppingElsewhere > 0);
-    var why = actions.unavailableReason("view.findings");
+    var why = Availability.of(actions, "view.findings").reason();
     showAll.setEnabled(why == null);
     showAll.setToolTipText(why);
     findingSection.setVisible(held || !findings.isEmpty() || stoppingElsewhere > 0);
@@ -939,7 +940,7 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private String unavailableReason(JButton button) {
-    return actions.unavailableReason((String) button.getClientProperty("studio.actionId"));
+    return Availability.of(actions, (String) button.getClientProperty("studio.actionId")).reason();
   }
 
   private static void describeFileAction(JButton button, Review.FileDiff row, String why) {

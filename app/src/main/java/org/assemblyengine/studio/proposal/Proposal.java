@@ -678,7 +678,9 @@ public final class Proposal {
     } catch (IOException failure) {
       String reason =
           file
-              + (failure instanceof MalformedReply ? " is invalid." : " is missing or unreadable.")
+              + (failure instanceof MalformedReply
+                  ? " isn’t in a form Studio can read."
+                  : " is missing or unreadable.")
               + " Review the file changes.";
       return new CellEvidence(
           Optional.empty(), Optional.of(new Review.Unread(reason, failure.toString())));

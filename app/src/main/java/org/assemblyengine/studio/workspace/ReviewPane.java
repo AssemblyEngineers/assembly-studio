@@ -42,6 +42,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.diff.DiffView;
@@ -1511,26 +1512,26 @@ final class ReviewPane extends ToolWindow {
   /// Brings every button in line with whether its action is available now, saying why in the
   /// tooltip when it is not.
   void refreshActions() {
-    var emptyReason = context.unavailableReason(emptyNextAction);
+    var emptyReason = Availability.of(context, emptyNextAction).reason();
     emptyNext.setVisible(emptyReason == null);
     emptyNext.setEnabled(emptyReason == null);
     if (showingAgent() && resumeBar.isVisible()) {
-      var reason = context.unavailableReason(REVIEW_FILES);
+      var reason = Availability.of(context, REVIEW_FILES).reason();
       resumeComparison.setEnabled(reason == null);
       resumeComparison.setToolTipText(reason);
       resumeComparison.getAccessibleContext().setAccessibleDescription(reason);
     }
     if (storeReview.isVisible()) {
-      var why = context.unavailableReason(acceptStore.getActionCommand());
+      var why = Availability.of(context, acceptStore.getActionCommand()).reason();
       acceptStore.setEnabled(why == null);
       acceptStore.setToolTipText(why);
       var notice = showingSet ? host.setAcceptNotice() : null;
       acceptBlocked.setText(notice == null ? "" : notice);
       acceptBlocked.setVisible(notice != null);
-      why = context.unavailableReason(REJECT);
+      why = Availability.of(context, REJECT).reason();
       declineStore.setEnabled(why == null);
       declineStore.setToolTipText(why);
-      why = context.unavailableReason(ProposalController.TOGGLE_PREVIEW);
+      why = Availability.of(context, ProposalController.TOGGLE_PREVIEW).reason();
       previewBefore.setEnabled(solveSide != null && why == null);
       previewProposed.setEnabled(solveSide != null && why == null);
       previewBefore.setToolTipText(why);
@@ -1538,7 +1539,7 @@ final class ReviewPane extends ToolWindow {
     }
     if (outOfDate.isVisible()) {
       var id = host.solveAction();
-      var why = id == null ? host.solveUnavailableReason() : context.unavailableReason(id);
+      var why = id == null ? host.solveUnavailableReason() : Availability.of(context, id).reason();
       solveAgain.putClientProperty("studio.actionId", id);
       solveAgain.setEnabled(why == null);
       solveAgain.setToolTipText(why);
@@ -1548,7 +1549,7 @@ final class ReviewPane extends ToolWindow {
     }
     if (showingAgent()) proposalFiles.refreshActions();
     for (var entry : buttons.entrySet()) {
-      var reason = context.unavailableReason(entry.getKey());
+      var reason = Availability.of(context, entry.getKey()).reason();
       var button = entry.getValue();
       button.setEnabled(reason == null);
       button.setToolTipText(

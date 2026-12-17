@@ -462,7 +462,10 @@ public final class Actions {
     addLocal("agent.start", "Connect agent");
     addLocal("agent.configure", "Set up agent…");
     addLocal("agent.stop", "Disconnect agent");
-    // Messages and permission choices deliberately have only the palette's keyboard path.
+    // Moving between messages only moves focus. Reject has a chord because it keeps files as they
+    // are. Allow has none, so nothing the agent may do to the files is one stroke away.
+    addKeyedLocal("agent.previous-message", "Previous message", "alt meta UP", "alt shift PAGE_UP");
+    addKeyedLocal("agent.next-message", "Next message", "alt meta DOWN", "alt shift PAGE_DOWN");
     addLocal("agent.send", "Send agent message");
     addLocal("agent.retry-review-send", "Retry sending review comments");
     addLocal("agent.dismiss-review-send", "Dismiss unsent review comments");
@@ -478,7 +481,7 @@ public final class Actions {
             null,
             null,
             StudioAction.WorldEffect.MUTATES_WORLD));
-    addLocal("agent.reject", "Reject agent command once");
+    addKeyedLocal("agent.reject", "Reject agent command once", "alt meta X", "ctrl alt X");
 
     addLocal("demo.ready", "Engine ready");
     addLocal("demo.paused", "Design checks paused");

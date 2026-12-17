@@ -137,7 +137,11 @@ class AgentPanelTest {
       assertTrue(setup.isVisible() && setup.isEnabled());
       var emptyAction = (JButton) component(panel, "agentEmptyAction");
       assertTrue(emptyAction.isEnabled());
-      assertEquals("Connect Claude Agent adapter 0.107.0", emptyAction.getText());
+      // The agent's name is in the header, so a long name cannot clip the button at a narrow width.
+      assertEquals("Connect agent", emptyAction.getText());
+      assertEquals(
+          "Connect Claude Agent adapter 0.107.0",
+          emptyAction.getAccessibleContext().getAccessibleName());
       assertNull(panel.unavailableReason("agent.start"));
       assertNull(panel.unavailableReason("agent.configure"));
       assertNotNull(panel.unavailableReason("agent.send"));

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import javax.swing.JButton;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
@@ -181,7 +182,7 @@ final class SolvePresentation {
       clearNotice();
       return;
     }
-    var reason = surface.actions().unavailableReason(ProposalController.UNDO_ACCEPT);
+    var reason = Availability.of(surface.actions(), ProposalController.UNDO_ACCEPT).reason();
     accepted.undo().setEnabled(reason == null);
     accepted.undo().setVisible(reason == null);
   }
