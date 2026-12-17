@@ -378,22 +378,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private org.assemblyengine.studio.tools.DrawingPrompt toolPrompt;
   private JComponent toolInset;
   private JComponent tools;
-  private final javax.swing.JTextArea gripHint =
-      new javax.swing.JTextArea("Drag a grip, or press Tab to edit with keys") {
-        @Override
-        public boolean contains(int x, int y) {
-          return false;
-        }
-      };
-  // How to turn and zoom the 3D view, shown until the builder has done either once.
-  private final javax.swing.JTextArea cameraHint =
-      new javax.swing.JTextArea(org.assemblyengine.studio.actions.ViewControls.sceneHint()) {
-        @Override
-        public boolean contains(int x, int y) {
-          return false;
-        }
-      };
-  private java.util.function.BooleanSupplier cameraHintWanted = () -> false;
+  private final CanvasHints hints = new CanvasHints();
 
   /// A cell the pointer is over.
   ///
@@ -427,7 +412,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   static final int POINTER_TRAVEL_PIXELS = PreviewPointer.TRAVEL_PIXELS;
   private final PreviewPointer pointer =
       new PreviewPointer(this::sceneProjection, this::showReadout);
-  private Runnable cameraControlsUsed = () -> {};
   private final JLabel legendTooltip = new JLabel();
   private final JLabel pickPromptText = Ui.small("", "text-primary");
   private final JLabel pickInstructionText =
@@ -468,7 +452,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             newElementsNotice.place(left, getWidth(), gap, top);
             top += newElementsNotice.getHeight() + gap;
           }
-          layoutHint(left, top, gap);
+          layoutHints(left, top, gap);
           layoutDrawingInset(promptHeight, gap);
           if (pointer.clipChanged()) showReadout();
         }
@@ -508,7 +492,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private Supplier<List<String>> sceneElementNames = List::of;
   private Function<Ray, Optional<DesignLayer.Picked>> sceneElementAt = ray -> Optional.empty();
   private final ElementPicker elementPicker;
-  private Component elementPickGesture;
+  private final PointerOwnership pointerOwnership = new PointerOwnership();
 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
@@ -984,76 +968,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices.consolidateNotice(this::refreshNoticeSlot);
   }
 
-  private void mountGripHint() {
-    gripHint.setName("previewGripHint");
-    mountHint(gripHint);
-    cameraHint.setName("previewCameraHint");
-    mountHint(cameraHint);
-  }
-
-  private void mountHint(javax.swing.JTextArea hint) {
-    hint.setEditable(false);
-    hint.setFocusable(false);
-    hint.setLineWrap(true);
-    hint.setWrapStyleWord(true);
-    hint.setFont(StudioTheme.font("ui-small"));
-    StudioTheme.fg(hint, "text-primary");
-    hint.setBorder(
-        Ui.pad(
-            StudioTheme.px("space-4"),
-            StudioTheme.px("space-8"),
-            StudioTheme.px("space-4"),
-            StudioTheme.px("space-8")));
-    StudioTheme.bg(hint, "surface-header");
-    hint.setOpaque(true);
-    hint.setVisible(false);
-    canvas.add(hint, javax.swing.JLayeredPane.PALETTE_LAYER);
-  }
-
-  private javax.swing.JTextArea visibleHint() {
-    if (gripHint.isVisible()) return gripHint;
-    return cameraHint.isVisible() ? cameraHint : null;
-  }
-
-  private void layoutHint(int left, int top, int gap) {
-    var hint = visibleHint();
-    if (hint == null) return;
-    var insets = hint.getInsets();
-    // The canvas already excludes the tool rail. A slice also reserves its row labels.
-    int room = canvas.getWidth() - left - 2 * gap;
-    int bottom = canvas.getHeight() - gap;
-    if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) {
-      var notice = slices.sliceNotice();
-      if (notice != null && notice.getParent() == slices)
-        bottom -= notice.getPreferredSize().height;
-    }
-    if (room <= insets.left + insets.right) {
-      hint.setBounds(0, 0, 0, 0);
-      return;
-    }
-    var metrics = hint.getFontMetrics(hint.getFont());
-    int width =
-        Math.min(
-            room,
-            metrics.stringWidth(hint.getText())
-                + insets.left
-                + insets.right
-                + StudioTheme.px("space-4"));
-    hint.setSize(width, Short.MAX_VALUE);
-    int height = hint.getPreferredSize().height;
-    // A short canvas can have room for the controls but nowhere to show the whole hint.
-    if (height > bottom - top) hint.setBounds(0, 0, 0, 0);
-    else
-      hint.setBounds(left + (canvas.getWidth() - left - width) / 2, bottom - height, width, height);
-  }
-
   private List<Rectangle> outlineLabelObstacles() {
     var grips = handles == null ? List.<Rectangle>of() : handles.outlineObstacles();
-    var hint = visibleHint();
-    if (hint == null || hint.getBounds().isEmpty()) return grips;
     var surface = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : this;
+    var hint = hints.boundsIn(canvas, surface);
+    if (hint == null) return grips;
     var obstacles = new java.util.ArrayList<>(grips);
-    obstacles.add(SwingUtilities.convertRectangle(canvas, hint.getBounds(), surface));
+    obstacles.add(hint);
     return obstacles;
   }
 
@@ -1061,8 +982,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// either, and runs `used` the first time one is done here. The answer is asked again at each
   /// change, so a turn made in another window takes the hint away in this one too.
   public void cameraHint(java.util.function.BooleanSupplier wanted, Runnable used) {
-    cameraHintWanted = Objects.requireNonNull(wanted);
-    cameraControlsUsed = Objects.requireNonNull(used);
+    hints.cameraHint(wanted, used);
     syncCameraHint();
   }
 
@@ -1074,21 +994,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && comparison == null
             && failure == null
             && !opening.getParent().isVisible()
-            && !gripHint.isVisible()
+            && !hints.gripVisible()
             && (toolPrompt == null || !toolPrompt.isVisible())
             && !elementPicker.isActive()
             && !hasToolSession()
-            && cameraHintWanted.getAsBoolean();
-    if (cameraHint.isVisible() == show) return;
-    cameraHint.setVisible(show);
+            && hints.cameraWanted();
+    if (!hints.showCamera(show)) return;
     canvas.revalidate();
     canvas.repaint();
   }
 
   /// The builder turned or zoomed the 3D view, by pointer or by key, so they know how.
   private void cameraControlUsed() {
-    if (!cameraHintWanted.getAsBoolean()) return;
-    cameraControlsUsed.run();
+    if (!hints.cameraWanted()) return;
+    hints.cameraUsed();
     syncCameraHint();
   }
 
@@ -1319,7 +1238,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(profile, PROFILE_CARD);
     center.add(renders, RENDER_CARD);
     canvas.add(center, javax.swing.JLayeredPane.DEFAULT_LAYER);
-    mountGripHint();
+    hints.mountOn(canvas);
     legendTooltip.setVisible(false);
     canvas.add(legendTooltip, javax.swing.JLayeredPane.PALETTE_LAYER);
     mountElementPickBanner();
@@ -3121,15 +3040,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The release can finish a pick before Swing sends the click that would place a drawing point.
   boolean elementPickOwnsPointer(MouseEvent event) {
-    boolean picking = isPickingElement();
-    if (!SwingUtilities.isLeftMouseButton(event)) return picking;
-    int type = event.getID();
-    var source = event.getComponent();
-    if (type == MouseEvent.MOUSE_PRESSED || (type == MouseEvent.MOUSE_RELEASED && picking))
-      elementPickGesture = picking ? source : null;
-    boolean owned = picking || elementPickGesture == source;
-    if (type == MouseEvent.MOUSE_CLICKED) elementPickGesture = null;
-    return owned;
+    return pointerOwnership.pickOwns(event, isPickingElement());
   }
 
   private static void requirePickEdt() {
@@ -3510,6 +3421,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.repaint();
   }
 
+  private void layoutHints(int left, int top, int gap) {
+    int floorReserve = 0;
+    if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) {
+      // A slice reserves the height of its notice at the floor of the canvas.
+      var notice = slices.sliceNotice();
+      if (notice != null && notice.getParent() == slices)
+        floorReserve = notice.getPreferredSize().height;
+    }
+    hints.layout(canvas, left, top, gap, floorReserve);
+  }
+
   private void layoutDrawingInset(int promptHeight, int gap) {
     if (toolInset == null || !toolInset.isVisible()) return;
     var size = toolInset.getPreferredSize();
@@ -3597,28 +3519,40 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void processMouseEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPickOwnsPointer(event)) {
-      if (event.getID() == MouseEvent.MOUSE_EXITED && mode == ViewMode.SCENE)
-        elementPicker.clearTarget();
-      super.processMouseEvent(event);
-    } else if (hasToolSession()) {
-      if (!toolLayer.mouse(event)) super.processMouseEvent(event);
-    } else if (!shapeMouse(event)) super.processMouseEvent(event);
+    switch (pointerOwnership.ownerOf(event, isPickingElement(), hasToolSession())) {
+      case ELEMENT_PICK -> {
+        if (event.getID() == MouseEvent.MOUSE_EXITED && mode == ViewMode.SCENE)
+          elementPicker.clearTarget();
+        super.processMouseEvent(event);
+      }
+      case TOOL_SESSION -> {
+        if (!toolLayer.mouse(event)) super.processMouseEvent(event);
+      }
+      case SHAPES -> {
+        if (!shapeMouse(event)) super.processMouseEvent(event);
+      }
+    }
   }
 
   @Override
   protected void processMouseMotionEvent(MouseEvent event) {
     trackScenePointer(event);
-    if (elementPickOwnsPointer(event)) {
-      if (mode == ViewMode.SCENE && event.getID() == MouseEvent.MOUSE_MOVED) {
-        if (canPickSceneElementAt(event.getX(), event.getY()))
-          elementPicker.hoverScene(rayAt(event.getX(), event.getY()));
-        else elementPicker.clearTarget();
+    switch (pointerOwnership.ownerOf(event, isPickingElement(), hasToolSession())) {
+      case ELEMENT_PICK -> {
+        if (mode == ViewMode.SCENE && event.getID() == MouseEvent.MOUSE_MOVED) {
+          if (canPickSceneElementAt(event.getX(), event.getY()))
+            elementPicker.hoverScene(rayAt(event.getX(), event.getY()));
+          else elementPicker.clearTarget();
+        }
+        super.processMouseMotionEvent(event);
       }
-      super.processMouseMotionEvent(event);
-    } else if (hasToolSession()) {
-      if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
-    } else if (!shapeMouse(event)) super.processMouseMotionEvent(event);
+      case TOOL_SESSION -> {
+        if (!toolLayer.mouse(event)) super.processMouseMotionEvent(event);
+      }
+      case SHAPES -> {
+        if (!shapeMouse(event)) super.processMouseMotionEvent(event);
+      }
+    }
   }
 
   @Override
@@ -3730,10 +3664,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     if (toolInset != null && toolInset.isVisible())
       floating.add(SwingUtilities.convertRectangle(canvas, toolInset.getBounds(), this));
-    if (gripHint.getParent() == canvas && gripHint.isVisible())
-      floating.add(SwingUtilities.convertRectangle(canvas, gripHint.getBounds(), this));
-    if (cameraHint.isVisible())
-      floating.add(SwingUtilities.convertRectangle(canvas, cameraHint.getBounds(), this));
+    hints.addFloatingBounds(canvas, this, floating);
     return floating;
   }
 
@@ -4153,8 +4084,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void syncGripHint(boolean eligible) {
     boolean showHint = eligible && !usedGripKeys && (toolPrompt == null || !toolPrompt.isVisible());
-    if (gripHint.isVisible() != showHint) {
-      gripHint.setVisible(showHint);
+    if (hints.showGrip(showHint)) {
       canvas.revalidate();
       canvas.repaint();
     }
