@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.event.FocusEvent;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.swing.JComboBox;
 import javax.swing.JList;
@@ -20,6 +22,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /// What the person set in the Findings tab is still there after they look at the Run tab.
 class FindingsDrawerStateTest {
@@ -56,6 +59,25 @@ class FindingsDrawerStateTest {
     cards.add(new JPanel(), "run");
     cards.add(findings.pane(() -> {}), "findings");
     return new Drawer(cards, findings, () -> {});
+  }
+
+  /// With no engine running, an empty list says nothing about the design: it must not read as a
+  /// clean result.
+  @Test
+  void anEmptyListWithNoEngineDoesNotSayTheDesignIsClean(@TempDir Path directory) throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "site = {}\n");
+    var site = DemoSite.openLocal(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      var drawer = drawer(site);
+      drawer.findings().refresh();
+      var pane = drawer.cards();
+      var empty = (java.awt.Container) ExtensionUiFixture.named(pane, "findingsEmpty");
+      var words = new StringBuilder();
+      for (var part : empty.getComponents())
+        if (part instanceof javax.swing.JLabel label) words.append(label.getText()).append('\n');
+      assertFalse(words.toString().contains("nothing to report"), words.toString());
+      assertTrue(words.toString().contains("engine is not running"), words.toString());
+    });
   }
 
   @Test

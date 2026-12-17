@@ -41,6 +41,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
+import org.assemblyengine.studio.lsp.LanguageServer.State;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -497,13 +498,29 @@ final class AllFindings {
       cards.show(docBody, "rows");
       return;
     }
-    emptyTitle.setText(rows.isEmpty() ? "No findings" : "No findings match");
-    emptyMessage.setText(
-        rows.isEmpty() ? "The engine has nothing to report for this site." : filterHint(scope));
+    var engine = site.lsp().state();
+    if (!rows.isEmpty()) {
+      emptyTitle.setText("No findings match");
+      emptyMessage.setText(filterHint(scope));
+    } else {
+      emptyTitle.setText(engine == State.READY ? "No findings" : "No findings to show");
+      emptyMessage.setText(noFindingsReason(engine));
+    }
     // Applying the last matching fix can hide the list while it still owns keyboard focus.
     boolean listHadFocus = list.isFocusOwner();
     cards.show(docBody, "empty");
     if (listHadFocus) focusList();
+  }
+
+  /// An empty list is a clean result only when the engine has checked the current design.
+  private static String noFindingsReason(State engine) {
+    return switch (engine) {
+      case READY -> "The engine has nothing to report for this site.";
+      case PAUSED -> "The engine paused the check. Findings appear here when it checks again.";
+      case RELOADING ->
+          "The engine is still checking the design. Findings appear here when it finishes.";
+      case STOPPED, UNAVAILABLE -> "The engine is not running, so Studio can’t check the design.";
+    };
   }
 
   private static String filterHint(Filter scope) {
