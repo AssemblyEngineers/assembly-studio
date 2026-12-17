@@ -217,7 +217,6 @@ class SourceTabInteractionTest {
     var mark = named(header, "unsavedDesignFile");
     var spinner = named(header, "savingDesignFile");
     var error = errorMark(tabs, 0);
-    click(tabs, center(name(tabs, 0), tabs), MouseEvent.BUTTON2);
     click(tabs, center(name(tabs, 0), tabs), MouseEvent.BUTTON3);
     assertEquals(GRADE, panel.currentFile());
     for (var part : List.of(name(tabs, 0), mark, error, spinner)) {

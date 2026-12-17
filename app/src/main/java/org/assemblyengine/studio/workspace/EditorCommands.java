@@ -10,6 +10,11 @@ record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
     commands.bind("file.save-all", () -> documents.saveAll(() -> {}), this::fileReason);
     commands.bind("file.reload", documents::reloadCurrent, this::fileReason);
     commands.bind("file.close-tab", documents::closeTab, this::fileReason);
+    editor.onCloseRequested(documents::closeTab);
+    commands.bind(
+        "file.move-tab-left", () -> editor.moveCurrentTab(-1), () -> editor.moveTabReason(-1));
+    commands.bind(
+        "file.move-tab-right", () -> editor.moveCurrentTab(1), () -> editor.moveTabReason(1));
     commands.bind(
         EditorPanel.COMPARE_WITH_DISK, editor::compareObservedDisk, editor::diskComparisonReason);
     commands.bind(EditorPanel.RELOAD_FROM_DISK, documents::reloadFromDisk, this::conflictReason);

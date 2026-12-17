@@ -4,13 +4,10 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
 import java.awt.Point;
-import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
@@ -42,8 +39,6 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -89,7 +84,6 @@ import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
-import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
@@ -126,7 +120,7 @@ final class EditorPanel extends ToolWindow {
   private final DemoSite site;
   private final LanguageServer lsp;
   private final EditorLanguageActions language;
-  private final JTabbedPane tabs = Tabs.create();
+  private final FileTabs tabs = new FileTabs(new TabStripRequests());
   private final java.awt.CardLayout contentCards = new java.awt.CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
   private final javax.swing.JButton openDesign =
@@ -139,6 +133,14 @@ final class EditorPanel extends ToolWindow {
   private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
+
+  /// True while tab indexes change but the selected file does not, so no selection is published.
+  private boolean keepingSelection;
+
+  private Consumer<Tab> closeRequested =
+      tab -> {
+        if (!dirty(tab)) removeTab(tab);
+      };
   private boolean busy;
   private boolean softWrap;
   private final EditorNavigation navigation = new EditorNavigation();
@@ -306,6 +308,7 @@ final class EditorPanel extends ToolWindow {
           }
         });
     tabs.addChangeListener(e -> {
+      if (keepingSelection) return;
       if (selectedTab != current()) {
         navigation.tabChanged();
         language.sourceChanged();
@@ -3294,10 +3297,67 @@ final class EditorPanel extends ToolWindow {
   private void appendTab(Tab tab) {
     openTabs.add(tab);
     openTabMembership.add(tab);
-    var file = tab.editor.file();
-    tabs.addTab(SitePath.slashed(file), null, tab, file.toString());
-    int index = tabs.indexOfComponent(tab);
-    if (index >= 0) tabs.setTabComponentAt(index, tab.title);
+    tabs.append(tab, tab.title, tab.editor.file().toString());
+  }
+
+  /// Moves a file within the one order that the strip, the saved state and next-tab share.
+  ///
+  /// The model and the strip change together inside one event, and Swing's transient selection of a
+  /// neighbour while the page is out never reaches a listener. The document, its history and its
+  /// caret are the same objects afterwards.
+  ///
+  /// @return whether the file moved
+  boolean moveTab(int from, int to) {
+    int last = openTabs.size() - 1;
+    if (disposed || from == to || from < 0 || to < 0 || from > last || to > last) return false;
+    openTabs.add(to, openTabs.remove(from));
+    keepingSelection(() -> tabs.moveTab(from, to));
+    stateChanged.run();
+    return true;
+  }
+
+  private void keepingSelection(Runnable change) {
+    keepingSelection = true;
+    try {
+      change.run();
+    } finally {
+      keepingSelection = false;
+    }
+  }
+
+  /// Moves the active file one place toward the start (`-1`) or the end (`1`).
+  boolean moveCurrentTab(int direction) {
+    int from = tabs.getSelectedIndex();
+    return from >= 0 && moveTab(from, from + direction);
+  }
+
+  /// Why the active file cannot move in `direction`, or null when it can.
+  String moveTabReason(int direction) {
+    if (disposed || tabs.getSelectedIndex() < 0) return "Open a file first.";
+    if (openTabs.size() < 2) return "Open another file first.";
+    int to = tabs.getSelectedIndex() + direction;
+    if (to >= 0 && to < openTabs.size()) return null;
+    return direction < 0 ? "This file is already first." : "This file is already last.";
+  }
+
+  /// Sets who answers a request to close a file by its close mark or a middle click. Until set, a
+  /// file with no unsaved edits closes and any other stays open.
+  void onCloseRequested(Consumer<Tab> handler) {
+    closeRequested = handler;
+  }
+
+  /// Hands the strip's requests to the editor, which keeps the documents and their order.
+  private final class TabStripRequests implements FileTabs.Owner {
+    @Override
+    public void closeRequested(int index) {
+      if (index >= 0 && index < openTabs.size())
+        EditorPanel.this.closeRequested.accept(openTabs.get(index));
+    }
+
+    @Override
+    public void moveRequested(int from, int to) {
+      moveTab(from, to);
+    }
   }
 
   /// Update membership before Swing can notify selection listeners about the removal.
@@ -3381,6 +3441,11 @@ final class EditorPanel extends ToolWindow {
 
   void saveCurrent(Consumer<SaveOutcome> done) {
     fileOperations.save(current(), null, done);
+  }
+
+  /// Saves one open file whether or not it is the active one.
+  void saveTab(Tab tab, Consumer<SaveOutcome> done) {
+    fileOperations.save(hasOpenTab(tab) ? tab : null, null, done);
   }
 
   void overwriteCurrent(StudioDocument.SaveConflict approved, Consumer<SaveOutcome> done) {
@@ -3491,10 +3556,12 @@ final class EditorPanel extends ToolWindow {
     tab.elementView.clear();
     rememberCurrentPosition(current());
     if (current() == tab) navigation.advance();
+    boolean selectionStays = current() != tab;
     navigation.changeSelection(() -> {
       removeTabFromModel(index);
       editing.removeRecovery(tab.editor.file());
-      tabs.removeTabAt(index);
+      if (selectionStays) keepingSelection(() -> tabs.removeTabAt(index));
+      else tabs.removeTabAt(index);
     });
     if (navigation.afterClose(location(current()))) stateChanged.run();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
@@ -4140,79 +4207,6 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
-  /// Decorative header children leave mouse input and the path tooltip to the tabbed pane. A child
-  /// tooltip registers mouse listeners that would intercept presses before FlatLaf.
-  private static final class TabTitle extends StudioPanel {
-    private static final int GAP = StudioTheme.px("space-6");
-
-    private final Dot dot = new Dot();
-    private final JLabel error =
-        new JLabel(
-            org.assemblyengine.studio.ui.Icons.get(
-                "error", StudioTheme.px("icon-sm"), "danger-text"));
-    private final JComponent saving = Progress.spinner("Saving design file");
-    private final Component savingGap = Box.createHorizontalStrut(GAP);
-    private String description;
-
-    private final JLabel name;
-
-    TabTitle(Path file) {
-      setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
-      setOpaque(false);
-      getAccessibleContext().setAccessibleName(file.toString());
-      name = new JLabel(file.getFileName().toString());
-      name.setName("tabTitleName");
-      add(name);
-      add(Box.createHorizontalStrut(GAP));
-      error.getAccessibleContext().setAccessibleName("Has errors");
-      add(error);
-      dot.setName("unsavedDesignFile");
-      add(dot);
-      saving.setName("savingDesignFile");
-      add(savingGap);
-      add(saving);
-      saving(false);
-    }
-
-    void label(String label) {
-      if (!label.equals(name.getText())) {
-        name.setText(label);
-        revalidate();
-      }
-    }
-
-    void mark(boolean unsaved, boolean hasErrors) {
-      dot.setVisible(unsaved);
-      error.setVisible(hasErrors);
-      description =
-          unsaved
-              ? (hasErrors ? "Unsaved, has errors" : "Unsaved")
-              : (hasErrors ? "Has errors" : null);
-      describe();
-    }
-
-    void saving(boolean active) {
-      savingGap.setVisible(active);
-      saving.setVisible(active);
-      describe();
-    }
-
-    private void describe() {
-      var status = saving.isVisible() ? "Saving design file" : description;
-      getAccessibleContext().setAccessibleDescription(status);
-      // Swing exposes its page, not the custom header, in the accessible tab list.
-      var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, this);
-      if (tabs == null) return;
-      int index = tabs.indexOfTabComponent(this);
-      if (index >= 0) {
-        tabs.getAccessibleContext()
-            .getAccessibleChild(index)
-            .getAccessibleContext()
-            .setAccessibleDescription(status);
-      }
-    }
-  }
-
   /// The shortest trailing part of each path that no other path in the list ends with: the file
   /// name, then as many parent folders as two tabs of the same name need, such as
   /// `sector_15/piers.ae`.
@@ -4245,25 +4239,5 @@ final class EditorPanel extends ToolWindow {
     var files = openTabs.stream().map(tab -> tab.editor.file()).toList();
     var labels = uniqueLabels(files);
     for (int i = 0; i < openTabs.size(); i++) openTabs.get(i).title.label(labels.get(i));
-  }
-
-  private static final class Dot extends JComponent {
-    private static final int DIAMETER = StudioTheme.px("space-6");
-
-    Dot() {
-      var size = new Dimension(DIAMETER, DIAMETER);
-      setPreferredSize(size);
-      setMaximumSize(size);
-      setAlignmentY(0.5f);
-    }
-
-    @Override
-    protected void paintComponent(Graphics g) {
-
-      ((Graphics2D) g)
-          .setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-      g.setColor(StudioTheme.color("text-primary"));
-      g.fillOval(0, 0, DIAMETER, DIAMETER);
-    }
   }
 }
