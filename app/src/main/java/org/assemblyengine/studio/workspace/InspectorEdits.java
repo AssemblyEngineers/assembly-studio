@@ -20,7 +20,10 @@ import org.assemblyengine.studio.workspace.ElementInspector.NamedEdit;
 
 /// Owns the Inspector's one save on the event thread, from printing through editor completion. The
 /// request belongs to its original source and input until it is handed to the editor. After that
-/// point only the editor decides the outcome, even if the Inspector moves or closes.
+/// point only the editor decides the outcome, even if the Inspector moves.
+///
+/// Every started save is answered exactly once. Closing answers a save still in progress with a
+/// closed outcome, and an editor outcome that arrives after that is dropped.
 final class InspectorEdits {
   private static final int SHOW_SAVING_MILLIS = 1_000;
   private static final int SLOW_SAVE_MILLIS = 10_000;
@@ -82,8 +85,19 @@ final class InspectorEdits {
   }
 
   void close() {
+    if (closed) return;
     closed = true;
-    if (active != null) finish(active, null);
+    if (active != null) finish(active, closedFailure(active));
+  }
+
+  /// A print that has not reached the editor wrote nothing. A handed-off write may still land, so
+  /// that answer leaves the result to the design file.
+  private static Failure closedFailure(Attempt attempt) {
+    var label = attempt.request.label();
+    return new Failure(
+        attempt.phase == Phase.PRINTING
+            ? "The Inspector closed before " + label + " was saved."
+            : "The Inspector closed while " + label + " was being saved. Check the design file.");
   }
 
   void useClock(SaveClock clock) {
@@ -199,7 +213,7 @@ final class InspectorEdits {
     if (reply != null) reply.cancel(false);
     attempt.progress.accept(EditSaveProgress.DONE);
     active = null;
-    if (!closed) attempt.done.accept(failure);
+    attempt.done.accept(failure);
   }
 
   private final class Attempt {

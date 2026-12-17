@@ -146,7 +146,8 @@ class InspectorFormOwnershipTest {
       fixture.print.complete(fixture.printReply());
       SwingUtilities.invokeAndWait(() -> {
         assertNull(fixture.write);
-        assertEquals(List.of(), replies);
+        // The caller still hears once that nothing was saved.
+        assertEquals(List.of("The Inspector closed before Area was saved."), replies);
         assertEquals(
             List.of(
                 EditSaveProgress.PREPARING,
