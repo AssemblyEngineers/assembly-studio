@@ -291,7 +291,7 @@ public final class Buttons {
   /// wherever a reason exists; a button with no reason to give can still be disabled. Only for a
   /// button made by this class.
   ///
-  /// Code that asks whether a button would act must ask [#isBlocked] as well as `isEnabled()`.
+  /// Code that asks whether a button would act asks [#acts], not `isEnabled()`.
   public static void block(JButton button, String reason) {
     boolean blocked = reason != null && !reason.isBlank();
     var accessible = button.getAccessibleContext();
@@ -318,6 +318,12 @@ public final class Buttons {
   /// Whether a button is blocked by [#block].
   public static boolean isBlocked(AbstractButton button) {
     return button.getClientProperty(BLOCKED) != null;
+  }
+
+  /// Whether pressing a button would run its action: it is enabled and not blocked. Ask this, not
+  /// `isEnabled()`, before choosing a button to press, offer or focus as the next step.
+  public static boolean acts(AbstractButton button) {
+    return button.isEnabled() && !isBlocked(button);
   }
 
   /// The role a button was built with.

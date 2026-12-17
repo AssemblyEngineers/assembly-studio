@@ -60,6 +60,20 @@ class ButtonsTest {
   }
 
   @Test
+  void aButtonActsOnlyWhenItIsEnabledAndNotBlocked() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.secondary("Keep file");
+      assertTrue(Buttons.acts(button));
+      Buttons.block(button, "Wait for the design check.");
+      assertFalse(Buttons.acts(button));
+      Buttons.block(button, null);
+      button.setEnabled(false);
+      assertFalse(Buttons.acts(button));
+    });
+  }
+
+  @Test
   void unblockingGivesBackTheButtonsOwnTooltipAndDescription() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
