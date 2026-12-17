@@ -35,6 +35,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -105,7 +106,7 @@ class CompareAvailabilityTest {
     edt(() -> {
       // Until the read arrives, every surface still gives the last answer it read.
       assertNull(view.unavailableReason(COMPARE));
-      assertTrue(compareButton(view).isEnabled());
+      assertTrue(Buttons.acts(compareButton(view)));
       read.run();
       view.catalogDeliveryForTest(Runnable::run);
       find.enter();

@@ -25,6 +25,7 @@ import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -214,7 +215,7 @@ class StartFromServerSelectionTest {
   private void confirm() throws Exception {
     onEdt(() -> {
       var write = find(editor, JButton.class, "serverEditWrite");
-      assertTrue(write.isEnabled());
+      assertTrue(Buttons.acts(write));
       write.doClick();
     });
     harness.await("the confirmed edit callback", () -> saved && !harness.journey.checkingServer());

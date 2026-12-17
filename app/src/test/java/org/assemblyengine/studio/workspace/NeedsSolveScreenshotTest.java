@@ -60,6 +60,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
@@ -260,7 +261,7 @@ class NeedsSolveScreenshotTest {
     assertTrue(fixed.isVisible() && solve.getWidth() > 0);
     var run = assertInstanceOf(JButton.class, named(view, "workspaceSolve"));
     assertEquals(state.getText(), run.getToolTipText());
-    assertTrue(run.isEnabled() && run.getWidth() > 0);
+    assertTrue(Buttons.acts(run) && run.getWidth() > 0);
     assertEquals("grade.ae:1", view.caretPlace());
   }
 

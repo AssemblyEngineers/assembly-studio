@@ -48,6 +48,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -221,7 +222,7 @@ class SolveOwnershipLiveTest {
 
   private static JMenuItem enabledGradeUndo(JPopupMenu popup) {
     var undo = onlyOption(popup, GRADE_UNDO);
-    assertTrue(undo.isEnabled());
+    assertTrue(Buttons.acts(undo));
     return undo;
   }
 
@@ -248,7 +249,7 @@ class SolveOwnershipLiveTest {
       var stale =
           onEdt(() -> {
             var fallback = workspaceUndo(view);
-            assertTrue(fallback.isEnabled());
+            assertTrue(Buttons.acts(fallback));
             assertEquals("Undo Edit design", fallback.getText());
             return fallback;
           });

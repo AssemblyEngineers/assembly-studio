@@ -688,7 +688,7 @@ class JobResultWorkspaceTest {
         view.run("view.review");
         var undo = component(view.proposals().pane(), JButton.class, "undoAcceptedSolve");
         assertEquals("Undo Accept solve", undo.getText());
-        assertTrue(undo.isEnabled());
+        assertTrue(Buttons.acts(undo));
         undo.doClick();
       });
       // The undo first checks the files in the background, so "settled" alone can hold before it
@@ -1943,7 +1943,7 @@ class JobResultWorkspaceTest {
         ProposalController.ACCEPT,
         () -> {
           var accept = agentMenuAction(ProposalController.ACCEPT);
-          assertTrue(accept.isEnabled(), this::solveAdmission);
+          assertTrue(Buttons.acts(accept), this::solveAdmission);
           accept.doClick(0);
           assertSaving(solveAcceptButton());
         });
@@ -1977,7 +1977,7 @@ class JobResultWorkspaceTest {
         ProposalController.UNDO_ACCEPT,
         () -> {
           var undo = component(view.proposals().pane(), JButton.class, "undoAcceptedSolve");
-          assertTrue(undo.isEnabled());
+          assertTrue(Buttons.acts(undo));
           undo.doClick(0);
         });
     until("undo the same saved decision from the Review pane", this::settled);

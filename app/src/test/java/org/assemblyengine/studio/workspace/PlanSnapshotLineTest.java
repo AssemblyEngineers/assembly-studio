@@ -556,7 +556,7 @@ class PlanSnapshotLineTest {
     assertEquals(List.of("plan.again"), view.toolbarCommands());
     assertTrue(view.primaryCommand("plan.again"));
     var again = (JButton) find(view, "selectedPlanAgain");
-    assertTrue(again.getParent().isVisible() && again.isEnabled());
+    assertTrue(again.getParent().isVisible() && Buttons.acts(again));
     assertEquals("Create plan…", again.getText());
     assertNull(view.unavailableReason("server.apply"));
     var warning = find(view.view3dPane().renders(), "renderPlanWarning");
@@ -743,7 +743,7 @@ class PlanSnapshotLineTest {
           assertNull(view.unavailableReason("server.apply"), "the older plan can be applied"));
       SwingUtilities.invokeAndWait(() -> {
         var button = (JButton) find(view, "selectedPlanAgain");
-        assertTrue(button.getParent().isVisible() && button.isEnabled());
+        assertTrue(button.getParent().isVisible() && Buttons.acts(button));
         assertEquals("Open preferred plan", button.getText());
         button.doClick(0);
       });

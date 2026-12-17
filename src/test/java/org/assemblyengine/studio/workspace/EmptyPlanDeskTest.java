@@ -476,7 +476,7 @@ class EmptyPlanDeskTest {
         edt(() -> {
           var run = find(panel, JButton.class, "planGenerationRun");
           assertNotNull(run);
-          assertTrue(run.isEnabled());
+          assertTrue(Buttons.acts(run));
           run.doClick(0);
         });
         await(panel::dismissed, "Create plan to open the saved result");

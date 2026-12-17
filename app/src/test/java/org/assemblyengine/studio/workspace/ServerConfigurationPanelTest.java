@@ -94,7 +94,7 @@ class ServerConfigurationPanelTest {
     waitFor(() -> list(panel.get()).getModel().getSize() == 2);
     SwingUtilities.invokeAndWait(() -> {
       list(panel.get()).setSelectedIndex(1);
-      assertTrue(button(panel.get(), "Remember").isEnabled());
+      assertTrue(Buttons.acts(button(panel.get(), "Remember")));
       button(panel.get(), "Load").doClick();
       assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "Remember")));
     });
@@ -105,7 +105,7 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           "beta", ((ServerConfiguration.Server) list(panel.get()).getSelectedValue()).name());
-      assertTrue(button(panel.get(), "Remember").isEnabled());
+      assertTrue(Buttons.acts(button(panel.get(), "Remember")));
       assertTrue(
           ((JTextArea) find(panel.get(), "serverConfigurationDetails")).getText().contains("beta"));
       field(panel.get()).setText(temporary.resolve("other.json").toString());
@@ -727,7 +727,7 @@ class ServerConfigurationPanelTest {
             .getText()
             .contains("couldn’t load the servers file"));
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(button(panel.get(), "Load").isEnabled());
+      assertTrue(Buttons.acts(button(panel.get(), "Load")));
       assertEquals("Retry", button(panel.get(), "Load").getText());
       var details = (AbstractButton) find(panel.get(), "serverConfigurationReadDetails");
       assertFalse(details.isSelected());
@@ -773,7 +773,7 @@ class ServerConfigurationPanelTest {
     });
     waitFor(() -> list(panel.get()).getModel().getSize() == 1);
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(find(panel.get(), "serverConfigurationAddServer").isEnabled());
+      assertTrue(Buttons.acts((JButton) find(panel.get(), "serverConfigurationAddServer")));
       assertTrue(
           Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfigurationEditServer")));
       assertTrue(
@@ -783,8 +783,8 @@ class ServerConfigurationPanelTest {
           "Select a server first.",
           ((JTextArea) find(panel.get(), "serverConfigurationStatus")).getText());
       list(panel.get()).setSelectedIndex(0);
-      assertTrue(find(panel.get(), "serverConfigurationEditServer").isEnabled());
-      assertTrue(find(panel.get(), "serverConfigurationAddSite").isEnabled());
+      assertTrue(Buttons.acts((JButton) find(panel.get(), "serverConfigurationEditServer")));
+      assertTrue(Buttons.acts((JButton) find(panel.get(), "serverConfigurationAddSite")));
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertTrue(
           Buttons.isBlocked((AbstractButton) find(panel.get(), "serverConfigurationAddServer")));

@@ -25,6 +25,7 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.junit.jupiter.api.AfterEach;
@@ -222,7 +223,7 @@ class ElementRenameWorkflowTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("terrace", draft().getText());
       assertEquals("Studio couldn’t open grade.ae to rename grade.", hint());
-      assertTrue(prompt.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(prompt.primaryButton()));
       assertFalse(prompt.dismissed());
     });
     assertEquals(original, Files.readString(design));
@@ -254,7 +255,7 @@ class ElementRenameWorkflowTest {
   private void draftRename() {
     view.run(ACTION);
     draft().setText("terrace");
-    assertTrue(prompt.primaryButton().isEnabled());
+    assertTrue(Buttons.acts(prompt.primaryButton()));
   }
 
   private JTextField draft() {

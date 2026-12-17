@@ -171,7 +171,7 @@ class PlanStagingWorkspaceTest {
       screenshot(pane, "run-cleared-plan-" + theme.id(), pane.getWidth(), pane.getHeight());
 
       var inspect = (JButton) named(pane, "runNext");
-      assertTrue(inspect.isVisible() && inspect.isEnabled() && inspect.isFocusable());
+      assertTrue(inspect.isVisible() && Buttons.acts(inspect) && inspect.isFocusable());
       assertEquals("Open preferred plan", inspect.getText());
       assertEquals(inspect.getText(), inspect.getAccessibleContext().getAccessibleName());
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(inspect));
@@ -683,7 +683,7 @@ class PlanStagingWorkspaceTest {
       });
       var render = (JButton) named(view, "workspaceRender");
       assertTrue(render.isVisible());
-      assertTrue(render.isEnabled());
+      assertTrue(Buttons.acts(render));
       render.doClick(0);
     });
     var choices = opened.poll(5, TimeUnit.SECONDS);
@@ -922,7 +922,8 @@ class PlanStagingWorkspaceTest {
       try {
         onEdt(() -> {
           assertEquals(LIMIT, limit(panel).getText());
-          assertTrue(button(panel, "Run").isEnabled(), "Unconfirmed inputs need a command review.");
+          assertTrue(
+              Buttons.acts(button(panel, "Run")), "Unconfirmed inputs need a command review.");
           assertNull(named(panel, "planGenerationOpenSaved"));
           return null;
         });
@@ -1121,7 +1122,7 @@ class PlanStagingWorkspaceTest {
           earlier.run();
           assertFalse(panel.dismissed());
           assertEquals(site.id(WIDER), view.currentDesignPlan().id());
-          assertTrue(button(panel, "OpenSaved").isEnabled());
+          assertTrue(Buttons.acts(button(panel, "OpenSaved")));
           button(panel, "OpenSaved").doClick(0);
         });
         var closed = nextReuse(completed);
@@ -1519,7 +1520,7 @@ class PlanStagingWorkspaceTest {
       assertTrue(runs.isEmpty());
       SwingUtilities.invokeAndWait(() -> {
         limit(panel).setText(stage);
-        assertTrue(button(panel, "Run").isEnabled());
+        assertTrue(Buttons.acts(button(panel, "Run")));
         assertTrue(panel.introText().getText().startsWith("Create a plan from saved design files"));
         var command = (JTextArea) named(panel, "planGenerationPreview");
         assertTrue(command.getText().contains(String.join(" ", args)), command::getText);

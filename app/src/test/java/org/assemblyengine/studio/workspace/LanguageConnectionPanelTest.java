@@ -76,7 +76,7 @@ class LanguageConnectionPanelTest {
                       new org.assemblyengine.studio.cli.Invocation(
                           executable, site, java.util.List.of("serve")))),
               findNamed(panel, JTextArea.class, "Engine command").getText());
-          assertTrue(button(panel, "Copy").isEnabled());
+          assertTrue(Buttons.acts(button(panel, "Copy")));
           assertEquals(DialogScaffold.Width.COMPACT.pixels(), panel.getPreferredSize().width);
           var controls = connect.getParent();
           assertSame(connect, controls.getComponent(controls.getComponentCount() - 1));
@@ -345,7 +345,7 @@ class LanguageConnectionPanelTest {
             "the block list recovery");
         SwingUtilities.invokeAndWait(() -> {
           var recovery = actionButton(panel, "engine.change-block-list");
-          assertTrue(recovery.isVisible() && recovery.isEnabled());
+          assertTrue(recovery.isVisible() && Buttons.acts(recovery));
           assertFalse(panel.canRetrySelection());
           assertNotNull(
               findNamed(
@@ -383,7 +383,7 @@ class LanguageConnectionPanelTest {
           var field = findNamed(panel, JTextField.class, "Asset archive");
           assertEquals(selected.toString(), field.getText());
           assertFalse(field.isEditable());
-          assertTrue(button(panel, "Remove asset archive").isEnabled());
+          assertTrue(Buttons.acts(button(panel, "Remove asset archive")));
           button(panel, "Remove asset archive").doClick();
           assertTrue(choice.get().isEmpty());
           assertEquals("None: untextured preview", field.getText());

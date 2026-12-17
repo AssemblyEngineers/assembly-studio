@@ -40,6 +40,7 @@ import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -118,7 +119,7 @@ class AgentConversationTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(0, bar.getValue(), "new words did not move the reader's place");
         var latest = (JButton) component(panel, "agentNewMessages");
-        assertTrue(latest.isVisible() && latest.isEnabled());
+        assertTrue(latest.isVisible() && Buttons.acts(latest));
         latest.doClick();
         assertTrue(scroll.following());
         assertFalse(scroll.hasUnseen());
@@ -160,7 +161,7 @@ class AgentConversationTest {
         assertEquals(1, panel.waitingPermissions(), "typing and sending are not consent");
         assertTrue(component(panel, "agentShowRequest").isVisible());
         var stop = (JButton) component(panel, "agentCancel");
-        assertTrue(stop.isVisible() && stop.isEnabled());
+        assertTrue(stop.isVisible() && Buttons.acts(stop));
         assertTrue(
             textOf(panel, "agentTurnNote").contains("Stop keeps the edits already made"),
             "Stop says what it leaves");

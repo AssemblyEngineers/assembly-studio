@@ -234,7 +234,7 @@ class ReviewPaneTest {
           Buttons.Role.SECONDARY,
           role(keep),
           "Keep is not the pane's main action while a finding stops a plan");
-      assertTrue(keep.isEnabled(), "and it is still there to choose");
+      assertTrue(Buttons.acts(keep), "and it is still there to choose");
       assertEquals("Keep changes", keep.getText());
       var meaning = (JTextComponent) find(pane, "agentKeepMeaning");
       assertTrue(meaning.isVisible());
@@ -330,7 +330,7 @@ class ReviewPaneTest {
           ((JTextComponent) find(pane, "agentFindingsElsewhere")).getText());
       var keep = (JButton) action(pane, "proposal.accept");
       assertEquals(Buttons.Role.SECONDARY, role(keep));
-      assertTrue(keep.isEnabled());
+      assertTrue(Buttons.acts(keep));
       assertEquals(
           "2 findings outside these files stop a plan. You can still keep the changes. Fix the"
               + " findings before planning the site.",
@@ -988,7 +988,7 @@ class ReviewPaneTest {
       assertFalse(files.isVisible(), "The Files tab is the checkpoint's file navigator.");
       var engine = (JButton) find(pane, "reviewEngineSettings");
       assertTrue(engine.isVisible());
-      assertTrue(engine.isEnabled());
+      assertTrue(Buttons.acts(engine));
       engine.doClick();
       assertEquals(List.of("engine.settings"), context.ran);
     });

@@ -34,6 +34,7 @@ import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -240,7 +241,7 @@ class PlanBrowserTest {
       SwingUtilities.invokeAndWait(() -> {
         var select = named(browser.get(), JButton.class, "planBrowserNext");
         assertEquals("Select plan", select.getText());
-        assertTrue(select.isEnabled() && select.isVisible());
+        assertTrue(Buttons.acts(select) && select.isVisible());
         select.doClick();
       });
       assertTrue(shown.await(5, TimeUnit.SECONDS));
@@ -265,7 +266,7 @@ class PlanBrowserTest {
           assertEquals(browser.get().closeButton(), browser.get().defaultButton());
           assertNull(dispatched.get());
         } else {
-          assertTrue(next.isVisible() && next.isEnabled() && next.isFocusable());
+          assertTrue(next.isVisible() && Buttons.acts(next) && next.isFocusable());
           next.doClick();
           assertEquals(action, dispatched.get());
         }

@@ -48,6 +48,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
@@ -264,7 +265,7 @@ class UndoRealWorkspaceTest {
       var undo = item(edit, "edit.undo");
       focus.focus(button);
       for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
-      assertTrue(undo.isEnabled(), undo.getToolTipText());
+      assertTrue(Buttons.acts(undo), undo.getToolTipText());
       assertTrue(undo.getText().startsWith("Undo Set "), undo.getText());
       assertTrue(undo.getText().toLowerCase().contains("cut slope"), undo.getText());
       undo.doClick(0);

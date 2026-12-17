@@ -72,6 +72,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
@@ -3425,7 +3426,7 @@ class ProposalWorkspaceTest {
       }
       var review =
           items.stream().filter(item -> item.getText().equals("Review")).findFirst().orElseThrow();
-      assertTrue(review.isEnabled(), "View > Review works before a proposal is open");
+      assertTrue(Buttons.acts(review), "View > Review works before a proposal is open");
       review.doClick();
       return null;
     });

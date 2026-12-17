@@ -77,7 +77,7 @@ class CompactReviewWorkspaceTest {
     openCompactFiles(root);
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(proposals.pane().showingAgent());
-      assertTrue(proposals.pane().button(ProposalController.SEND_BACK).isEnabled());
+      assertTrue(Buttons.acts(proposals.pane().button(ProposalController.SEND_BACK)));
       assertTrue(reviewScroll().getVerticalScrollBar().isVisible());
       assertEmbeddedFiles(store + "/part7.txt", "After");
     });

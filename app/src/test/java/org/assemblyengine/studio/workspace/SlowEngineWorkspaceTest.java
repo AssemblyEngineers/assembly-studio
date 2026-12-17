@@ -34,6 +34,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -314,7 +315,7 @@ class SlowEngineWorkspaceTest {
 
   private static AbstractButton assertButton(AbstractButton button) {
     assertNotNull(button);
-    assertTrue(button.isEnabled(), button.getText());
+    assertTrue(Buttons.acts(button), button.getText());
     return button;
   }
 

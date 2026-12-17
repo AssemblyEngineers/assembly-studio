@@ -50,6 +50,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -724,7 +725,7 @@ class RecoveryPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(
             ((JTextArea) named(panel, "recoveryRecords")).getText().contains("selection changed"));
-        assertTrue(((JButton) named(panel, "recoveryInspect")).isEnabled());
+        assertTrue(Buttons.acts((JButton) named(panel, "recoveryInspect")));
       });
     } finally {
       inspectionRelease.countDown();

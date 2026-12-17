@@ -19,6 +19,7 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -79,7 +80,7 @@ class FormDefaultsTest {
       var details = ((JTextArea) find(panel, "planGenerationArguments")).getText();
       assertTrue(details.startsWith("Engine: "));
       assertTrue(details.endsWith(expected.preview()));
-      assertTrue(((JButton) find(panel, "planGenerationRun")).isEnabled());
+      assertTrue(Buttons.acts((JButton) find(panel, "planGenerationRun")));
       @SuppressWarnings("unchecked")
       var picker = (JComboBox<String>) find(panel, "planGenerationSnapshotPicker");
       assertEquals(List.of(MANIFEST, TILE), items(picker));

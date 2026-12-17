@@ -33,6 +33,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.RenderPanel;
 import org.junit.jupiter.api.Test;
@@ -295,7 +296,7 @@ class PlanBrowserScreenshotTest {
 
   private static void assertImageVisible(PlanBrowser browser) {
     var image = named(browser, JComponent.class, "renderImage");
-    assertTrue(named(browser, JButton.class, "renderImageSize").isEnabled());
+    assertTrue(Buttons.acts(named(browser, JButton.class, "renderImageSize")));
     assertFalse(named(browser, JButton.class, "renderEmptyAction").isVisible());
     assertViewport(image);
   }

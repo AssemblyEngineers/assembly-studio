@@ -23,6 +23,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
@@ -141,7 +142,7 @@ class NewDesignFileDialogTest {
       var worker = new Stepped();
       var dialog = dialog("platform.ae", worker);
       assertEquals(1, worker.waiting.size(), "the check starts with the dialog");
-      assertTrue(dialog.primaryButton().isEnabled(), "and does not hold the dialog up");
+      assertTrue(Buttons.acts(dialog.primaryButton()), "and does not hold the dialog up");
       worker.work().run();
       assertEquals("platform.ae already exists. Choose another name.", problem(dialog).getText());
       assertEquals(StudioTheme.color("danger-text"), problem(dialog).getForeground());
@@ -261,7 +262,7 @@ class NewDesignFileDialogTest {
       assertFalse(dialog.dismissed());
       assertFalse(dialog.primaryButton().isEnabled(), "Create waits for the answer");
       assertFalse(field.isEditable(), "the name being created cannot change");
-      assertTrue(dialog.closeButton().isEnabled(), "Cancel still works");
+      assertTrue(Buttons.acts(dialog.closeButton()), "Cancel still works");
       dialog.primaryButton().doClick();
       assertEquals(1, worker.waiting.size(), "a second press starts no second file");
 
@@ -283,7 +284,7 @@ class NewDesignFileDialogTest {
     SwingUtilities.invokeAndWait(() -> {
       dialog.primaryButton().doClick();
       assertFalse(dialog.primaryButton().isEnabled());
-      assertTrue(dialog.closeButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.closeButton()));
     });
     var manifest = root.resolve("site.ae");
     Files.writeString(manifest, "site demo { bounds = { min = [3, 4, 5] max = [3, 9, 5] } }\n");
@@ -312,7 +313,7 @@ class NewDesignFileDialogTest {
     SwingUtilities.invokeAndWait(worker.work());
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("example.ae already exists. Choose another name.", problem(dialog).getText());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
       assertFalse(dialog.dismissed());
     });
     assertEquals("cells mine {}\n", read("example.ae"));
@@ -363,7 +364,7 @@ class NewDesignFileDialogTest {
       blocked = "Wait for the agent to finish before creating a design file.";
       boundsRead.run();
       assertEquals(blocked, problem(dialog).getText());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
     });
     assertTrue(worker.waiting.isEmpty());
     assertEquals(List.of("site.ae"), siteFiles());
@@ -401,13 +402,13 @@ class NewDesignFileDialogTest {
       worker.work().run();
       assertFalse(dialog.dismissed());
       assertEquals("platform.ae already exists. Choose another name.", problem(dialog).getText());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
       assertTrue(field.isEditable());
       // A misspelt name is refused without the worker.
       field.setText("../east");
       dialog.primaryButton().doClick();
       assertTrue(worker.waiting.isEmpty());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
     });
   }
 
@@ -559,7 +560,7 @@ class NewDesignFileDialogTest {
       dialog.primaryButton().doClick();
       assertFalse(dialog.dismissed());
       assertEquals("Studio couldn’t check the name. Try again.", problem(dialog).getText());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
       assertTrue(field(dialog).isEditable());
       assertEquals(List.of("site.ae"), siteFiles());
     });
@@ -647,7 +648,7 @@ class NewDesignFileDialogTest {
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
       assertEquals(refusal, problem(named).getText());
-      assertTrue(named.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(named.primaryButton()));
       assertTrue(field(named).isEditable());
 
       var existing = move(Path.of("platform.ae"), null);
@@ -722,7 +723,7 @@ class NewDesignFileDialogTest {
       blocked = "Finish the open review before creating a design file.";
       checked.run();
       assertEquals(blocked, problem(dialog).getText());
-      assertTrue(dialog.primaryButton().isEnabled());
+      assertTrue(Buttons.acts(dialog.primaryButton()));
       assertTrue(moves.isEmpty());
     });
   }

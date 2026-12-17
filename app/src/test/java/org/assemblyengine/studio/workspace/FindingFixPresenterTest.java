@@ -512,7 +512,7 @@ class FindingFixPresenterTest {
     assertNotNull(mount, "The selected fix opens its target file");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(filterBounds, compactFindings());
-      assertTrue(reviewButton(FindingFixPresenter.CLOSE).isEnabled());
+      assertTrue(Buttons.acts(reviewButton(FindingFixPresenter.CLOSE)));
       assertTrue(view.statusBar().message().contains("Rechecking"));
     });
     ReviewScreenshotTest.shoot("fix-review-applying-960x640", Theme.DARK, view, COMPACT);

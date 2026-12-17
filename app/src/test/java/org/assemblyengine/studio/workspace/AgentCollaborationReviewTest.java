@@ -195,7 +195,7 @@ class AgentCollaborationReviewTest {
           "1 file needs review.",
           WorkspaceTestSupport.component(pending, JTextComponent.class).getText());
       var resume = assertInstanceOf(AbstractButton.class, named(agent, "agentReviewEdits"));
-      assertTrue(resume.isEnabled());
+      assertTrue(Buttons.acts(resume));
       resume.doClick();
       assertTrue(view.editorPanel().comparing());
     });
@@ -290,7 +290,7 @@ class AgentCollaborationReviewTest {
       pressFileButton(action);
       chooseFile(RAIL);
       SwingUtilities.invokeAndWait(() -> {
-        assertTrue(fileButton(action).isEnabled());
+        assertTrue(Buttons.acts(fileButton(action)));
         releaseFileButton(action);
       });
       pressFileButton(action);
@@ -339,7 +339,7 @@ class AgentCollaborationReviewTest {
   private void pressFileButton(String action) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var button = fileButton(action);
-      assertTrue(button.isEnabled());
+      assertTrue(Buttons.acts(button));
       button.getModel().setArmed(true);
       button.getModel().setPressed(true);
     });
@@ -356,7 +356,7 @@ class AgentCollaborationReviewTest {
     SwingUtilities.invokeAndWait(() -> {
       var button = fileButton(id);
       assertTrue(button.isVisible());
-      assertTrue(button.isEnabled());
+      assertTrue(Buttons.acts(button));
       assertEquals(label, button.getText());
       assertEquals(label + " for platform.ae", button.getAccessibleContext().getAccessibleName());
       var action = Actions.get(id);

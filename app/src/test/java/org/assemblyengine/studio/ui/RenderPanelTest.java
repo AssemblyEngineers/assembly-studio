@@ -52,7 +52,7 @@ class RenderPanelTest {
             () -> requested.add("engine.settings"));
         panel.onRender(rendered::set);
         var plan = button(panel, "renderEmptyAction");
-        assertTrue(plan.isVisible() && plan.isEnabled());
+        assertTrue(plan.isVisible() && Buttons.acts(plan));
         assertEquals("Create plan…", plan.getText());
         assertNotNull(SwingUtilities.getAncestorOfClass(EmptyState.class, plan));
         plan.doClick();
@@ -69,7 +69,7 @@ class RenderPanelTest {
       edt(() -> {
         assertTrue(details(panel).contains("No renders"));
         var render = button(panel, "renderEmptyAction");
-        assertTrue(render.isEnabled());
+        assertTrue(Buttons.acts(render));
         assertEquals("Render…", render.getText());
         assertNotNull(SwingUtilities.getAncestorOfClass(EmptyState.class, render));
         render.doClick();
@@ -265,7 +265,7 @@ class RenderPanelTest {
         assertTrue(details(panel).contains("Render publication is pending"));
         assertTrue(find(panel, "renderLoadFailure").isVisible());
         assertNull(panel.recoveryUnavailable("scene.retry-renders"));
-        assertTrue(button(panel, "renderImageSize").isEnabled());
+        assertTrue(Buttons.acts(button(panel, "renderImageSize")));
         return null;
       });
       version.set(3);
@@ -441,7 +441,7 @@ class RenderPanelTest {
     try {
       edt(() -> panel.showPlan(PLAN)).get(5, TimeUnit.SECONDS);
       edt(() -> {
-        assertTrue(button(panel, "renderImageSize").isEnabled());
+        assertTrue(Buttons.acts(button(panel, "renderImageSize")));
         combo(panel, "renderImages").setSelectedItem("after");
         assertFalse(button(panel, "renderImageSize").isEnabled());
         return null;

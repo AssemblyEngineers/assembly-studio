@@ -194,7 +194,7 @@ class PlanPaneTest {
             });
         var create = (JButton) find(pane, "selectedPlanCreate");
         assertNull(find(pane, "selectedPlanSelect"));
-        assertTrue(create.isVisible() && create.isEnabled());
+        assertTrue(create.isVisible() && Buttons.acts(create));
         assertNotNull(SwingUtilities.getAncestorOfClass(EmptyState.class, create));
         create.doClick();
         pane.showMaterial();
@@ -552,7 +552,7 @@ class PlanPaneTest {
       capture(preview, 640, 480, "render-card-empty-" + theme.id());
       publishRender(previewSite);
       edt(() -> preview.renders().refresh()).get(5, TimeUnit.SECONDS);
-      assertTrue(edt(() -> ((JButton) find(preview, "renderImageSize")).isEnabled()));
+      assertTrue(edt(() -> Buttons.acts((JButton) find(preview, "renderImageSize"))));
       assertTrue(
           edt(() ->
               ((JTextArea) find(preview, "renderDetails")).getText().contains("PNG SHA-256:")));
@@ -875,7 +875,7 @@ class PlanPaneTest {
           // The sentence says to create a new plan, and the command is right under it.
           var again = (JButton) find(pane, "selectedPlanAgain");
           var row = again.getParent();
-          assertTrue(row.isVisible() && again.isEnabled());
+          assertTrue(row.isVisible() && Buttons.acts(again));
           assertEquals("Create plan…", again.getText());
           assertTrue(row.getY() >= line.getY() + line.getHeight());
           assertTrue(again.getWidth() >= again.getPreferredSize().width, "the label is whole");
@@ -952,7 +952,7 @@ class PlanPaneTest {
           assertTrue(line.getX() >= 0 && line.getX() + line.getWidth() <= pane.getWidth());
           var restart = (JButton) find(pane, "selectedPlanAgain");
           var row = restart.getParent();
-          assertTrue(row.isVisible() && restart.isEnabled());
+          assertTrue(row.isVisible() && Buttons.acts(restart));
           assertEquals("Restart engine", restart.getText());
           assertEquals("language.restart", restart.getClientProperty("studio.actionId"));
           assertTrue(row.getY() >= line.getY() + line.getHeight());
@@ -1539,7 +1539,7 @@ class PlanPaneTest {
         assertNull(find(pane, "retrySavedRenders"));
         var thumbnail = (JButton) find(pane, "renderOpen:iso.change.png");
         assertNotNull(thumbnail.getIcon());
-        assertTrue(thumbnail.isEnabled());
+        assertTrue(Buttons.acts(thumbnail));
         assertFalse(pane.renders().canRetrySavedRenders());
         return null;
       });

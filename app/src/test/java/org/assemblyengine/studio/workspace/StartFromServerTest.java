@@ -803,7 +803,7 @@ class StartFromServerTest {
     StartHarness.onEdt(() -> {
       var next = h.wizard.primaryButton();
       assertFalse(h.find(JButton.class, "startAssetsWithout").isVisible());
-      assertTrue(next.isVisible() && next.isEnabled() && next.isFocusable());
+      assertTrue(next.isVisible() && Buttons.acts(next) && next.isFocusable());
       assertEquals(AccessibleRole.PUSH_BUTTON, next.getAccessibleContext().getAccessibleRole());
       assertEquals("Continue without textures", next.getAccessibleContext().getAccessibleName());
       assertNull(h.wizard.defaultButton());
@@ -829,7 +829,7 @@ class StartFromServerTest {
     assertEquals(chosen, h.journey.archive, "dismissing the picker keeps the checked choice");
     StartHarness.onEdt(() -> {
       var without = h.find(JButton.class, "startAssetsWithout");
-      assertTrue(without.isVisible() && without.isFocusable() && without.isEnabled());
+      assertTrue(without.isVisible() && without.isFocusable() && Buttons.acts(without));
       pressSpace(without);
     });
     assertFetchReview(h);
@@ -934,7 +934,7 @@ class StartFromServerTest {
       // Both actions run before the background read can deliver its result.
       h.find(JButton.class, "startAssetsChoose").doClick(0);
       var cancel = h.find(JButton.class, "startAssetsCancelCheck");
-      assertTrue(cancel.isVisible() && cancel.isEnabled() && cancel.isFocusable());
+      assertTrue(cancel.isVisible() && Buttons.acts(cancel) && cancel.isFocusable());
       assertEquals("Cancel archive check", cancel.getAccessibleContext().getAccessibleName());
       assertEquals("Checking replacement.zip…", h.shown("startAssetsStatus"));
       assertTrue(Buttons.isBlocked(h.wizard.primaryButton()));

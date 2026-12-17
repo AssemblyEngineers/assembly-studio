@@ -267,7 +267,7 @@ class ToolCoordinateEntryTest {
     assertTrue(fieldBounds.height >= field.getPreferredSize().height, "field height");
     assertTrue(submitBounds.width >= submit.getPreferredSize().width, "submit label fits");
     assertTrue(fieldBounds.x + fieldBounds.width <= submitBounds.x, "entry row separates controls");
-    assertTrue(submit.isEnabled());
+    assertTrue(Buttons.acts(submit));
     BlockedButtons.assertInert(button(prompt, "Add area"));
     for (var label : List.of("Back", "Cancel", "Add area"))
       assertFalse(visibleBounds(prompt, button(prompt, label)).intersects(fieldBounds), label);

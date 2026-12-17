@@ -214,7 +214,7 @@ class EmptyAgentReviewTest {
     awaitPending(RAIL);
 
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(finish.isEnabled());
+      assertTrue(Buttons.acts(finish));
       finish.doClick(0);
       assertRefused("The review changed. Reopen the Agent menu.");
       choose.run();
@@ -233,7 +233,7 @@ class EmptyAgentReviewTest {
     keepOnlyGateOnDisk();
 
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(accept.isEnabled());
+      assertTrue(Buttons.acts(accept));
       accept.doClick(0);
       assertRefused("The review changed. Reopen the Agent menu.");
       MenuSelectionManager.defaultManager().clearSelectedPath();
@@ -267,7 +267,7 @@ class EmptyAgentReviewTest {
     openReview();
 
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(accept.isEnabled() && reject.isEnabled());
+      assertTrue(Buttons.acts(accept) && Buttons.acts(reject));
       accept.doClick(0);
       assertRefused("The review changed. Reopen the Agent menu.");
       view.status("");
@@ -314,7 +314,7 @@ class EmptyAgentReviewTest {
 
     SwingUtilities.invokeAndWait(() -> {
       assertSame(publication, review.proposal().view());
-      assertTrue(accept.isEnabled());
+      assertTrue(Buttons.acts(accept));
       accept.doClick(0);
       assertRefused("The review changed. Reopen the Agent menu.");
     });

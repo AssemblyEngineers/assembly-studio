@@ -126,7 +126,7 @@ class StartFromServerActionsTest {
       var panel = new WelcomePanel(List.of(), actions);
       var button = find(panel, "startFromServer");
       assertNotNull(button);
-      assertTrue(button.isEnabled());
+      assertTrue(Buttons.acts(button));
       assertEquals(ID, button.getClientProperty("studio.actionId"));
       assertTrue(button.getText().startsWith("New site from a server…"));
       button.doClick();

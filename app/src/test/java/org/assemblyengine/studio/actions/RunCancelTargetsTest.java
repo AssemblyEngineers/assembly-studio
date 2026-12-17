@@ -32,6 +32,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.workspace.RunLog.Run;
 import org.assemblyengine.studio.workspace.WorkspaceView;
@@ -204,7 +205,7 @@ class RunCancelTargetsTest {
     JMenuItem open() {
       MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, menu});
       var displayed = item();
-      assertTrue(displayed.isEnabled());
+      assertTrue(Buttons.acts(displayed));
       return displayed;
     }
 

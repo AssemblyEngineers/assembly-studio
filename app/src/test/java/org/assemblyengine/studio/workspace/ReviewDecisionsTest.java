@@ -32,6 +32,7 @@ import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -101,7 +102,7 @@ class ReviewDecisionsTest {
     var action = kept ? KEEP : CLOSE;
     assertNull(view.unavailableReason(action));
     var finish = assertInstanceOf(JButton.class, named(review.pane(), action));
-    assertTrue(finish.isVisible() && finish.isEnabled());
+    assertTrue(finish.isVisible() && Buttons.acts(finish));
     var other = assertInstanceOf(JButton.class, named(review.pane(), kept ? CLOSE : KEEP));
     assertFalse(other.isVisible());
     var help = assertInstanceOf(Prose.class, named(review.pane(), "agentDecisionHelp"));

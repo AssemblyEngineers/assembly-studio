@@ -185,7 +185,7 @@ class RenderDefaultsTest {
         var choose = (JButton) find(panel, "renderAllAssetsChoose");
         var run = (JButton) find(panel, "renderAllRun");
         BlockedButtons.assertInert(run);
-        assertTrue(choose.isVisible() && choose.isEnabled());
+        assertTrue(choose.isVisible() && Buttons.acts(choose));
         choose.doClick(0);
       });
       await(() -> Buttons.acts((JButton) find(panel, "renderAllRun")));

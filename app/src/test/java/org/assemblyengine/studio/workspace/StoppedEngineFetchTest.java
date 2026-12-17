@@ -27,6 +27,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -175,7 +176,7 @@ class StoppedEngineFetchTest {
       await(() -> summaryButton(view).getParent().isVisible());
       assertTrue(summary(view).endsWith(" " + PlanSource.PLAN_NEEDS_ENGINE), summary(view));
       assertEquals("Restart engine", onEventThread(() -> summaryButton(view).getText()));
-      assertTrue(onEventThread(() -> summaryButton(view).isEnabled()));
+      assertTrue(onEventThread(() -> Buttons.acts(summaryButton(view))));
       assertEquals(
           "language.restart",
           onEventThread(() -> summaryButton(view).getClientProperty("studio.actionId")));
