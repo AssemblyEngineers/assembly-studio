@@ -380,7 +380,9 @@ class EmptyAgentReviewTest {
       release.complete(null);
     }
     awaitState(
-        () -> !review.busy() && view.statusBar().message().contains("The editor version"),
+        () ->
+            !review.busy()
+                && view.statusBar().message().contains("changed in the editor after you decided"),
         "the stale revision refusal");
     awaitState(
         () -> ReviewDecisions.Block.KEPT_CONFLICT.reason().equals(view.unavailableReason(KEEP)),
