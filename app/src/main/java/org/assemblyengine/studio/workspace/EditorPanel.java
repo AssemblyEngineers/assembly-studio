@@ -3752,8 +3752,13 @@ final class EditorPanel extends ToolWindow {
         .ifPresent(this::reveal);
   }
 
+  /// Where the element is declared, when that is one of the site's design files.
+  Optional<ElementLocation> location(LanguageServer.Element element) {
+    return ElementLocation.from(element, site.designFiles());
+  }
+
   boolean reveal(LanguageServer.Element element) {
-    var location = ElementLocation.from(element, site.designFiles());
+    var location = location(element);
     location.ifPresent(value -> reveal(element, value));
     return location.isPresent();
   }

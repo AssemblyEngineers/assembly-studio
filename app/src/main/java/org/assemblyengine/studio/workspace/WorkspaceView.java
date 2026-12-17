@@ -74,7 +74,6 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -183,6 +182,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PreviewCommands previewCommands;
   private final DrawingCommands drawingCommands;
   private final SelectionReveal selectionReveal;
+  private final Selections selections;
 
   private JDialog languageDialog;
   private final DocumentDialogs dialogs = new DocumentDialogs(this);
@@ -467,7 +467,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       marks = new SceneMarks(view3d, layers);
       conflicts = connectPreviewAndFindings();
       localScene = createLocalScene(worldScene);
-      connectLocalScene();
       inspector = createInspector();
       rememberedSelection = createRememberedSelection();
       presentation = createPresentation(prepared);
@@ -486,6 +485,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       workspaceLayout = createWorkspaceLayout();
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
+      selections = createSelections();
       elementRename = createElementRename();
       siteCommands = createSiteCommands();
       toolbar = createToolbar(mode());
@@ -672,6 +672,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
+  /// The owners of what a pick does to the shared selection. Only the window holds them together.
+  private record Selections(SourceSelection source) {}
+
+  private Selections createSelections() {
+    var source =
+        new SourceSelection(
+            editor,
+            lsp,
+            selection,
+            rememberedSelection,
+            tree,
+            inspector,
+            view3d,
+            preview,
+            plans.display()::leavePlan,
+            status);
+    return new Selections(source);
+  }
+
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
     // The toolbar asks about command availability during construction.
     bindCommands();
@@ -809,8 +828,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         new SiteTree.FileActions(
             editor::open,
             this::copySitePath,
-            this::selectTreeElement,
-            this::selectTreeDeclaration,
+            element -> selections.source().pickInTree(element),
+            declaration -> selections.source().pickInTree(declaration),
             editor::withoutFocus,
             site.isDemo() ? null : folder -> designFileWorkflow.createInFolder(folder)),
         this::run);
@@ -1034,7 +1053,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       view3d.onScenePick((ray, keepSelection) -> {
         var element =
             recordedPointer(ray, cells).find(() -> false).map(View3dPane.Pointed::element);
-        if (element.isPresent() || !keepSelection) selectElementInPreview(element.orElse(null));
+        if (element.isPresent() || !keepSelection)
+          selections.source().pickInPreview(element.orElse(null));
       });
     }
   }
@@ -1059,9 +1079,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private LocalScene createLocalScene(SwitchingScene worldScene) {
-    return site.isDemo()
-        ? null
-        : new LocalScene(
+    if (site.isDemo()) return null;
+    var scene =
+        new LocalScene(
             site.root(),
             lsp,
             AssetArchiveStore.forSite(preferences, site.root(), site.name()),
@@ -1070,27 +1090,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             worldScene,
             LocalScene.Streamers.over(lsp),
             SCENE_PAUSE_MILLIS);
+    connectLocalScene(scene);
+    return scene;
   }
 
-  private void connectLocalScene() {
-    if (localScene != null) annotations.picker(localScene::annotationAt);
-    if (localScene != null) {
-      localScene.attachActions(this);
-      localScene.onOpening(status::siteOpening);
-      status.onCancelLoading("scene.cancel-loading", () -> run("scene.cancel-loading"));
-      // The preview says how loading goes; the status bar takes over only while it is hidden.
-      view3d.addHierarchyListener(event -> {
-        if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0)
-          status.previewHidden(!view3d.isShowing());
-      });
-      status.previewHidden(!view3d.isShowing());
-      localScene.bindSetup(
-          () -> startup == null || startup.trusted(),
-          () -> startup != null && startup.choosingSnapshot(),
-          () -> run("language.trust"),
-          () -> run("language.choose-engine"),
-          () -> run("server.fetch-world"));
-    }
+  private void connectLocalScene(LocalScene scene) {
+    annotations.picker(scene::annotationAt);
+    scene.attachActions(this);
+    scene.onOpening(status::siteOpening);
+    status.onCancelLoading("scene.cancel-loading", () -> run("scene.cancel-loading"));
+    // The preview says how loading goes; the status bar takes over only while it is hidden.
+    view3d.addHierarchyListener(event -> {
+      if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0)
+        status.previewHidden(!view3d.isShowing());
+    });
+    status.previewHidden(!view3d.isShowing());
+    scene.bindSetup(
+        () -> startup == null || startup.trusted(),
+        () -> startup != null && startup.choosingSnapshot(),
+        () -> run("language.trust"),
+        () -> run("language.choose-engine"),
+        () -> run("server.fetch-world"));
   }
 
   private ElementInspector createInspector() {
@@ -1574,43 +1594,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (selection.current() == null) tree.selectFile(file);
       inline.sync();
     });
-    editor.onElementAtCaret(selection::navigationRevision, this::followCaret);
     selection.onChange(this::showSelectedElement);
     selection.onChange(
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
-    view3d.onElementPick(this::selectElementInPreview);
-    view3d.onDeclarationPick(this::selectPreviewDeclaration);
-    // Scene picks follow the same selection path as slice picks.
-    if (localScene != null) localScene.bindSelection(selection, this::revealSelectedElement);
+    selections.source().link(localScene);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
     // An address action waits only while its element stays selected.
     selection.onChange(name -> {
       if (pendingAddressAction != null && !pendingAddressAction.address().element().equals(name))
         pendingAddressAction = null;
     });
-  }
-
-  private void selectElementInPreview(String name) {
-    if (preview.isPlanShowing()) return;
-    rememberedSelection.supersede();
-    selection.select(name, null, ElementSelection.Origin.PICKED);
-    if (name != null) revealSelectedElement(name);
-  }
-
-  private void followCaret(String name, EditorPanel.CaretSelection source) {
-    if (preview.isPlanShowing()) return;
-    var file = editor.currentFile();
-    if (source == EditorPanel.CaretSelection.REVEAL) {
-      rememberedSelection.supersede();
-    } else {
-      if (!rememberedSelection.followsCaret(file)) return;
-      if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
-    }
-    // Keep the selection while editing its source if the retained element ranges cannot
-    // locate the caret. A different file or a closed tab is not a source repair.
-    if (name == null && file != null && file.equals(selection.file()) && sourceUnsettled(file))
-      return;
-    selection.select(name, name == null ? null : file);
   }
 
   private void showSelectedElement(String name) {
@@ -1634,35 +1627,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void clearHeldSubject() {
     clearSolveOwners();
     shapes.clear();
-  }
-
-  private void selectPreviewDeclaration(View3dPane.DeclarationPick declaration) {
-    rememberedSelection.supersede();
-    if (lsp.designCurrent()) {
-      var element =
-          lsp.elements().stream()
-              .filter(candidate ->
-                  candidate.name().equals(declaration.name())
-                      && declaration.file().equals(Path.of(candidate.path()))
-                      && candidate.first() == declaration.line())
-              .findFirst()
-              .orElse(null);
-      var location = ElementLocation.from(element, site.designFiles()).orElse(null);
-      if (location == null) return;
-      // The reveal captures the selection revision, so publish this pick before it starts reading.
-      selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
-      editor.reveal(element, location);
-    } else {
-      // With a refused binding, the pick's document symbol supplies the current source line.
-      editor.open(declaration.file(), declaration.line() + 1, 1);
-      selection.select(declaration.name(), declaration.file(), ElementSelection.Origin.PICKED);
-    }
-    inspector.showElementTab();
-  }
-
-  private void revealSelectedElement(String name) {
-    inspector.showElementTab();
-    editor.reveal(name);
   }
 
   /// The title of the window around this workspace: the site, then the file being edited.
@@ -1797,34 +1761,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.reveal(element);
   }
 
-  /// Go to asks to see the element's place, so it leaves a view that shows no places.
   void goToElement(LanguageServer.Element element) {
-    if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
-      view3d.setMode(ViewMode.SCENE);
-    selectTreeElement(element);
-  }
-
-  /// Choosing a row browses the design, so the preview keeps its view.
-  private void selectTreeElement(LanguageServer.Element element) {
-    var location = ElementLocation.from(element, site.designFiles()).orElse(null);
-    if (location == null) {
-      status.message("Studio couldn’t go to " + element.name() + " in its design file.");
-      return;
-    }
-    rememberedSelection.supersede();
-    if (preview.isPlanShowing()) clearInspectedPlan();
-    // This choice owns the source read, so publish it before the editor captures its origin.
-    selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
-    editor.reveal(element, location);
-    inspector.showElementTab();
-  }
-
-  private void selectTreeDeclaration(SiteTree.Declaration declaration) {
-    rememberedSelection.supersede();
-    editor.open(declaration.file(), declaration.first() + 1, 1);
-    if (preview.isPlanShowing()) clearInspectedPlan();
-    selection.select(declaration.name(), declaration.file(), ElementSelection.Origin.PICKED);
-    inspector.showElementTab();
+    selections.source().goTo(element);
   }
 
   void moveBlockAskForTest(DesignFileWorkflow.MoveAsk ask) {
@@ -2358,14 +2296,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// site with only its settings. Unknown until a check has bound, so nothing is said on a guess.
   private boolean noAuthoredElements() {
     return lsp.designCurrent() && lsp.elements().isEmpty() && !editor.hasUnsavedDesignFiles();
-  }
-
-  private boolean sourceUnsettled(Path file) {
-    if (lsp.elementsSnapshot().isEmpty()) return false;
-    var path = file.toString().replace('\\', '/');
-    return !Objects.equals(lsp.fileVersions().get(path), lsp.elementVersions().get(path))
-        || lsp.diagnostics().stream()
-            .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
   }
 
   /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
@@ -4746,7 +4676,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selection.select(address.element(), null, ElementSelection.Origin.PICKED);
     var part = address.part();
     if (part == null) {
-      if (id.equals("finding.go-to-setting")) revealSelectedElement(address.element());
+      if (id.equals("finding.go-to-setting")) selections.source().reveal(address.element());
       return;
     }
     var members = inspector.currentMembers();
@@ -4773,11 +4703,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var part = address.part();
     if (id.equals("finding.go-to-setting")) {
       dock.focusPane("inspector");
-      if (!inspector.revealAddress(part)) revealSelectedElement(address.element());
+      if (!inspector.revealAddress(part)) selections.source().reveal(address.element());
     } else if (shapes.contains(part)) {
       shapes.select(part, this);
       MenuBars.dispatch(this, id);
-    } else revealSelectedElement(address.element());
+    } else selections.source().reveal(address.element());
   }
 
   private String shapeEditRefusal() {
