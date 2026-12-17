@@ -211,6 +211,45 @@ class WorkspaceStartupStatusTest {
     }
   }
 
+  @Test
+  void aToolbarRefusalDeliveredAfterTheWindowClosesShowsNothing() throws Exception {
+    var site = Files.createDirectories(temp.resolve("site")).toRealPath();
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var initial = "a".repeat(64);
+    var store = Files.createDirectories(site.resolve(".ae/snapshots"));
+    Files.writeString(store.resolve(initial + ".json"), "{}");
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    var installed =
+        StandInServe.install(temp.resolve("engine"), temp, temp.resolve("received.jsonl"));
+    var local = DemoSite.openLocal(site);
+    var foreground = new PausedForeground();
+    var view = openWithForeground(local, preferences, WorkspaceEngine.fixed(installed), foreground);
+    try {
+      await(() -> uses(local.lsp(), initial));
+      var laterReply =
+          onEventThread(() -> {
+            foreground.pause();
+            view.chooseSnapshot(new StoredInputs.Stored("e".repeat(64), "snapshot", Instant.EPOCH));
+            // The stand-in replies in request order, so the refusal has arrived once this has.
+            return local.lsp().request("ae/elements", Map.of());
+          });
+      laterReply.get(10, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(view::dispose);
+      SwingUtilities.invokeAndWait(foreground::resume);
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() ->
+          assertFalse(
+              view.statusBar().hasAction("language.problem-details"),
+              "A refusal answered after the window closed must not reach its status bar"));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        foreground.resume();
+        view.dispose();
+      });
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void aToolbarRefusalDeliveredAfterEngineReplacementDoesNotBecomeItsProblem(boolean disconnect)
