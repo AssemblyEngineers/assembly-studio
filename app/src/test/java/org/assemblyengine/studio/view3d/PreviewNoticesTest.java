@@ -355,7 +355,7 @@ class PreviewNoticesTest {
           loading.retryingSlice();
         });
     var top = loading.forAction(ViewMode.PLAN, PreviewLoading.RETRY, null);
-    assertEquals("Could not show the world snapshot in Top.", top.message());
+    assertEquals("Studio couldn’t show the world snapshot in Top.", top.message());
     assertNull(PreviewLoading.unavailable(PreviewLoading.RETRY, top));
     top.retry().run();
     assertEquals(1, retries.get());
