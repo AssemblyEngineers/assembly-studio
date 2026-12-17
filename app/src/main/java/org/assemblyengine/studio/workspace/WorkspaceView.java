@@ -4002,7 +4002,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> decideClose(title),
         state ->
             dialogs.askVerificationClose(
-                title, "Close without saving progress", site.root(), state),
+                title,
+                "Close without saving progress",
+                site.root(),
+                OperationFollowThrough.pending(state)),
         close,
         cancelled);
   }
@@ -4087,7 +4090,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         title,
         () -> decideClose(title),
         state ->
-            dialogs.askVerificationClose(title, "Quit without saving progress", site.root(), state),
+            dialogs.askVerificationClose(
+                title,
+                "Quit without saving progress",
+                site.root(),
+                OperationFollowThrough.pending(state)),
         done,
         commit);
   }

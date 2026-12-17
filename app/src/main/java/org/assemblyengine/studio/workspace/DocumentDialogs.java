@@ -141,9 +141,11 @@ final class DocumentDialogs {
     return discard[0];
   }
 
+  /// @param pending whether the verification has unfinished work to keep for the next time the site
+  ///   opens
   VerificationClose askVerificationClose(
-      String title, String closeLabel, Path root, OperationFollowThrough.State state) {
-    String message = verificationCloseQuestion(root, OperationFollowThrough.pending(state));
+      String title, String closeLabel, Path root, boolean pending) {
+    String message = verificationCloseQuestion(root, pending);
     if (verificationClose != null) return verificationClose.apply(message);
     var answer = new VerificationClose[] {VerificationClose.CANCEL};
     verificationCloseChoice(message, closeLabel, decision -> answer[0] = decision)
