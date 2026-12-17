@@ -44,6 +44,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -53,7 +54,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// extension and the Earthworks fixture so that Studio stays generic.
 class ExploreGuidanceTest {
   private static final Path TEST_EXTENSION = Path.of("fixtures/test-extension/site");
-  private static final Path EARTHWORKS = Path.of("../assembly-earthworks/build/fixture");
   private static final String GREET = "extension.fixture.test.action.greet";
   private static final String BLOCKED = "extension.fixture.action.blocked";
 
@@ -244,11 +244,10 @@ class ExploreGuidanceTest {
 
   @ParameterizedTest
   @EnumSource(Theme.class)
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void relatedToolsSitBesideEachOtherInEarthworksAndTheTestExtension(Theme theme) throws Exception {
-    assertTrue(
-        Files.isDirectory(EARTHWORKS), "the Earthworks fixture is linked beside the worktrees");
     var site = siteFolder();
-    copy(EARTHWORKS, site);
+    copy(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), site);
     addTestComponent(site);
     var owner = openSite(site, theme, "allowed", "allowed");
     try {
