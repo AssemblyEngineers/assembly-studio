@@ -167,7 +167,8 @@ public final class SiteMemory {
     return current;
   }
 
-  /// Queue a snapshot before another window can open the site, without closing the wizard.
+  /// Reads the window's state now and queues it for writing at once, unless it is what was queued
+  /// last. Does nothing before [#begin] or after [#close].
   void save() {
     if (!saving()) return;
     read();

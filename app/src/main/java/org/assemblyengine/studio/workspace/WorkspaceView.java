@@ -4519,13 +4519,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (window != null) requestClose(window::dispose);
   }
 
-  /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
-  /// says it is not in the demo yet.
+  /// Keeps `headline` in the status bar until the problem under `key` is cleared, with details that
+  /// show the failure and offer `retry`.
   void showWorkspaceProblem(
       String key, String title, String headline, Throwable failure, Runnable retry) {
     problems.report(key, title, headline, failure, retry);
   }
 
+  /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
+  /// says it is not in the demo yet.
   @Override
   public String commandLine(String id) {
     if (exploringSample()) return null;
