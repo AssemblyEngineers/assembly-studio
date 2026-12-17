@@ -714,7 +714,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private record Forms(
       FormSlots slots,
       WorldChangeReview review,
-      CommandForms dialogs,
+      LocalCommandForms local,
       PlanForm plan,
       PlanWorkflow planning,
       PlanStaging staging) {
@@ -740,21 +740,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var review =
         new WorldChangeReview(
             slots, site.root(), preferences, mutationRuns, engines, this, this::connectReview);
-    var dialogs =
-        new CommandForms(
-            site,
+    var local =
+        new LocalCommandForms(
+            slots,
+            site.root(),
             preferences,
             localCommandRuns,
             engines,
             memory,
-            inputs,
             localScene,
-            siteCommands.servers(),
-            status,
-            slots,
             this,
-            this,
-            new FormCommands());
+            new LocalFormConnection());
     var plan =
         new PlanForm(
             slots, site.root(), localCommandRuns, engines, this, this, this::commandResultAction);
@@ -780,7 +776,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             site.root(),
             this,
             planning::submitted);
-    return new Forms(slots, review, dialogs, plan, planning, staging);
+    return new Forms(slots, review, local, plan, planning, staging);
   }
 
   /// What an Apply or Roll back review reads from the site and where it reports.
@@ -798,16 +794,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     panel.attachActions(this, runs.check());
   }
 
-  /// What the window answers the command forms about their targets and availability.
-  private final class FormCommands implements CommandForms.Commands {
+  /// What a new Render, Note, Check, Dry run or Fetch window is given by the window.
+  private final class LocalFormConnection implements LocalCommandForms.Connection {
     @Override
-    public CommandTarget target(CommandForm form, String id) {
-      return commandTarget(form, id);
+    public void connect(CommandForm form, JDialog dialog) {
+      attachCommandActions(dialog);
+      var panel = (LocalCommandPanel) dialog.getContentPane();
+      if (form == CommandForm.RENDER)
+        panel.bindResultAction(WorkspaceView.this::commandResultAction);
+      if (form == CommandForm.FETCH) panel.snapshotInUse(inputs::usesSnapshot);
     }
 
     @Override
-    public void openResult(LocalCommandRuns.Entry run) {
-      commandResultAction(run);
+    public void message(String text) {
+      status.message(text);
     }
   }
 
@@ -2070,7 +2070,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     messages.refresh();
     fillStatus();
     // A fetch's status line says whether the site uses the snapshot it saved.
-    forms.dialogs().refreshFetchSummary();
+    forms.local().refreshFetchSummary();
     proposals.languageChanged();
     refreshCommandAvailability();
     revalidate();
@@ -2737,7 +2737,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void openCheck(String receipt) {
     var refusal = selectedReceiptCheckRefusal(receipt);
-    if (refusal == null) forms.dialogs().open(CommandForm.CHECK, receipt);
+    if (refusal == null) openLocal(CommandForm.CHECK, receipt);
     else status.message(refusal);
   }
 
@@ -3156,7 +3156,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void configureLocalCommand(BiConsumer<CommandForm, CommandDefaults> opener) {
-    forms.dialogs().localOpener(opener);
+    forms.local().openerForTest(opener);
     forms.plan().openerForTest(opener);
   }
 
@@ -3881,14 +3881,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",
-        plan -> forms.dialogs().open(CommandForm.RENDER, plan),
+        plan -> openLocal(CommandForm.RENDER, plan),
         () ->
             site.isDemo()
                 ? "Studio shows saved renders in the demo. Open a local site to create new renders."
                 : savedPlanReason("render"));
     commands.bindPlan(
         "plan.note",
-        plan -> forms.dialogs().open(CommandForm.NOTE, plan),
+        plan -> openLocal(CommandForm.NOTE, plan),
         () ->
             site.isDemo()
                 ? "Adding a receipt note requires a local site."
@@ -3944,9 +3944,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     openPlanCommand(form, new CommandTarget(site.root(), plan.id(), plan.result().version()));
   }
 
+  /// Opens a local command form on the plan or receipt `id`, whose target is captured now.
+  private void openLocal(CommandForm form, String id) {
+    forms.local().open(form, commandTarget(form, id));
+  }
+
   private void openPlanCommand(CommandForm form, CommandTarget target) {
     if (form == CommandForm.APPLY) forms.review().open(MutationReview.Mode.APPLY, target);
-    else forms.dialogs().openTarget(form, target);
+    else forms.local().open(form, target);
   }
 
   /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
@@ -4006,11 +4011,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
     commands.bindPlan(
         "server.apply-dry-run",
-        plan -> forms.dialogs().open(CommandForm.DRY_RUN, plan),
+        plan -> openLocal(CommandForm.DRY_RUN, plan),
         () -> site.isDemo() ? "Apply dry run requires a local site." : null);
     commands.bind(
         "server.fetch-world",
-        () -> forms.dialogs().open(CommandForm.FETCH, null),
+        () -> openLocal(CommandForm.FETCH, null),
         () -> site.isDemo() ? "Fetching a world requires a local site." : null);
     commands.bind(
         "server.recovery",

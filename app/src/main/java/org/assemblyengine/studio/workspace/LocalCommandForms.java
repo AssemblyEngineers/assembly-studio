@@ -1,83 +1,68 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.nio.file.Path;
 import java.util.function.BiConsumer;
-import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.demo.DemoSite;
+import javax.swing.JDialog;
 import org.assemblyengine.studio.settings.StudioPreferences;
-import org.assemblyengine.studio.ui.StatusBar;
 
-/// Owns a site's command dialogs from the first disk read through disposal. Apply and rollback
-/// share one review window. Independent local commands may stay open together.
+/// The site's Render, Note, Check, Dry run and Fetch forms. Each kind has one window, and several
+/// kinds may stay open together.
 ///
-/// A form's target is captured when it opens: a later catalog, selection or snapshot refreshes the
-/// form's choices, but never changes what an open Apply, Roll back or Render acts on.
-final class CommandForms {
-  /// What the window answers about its commands, since their targets and availability are its job.
-  interface Commands {
-    /// The target `id` names for `form` now, or null for no id.
-    CommandTarget target(CommandForm form, String id);
+/// A form's target is captured when it opens. A later catalog, selection or snapshot refreshes the
+/// form's choices, but never changes what an open Render acts on. A target chosen for a form
+/// already open is offered to it, and the form keeps its inputs if the person changed them.
+final class LocalCommandForms {
+  /// What the window gives a new form's window, since the menus and the run list are its own.
+  interface Connection {
+    /// Gives the form's window the menus' actions, the site's servers and where it reports.
+    void connect(CommandForm form, JDialog dialog);
 
-    /// Opens what a finished command made, as the run list does.
-    void openResult(LocalCommandRuns.Entry run);
+    /// Shows a short outcome in the status bar.
+    void message(String text);
   }
 
-  private final DemoSite site;
+  private final FormSlots slots;
+  private final Path root;
   private final StudioPreferences preferences;
   private final LocalCommandRuns runs;
   private final WorkspaceEngine engines;
   private final SiteMemory memory;
-  private final SiteInputs inputs;
   private final LocalScene scene;
-  private final ServerCommands servers;
-  private final StatusBar status;
   private final Component parent;
-  private final ActionContext actions;
-  private final Commands commands;
-  private final FormSlots slots;
-  private BiConsumer<CommandForm, CommandDefaults> localOpener;
+  private final Connection connection;
+  private BiConsumer<CommandForm, CommandDefaults> openerForTest;
 
-  /// Seven kinds of form read and report to the parts below, and each part is one of them. They
-  /// were reached through the window before, so the list is the honest size of what forms touch.
-  ///
+  /// @param slots where each form's read waits and its window is kept
   /// @param memory the site's remembered state, or null for a site that keeps none
-  /// @param scene the local site's world scene, or null for a demo site
+  /// @param scene the local site's world scene, whose archives Render offers, or null for a demo
+  ///   site
   /// @param parent what the forms open over
-  /// @param actions runs a command as the menus do, and says why one can't run
-  CommandForms(
-      DemoSite site,
+  LocalCommandForms(
+      FormSlots slots,
+      Path root,
       StudioPreferences preferences,
       LocalCommandRuns runs,
       WorkspaceEngine engines,
       SiteMemory memory,
-      SiteInputs inputs,
       LocalScene scene,
-      ServerCommands servers,
-      StatusBar status,
-      FormSlots slots,
       Component parent,
-      ActionContext actions,
-      Commands commands) {
-    this.site = site;
+      Connection connection) {
+    this.slots = slots;
+    this.root = root;
     this.preferences = preferences;
     this.runs = runs;
     this.engines = engines;
     this.memory = memory;
-    this.inputs = inputs;
     this.scene = scene;
-    this.servers = servers;
-    this.status = status;
-    this.slots = slots;
     this.parent = parent;
-    this.actions = actions;
-    this.commands = commands;
+    this.connection = connection;
   }
 
-  void open(CommandForm form, String id) {
-    openTarget(form, commands.target(form, id));
-  }
-
-  void openTarget(CommandForm form, CommandTarget target) {
+  /// Opens `form` on `target`, or offers `target` to the form already open.
+  ///
+  /// @param target what the form acts on, captured now, or null for the form's own choice
+  void open(CommandForm form, CommandTarget target) {
     var existing = slots.shown(form);
     if (existing == null) {
       // A disposed peer may still have a windowClosed event queued for this slot.
@@ -86,8 +71,8 @@ final class CommandForms {
           form,
           target,
           selection -> {
-            if (localOpener == null) openLocal(form, selection);
-            else localOpener.accept(form, selection.choices());
+            if (openerForTest == null) show(form, selection);
+            else openerForTest.accept(form, selection.choices());
           });
       return;
     }
@@ -101,13 +86,12 @@ final class CommandForms {
         selection -> {
           if (slots.shown(form) != existing) return;
           if (!panel.chooseTarget(before, selection.target(), selection.choices()))
-            status.message(
+            connection.message(
                 "The open command kept its inputs. Choose the plan or receipt in the form.");
         });
   }
 
-  private LocalCommandPanel openLocal(CommandForm form, CommandForm.Selection selection) {
-    var root = site.root();
+  private void show(CommandForm form, CommandForm.Selection selection) {
     var defaults = selection.choices();
     var dialog =
         switch (form) {
@@ -129,21 +113,18 @@ final class CommandForms {
               throw new IllegalArgumentException("A world change needs a review");
           case PLAN -> throw new IllegalArgumentException("Planning has its own form");
         };
-    if (dialog == null) return null;
+    if (dialog == null) return;
     slots.track(form, FormSlots.Shown.of(dialog), () -> {});
-    LocalCommandPanel.attachActions(dialog, actions, memory, servers::recover);
-    var panel = (LocalCommandPanel) dialog.getContentPane();
-    if (form == CommandForm.RENDER) panel.bindResultAction(commands::openResult);
-    if (form == CommandForm.FETCH) panel.snapshotInUse(inputs::usesSnapshot);
-    return panel;
+    connection.connect(form, dialog);
   }
 
+  /// Shows the open Fetch form what the site's world snapshots are now.
   void refreshFetchSummary() {
     var shown = slots.shown(CommandForm.FETCH);
     if (shown != null) ((LocalCommandPanel) shown.content()).refreshSummary();
   }
 
-  void localOpener(BiConsumer<CommandForm, CommandDefaults> opener) {
-    localOpener = opener;
+  void openerForTest(BiConsumer<CommandForm, CommandDefaults> opener) {
+    openerForTest = opener;
   }
 }
