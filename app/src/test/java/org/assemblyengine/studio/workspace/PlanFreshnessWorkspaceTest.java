@@ -17,10 +17,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
@@ -37,6 +39,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.Dates;
@@ -59,6 +62,10 @@ class PlanFreshnessWorkspaceTest {
     var model = DemoSite.openLocal(fixture.site());
     var view = fixture.open(Theme.LIGHT, model);
     var engine = (LanguageServerSession) model.lsp();
+    // A stop is cleared when the next check publishes, so a failure message that asks afterwards
+    // finds nothing. The notice reads the engine's output when asked, so late lines are kept too.
+    var lastNotice = new AtomicReference<LiveLanguageServer.Notice>();
+    var unwatch = engine.onChange(() -> engine.problemNotice().ifPresent(lastNotice::set));
     var forms = new LinkedBlockingQueue<PlanGenerationPanel>();
     try {
       openGrade(view, engine, fixture);
@@ -94,7 +101,7 @@ class PlanFreshnessWorkspaceTest {
           return null;
         });
       }
-      awaitRepeatOutcome(view, forms);
+      awaitRepeatOutcome(view, lastNotice, forms);
       assertEquals(
           1,
           onEdt(() -> view.commandRuns().history(fixture.site(), "planGeneration").size()),
@@ -107,6 +114,7 @@ class PlanFreshnessWorkspaceTest {
       assertNull(onEdt(() -> view.unavailableReason("solve.for-plan")));
       assertTrue(forms.isEmpty(), "Neither command should open a planning form.");
     } finally {
+      unwatch.run();
       SwingUtilities.invokeAndWait(() -> {
         forms.forEach(PlanGenerationPanel::close);
         view.dispose();
@@ -115,7 +123,10 @@ class PlanFreshnessWorkspaceTest {
   }
 
   private static void awaitRepeatOutcome(
-      WorkspaceView view, LinkedBlockingQueue<PlanGenerationPanel> forms) throws Exception {
+      WorkspaceView view,
+      AtomicReference<LiveLanguageServer.Notice> lastNotice,
+      LinkedBlockingQueue<PlanGenerationPanel> forms)
+      throws Exception {
     try {
       awaitState(
           () -> SOLVE_STEP.equals(view.statusBar().message()) || !forms.isEmpty(),
@@ -128,7 +139,11 @@ class PlanFreshnessWorkspaceTest {
                   + "\nCurrent design: "
                   + view.currentDesignPlan().text()
                   + "\nUnsaved design files: "
-                  + view.editorPanel().hasUnsavedDesignFiles()),
+                  + view.editorPanel().hasUnsavedDesignFiles()
+                  + "\nLast engine notice details: "
+                  + Optional.ofNullable(lastNotice.get())
+                      .map(LiveLanguageServer.Notice::details)
+                      .orElse("none")),
           failure);
     }
   }

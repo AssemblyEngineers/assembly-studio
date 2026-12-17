@@ -174,6 +174,73 @@ class CompileStopTest {
   }
 
   @Test
+  void aStopShowsTheEngineOutputKeptBeforeIt() throws Exception {
+    ready();
+    serve.stderr("checker: out of memory");
+    stop("exited", editAndSave());
+    awaitStop();
+
+    awaitDetailsContaining("checker: out of memory");
+    assertTrue(server.noticeDetails().orElseThrow().contains("ae/compile/stopped"));
+  }
+
+  @Test
+  void aStopWithNoOutputSaysNothingAboutOutput() throws Exception {
+    ready();
+    stop("exited", editAndSave());
+    awaitStop();
+
+    assertFalse(server.noticeDetails().orElseThrow().toLowerCase().contains("output"));
+  }
+
+  @Test
+  void outputThatArrivesJustAfterTheStopIsIncludedWhenTheDetailsAreRead() throws Exception {
+    ready();
+    stop("exited", editAndSave());
+    awaitStop();
+    assertFalse(server.noticeDetails().orElseThrow().contains("late line"));
+
+    serve.stderr("late line");
+    awaitDetailsContaining("late line");
+  }
+
+  @Test
+  void aNewerConnectionsOutputNeverAppearsUnderAnOlderStop() throws Exception {
+    ready();
+    var older = serve;
+    older.stderr("older line");
+    stop("exited", editAndSave());
+    awaitStop();
+    awaitDetailsContaining("older line");
+    var generation = server.connectionGeneration();
+
+    server.restart();
+    serve = launched.poll(WAIT.toNanos(), TimeUnit.NANOSECONDS);
+    serve.initialize();
+    EngineWaits.awaitReplacement(server, generation);
+    older.stderr("older line after restart");
+    serve.stderr("newer line");
+
+    assertEquals(Optional.empty(), server.checkStop());
+    assertEquals(Optional.empty(), server.noticeDetails());
+    publish();
+    stop("exited", editAndSave());
+    awaitStop();
+    awaitDetailsContaining("newer line");
+    var details = server.noticeDetails().orElseThrow();
+    assertFalse(details.contains("older line"), details);
+  }
+
+  private void awaitDetailsContaining(String line) throws InterruptedException {
+    var deadline = System.nanoTime() + WAIT.toNanos();
+    while (!server.noticeDetails().orElse("").contains(line)) {
+      if (System.nanoTime() > deadline)
+        throw new AssertionError("Details never held " + line + ": " + server.noticeDetails());
+      Thread.sleep(5);
+    }
+  }
+
+  @Test
   void retryAfterTheCheckerEndedChecksTheSavedTextAgain() throws Exception {
     ready();
     stop("exited", editAndSave());
