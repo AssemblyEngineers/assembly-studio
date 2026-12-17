@@ -132,6 +132,33 @@ class SelectionRevealTest {
   }
 
   @Test
+  void aCutShowInViewMovedInSideCanBePutBackUnlessTheBuilderMovedItAgain() throws Exception {
+    try (var fixture = open(PATH)) {
+      fixture.loadGround();
+      SwingUtilities.invokeAndWait(() -> {
+        var view = fixture.view();
+        var pane = fixture.pane();
+        view.run("scene.mode-elevation");
+        view.previewSlice().setSectionZ(30);
+        view.run(SHOW);
+        assertEquals(10, view.previewSlice().sectionZ());
+        assertEquals("Side moved to Z 10.", label(view.statusBar(), "statusMessage"));
+        assertTrue(viewMenuItem(view, RESTORE).isEnabled());
+        viewMenuItem(view, RESTORE).doClick(0);
+        assertEquals(30, view.previewSlice().sectionZ());
+        assertEquals("Side back at Z 30.", label(view.statusBar(), "statusMessage"));
+        assertEquals("Nothing was revealed to put back.", view.unavailableReason(RESTORE));
+
+        view.previewSlice().setSectionZ(30);
+        view.run(SHOW);
+        view.previewSlice().setSectionZ(12);
+        view.run(RESTORE);
+        assertEquals(12, view.previewSlice().sectionZ(), "a cut the builder set since is theirs");
+      });
+    }
+  }
+
+  @Test
   void missingGroundOffersTopAndHiddenOutlinesHaveTheirOwnReason() throws Exception {
     try (var fixture = open(PATH)) {
       SwingUtilities.invokeAndWait(() -> {

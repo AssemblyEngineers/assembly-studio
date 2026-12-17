@@ -6,6 +6,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -15,6 +16,7 @@ import org.assemblyengine.studio.view3d.SelectionObstruction;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 import org.assemblyengine.studio.view3d.View3dPane.Shown;
+import org.assemblyengine.studio.view3d.ViewMode;
 
 /// Owns framing, reveal and restore for the workspace selection on the event thread. A ready
 /// interaction pairs the current request or restore with the notice it published. While changing
@@ -69,7 +71,8 @@ final class SelectionReveal implements AutoCloseable {
   record Target(
       String element, Path file, ShapeId address, Shape shape, String snapshot, Shown shown) {}
 
-  private record View(Camera camera, Integer cut, boolean designShown) {}
+  private record View(
+      Camera camera, Integer cut, boolean designShown, View3dPane.SliceSetting slice) {}
 
   private record Offer(Target target, SelectionObstruction obstruction) implements InlineAction {
     @Override
@@ -99,8 +102,8 @@ final class SelectionReveal implements AutoCloseable {
       // Framing belongs to Show in view. The cut and layer belong to the later Reveal.
       return new Restore(
           target,
-          new View(beforeShow, before.cut(), before.designShown()),
-          new View(framed, after.cut(), after.designShown()));
+          new View(beforeShow, before.cut(), before.designShown(), null),
+          new View(framed, after.cut(), after.designShown(), null));
     }
   }
 
@@ -125,7 +128,22 @@ final class SelectionReveal implements AutoCloseable {
       return new View(
           restore(before.camera(), after.camera(), current.camera()),
           restore(before.cut(), after.cut(), current.cut()),
-          restore(before.designShown(), after.designShown(), current.designShown()));
+          restore(before.designShown(), after.designShown(), current.designShown()),
+          restoreSlice(before.slice(), after.slice(), current.slice()));
+    }
+
+    // The cut and the framing are separate settings, and a slice the builder switched away from
+    // is theirs.
+    private static View3dPane.SliceSetting restoreSlice(
+        View3dPane.SliceSetting before,
+        View3dPane.SliceSetting after,
+        View3dPane.SliceSetting now) {
+      if (before == null || after == null || now == null || now.mode() != after.mode()) return now;
+      var slice =
+          new SiteState.Slice(
+              restore(before.slice().at(), after.slice().at(), now.slice().at()),
+              restore(before.slice().frame(), after.slice().frame(), now.slice().frame()));
+      return new View3dPane.SliceSetting(now.mode(), slice);
     }
 
     private static <T> T restore(T before, T after, T current) {
@@ -239,9 +257,19 @@ final class SelectionReveal implements AutoCloseable {
     changeView(
         target,
         change -> {
+          var sliceBefore = currentView();
           var request = frame(change, null);
-          return new Outcome(request == null ? previous : request);
+          if (request != null) return new Outcome(request);
+          return new Outcome(movedSlice(change, sliceBefore, previous));
         });
+  }
+
+  /// Top or Side has no hidden setting to reveal, but Show in view can move its cut or framing, so
+  /// that move is the one to put back.
+  private State movedSlice(Changing change, View before, State previous) {
+    var after = currentView();
+    if (!isCurrent(change) || Objects.equals(before.slice(), after.slice())) return previous;
+    return new Restore(change.target(), before, after);
   }
 
   private Request frame(Changing change, SelectionObstruction offered) {
@@ -334,11 +362,14 @@ final class SelectionReveal implements AutoCloseable {
     if (current.designShown() != prior.designShown() && isCurrent(change))
       showDesignLayer(prior.designShown());
     if (!current.camera().equals(prior.camera()) && isCurrent(change)) view.moveTo(prior.camera());
+    if (!Objects.equals(current.slice(), prior.slice()) && isCurrent(change))
+      view.restoreSliceSetting(prior.slice());
     return new Outcome(null, restoredMessage(current, prior));
   }
 
   private View currentView() {
-    return new View(view.camera(), view.cutLevel(), scene == null || scene.designShown());
+    return new View(
+        view.camera(), view.cutLevel(), scene == null || scene.designShown(), view.sliceSetting());
   }
 
   private void showDesignLayer(boolean shown) {
@@ -413,7 +444,21 @@ final class SelectionReveal implements AutoCloseable {
     clearStatus();
   }
 
+  private static String sliceName(View3dPane.SliceSetting slice) {
+    return slice.mode() == ViewMode.PLAN ? "Top" : "Side";
+  }
+
+  private static String sliceCut(View3dPane.SliceSetting slice) {
+    return (slice.mode() == ViewMode.PLAN ? "Y " : "Z ") + slice.slice().at();
+  }
+
   private static String revealedMessage(View before, View after) {
+    if (after.slice() != null && before.slice() != null) {
+      var moved = before.slice().slice().at() != after.slice().slice().at();
+      return moved
+          ? sliceName(after.slice()) + " moved to " + sliceCut(after.slice()) + "."
+          : sliceName(after.slice()) + " framed on the selection.";
+    }
     boolean raised = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return raised
@@ -423,6 +468,12 @@ final class SelectionReveal implements AutoCloseable {
   }
 
   private static String restoredMessage(View before, View after) {
+    if (after.slice() != null && before.slice() != null) {
+      var moved = before.slice().slice().at() != after.slice().slice().at();
+      return moved
+          ? sliceName(after.slice()) + " back at " + sliceCut(after.slice()) + "."
+          : "Previous " + sliceName(after.slice()) + " view restored.";
+    }
     boolean cut = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return cut

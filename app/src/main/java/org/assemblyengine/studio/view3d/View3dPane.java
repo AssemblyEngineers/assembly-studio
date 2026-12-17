@@ -2801,6 +2801,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (mode == ViewMode.PROFILE) showReadout();
   }
 
+  /// The layer or section and the framing of the Top or Side the builder is looking at.
+  public record SliceSetting(ViewMode mode, SiteState.Slice slice) {}
+
+  /// The Top or Side now showing, with its cut and framing, or null in any other view or while a
+  /// saved plan is showing. Reveal keeps it so that a cut Show in view moved can be put back.
+  public SliceSetting sliceSetting() {
+    if ((mode != ViewMode.PLAN && mode != ViewMode.ELEVATION) || slices.isPlanShowing())
+      return null;
+    var plane = mode == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
+    return new SliceSetting(mode, slices.view().rememberSlice(plane, true));
+  }
+
+  /// Puts back a cut and framing, but only into the view they came from.
+  public void restoreSliceSetting(SliceSetting setting) {
+    if (setting == null || setting.mode() != mode || slices.isPlanShowing()) return;
+    boolean top = mode == ViewMode.PLAN;
+    slices.restoreSlices(top ? setting.slice() : null, top ? null : setting.slice());
+  }
+
   /// The schematic view that draws Top and Side, for tests of what it shows.
   public SchematicView sliceView() {
     return slices.view();
