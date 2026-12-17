@@ -428,7 +428,7 @@ final class EditorFileOperations {
         reloadDelivery,
         staged -> {
           if (editor.formatDisposed()) return;
-          staged.absent().forEach(this::closeAbsentTab);
+          if (!editor.disposalDeferred()) closeAbsentTabs(staged.absent());
           publishProposedText(staged.changed(), changed, byPath);
           done.run();
         });
@@ -450,16 +450,40 @@ final class EditorFileOperations {
     }
   }
 
-  private void closeAbsentTab(ProposedDeletion deletion) {
-    var target = deletion.target();
-    var tab = target.tab();
-    var clean = deletion.clean();
-    // Absence was observed on the worker. It applies only to the same clean editor revision.
-    if (!editor.formatDisposed()
-        && !editor.disposalDeferred()
-        && stillOpen(tab, target.document())
-        && tab.buffer.stillClean(clean.revision(), clean.text(), clean.savedText())) {
-      editor.removeTab(tab);
+  /// Absence was observed on the worker for the document each deletion captured, so it applies only
+  /// to that tab and document. Only the clean revision the agent's review saw may close.
+  private void closeAbsentTabs(List<ProposedDeletion> absent) {
+    var reviewed = new HashMap<Tab, EditorBuffer.Snapshot>();
+    for (var deletion : absent) {
+      var target = deletion.target();
+      if (stillOpen(target.tab(), target.document())) reviewed.put(target.tab(), deletion.clean());
+    }
+    reconcileDeleted(
+        List.copyOf(reviewed.keySet()),
+        tab -> {
+          var clean = reviewed.get(tab);
+          return tab.buffer.stillClean(clean.revision(), clean.text(), clean.savedText());
+        });
+  }
+
+  /// The one place a deletion on disk reaches open tabs, whether a checkpoint restore or an agent
+  /// removed the file. Each caller decides which tabs its approval covers. A covered tab closes.
+  /// Any other tab keeps its text, caret and undo history, and stands for the deleted file from now
+  /// on, so it stays unsaved even if the builder undoes every edit, and saving it puts the file
+  /// back.
+  ///
+  /// @param deleted the open tabs whose files are gone, as the caller observed them
+  /// @param covered whether the caller's approval lets a tab close
+  void reconcileDeleted(List<Tab> deleted, Predicate<Tab> covered) {
+    if (editor.formatDisposed()) return;
+    for (var tab : deleted) {
+      if (!editor.hasOpenTab(tab)) continue;
+      if (covered.test(tab)) {
+        editor.removeTab(tab);
+      } else {
+        tab.buffer.removedDuringEdit();
+        editor.refreshTab(tab);
+      }
     }
   }
 

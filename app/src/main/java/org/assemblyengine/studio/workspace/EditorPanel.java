@@ -2384,14 +2384,9 @@ final class EditorPanel extends ToolWindow {
       done.accept(List.of());
       return;
     }
-    for (var tab : List.copyOf(openTabs)) {
-      if (!files.deleted().contains(tab.editor.file())) continue;
-      if (approved.includes(tab)) removeTab(tab);
-      else {
-        tab.buffer.removedDuringEdit();
-        refreshTab(tab);
-      }
-    }
+    fileOperations.reconcileDeleted(
+        openTabs.stream().filter(tab -> files.deleted().contains(tab.editor.file())).toList(),
+        approved::includes);
     fileOperations.reloadRestored(files, approved, keepHistory, done);
   }
 
