@@ -107,7 +107,7 @@ final class WelcomePanelTest {
       var explanations = components(panel, Prose.class).stream().map(Prose::getText).toList();
       assertTrue(explanations.contains("Choose a folder that contains site.ae."));
       assertTrue(explanations.contains(StartRoutes.SERVER_ROUTE));
-      assertTrue(explanations.contains("Inspect a saved plan without opening a site."));
+      assertTrue(hasLabel(panel, "Inspect a saved plan without opening a site."));
       var open = button(panel, "openSiteFolder");
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(open));
       assertEquals(Buttons.Height.CONTROL.pixels(), open.getPreferredSize().height);
@@ -404,6 +404,9 @@ final class WelcomePanelTest {
   private static BufferedImage paintRecovery(WelcomePanel panel) {
     panel.setSize(960, 640);
     layout(panel);
+    var sample = button(panel, "openExample");
+    assertTrue(visible(panel, sample), "the sample stays visible in every returning state");
+    assertTrue(new Rectangle(panel.getSize()).contains(bounds(sample, panel)));
     var image = new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
     var graphics = image.createGraphics();
     panel.printAll(graphics);
@@ -635,7 +638,7 @@ final class WelcomePanelTest {
   @Test
   void shortRecentHistoryShowsEveryRowAndKeepsHelpBeneathIt() throws Exception {
     var history = new ArrayList<RecentSite>();
-    for (int index = 0; index < 5; index++)
+    for (int index = 0; index < 4; index++)
       history.add(new RecentSite(site("site-" + index), null, false));
     for (var theme : Theme.values()) {
       var panel = panel(history, new Recording(), theme);
@@ -644,7 +647,7 @@ final class WelcomePanelTest {
         layout(panel);
         var scroll = named(panel, JScrollPane.class, "recentSitesScroll");
         var viewport = scroll.getViewport();
-        assertEquals(5, rows(panel).size());
+        assertEquals(4, rows(panel).size());
         for (var row : rows(panel)) {
           assertTrue(new Rectangle(viewport.getExtentSize()).contains(bounds(row, viewport)));
         }
@@ -828,6 +831,7 @@ final class WelcomePanelTest {
 
     /// Offers the sample, as the Welcome window does, so routes that need it can be seen.
     Recording withSample() throws Exception {
+      if (site.has(WelcomePanel.OPEN_EXAMPLE)) return this;
       Runnable register =
           () ->
               site.register(
@@ -844,6 +848,12 @@ final class WelcomePanelTest {
 
     @Override
     public org.assemblyengine.studio.actions.SiteActions siteActions() {
+      // The Welcome window always registers the sample, so every fixture offers it too.
+      try {
+        withSample();
+      } catch (Exception failure) {
+        throw new IllegalStateException(failure);
+      }
       return site;
     }
 

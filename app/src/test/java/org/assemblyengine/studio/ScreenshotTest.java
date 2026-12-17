@@ -44,6 +44,8 @@ import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.HelpDialogs;
 import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.forms.EarthworkFixture;
@@ -715,8 +717,19 @@ class ScreenshotTest {
         });
   }
 
+  /// A Welcome context that offers the sample, as the Welcome window always does.
   private static ActionContext welcomeActions(String serverReason) {
+    var site = new SiteActions();
+    site.register(
+        SiteAction.of(WelcomePanel.OPEN_EXAMPLE, "Open sample", () -> {})
+            .withKeys("shift meta E", "shift ctrl E")
+            .inMenu("File"));
     return new ActionContext() {
+      @Override
+      public SiteActions siteActions() {
+        return site;
+      }
+
       @Override
       public void run(String id) {}
 

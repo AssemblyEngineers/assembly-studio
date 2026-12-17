@@ -8,6 +8,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -22,6 +23,7 @@ final class RouteLine extends StudioPanel {
   private final JComponent lead;
   private final JLabel name;
   private final Prose description;
+  private final Prose note = Prose.small("", "text-secondary");
   private final JButton button;
   private final IntSupplier available;
 
@@ -42,11 +44,13 @@ final class RouteLine extends StudioPanel {
     StudioTheme.fg(name, tone);
     description = Prose.small(text, "text-secondary");
     description.setFocusable(false);
+    note.setFocusable(false);
+    note.setVisible(false);
     var leading = new StudioPanel(new GridBagLayout());
     leading.setOpaque(false);
     leading.add(lead);
     add(leading, BorderLayout.WEST);
-    add(Ui.column(StudioTheme.px("space-2"), name, description), BorderLayout.CENTER);
+    add(Ui.stack(StudioTheme.px("space-2"), name, description, note), BorderLayout.CENTER);
     var trailing = new StudioPanel(new GridBagLayout());
     trailing.setOpaque(false);
     trailing.add(button);
@@ -54,13 +58,15 @@ final class RouteLine extends StudioPanel {
   }
 
   static JLabel icon(String glyph, String tone) {
-    return new JLabel(
-        org.assemblyengine.studio.ui.Icons.get(glyph, StudioTheme.px("icon-md"), tone));
+    return new JLabel(Icons.get(glyph, StudioTheme.px("icon-md"), tone));
   }
 
-  void describe(String text) {
-    description.setText(text);
-    description.getAccessibleContext().setAccessibleName(text);
+  /// A second line under the description, such as why the route is blocked. Null or empty hides it.
+  void note(String text) {
+    boolean shown = text != null && !text.isEmpty();
+    note.setText(shown ? text : "");
+    note.setVisible(shown);
+    revalidate();
   }
 
   @Override
@@ -74,11 +80,13 @@ final class RouteLine extends StudioPanel {
             - lead.getPreferredSize().width
             - button.getPreferredSize().width;
     description.setWidthHint(Math.max(0, width));
+    note.setWidthHint(Math.max(0, width));
     var preferred = super.getPreferredSize();
     int textHeight =
         name.getPreferredSize().height
             + StudioTheme.px("space-2")
-            + description.getPreferredSize().height;
+            + description.getPreferredSize().height
+            + (note.isVisible() ? StudioTheme.px("space-2") + note.getPreferredSize().height : 0);
     int leadHeight = Math.max(lead.getPreferredSize().height, button.getPreferredSize().height);
     preferred.height = Math.max(textHeight, leadHeight) + insets.top + insets.bottom;
     return preferred;

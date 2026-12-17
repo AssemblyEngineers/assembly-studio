@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -71,7 +72,7 @@ final class FolderChecks {
   }
 
   void stopAll() {
-    var current = java.util.List.copyOf(inFlight.values());
+    var current = List.copyOf(inFlight.values());
     inFlight.clear();
     current.forEach(attempt -> attempt.stop().run());
   }

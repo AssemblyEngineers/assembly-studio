@@ -2,7 +2,9 @@ package org.assemblyengine.studio.shell;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.GridBagLayout;
 import java.util.function.IntSupplier;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -41,12 +43,12 @@ final class EngineNote extends StudioPanel {
             "chooseEngine");
     StudioTheme.fg(title, "text-secondary");
     add(Ui.column(StudioTheme.px("space-2"), title, text), BorderLayout.CENTER);
-    var east = new StudioPanel(new java.awt.GridBagLayout());
+    var east = new StudioPanel(new GridBagLayout());
     east.setOpaque(false);
     east.add(choose);
     add(east, BorderLayout.EAST);
     setBorder(
-        javax.swing.BorderFactory.createCompoundBorder(
+        BorderFactory.createCompoundBorder(
             Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0),
             Ui.pad(StudioTheme.px("space-12"), 0, 0, 0)));
   }

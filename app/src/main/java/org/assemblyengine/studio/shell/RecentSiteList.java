@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.shell;
 
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -22,7 +24,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
-import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -128,10 +129,6 @@ final class RecentSiteList implements RecentRow.Owner {
     return selected;
   }
 
-  boolean hasChoices() {
-    return !choices.isEmpty();
-  }
-
   boolean shows(List<RecentSite> history) {
     return sites.equals(history);
   }
@@ -141,11 +138,6 @@ final class RecentSiteList implements RecentRow.Owner {
     var first = firstRow();
     if (first != null) return first.component();
     return missingToggle;
-  }
-
-  boolean holdsFocus() {
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    return focus != null && SwingUtilities.isDescendingFrom(focus, content);
   }
 
   /// Replaces the history. Folders that stay listed keep their rows and answers; new ones are
@@ -188,7 +180,7 @@ final class RecentSiteList implements RecentRow.Owner {
   void notice(String text) {
     content.removeAll();
     var message = Ui.small(text, "text-secondary");
-    message.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+    message.setAlignmentX(Component.LEFT_ALIGNMENT);
     content.add(message);
     content.revalidate();
     content.repaint();
@@ -402,7 +394,7 @@ final class RecentSiteList implements RecentRow.Owner {
       addRow(choice, names.get(choice.site().path()), widths, false);
     }
     if (!group) return;
-    content.add(javax.swing.Box.createVerticalStrut(SPACE_4));
+    content.add(Box.createVerticalStrut(SPACE_4));
     content.add(missingRow(shownMissing.size()));
     if (!missingExpanded) return;
     var grouped = new RecentColumns.Widths(0, 0, widths.action());
@@ -414,7 +406,7 @@ final class RecentSiteList implements RecentRow.Owner {
     var row = new RecentRow(choice, name, widths, grouped, this, focuser);
     rows.put(choice, row);
     if (selected == null && !grouped) selected = choice;
-    content.add(javax.swing.Box.createVerticalStrut(SPACE_4));
+    content.add(Box.createVerticalStrut(SPACE_4));
     content.add(row.component());
   }
 

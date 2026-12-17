@@ -41,6 +41,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
+import org.assemblyengine.studio.shell.WelcomeClose;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -482,11 +483,7 @@ public final class Screens {
     welcomeFrame = frame;
     AppIcon.applyTo(frame);
     frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-    var unregister =
-        quit.register(done -> {
-          done.accept(
-              new QuitCoordinator.PreparedClose(() -> frame.isDisplayable(), frame::dispose));
-        });
+    var unregister = quit.register(WelcomeClose.participant(frame::isDisplayable, frame::dispose));
     frame.addWindowListener(
         new WindowAdapter() {
           @Override
@@ -909,7 +906,7 @@ public final class Screens {
     WelcomePanel createPanel() {
       var loaded = preferences == null ? null : preferences.loaded();
       boolean loading = loaded != null && !loaded.isDone();
-      panel = new WelcomePanel(loading ? null : welcomeRecents(), this, example.sourceSite());
+      panel = new WelcomePanel(loading ? null : welcomeRecents(), this);
       Runnable refreshRecents =
           () -> {
             if (frame == null || frame.isDisplayable()) panel.updateRecents(welcomeRecents());

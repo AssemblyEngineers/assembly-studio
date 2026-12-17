@@ -7,7 +7,6 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -23,7 +22,6 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -39,7 +37,6 @@ import org.assemblyengine.studio.ui.Ui;
 /// never takes focus: only the server route needs an engine.
 public final class WelcomePanel extends StudioPanel {
   public static final String OPEN_EXAMPLE = StartRoutes.OPEN_SAMPLE;
-  private static final Duration SAMPLE_READ_LIMIT = Duration.ofSeconds(5);
   private static final int SPACE_8 = StudioTheme.px("space-8");
   private static final int SPACE_16 = StudioTheme.px("space-16");
   private static final int SPACE_24 = StudioTheme.px("space-24");
@@ -60,8 +57,6 @@ public final class WelcomePanel extends StudioPanel {
   private final JLabel recentHelp =
       Ui.small("If a site has moved, open its new folder.", "text-secondary");
   private final JLabel feedback = Ui.small("", "text-secondary");
-  private final SamplePreview preview;
-  private final Runnable stopSampleRead;
   private boolean returning;
   private boolean awaitingRecents;
   private boolean reserveRecents;
@@ -71,18 +66,13 @@ public final class WelcomePanel extends StudioPanel {
 
   /// @param recents the history, or null while it is still being read
   public WelcomePanel(List<RecentSite> recents, ActionContext actions) {
-    this(recents, actions, FolderChecks.onDisk(), null, WelcomePanel::focus);
+    this(recents, actions, FolderChecks.onDisk(), WelcomePanel::focus);
   }
 
   /// @param recents the history, or null while it is still being read
-  /// @param sampleSite the folder of the sample, whose design is sketched beside its action
-  public WelcomePanel(List<RecentSite> recents, ActionContext actions, Path sampleSite) {
-    this(recents, actions, FolderChecks.onDisk(), sampleSite, WelcomePanel::focus);
-  }
-
   WelcomePanel(
       List<RecentSite> recents, ActionContext actions, Function<Path, FolderCheck> checkFolder) {
-    this(recents, actions, new FolderChecks(checkFolder), null, WelcomePanel::focus);
+    this(recents, actions, new FolderChecks(checkFolder), WelcomePanel::focus);
   }
 
   WelcomePanel(
@@ -90,7 +80,7 @@ public final class WelcomePanel extends StudioPanel {
       ActionContext actions,
       Function<Path, FolderCheck> checkFolder,
       Consumer<JComponent> focuser) {
-    this(recents, actions, new FolderChecks(checkFolder), null, focuser);
+    this(recents, actions, new FolderChecks(checkFolder), focuser);
   }
 
   private static void focus(JComponent target) {
@@ -101,7 +91,6 @@ public final class WelcomePanel extends StudioPanel {
       List<RecentSite> history,
       ActionContext actions,
       FolderChecks checks,
-      Path sampleSite,
       Consumer<JComponent> focuser) {
     super(new BorderLayout());
     this.focuser = focuser;
@@ -123,9 +112,7 @@ public final class WelcomePanel extends StudioPanel {
                     && SwingUtilities.isDescendingFrom(button, WelcomePanel.this)) button.doClick();
               }
             });
-    preview = new SamplePreview("A top-down sketch of the recorded sample site.");
-    stopSampleRead = sampleSite == null ? () -> {} : readSample(sampleSite);
-    routes = new StartRoutes(actions, this::lineWidth, preview);
+    routes = new StartRoutes(actions, this::lineWidth, new SamplePreview());
     engineNote = new EngineNote(actions, this::lineWidth);
     engineSlot.setOpaque(false);
 
@@ -158,16 +145,6 @@ public final class WelcomePanel extends StudioPanel {
   /// The width a route has for its line, which is the window less the brand column and margins.
   private int lineWidth() {
     return getWidth() - BRAND_WIDTH - 2 * SPACE_32;
-  }
-
-  /// Reads the sample's design on a worker so a slow disk never holds up the window. The sketch is
-  /// a hint, so a failed read leaves the plain box.
-  private Runnable readSample(Path site) {
-    var read =
-        new BackgroundRead<>(
-            BackgroundRead.readers(), SAMPLE_READ_LIMIT, () -> SamplePlan.read(site));
-    read.result().thenAcceptAsync(preview::show, SwingUtilities::invokeLater);
-    return read::cancel;
   }
 
   /// Lays the stack out for what the window shows now. Recent sites lead when there are any, and
@@ -377,7 +354,6 @@ public final class WelcomePanel extends StudioPanel {
   @Override
   public void removeNotify() {
     recents.stop();
-    stopSampleRead.run();
     if (recentsIndicator != null) recentsIndicator.stop();
     if (recentsDeadline != null) recentsDeadline.stop();
     super.removeNotify();

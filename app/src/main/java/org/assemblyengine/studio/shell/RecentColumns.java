@@ -6,6 +6,7 @@ import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.io.File;
 import java.nio.file.Path;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -40,9 +41,7 @@ final class RecentColumns {
   /// The path with the home folder written as `~`, which keeps most paths short and recognizable.
   static String shortPath(Path path) {
     if (path.equals(HOME)) return "~";
-    return path.startsWith(HOME)
-        ? "~" + java.io.File.separator + HOME.relativize(path)
-        : path.toString();
+    return path.startsWith(HOME) ? "~" + File.separator + HOME.relativize(path) : path.toString();
   }
 
   static JPanel columns() {

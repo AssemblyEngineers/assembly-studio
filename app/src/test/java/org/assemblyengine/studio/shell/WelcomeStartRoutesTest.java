@@ -4,6 +4,7 @@ import static org.assemblyengine.studio.shell.WelcomePanelTest.bounds;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.button;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.components;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.hasLabel;
+import static org.assemblyengine.studio.shell.WelcomePanelTest.label;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.layout;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.named;
 import static org.assemblyengine.studio.shell.WelcomePanelTest.panel;
@@ -82,10 +83,10 @@ final class WelcomeStartRoutesTest {
       var text =
           components(panel, Prose.class).stream()
               .map(Prose::getText)
-              .filter(item -> item.startsWith("Offline"))
+              .filter(item -> item.contains("recorded"))
               .findFirst()
               .orElseThrow();
-      assertTrue(text.contains("recorded"), text);
+      assertTrue(text.contains("offline"), text);
       assertTrue(text.contains("temporary"), text);
       var sample = button(panel, SAMPLE);
       assertEquals("Open sample", sample.getAccessibleContext().getAccessibleName());
@@ -231,45 +232,58 @@ final class WelcomeStartRoutesTest {
   }
 
   @Test
-  void theSampleSketchShowsTheRecordedCellsAndDegradesToAPlainBox() throws Exception {
-    var root = Path.of(System.getProperty("studio.root", "."));
-    var recorded = root.resolve("demo/starter/sites/pavilion");
-    var drawn = new AtomicReference<SamplePreview>();
-    var plain = new AtomicReference<SamplePreview>();
+  void thePreviewDrawsTheBundledPictureAtEverySize() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var first = withSample(new WelcomePanelTest.Recording(), recorded);
-      var second = withSample(new WelcomePanelTest.Recording(), directory.resolve("absent"));
-      drawn.set(components(first, SamplePreview.class).getFirst());
-      plain.set(components(second, SamplePreview.class).getFirst());
+      var preview = new SamplePreview();
+      for (boolean small : new boolean[] {false, true}) {
+        preview.small(small);
+        preview.setSize(preview.getPreferredSize());
+        var image =
+            new BufferedImage(preview.getWidth(), preview.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        preview.paint(graphics);
+        graphics.dispose();
+        var colors = new java.util.HashSet<Integer>();
+        for (int y = 0; y < image.getHeight(); y++)
+          for (int x = 0; x < image.getWidth(); x++) colors.add(image.getRGB(x, y));
+        assertTrue(colors.size() > 20, "the picture, not a plain box, is drawn: " + colors.size());
+      }
+      assertEquals("Sample site preview", preview.getAccessibleContext().getAccessibleName());
+      assertTrue(preview.getAccessibleContext().getAccessibleDescription().contains("pavilion"));
     });
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (!onEdt(drawn.get()::drawn) && System.nanoTime() < deadline) Thread.sleep(20);
-    assertTrue(onEdt(drawn.get()::drawn), "the pavilion's cells are read from the recording");
-    assertFalse(onEdt(plain.get()::drawn), "a sample that cannot be read leaves the plain box");
-    assertEquals(drawn.get().getPreferredSize(), plain.get().getPreferredSize());
   }
 
   @Test
-  void samplePlanReadsCellsAndIgnoresWhatItDoesNotUnderstand() {
-    var cells =
-        SamplePlan.parse(
-            """
-            cells floor {
-              box = { min = [3, 0, 4] max = [12, 0, 11] }
-              block = "minecraft:stone"
-            }
-            something_else { }
-            """);
-    assertEquals(List.of(new SamplePlan.Cell(3, 0, 4, 12, 0, 11, "minecraft:stone")), cells);
+  void theBlockedServerReasonLinesUpWithTheDescriptionAndThePlanHintSharesItsRow()
+      throws Exception {
+    var actions = new WelcomePanelTest.Recording();
+    actions.serverReason = "Choose an engine before fetching a region from a server.";
+    var panel = panel(List.of(), actions, Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.refreshActions(true);
+      panel.setSize(960, 640);
+      layout(panel);
+      layout(panel);
+      var prose = components(panel, Prose.class);
+      var description =
+          prose.stream()
+              .filter(p -> p.getText().equals(StartRoutes.SERVER_ROUTE))
+              .findFirst()
+              .get();
+      var reason =
+          prose.stream().filter(p -> p.getText().equals(actions.serverReason)).findFirst().get();
+      assertEquals(bounds(description, panel).x, bounds(reason, panel).x);
+      var plan = bounds(button(panel, "openPlanDirectory"), panel);
+      var hint = bounds(label(panel, "Inspect a saved plan without opening a site."), panel);
+      assertTrue(Math.abs(plan.getCenterY() - hint.getCenterY()) <= 1);
+    });
   }
 
   @Test
   void captureTheStartRoutesAtTheMinimumWindowInEveryTheme() throws Exception {
     var images = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(images);
-    var root = Path.of(System.getProperty("studio.root", "."));
-    var sample = root.resolve("demo/starter/sites/pavilion");
     var many = new ArrayList<RecentSite>();
     for (int i = 0; i < 12; i++) many.add(new RecentSite(site("history-" + i), OPENED, false));
     var scenes =
@@ -288,7 +302,7 @@ final class WelcomeStartRoutesTest {
           var actions = new WelcomePanelTest.Recording();
           if (scene.getValue().noEngine())
             actions.serverReason = "Choose an engine before fetching a region from a server.";
-          holder.set(withSample(actions, sample, scene.getValue().history()));
+          holder.set(new WelcomePanel(scene.getValue().history(), actions));
         });
         holder.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
         Thread.sleep(150);
@@ -321,20 +335,6 @@ final class WelcomeStartRoutesTest {
   }
 
   private record Scene(List<RecentSite> history, boolean noEngine) {}
-
-  private static WelcomePanel withSample(WelcomePanelTest.Recording actions, Path sample) {
-    return withSample(actions, sample, List.of());
-  }
-
-  private static WelcomePanel withSample(
-      WelcomePanelTest.Recording actions, Path sample, List<RecentSite> history) {
-    try {
-      actions.withSample();
-    } catch (Exception failure) {
-      throw new IllegalStateException(failure);
-    }
-    return new WelcomePanel(history, actions, sample);
-  }
 
   private static boolean onEdt(java.util.function.BooleanSupplier read) throws Exception {
     var result = new AtomicReference<Boolean>();

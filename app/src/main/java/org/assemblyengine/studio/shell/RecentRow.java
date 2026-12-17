@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.shell;
 
 import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.GridBagConstraints;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
@@ -146,11 +148,11 @@ final class RecentRow {
     var focused = focusedControl();
     applyAppearance();
     status.removeAll();
-    RecentColumns.fill(status, badge(), java.awt.GridBagConstraints.WEST, widths.status());
+    RecentColumns.fill(status, badge(), GridBagConstraints.WEST, widths.status());
     retry.setEnabled(choice.unreachable());
     retry.setToolTipText(choice.unreachable() ? null : "Checking this site folder.");
     trailing.removeAll();
-    RecentColumns.fill(trailing, controls(), java.awt.GridBagConstraints.EAST, widths.action());
+    RecentColumns.fill(trailing, controls(), GridBagConstraints.EAST, widths.action());
     var id = actionFor(choice);
     row.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), id);
     if (focused != null) restoreFocus(focused);
@@ -225,7 +227,7 @@ final class RecentRow {
             : Dates.format(site.lastOpened());
     date.setToolTipText(full);
     date.getAccessibleContext().setAccessibleName(full);
-    date.setPreferredSize(new java.awt.Dimension(dateWidth, date.getPreferredSize().height));
+    date.setPreferredSize(new Dimension(dateWidth, date.getPreferredSize().height));
     return date;
   }
 
