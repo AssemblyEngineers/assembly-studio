@@ -54,6 +54,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -201,6 +202,11 @@ final class EditorPanel extends ToolWindow {
         else sheet.show(this, "Undo design edit");
       };
   private final JPanel authoring = new StudioPanel(new BorderLayout());
+  // A block move that stopped partway leaves the two files in a state the builder must act on, so
+  // its words stay above the tabs, whichever tab is selected, until a later move moves the block
+  // or the builder dismisses them.
+  private final JPanel moveNoticeSlot = new StudioPanel(new BorderLayout());
+  private String moveNotice;
   private final EditorComparison comparison = new EditorComparison(this, authoring);
 
   void reviewDiff(JComponent next) {
@@ -342,7 +348,13 @@ final class EditorPanel extends ToolWindow {
     content.add(empty, "empty");
     content.add(tabs, "files");
     contentCards.show(content, "empty");
-    authoring.add(content, BorderLayout.CENTER);
+    moveNoticeSlot.setOpaque(false);
+    FocusReturn.install(moveNoticeSlot);
+    var files = new StudioPanel(new BorderLayout());
+    files.setOpaque(false);
+    files.add(moveNoticeSlot, BorderLayout.NORTH);
+    files.add(content, BorderLayout.CENTER);
+    authoring.add(files, BorderLayout.CENTER);
     body().add(comparison.view(), BorderLayout.CENTER);
     OPEN_EDITORS.add(this);
   }
@@ -1618,7 +1630,55 @@ final class EditorPanel extends ToolWindow {
       BlockMove.Destination destination,
       Supplier<String> unavailable,
       Consumer<BlockMove.Outcome> done) {
-    new BlockMoveTransaction(this, lsp, offer, destination, unavailable, done).start();
+    new BlockMoveTransaction(
+            this,
+            lsp,
+            offer,
+            destination,
+            unavailable,
+            outcome -> {
+              // A declined move changed nothing, so the earlier message still describes the files.
+              switch (outcome) {
+                case BlockMove.Outcome.MovedNotSaved partial -> showMoveNotice(partial.message());
+                case BlockMove.Outcome.Saved saved -> showMoveNotice(null);
+                case BlockMove.Outcome.Declined declined -> {}
+              }
+              done.accept(outcome);
+            })
+        .start();
+  }
+
+  static final String DISMISS_MOVE_NOTICE = "file.dismiss-move-notice";
+
+  /// The words of the last block move that stopped partway, while they are shown.
+  Optional<String> moveNotice() {
+    return Optional.ofNullable(moveNotice);
+  }
+
+  void dismissMoveNotice() {
+    showMoveNotice(null);
+  }
+
+  private void showMoveNotice(String message) {
+    if (Objects.equals(moveNotice, message)) return;
+    moveNotice = message;
+    moveNoticeSlot.removeAll();
+    if (message != null) {
+      var dismiss =
+          Buttons.secondary(Actions.get(DISMISS_MOVE_NOTICE).name(), Buttons.Height.COMPACT);
+      dismiss.putClientProperty("studio.actionId", DISMISS_MOVE_NOTICE);
+      dismiss.addActionListener(event -> {
+        if (actionContext != null) MenuBars.dispatch(actionContext, DISMISS_MOVE_NOTICE);
+        else dismissMoveNotice();
+      });
+      var banner =
+          new Banner(
+              Banner.Kind.WARN, "The block move stopped partway.", message, null, null, dismiss);
+      banner.setName("editorMoveStopped");
+      moveNoticeSlot.add(banner, BorderLayout.CENTER);
+    }
+    moveNoticeSlot.revalidate();
+    moveNoticeSlot.repaint();
   }
 
   /// Why no Move block can start now, or null.

@@ -4563,6 +4563,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? null
                 : "Select a plan in the Plan tab to view its material counts.");
     commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinned()));
+    commands.bind(
+        EditorPanel.DISMISS_MOVE_NOTICE,
+        editor::dismissMoveNotice,
+        () -> editor.moveNotice().isPresent() ? null : "No block move message is showing.");
     commands.bind("view.inspector-follow", this::toggleInspectorFollow, inspector::holdUnavailable);
     commands.bind(
         "annotations.frame",

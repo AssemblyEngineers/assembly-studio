@@ -227,6 +227,33 @@ class MoveBlockPartialSaveTest {
   }
 
   @Test
+  void aMoveThatStoppedPartwayStaysSaidAboveTheTabsUntilTheNextMove() throws Exception {
+    failWriting(SOURCE);
+    var said = partial(move());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(Optional.of(said), panel.moveNotice());
+      panel.saveWriteForTest(null);
+      assertTrue(panel.selectPath(SOURCE));
+      panel.discardCurrent();
+      assertEquals(Optional.of(said), panel.moveNotice(), "closing a tab keeps the message");
+    });
+    open(SOURCE);
+    assertInstanceOf(BlockMove.Outcome.Saved.class, completed(move()));
+    SwingUtilities.invokeAndWait(() -> assertEquals(Optional.empty(), panel.moveNotice()));
+  }
+
+  @Test
+  void dismissingTheMoveMessageRemovesIt() throws Exception {
+    failWriting(SOURCE);
+    partial(move());
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.moveNotice().isPresent());
+      panel.dismissMoveNotice();
+      assertEquals(Optional.empty(), panel.moveNotice());
+    });
+  }
+
+  @Test
   void savingTheCopyThenMovingAgainTakesTheBlockOutOfTheSource() throws Exception {
     failWriting(DESTINATION);
     partial(move());

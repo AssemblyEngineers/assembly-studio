@@ -53,6 +53,7 @@ public final class Actions {
     addLocal("file.compare-with-disk", "Compare with disk", "conflict diff");
     addLocal("file.reload-from-disk", "Reload from disk");
     addLocal("file.keep-my-version", "Keep my version");
+    addLocal("file.dismiss-move-notice", "Dismiss block move message");
     addKeyedLocal("file.close-tab", "Close tab", "meta W", "ctrl W");
     addKeyedLocal("file.next-tab", "Next tab", "ctrl TAB", "ctrl TAB");
     addKeyedLocal("file.previous-tab", "Previous tab", "ctrl shift TAB", "ctrl shift TAB");
@@ -647,6 +648,7 @@ public final class Actions {
       case "file.open-plan",
           "file.new-design",
           "finding.move-block",
+          "file.dismiss-move-notice",
           "finding.review-fixes",
           "finding.apply-reviewed-fix",
           "finding.open-reviewed-source",

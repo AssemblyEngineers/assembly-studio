@@ -242,7 +242,7 @@ class WorkspaceAvailabilityTest {
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat
           review.close-unchanged
           checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
-          view.inspector-follow annotations.frame
+          view.inspector-follow annotations.frame file.dismiss-move-notice
           """);
 
   private static final Set<String> DEMO_ENABLED =
@@ -334,7 +334,7 @@ class WorkspaceAvailabilityTest {
           review.reveal-change review.accept-change review.reject-change review.undo-keep review.redo-keep review.return-to-chat plan.repeat
           review.close-unchanged
           checkpoint.recover
-            annotations.frame
+            annotations.frame file.dismiss-move-notice
           """);
 
   @Test
