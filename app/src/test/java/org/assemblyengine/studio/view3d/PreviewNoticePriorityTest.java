@@ -83,6 +83,44 @@ class PreviewNoticePriorityTest {
   }
 
   @Test
+  void theNoPlaceReasonFitsInEveryThemeAtNormalAndNarrowWidths() throws Exception {
+    var output =
+        java.nio.file.Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    java.nio.file.Files.createDirectories(output);
+    for (var theme : Theme.values()) {
+      onEdt(() -> StudioTheme.install(theme));
+      for (int width : new int[] {900, 320}) {
+        var pane = pane();
+        try {
+          onEdt(() -> {
+            pane.setSize(width, 520);
+            layoutAll(pane);
+            layoutAll(pane);
+            var text = find(pane, "previewNoPlace");
+            assertTrue(text.getHeight() > 0 && text.getWidth() <= width, "fits");
+            var image =
+                new java.awt.image.BufferedImage(
+                    width, 520, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = image.createGraphics();
+            pane.printAll(g);
+            g.dispose();
+            try {
+              javax.imageio.ImageIO.write(
+                  image,
+                  "png",
+                  output.resolve("preview-no-place-" + theme.id() + "-" + width + ".png").toFile());
+            } catch (java.io.IOException e) {
+              throw new java.io.UncheckedIOException(e);
+            }
+          });
+        } finally {
+          onEdt(pane::close);
+        }
+      }
+    }
+  }
+
+  @Test
   void aSolveOwnerOutranksTheNoPlaceReasonAndTheReasonOutranksAGeneralHint() throws Exception {
     var pane = pane();
     try {

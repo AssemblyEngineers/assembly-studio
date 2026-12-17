@@ -7,7 +7,6 @@ import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -146,7 +145,16 @@ final class SiteTree extends ToolWindow {
   private SiteStatus status;
   private final Prose statusText = Prose.small("", "text-secondary");
   private final JButton newFile = Buttons.secondary("New design file…", Buttons.Height.COMPACT);
-  private final JPanel statusBar = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-6")));
+  private final JPanel statusBar =
+      new StudioPanel() {
+        @Override
+        public java.awt.Dimension getPreferredSize() {
+          // The sentence wraps to the dock's width, so the row is as tall as its words need.
+          var inset = getInsets();
+          statusText.setWidthHint(Math.max(0, body().getWidth() - inset.left - inset.right));
+          return super.getPreferredSize();
+        }
+      };
 
   SiteTree(DemoSite site, WorkspaceToolbar.Mode mode, FileActions files, Consumer<String> action) {
     super("site", "Site", "tree");
@@ -171,10 +179,13 @@ final class SiteTree extends ToolWindow {
     newFile.putClientProperty("studio.actionId", NEW_FILE);
     newFile.addActionListener(event -> files.create().accept(null));
     int inset = PaneContent.inset();
+    // A border layout asks for the sentence's height at each layout, so a narrow dock grows the
+    // row instead of clipping the words. A box layout would reuse a height cached at zero width.
+    statusBar.setLayout(new BorderLayout(0, StudioTheme.px("space-6")));
     statusBar.setBorder(Ui.pad(StudioTheme.px("space-6"), inset, inset, inset));
     statusBar.setOpaque(false);
     statusBar.add(statusText, BorderLayout.CENTER);
-    var actions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+    var actions = new StudioPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 0, 0));
     actions.setOpaque(false);
     actions.add(newFile);
     statusBar.add(actions, BorderLayout.SOUTH);

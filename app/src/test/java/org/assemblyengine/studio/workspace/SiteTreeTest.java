@@ -451,6 +451,10 @@ class SiteTreeTest {
         open, ignored -> {}, ignored -> {}, ignored -> {}, Runnable::run, null);
   }
 
+  static java.awt.Component statusBar(SiteTree site) {
+    return site.body().getComponent(1);
+  }
+
   static JTree tree(SiteTree site) {
     var scroll = (JScrollPane) site.body().getComponent(0);
     return (JTree) scroll.getViewport().getView();

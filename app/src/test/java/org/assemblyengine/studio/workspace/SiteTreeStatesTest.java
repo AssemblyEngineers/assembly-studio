@@ -272,4 +272,55 @@ class SiteTreeStatesTest {
       }
     });
   }
+
+  @Test
+  void statusLinesInEveryThemeAtNormalAndNarrowWidths(@TempDir Path directory) throws Exception {
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    var states = new java.util.LinkedHashMap<String, List<String>>();
+    states.put("no-files", List.of());
+    states.put("loading", List.of("site.ae"));
+    for (var theme : Theme.values()) {
+      for (var entry : states.entrySet()) {
+        var engine = new Engine();
+        engine.state = LanguageServer.State.RELOADING;
+        var root = Files.createDirectories(directory.resolve(theme.id() + entry.getKey()));
+        for (int width : new int[] {StudioTheme.px("dock-navigation-width"), 180}) {
+          SwingUtilities.invokeAndWait(() -> {
+            try {
+              StudioTheme.install(theme);
+              var view = tree(root, engine, entry.getValue());
+              view.setSize(width, 260);
+              layoutAll(view);
+              var statusBar = SiteTreeTest.statusBar(view);
+              assertTrue(statusBar.isVisible());
+              assertTrue(statusBar.getY() + statusBar.getHeight() <= view.getHeight(), "fits");
+              var image =
+                  new java.awt.image.BufferedImage(
+                      width, 260, java.awt.image.BufferedImage.TYPE_INT_RGB);
+              var g = image.createGraphics();
+              view.printAll(g);
+              g.dispose();
+              javax.imageio.ImageIO.write(
+                  image,
+                  "png",
+                  output
+                      .resolve(
+                          "site-status-" + entry.getKey() + "-" + theme.id() + "-" + width + ".png")
+                      .toFile());
+            } catch (Exception e) {
+              throw new AssertionError(e);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  private static void layoutAll(java.awt.Component component) {
+    if (component instanceof java.awt.Container container) {
+      container.doLayout();
+      for (var child : container.getComponents()) layoutAll(child);
+    }
+  }
 }
