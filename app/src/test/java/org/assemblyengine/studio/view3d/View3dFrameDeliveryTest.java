@@ -120,6 +120,32 @@ class View3dFrameDeliveryTest {
     }
   }
 
+  // The frame on screen is heap pixels only. Its pool belongs to the renderer that close stops, so
+  // the pane lets it go rather than hand it to a thread that will draw no more.
+  @Test
+  void closeTakesTheShownFrameOffScreenAndALateFrameGoesBackToThePool() throws Exception {
+    var delivery = openPane();
+    var pane = delivery.pane();
+    var shown = frame(pane, false);
+    var late = frame(pane, false);
+    try {
+      delivery.sink().frame(shown);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(pane.hasFrame());
+        pane.close();
+        assertFalse(pane.hasFrame(), "nothing is painted from a closed pane");
+      });
+      delivery.sink().frame(late);
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(pane.hasFrame(), "a late frame cannot install after close");
+        assertNull(delivery.mailbox().take());
+        assertEquals(List.of(late), delivery.recycled());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
   private record Delivery(
       View3dPane pane, FrameMailbox mailbox, RenderThread.Sink sink, List<Frame> recycled) {}
 
