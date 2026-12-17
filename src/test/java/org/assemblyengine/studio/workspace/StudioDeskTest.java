@@ -650,8 +650,7 @@ class StudioDeskTest {
       var op =
           new OperationFollowThrough.Operation(
               true, "example", List.of(), List.of("r-000000000001"), Path.of("/bin/ae"), site);
-      owner
-          .dockHost()
+      ((DeskHooks) owner.dockHost())
           .operationChanged(
               new OperationFollowThrough.State(
                   op,

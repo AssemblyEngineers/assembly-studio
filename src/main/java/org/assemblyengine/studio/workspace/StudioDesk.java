@@ -66,7 +66,8 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.ViewMode;
 
-public final class StudioDesk extends StudioPanel implements DockHost, PaneRegistry.Listener {
+public final class StudioDesk extends StudioPanel
+    implements DockHost, DeskHooks, PaneRegistry.Listener {
   private static final String RESIZE_DRAWER = "studio.expand-drawer";
 
   /// Select the desktop workspace before the first site is opened.

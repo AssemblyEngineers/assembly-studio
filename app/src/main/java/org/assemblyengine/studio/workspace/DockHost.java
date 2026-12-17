@@ -20,17 +20,9 @@ interface DockHost {
     return store;
   }
 
-  default void configureToolbar(WorkspaceToolbar toolbar) {}
-
-  default JComponent previewTools(WorkspaceToolbar toolbar) {
-    return toolbar.previewTools();
-  }
-
   default boolean sidebarSelected(String id) {
     return false;
   }
-
-  default void operationChanged(OperationFollowThrough.State state) {}
 
   default void selectedShape(boolean selected) {}
 

@@ -1559,9 +1559,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void assembleWorkspaceChrome() {
     StudioTheme.bg(this, "surface-base");
-    dock.configureToolbar(toolbar);
+    if (dock instanceof DeskHooks desk) desk.configureToolbar(toolbar);
     toolbar.onDrawingToolsChanged(this::syncDesignState);
-    view3d.previewTools(dock.previewTools(toolbar));
+    view3d.previewTools(
+        dock instanceof DeskHooks desk ? desk.previewTools(toolbar) : toolbar.previewTools());
     var header = new StudioPanel(new BorderLayout());
     header.add(toolbar, BorderLayout.NORTH);
     extensionNotices.setLayout(new BoxLayout(extensionNotices, BoxLayout.Y_AXIS));
@@ -2929,7 +2930,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void operationChanged(OperationFollowThrough.State state) {
-    dock.operationChanged(state);
+    if (dock instanceof DeskHooks desk) desk.operationChanged(state);
     if (!runs.verification().isCurrent(state)) return;
     runs.notices().changed(state);
     refreshCommandAvailability();
