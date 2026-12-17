@@ -1780,4 +1780,42 @@ class CheckpointStoreTest {
 
     assertEquals("edited\n", read("floor.ae"));
   }
+
+  /// Once the agent edits the site, a turn checkpoint holds the only copy of the earlier files, so
+  /// its copies and folders are on disk before the store names it.
+  @Test
+  void aTurnCheckpointIsForcedBeforeTheStoreNamesIt() throws Exception {
+    var store = open();
+    var taken = new AtomicReference<Checkpoint>();
+
+    var order = DiskOrder.record(() -> taken.set(store.createTentative(Optional.empty())));
+
+    var steps = order.steps();
+    var checkpoint = taken.get().directory().toRealPath();
+    var state = store.directory().toRealPath().resolve("state.json");
+    int named = indexOf(steps, step -> "moved".equals(step.kind()) && state.equals(step.to()));
+    var forcedFiles = new java.util.TreeSet<String>();
+    var forcedFolders = new java.util.TreeSet<String>();
+    for (var step : steps.subList(0, named)) {
+      if (!step.path().startsWith(checkpoint)) continue;
+      var relative = checkpoint.relativize(step.path()).toString();
+      if ("forced".equals(step.kind())) forcedFiles.add(relative);
+      if ("synced".equals(step.kind())) forcedFolders.add(relative);
+    }
+    var files = new java.util.TreeSet<String>();
+    var folders = new java.util.TreeSet<String>();
+    try (Stream<Path> walk = Files.walk(checkpoint)) {
+      for (var path : walk.toList()) {
+        var relative = checkpoint.relativize(path).toString();
+        if (Files.isDirectory(path)) folders.add(relative);
+        else files.add(relative);
+      }
+    }
+    files.removeAll(forcedFiles);
+    assertEquals(new java.util.TreeSet<String>(), files, "copies not forced before naming");
+    assertEquals(folders, forcedFolders, "folders forced before naming");
+    indexOf(
+        steps.subList(0, named),
+        step -> "synced".equals(step.kind()) && checkpoint.getParent().equals(step.path()));
+  }
 }

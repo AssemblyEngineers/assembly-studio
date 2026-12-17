@@ -605,8 +605,7 @@ public final class CheckpointStore {
     var destination = savedVersions(copy.id()).getParent();
     try {
       // The restore replaces the site's files with forced bytes, so the only copy of what they
-      // held must be on disk, and named, before the restore is recorded.
-      forceTree(copy.directory());
+      // held must be named on disk before the restore is recorded. Its contents already are.
       var saved = destination.getParent();
       if (!Files.isDirectory(saved, LinkOption.NOFOLLOW_LINKS)) {
         Files.createDirectories(saved);
@@ -1430,6 +1429,10 @@ public final class CheckpointStore {
               cells,
               directory);
       replace(directory.resolve(MANIFEST), manifestText(taken));
+      // A checkpoint can become the only copy of the site's earlier files as soon as the site
+      // changes, so it is on disk before anything names it.
+      forceTree(directory);
+      DurableFiles.forceFolder(checkpoints);
       return taken;
     } catch (IOException | RuntimeException failed) {
       try {
