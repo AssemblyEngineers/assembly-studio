@@ -46,9 +46,8 @@ import org.assemblyengine.studio.ui.Ui;
 ///   longer matches the site, and only [#refresh] or [#remove] resolves that.
 /// - What the pane shows is what [#outgoing] returns, plus the site details every message carries.
 ///
-/// Notes are the one subject the code can supply as an attachment. An editor selection, a finding
-/// or coordinates have no source of their own yet, so [#attachMenu] lists them as unavailable and
-/// says what each would need, and attaches nothing in their place.
+/// Notes are the one thing a builder attaches by hand. What is selected, the open file and the
+/// findings already travel with every message as site details.
 final class AgentDraft {
   /// What a note's file looked like when the note was attached, so a later change can be seen.
   record FileStamp(long modified, long size) {
@@ -366,7 +365,7 @@ final class AgentDraft {
     }
   }
 
-  /// Offers the notes to attach, and says what each kind of richer context would need.
+  /// Offers the notes to attach.
   void attachMenu(
       JComponent invoker, Annotation selected, java.util.function.Consumer<Annotation> attach) {
     var menu = new JPopupMenu();
@@ -379,10 +378,6 @@ final class AgentDraft {
       if (selected != null && selected.id().equals(note.id())) item.setSelected(true);
       item.addActionListener(event -> attach.accept(note));
     }
-    menu.addSeparator();
-    menu.add("Editor selection (the editor does not report one yet)").setEnabled(false);
-    menu.add("Finding (findings are not attachable yet)").setEnabled(false);
-    menu.add("Coordinates (pick a note to send a position)").setEnabled(false);
     menu.show(invoker, 0, invoker.getHeight());
   }
 

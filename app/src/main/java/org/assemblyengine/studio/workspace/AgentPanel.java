@@ -487,7 +487,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
           this::user, this::attachment, this::update, permissionCards::recordReplay);
       summarizeTurn();
       locationText.flush();
-      locationText.flush();
       stateText.flush();
       transcriptText.flush();
       render(() -> transcript.setCaretPosition(0));
@@ -712,7 +711,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   /// builder acts and never afterward, so a later selection cannot change what is attached.
   private void attachAnnotation() {
     var selected = annotations.selectedNote();
-    if (selected != null) {
+    if (selected != null && !draft.isAttached(selected)) {
       attach(selected);
       return;
     }
@@ -767,9 +766,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                       ? draft.hasAttachments() ? null : "No annotation attached."
                       : annotations == null || annotations.notes().isEmpty()
                           ? "Add an annotation first."
-                          : annotations.selectedNote() != null
-                                  && draft.isAttached(annotations.selectedNote())
-                              ? "This note is already attached."
+                          : annotations.notes().stream().allMatch(draft::isAttached)
+                              ? "Every annotation is already attached."
                               : null;
       case "agent.send" ->
           turns.session() == null
@@ -1209,7 +1207,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         agentProblem,
         "Studio couldn't ask the agent to stop the turn.",
         problem.toString(),
-        "Stop agent",
+        "Disconnect agent",
         "agent.stop",
         () -> actions.run("agent.stop"));
     refresh();

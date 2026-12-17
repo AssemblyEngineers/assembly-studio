@@ -22,7 +22,7 @@ final class AgentTurnSummary extends StudioPanel {
   private final Prose decisions = Prose.small("", "text-primary");
   private final JButton route = Buttons.secondary("Review changes", Buttons.Height.COMPACT);
   private final Prose where = Prose.small("Keep and Undo are in Review.", "text-secondary");
-  private final boolean any;
+  private final boolean offersRoute;
 
   /// @param files the files the turn edited, as the agent named them, already safe to show
   /// @param simulated says the files are part of a recorded sample and nothing was edited
@@ -30,7 +30,8 @@ final class AgentTurnSummary extends StudioPanel {
     super(new BorderLayout());
     setOpaque(false);
     setName("agentTurnSummary");
-    any = !files.isEmpty();
+    // A recorded sample edited nothing, so it has no changes to open.
+    offersRoute = !files.isEmpty() && simulated.isEmpty();
     int pad = StudioTheme.px("space-8");
     setBorder(
         javax.swing.BorderFactory.createCompoundBorder(
@@ -59,7 +60,7 @@ final class AgentTurnSummary extends StudioPanel {
     names.setName("agentTurnSummaryNames");
     // The files are the agent's words, so they sit where its words always sit.
     var namesBlock = AgentThread.agents(names);
-    namesBlock.setVisible(any);
+    namesBlock.setVisible(!files.isEmpty());
     decisions.setVisible(false);
     add(
         Ui.stack(StudioTheme.px("space-4"), edited, namesBlock, decisions, Ui.row(0, route), where),
@@ -77,7 +78,7 @@ final class AgentTurnSummary extends StudioPanel {
     route.setEnabled(blocked == null);
     route.setToolTipText(blocked);
     route.getAccessibleContext().setAccessibleDescription(blocked);
-    route.setVisible(any || !notice.isEmpty());
+    route.setVisible(offersRoute || !notice.isEmpty());
     where.setVisible(route.isVisible());
   }
 

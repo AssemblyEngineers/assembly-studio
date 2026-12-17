@@ -874,7 +874,8 @@ class AgentTurnTest {
       assertNotNull(
           named(pane, "agentAttachment:" + second.id()), "attaching adds, never replaces");
       assertEquals(
-          "This note is already attached.", view.unavailableReason("agent.attach-annotation"));
+          "Every annotation is already attached.",
+          view.unavailableReason("agent.attach-annotation"));
     });
     SwingUtilities.invokeAndWait(() -> {
       try {
