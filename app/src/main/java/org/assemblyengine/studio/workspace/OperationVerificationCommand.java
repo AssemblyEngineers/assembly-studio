@@ -37,9 +37,14 @@ final class OperationVerificationCommand {
     return owns(run) ? unavailableReason() : null;
   }
 
+  /// Where this run's check stands, finished or not, or null when a later command replaced it.
+  State state(Run run) {
+    return owns(run) ? verification.state() : null;
+  }
+
   Offer offer(Run run) {
-    var state = verification.state();
-    return state != null && owns(run) && unavailableReason() == null ? new Offer(run, state) : null;
+    var state = state(run);
+    return state != null && unavailableReason() == null ? new Offer(run, state) : null;
   }
 
   void run(Component parent) {
@@ -64,13 +69,12 @@ final class OperationVerificationCommand {
 
   private void run(State state, Component parent, BooleanSupplier target) {
     if (!eligible(state, target)) return;
-    var reads = state.outstandingReads();
-    if (!reads.isEmpty()
+    var owed = FollowUpReads.Outstanding.of(state);
+    var reads = owed.reads();
+    if (owed.any()
         && !confirm.test(
             parent,
-            (state.waitingForRegistry()
-                    ? "Read only the missing block list on "
-                    : "Read the world on ")
+            (owed.blockListOnly() ? "Read only the missing block list on " : "Read the world on ")
                 + state.operation().server()
                 + " again?\nThese are the reads shown with the "
                 + (state.operation().apply() ? "Apply" : "Roll back")

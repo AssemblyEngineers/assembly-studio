@@ -55,7 +55,13 @@ public final class MutationRuns {
       MutationReview.Failure reviewFailure,
       boolean cancellationRequested,
       boolean deadlineReached,
-      boolean unexpectedFailure) {}
+      boolean unexpectedFailure) {
+    /// Whether the run ended before its command was handed to the executor, so that nothing can
+    /// have reached a server. Every later ending has a process result or an unexpected failure.
+    public boolean commandNeverEntered() {
+      return process == null && !unexpectedFailure;
+    }
+  }
 
   private record Execution(
       ProcessRunner.Result process,
@@ -243,22 +249,18 @@ public final class MutationRuns {
       var alarm =
           timer.schedule(
               () -> requestCancellation(true), timeout.toMillis(), TimeUnit.MILLISECONDS);
-      ProcessRunner.Result process = null;
       try {
-        try {
-          process =
-              stages == null
-                  ? command.run(review.invocation())
-                  : command.run(review.invocation(), stages);
-        } finally {
-          alarm.cancel(false);
-        }
-        return new Execution(process, null, false);
+        var process =
+            stages == null
+                ? command.run(review.invocation())
+                : command.run(review.invocation(), stages);
+        return new Execution(Objects.requireNonNull(process), null, false);
       } catch (Throwable e) {
-        if (e instanceof MutationReview.ReviewException refusal)
-          return new Execution(process, refusal.reason(), false);
-        // Once the command is entered, an executor failure cannot establish termination.
-        return new Execution(process, null, true);
+        // Once the command is entered, no failure of the executor says whether a process began or
+        // ended, whatever its type. Observation.commandNeverEntered relies on this.
+        return new Execution(null, null, true);
+      } finally {
+        alarm.cancel(false);
       }
     }
 

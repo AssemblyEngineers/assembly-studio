@@ -1,0 +1,563 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationEvidence;
+import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// What a person reads in a finished command's result, for each way a command can end. The runs are
+/// real runs of a controlled command against a disposable site, so no server is involved.
+class MutationOutcomeCharacterizationTest {
+  private static final String PLAN_STARTED =
+      "{\"event\":\"started\",\"command\":\"apply\",\"server\":\"sandbox\",\"plan_id\":\"%s\"}\n";
+
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> StudioTheme.install(org.assemblyengine.studio.theme.Theme.DARK));
+  }
+
+  /// A finished command, as the panel shows it once the person opens the earlier runs.
+  private record Shown(String banner, String summary, String details) {}
+
+  private static String started(String plan) {
+    return PLAN_STARTED.formatted(plan);
+  }
+
+  private static String finished(String plan) {
+    return started(plan)
+        + "{\"event\":\"finished\",\"plan_id\":\""
+        + plan
+        + "\",\"receipt_id\":\"r-000000000001\",\"path\":\"receipts/r-000000000001\","
+        + "\"cells\":2}\n";
+  }
+
+  private static String refused(String plan) {
+    return started(plan)
+        + "{\"event\":\"refused\",\"findings\":[{\"code\":\"AE6007\",\"cause\":\"test\","
+        + "\"message\":\"The server refused.\"}]}\n";
+  }
+
+  private static String failed(String plan) {
+    return started(plan)
+        + "{\"event\":\"failed\",\"fault\":{\"kind\":\"engine\","
+        + "\"message\":\"Broke.\",\"invariant\":\"x\"}}\n";
+  }
+
+  private static MutationEvidence.Result evidence(MutationEvidence.Status status) {
+    return new MutationEvidence.Result(
+        Instant.parse("2026-07-03T18:10:00Z"),
+        status,
+        status == MutationEvidence.Status.CONSISTENT
+            ? "Saved receipts match the report."
+            : "Saved receipts could not be matched.",
+        null,
+        null,
+        List.of(),
+        List.of(),
+        List.of());
+  }
+
+  private static final BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result>
+      CONSISTENT = (review, outcome) -> evidence(MutationEvidence.Status.CONSISTENT);
+  private static final BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result>
+      UNMATCHED = (review, outcome) -> evidence(MutationEvidence.Status.UNKNOWN);
+
+  private static MutationRuns.Command command(ProcessRunner.Result result) {
+    return new MutationRuns.Command() {
+      public ProcessRunner.Result run(Invocation invocation) {
+        return result;
+      }
+
+      public void cancel() {}
+    };
+  }
+
+  private static Shown shownAfter(
+      Path temporary,
+      Function<String, ProcessRunner.Result> process,
+      BiFunction<MutationReview, MutationOutcome.Result, MutationEvidence.Result> inspections)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var runs =
+        MutationTestRuns.create(
+            () -> command(process.apply(plan.id())), Duration.ofMinutes(1), inspections);
+    var engine = fixture.engines.current().orElseThrow();
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY, engine, fixture.site, fixture.config, "sandbox", plan.id());
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    return open(fixture, runs, run);
+  }
+
+  private static Shown open(StagedOperationFixture fixture, MutationRuns runs, MutationRuns.Run run)
+      throws Exception {
+    var panel = new AtomicReference<MutationPanel>();
+    SwingUtilities.invokeAndWait(() ->
+        panel.set(
+            new MutationPanel(
+                fixture.site,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                fixture.engines,
+                MutationReview::capture)));
+    try {
+      awaitRuns(panel.get(), 1);
+      return read(panel.get(), run);
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
+    }
+  }
+
+  private static void awaitRuns(MutationPanel panel, int count) throws Exception {
+    SwingTestSignals.awaitState(
+        () ->
+            ((javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory"))
+                    .getItemCount()
+                == count,
+        "the history");
+  }
+
+  private static Shown read(MutationPanel panel, MutationRuns.Run run) throws Exception {
+    var shown = new AtomicReference<Shown>();
+    SwingUtilities.invokeAndWait(() -> {
+      var history = (javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel, "mutationHistory");
+      history.setSelectedItem(run);
+      var summary = (JTextComponent) ExtensionUiFixture.named(panel, "mutationSummary");
+      var details = (JTextComponent) ExtensionUiFixture.named(panel, "mutationArguments");
+      shown.set(new Shown(banner(panel), summary.getText(), details.getText()));
+    });
+    return shown.get();
+  }
+
+  /// The text of the inline outcome banner, which has no name of its own.
+  private static String banner(Component root) {
+    var text = new ArrayList<String>();
+    collect(root, text);
+    return String.join("\n", text);
+  }
+
+  private static void collect(Component component, List<String> text) {
+    if (!component.isVisible()) return;
+    if (component instanceof JLabel label && label.getText() != null) text.add(label.getText());
+    else if (component instanceof JTextComponent field
+        && !"mutationArguments".equals(field.getName())) text.add(field.getText());
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) collect(child, text);
+  }
+
+  private static ProcessRunner.Evidence cutOff(String stdout) {
+    return new ProcessRunner.Evidence(
+        java.util.OptionalInt.empty(),
+        stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        new byte[0]);
+  }
+
+  @Test
+  void doneWithSavedRecordsThatAgreeIsReportedAsCompletedNotAsProven(@TempDir Path temporary)
+      throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Completed(finished(plan), "", ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
+    assertTrue(
+        shown.summary().contains("This report does not prove the world's current state."),
+        shown.summary());
+    assertTrue(shown.summary().contains("Receipt: "), shown.summary());
+    assertFalse(shown.summary().contains("Inspect the saved command results"), shown.summary());
+  }
+
+  @Test
+  void doneWithRecordsThatDoNotAgreeSendsThePersonToInspectThem(@TempDir Path temporary)
+      throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Completed(finished(plan), "", ProcessLifecycleFixtures.exited()),
+            UNMATCHED);
+    assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
+    assertTrue(shown.summary().contains("Inspect the saved command results"), shown.summary());
+    assertTrue(shown.summary().contains("could not confirm the complete report"));
+  }
+
+  @Test
+  void aRefusalSaysCellsMayHaveChanged(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Nonzero(1, refused(plan), "", ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(shown.summary().contains("Engine output: The server refused."), shown.summary());
+    assertTrue(shown.details().contains("The engine reported a refusal."), shown.details());
+  }
+
+  @Test
+  void aReportedFailureSaysCellsMayHaveChanged(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Nonzero(3, failed(plan), "", ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(shown.details().contains("The engine reported a failure."), shown.details());
+  }
+
+  @Test
+  void aProcessThatEndsWithoutAReportLeavesTheOutcomeUnknown(@TempDir Path temporary)
+      throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan -> new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(shown.details().contains("Studio could not determine the result."), shown.details());
+  }
+
+  @Test
+  void outputThatIsCutShortLeavesTheOutcomeUnknown(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.LimitExceeded(
+                    cutOff(started(plan)), ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(
+        shown.details().contains("Process output exceeded the capture limit; outcome is unknown."),
+        shown.details());
+  }
+
+  @Test
+  void aTruncatedReportThatEndsAfterAStageNeedsRecovery(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.LimitExceeded(
+                    cutOff(
+                        started(plan)
+                            + "{\"event\":\"stage_finished\",\"stage\":1,"
+                            + "\"receipt_id\":\"r-000000000001\","
+                            + "\"path\":\"receipts/r-000000000001\",\"plan_id\":\""
+                            + plan
+                            + "\",\"cells\":2}\n"),
+                    ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.summary().contains("Inspect the saved command results"), shown.summary());
+    assertTrue(shown.summary().contains("Finished stages: 2"), shown.summary());
+  }
+
+  @Test
+  void anInterruptedProcessLeavesTheOutcomeUnknown(@TempDir Path temporary) throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Cancelled(
+                    cutOff(started(plan)), ProcessLifecycleFixtures.exited()),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.details().contains("The process was interrupted; outcome is unknown."));
+  }
+
+  @Test
+  void aProcessThatCouldNotBeConfirmedStoppedIsStillPossiblyRunning(@TempDir Path temporary)
+      throws Exception {
+    var shown =
+        shownAfter(
+            temporary,
+            plan ->
+                new ProcessRunner.Nonzero(
+                    1,
+                    "",
+                    "",
+                    new ProcessRunner.Lifecycle(
+                        ProcessRunner.Launch.LAUNCHED,
+                        ProcessRunner.DirectTermination.UNKNOWN,
+                        ProcessRunner.Descendants.OBSERVED_ALIVE_OR_UNKNOWN,
+                        true,
+                        Optional.of(new CompletableFuture<Void>()))),
+            CONSISTENT);
+    assertTrue(shown.banner().contains("Studio lost track of this command"), shown.banner());
+    assertTrue(shown.summary().contains("may still be running on sandbox"), shown.summary());
+  }
+
+  @Test
+  void aReviewThatFailedTheLastCheckSaysNoProcessWasLaunched(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var runs =
+        MutationTestRuns.create(
+            () -> command(new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited())),
+            Duration.ofMinutes(1),
+            CONSISTENT);
+    var engine = fixture.engines.current().orElseThrow();
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY, engine, fixture.site, fixture.config, "sandbox", plan.id());
+    Files.writeString(fixture.site.resolve("site.ae"), "site = { changed = true }\n");
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var shown = open(fixture, runs, run);
+    assertTrue(
+        shown.details().contains("Local review refused the run; no process was launched."),
+        shown.details());
+    assertTrue(shown.banner().contains("Apply did not start"), shown.banner());
+    assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertTrue(shown.summary().contains("this command changed no cells"), shown.summary());
+  }
+
+  @Test
+  void aCancelBeforeTheCommandStartedIsNotReportedAsAnUnknownOutcome(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var gate = new CountDownLatch(1);
+    var runs =
+        MutationTestRuns.create(
+            () -> {
+              try {
+                gate.await();
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+              }
+              return command(
+                  new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited()));
+            },
+            Duration.ofMinutes(1),
+            CONSISTENT);
+    var engine = fixture.engines.current().orElseThrow();
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY, engine, fixture.site, fixture.config, "sandbox", plan.id());
+    var run = runs.submit(review);
+    run.cancel();
+    gate.countDown();
+    run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var shown = open(fixture, runs, run);
+    assertTrue(
+        shown.details().contains("The command was cancelled before Studio started it."),
+        shown.details());
+    assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
+    assertFalse(shown.details().contains("child processes"), shown.details());
+    assertTrue(shown.banner().contains("Apply was cancelled before it started"), shown.banner());
+    assertTrue(shown.summary().contains("this command changed no cells"), shown.summary());
+  }
+
+  @Test
+  void aResultThatArrivesAfterThePanelClosedStillReachesWhoCarriesItThrough(@TempDir Path temporary)
+      throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    var source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(".ae").resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path exe = Files.writeString(temp.resolve("exe"), "fake"), config = temp.resolve("config");
+    assertTrue(exe.toFile().setExecutable(true));
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"private\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    var plan = "p-49bcd844612d72ac";
+    var release = new CountDownLatch(1);
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    try {
+                      release.await();
+                    } catch (InterruptedException interrupted) {
+                      Thread.currentThread().interrupt();
+                    }
+                    return new ProcessRunner.Completed(
+                        finished(plan), "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofMinutes(1),
+            CONSISTENT);
+    var delivered = new CompletableFuture<OperationFollowThrough.Operation>();
+    var panel = new AtomicReference<MutationPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          new MutationPanel(
+              site,
+              null,
+              runs,
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(exe)),
+              MutationReview::capture));
+      panel.get().onCompleted((operation, refresh, settlement) -> delivered.complete(operation));
+      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationConfiguration"))
+          .setText(config.toString());
+      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationServer"))
+          .setText("sandbox");
+      ((javax.swing.JTextField) ExtensionUiFixture.named(panel.get(), "mutationArtifact"))
+          .setText(plan);
+      ((javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationReview")).doClick();
+    });
+    var edit = (javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationEdit");
+    SwingTestSignals.awaitEnabled(edit);
+    SwingUtilities.invokeAndWait(() -> {
+      ((javax.swing.JCheckBox) ExtensionUiFixture.named(panel.get(), "mutationAcknowledgement"))
+          .doClick();
+      ((javax.swing.JButton) ExtensionUiFixture.named(panel.get(), "mutationSubmit")).doClick();
+      panel.get().close();
+    });
+    assertFalse(delivered.isDone());
+    release.countDown();
+    // The panel is closed, but the person confirmed this command, so its follow-through is not
+    // lost.
+    var operation = delivered.get(10, TimeUnit.SECONDS);
+    assertTrue(operation.apply());
+    assertEquals("sandbox", operation.server());
+    assertEquals(List.of("r-000000000001"), operation.receipts());
+  }
+
+  /// The first command is refused at once. The second waits until the test lets it finish.
+  private static MutationRuns refusedThenFinished(
+      String plan, CountDownLatch started, CountDownLatch release) {
+    var count = new java.util.concurrent.atomic.AtomicInteger();
+    return MutationTestRuns.create(
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(Invocation invocation) {
+                boolean one = count.incrementAndGet() == 1;
+                if (!one)
+                  try {
+                    release.await();
+                  } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                  }
+                started.countDown();
+                return one
+                    ? new ProcessRunner.Nonzero(
+                        1, refused(plan), "", ProcessLifecycleFixtures.exited())
+                    : new ProcessRunner.Completed(
+                        finished(plan), "", ProcessLifecycleFixtures.exited());
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1),
+        CONSISTENT);
+  }
+
+  @Test
+  void aLateResultDoesNotReplaceTheRunThePersonIsReading(@TempDir Path temporary) throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var first = new CountDownLatch(1);
+    var second = new CountDownLatch(1);
+    var runs = refusedThenFinished(plan.id(), first, second);
+    var engine = fixture.engines.current().orElseThrow();
+    var one =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                engine,
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    one.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var two =
+        runs.submit(
+            MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                engine,
+                fixture.site,
+                fixture.config,
+                "sandbox",
+                plan.id()));
+    first.await(10, TimeUnit.SECONDS);
+    var panel = new AtomicReference<MutationPanel>();
+    SwingUtilities.invokeAndWait(() ->
+        panel.set(
+            new MutationPanel(
+                fixture.site,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                fixture.engines,
+                MutationReview::capture)));
+    try {
+      awaitRuns(panel.get(), 2);
+      var reading = read(panel.get(), one);
+      assertTrue(reading.banner().contains("Apply stopped before it finished"));
+      second.countDown();
+      two.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() ->
+          ((javax.swing.AbstractButton)
+                  ExtensionUiFixture.named(panel.get(), "mutationRefreshHistory"))
+              .doClick(0));
+      Thread.sleep(300);
+      var after = new AtomicReference<Shown>();
+      SwingUtilities.invokeAndWait(() -> {
+        var history =
+            (javax.swing.JComboBox<?>) ExtensionUiFixture.named(panel.get(), "mutationHistory");
+        assertSame(one, history.getSelectedItem());
+        var summary = (JTextComponent) ExtensionUiFixture.named(panel.get(), "mutationSummary");
+        after.set(new Shown(banner(panel.get()), summary.getText(), ""));
+      });
+      assertEquals(reading.summary(), after.get().summary());
+      assertTrue(after.get().banner().contains("Apply stopped before it finished"));
+    } finally {
+      SwingUtilities.invokeAndWait(panel.get()::close);
+    }
+  }
+}

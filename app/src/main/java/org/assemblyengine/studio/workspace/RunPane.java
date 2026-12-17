@@ -90,7 +90,10 @@ final class RunPane extends ToolWindow {
   private final JButton cancel;
   private final JButton clear;
   private final JButton recover = Buttons.quiet("", Buttons.Height.COMPACT);
+  // Says what happened to the selected run, so the answer does not depend on reading its output.
+  private final javax.swing.JLabel outcome = new javax.swing.JLabel();
   private Consumer<LocalCommandRuns.Entry> localResult;
+  private final FocusMemory memory = new FocusMemory(body(), this::defaultFocus);
   private final Timer ticker;
   private final Runnable unsubscribe;
   private RunLog.Run shown;
@@ -145,12 +148,20 @@ final class RunPane extends ToolWindow {
     int inset = StudioTheme.px("space-8");
     header.setBorder(Ui.pad(inset, 0, inset, 0));
     header.add(actions, BorderLayout.EAST);
+    outcome.setName("runOutcome");
+    outcome.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(outcome, "text-secondary");
+    outcome.setMinimumSize(new Dimension(0, 0));
+    outcome.setBorder(Ui.pad(0, inset, 0, inset));
+    header.add(outcome, BorderLayout.CENTER);
     body().add(header, BorderLayout.NORTH);
     body().add(content, BorderLayout.CENTER);
     content.setOpaque(false);
     content.add(PaneContent.bar(buildRuns()), RUNS_CARD);
     content.add(buildEmpty(), EMPTY_CARD);
 
+    memory.track(runList, eventList, localOutput, cancel, clear, recover, next);
+    memory.track(detail.commandDetails, detail.command);
     ticker = new Timer(TICK_MILLIS, e -> runList.repaint());
     unsubscribe = log.onChange(this::changed);
     refresh();
@@ -365,11 +376,16 @@ final class RunPane extends ToolWindow {
     else if (designCheckRun != null) log.select(designCheckRun);
   }
 
-  /// Moves keyboard focus to the runs or the action that takes their place.
+  /// Moves keyboard focus back to where the person last was in this pane, or else to the runs or
+  /// the action that takes their place.
   void focusList() {
     flush();
-    if (next.isVisible()) next.requestFocusInWindow();
-    else if (!runModel.isEmpty()) runList.requestFocusInWindow();
+    if (runModel.isEmpty() && !next.isVisible()) return;
+    memory.target().requestFocusInWindow();
+  }
+
+  private JComponent defaultFocus() {
+    return next.isVisible() ? next : runList;
   }
 
   /// Redraws now if a change is waiting, for tests that cannot wait for the queued redraw.
@@ -436,6 +452,7 @@ final class RunPane extends ToolWindow {
   }
 
   private void showDetail(RunLog.Run run) {
+    showOutcome(run);
     boolean switched = run != shown;
     if (switched) {
       // A held button belongs to the run that was displayed when it was pressed.
@@ -458,6 +475,14 @@ final class RunPane extends ToolWindow {
       return;
     }
     showEvents(run, switched);
+  }
+
+  private void showOutcome(RunLog.Run run) {
+    var words = run == null ? "" : RunSentence.of(run);
+    if (words.equals(outcome.getText())) return;
+    outcome.setText(words);
+    outcome.setToolTipText(words.isEmpty() ? null : words);
+    outcome.getAccessibleContext().setAccessibleName(words.isEmpty() ? null : "Outcome: " + words);
   }
 
   private void showEvents(RunLog.Run run, boolean switched) {

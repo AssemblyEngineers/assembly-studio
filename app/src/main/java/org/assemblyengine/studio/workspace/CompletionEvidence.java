@@ -1,0 +1,83 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Optional;
+import org.assemblyengine.studio.cli.MutationEvidence;
+import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationRuns.Run;
+
+/// What a settled run's evidence shows, before anyone decides what to tell the person.
+///
+/// The process report and Studio's reading of the saved receipts are two separate witnesses. A
+/// report of success that the receipts do not confirm is not a completion, and a launched process
+/// whose end was never observed says nothing about the world.
+///
+/// @param reported what the process output claimed
+/// @param saved Studio's reading of the site's receipts after the run, if it made one
+/// @param terminationUnconfirmed whether Studio never saw the command stop
+/// @param ownershipUnresolved whether the site is still held for a command that may be running
+/// @param beforeLaunch whether the run ended before Studio handed the command to its executor
+/// @param cancelRequested whether a cancel was accepted before the run settled
+record CompletionEvidence(
+    MutationOutcome.Result reported,
+    Optional<MutationEvidence.Result> saved,
+    boolean terminationUnconfirmed,
+    boolean ownershipUnresolved,
+    boolean beforeLaunch,
+    boolean cancelRequested) {
+
+  /// @throws IllegalStateException when the run has not settled, which has no evidence yet
+  static CompletionEvidence of(Run run) {
+    var observation =
+        run.observation().orElseThrow(() -> new IllegalStateException("The run has not settled."));
+    var review = run.review();
+    var reported =
+        MutationOutcome.interpret(
+            observation, review.mode(), review.artifact(), review.server().name());
+    return new CompletionEvidence(
+        reported,
+        run.evidence(),
+        run.terminationWasUnconfirmed(),
+        run.ownershipUnresolved(),
+        observation.commandNeverEntered(),
+        observation.cancellationRequested());
+  }
+
+  boolean reportedSuccess() {
+    return reported.status() == MutationOutcome.Status.REPORTED_SUCCESS;
+  }
+
+  /// Whether the saved receipts back every claim of the report.
+  boolean savedRecordsAgree() {
+    return saved.map(result -> result.status() == MutationEvidence.Status.CONSISTENT).orElse(false);
+  }
+
+  /// A cancel that was accepted before the command could start, so no process ever ran.
+  boolean canceledBeforeStart() {
+    return beforeLaunch && cancelRequested && reported.status() == MutationOutcome.Status.UNKNOWN;
+  }
+
+  /// The review failed its last check, so Studio never launched the command.
+  boolean refusedBeforeLaunch() {
+    return beforeLaunch && reported.status() == MutationOutcome.Status.REVIEW_REFUSED;
+  }
+
+  boolean stagesReported() {
+    var events = reported.reportedEvents();
+    return events != null && !events.reportedStages().isEmpty();
+  }
+
+  /// The receipts the report names, stage by stage and then the terminal one, each once.
+  List<String> reportedReceipts() {
+    var receipts = new LinkedHashSet<String>();
+    var events = reported.reportedEvents();
+    if (events == null) return List.of();
+    for (var stage : events.reportedStages())
+      if (stage.receiptId() != null) receipts.add(stage.receiptId());
+    var terminal = events.reportedTerminal();
+    if (terminal != null && terminal.receiptId() != null) receipts.add(terminal.receiptId());
+    return new ArrayList<>(receipts);
+  }
+}

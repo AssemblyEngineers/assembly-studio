@@ -30,6 +30,11 @@ final class MutationRunCheck extends StudioPanel {
     return command == null ? null : command.unavailableReason(run);
   }
 
+  /// Where this run's check stands, or null when a later command replaced it.
+  OperationFollowThrough.State verification(Run run) {
+    return command == null || run == null ? null : command.state(run);
+  }
+
   boolean present(Run run) {
     var offer = command == null || run == null ? null : command.offer(run);
     return offer == null ? clear() : showOffer(command, offer);

@@ -514,7 +514,7 @@ public final class RunLog {
     return stateLabel(run) + " · " + time;
   }
 
-  private static String stateLabel(Run run) {
+  static String stateLabel(Run run) {
     if (run.waitingToStart() && !run.cancelRequested()) return "Waiting to start";
     if (run.reportOnly()) return "Result available";
     if (run.local != null && !run.local.running() && run.local.terminationWasUnconfirmed())
