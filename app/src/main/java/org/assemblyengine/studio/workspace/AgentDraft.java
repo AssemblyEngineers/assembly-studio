@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -100,9 +101,10 @@ final class AgentDraft {
   private final Disclosure siteDetailsDisclosure;
   private final JPanel view;
   private boolean locked;
-  // Notes and files change in other panes and outside Studio, and nothing tells this pane, so
-  // attachments are compared with the site while any are held.
+  // A note's file changes outside Studio and nothing reports it, so an attachment that names a
+  // file is compared with the disk while it is held. Notes report their own changes once watched.
   private final javax.swing.Timer watch = new javax.swing.Timer(1_000, event -> check());
+  private Runnable stopNotes;
 
   /// @param site the site's folder, where a note's file is looked for
   /// @param notes the notes the site has now
@@ -227,9 +229,27 @@ final class AgentDraft {
       }
   }
 
+  /// Hears note changes from `subscribe`, which returns a handle that stops them. Until this is
+  /// called the draft also compares notes on its timer.
+  void watchNotes(Function<Runnable, Runnable> subscribe) {
+    if (stopNotes != null) stopNotes.run();
+    stopNotes = subscribe.apply(this::check);
+    syncWatch();
+  }
+
+  private void syncWatch() {
+    boolean poll =
+        chips.values().stream()
+            .anyMatch(chip -> stopNotes == null || chip.attached.file().isPresent());
+    if (poll) watch.start();
+    else watch.stop();
+  }
+
   /// Stops watching the site.
   void close() {
     watch.stop();
+    if (stopNotes != null) stopNotes.run();
+    stopNotes = null;
   }
 
   boolean hasAttachments() {
@@ -251,8 +271,8 @@ final class AgentDraft {
       var chip = new Chip(attached);
       chips.put(note.id(), chip);
       attachments.add(chip);
-      watch.start();
     }
+    syncWatch();
     refresh();
     changed.run();
   }
@@ -264,7 +284,7 @@ final class AgentDraft {
     attachments.remove(chip);
     attachments.revalidate();
     attachments.repaint();
-    if (chips.isEmpty()) watch.stop();
+    syncWatch();
     refresh();
     changed.run();
   }
@@ -329,7 +349,7 @@ final class AgentDraft {
     }
     attachments.revalidate();
     attachments.repaint();
-    if (chips.isEmpty()) watch.stop();
+    syncWatch();
     refresh();
   }
 

@@ -140,4 +140,25 @@ class AgentDraftTest {
     }
     return null;
   }
+
+  @Test
+  void aNoteChangeIsSaidAsSoonAsTheNotesReportIt() throws Exception {
+    var original = note("a", "Headroom", null);
+    notes.add(original);
+    var listeners = new ArrayList<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      draft.watchNotes(listener -> {
+        listeners.add(listener);
+        return () -> listeners.remove(listener);
+      });
+      draft.attach(original);
+      int before = changes;
+      notes.set(0, note("a", "Headroom is fine now", null));
+      listeners.forEach(Runnable::run);
+      assertEquals(before + 1, changes);
+      assertEquals(AgentDraft.STALE_REASON, draft.stale());
+      draft.close();
+      assertEquals(List.of(), listeners);
+    });
+  }
 }

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -136,6 +137,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private final java.util.Set<String> savingLinks = new java.util.HashSet<>();
   private boolean loading = true;
   private Runnable changed = () -> {};
+  private final List<Runnable> notesChanged = new CopyOnWriteArrayList<>();
   private boolean writing;
   private boolean refreshingList;
   private boolean addingByClick;
@@ -351,6 +353,15 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
 
   void onChanged(Runnable listener) {
     changed = listener;
+  }
+
+  /// Calls the listener on the event thread each time the list of notes changes, whether Studio
+  /// wrote the file or another process did.
+  ///
+  /// @return a handle that removes the listener
+  Runnable onNotesChanged(Runnable listener) {
+    notesChanged.add(listener);
+    return () -> notesChanged.remove(listener);
   }
 
   /// Supplies the elements of the design the engine last settled, or empty while it checks. Only a
@@ -939,6 +950,22 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     return result;
   }
 
+  /// Keeps the selected note across the new list, then tells the listeners.
+  private void replaceNotes(List<Annotation> next) {
+    if (notes.equals(next)) return;
+    var selected = list.getSelectedValue();
+    notes = next;
+    refreshingList = true;
+    try {
+      noteModel.show(next);
+      if (selected != null) select(selected.id());
+    } finally {
+      refreshingList = false;
+    }
+    layer.show(next);
+    for (var listener : notesChanged) listener.run();
+  }
+
   private void load(CompletableFuture<List<Annotation>> result) {
     try {
       Annotations.Notes read;
@@ -956,18 +983,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
         if (!closed) {
           loading = false;
           recorded = read;
-          if (!notes.equals(next)) {
-            var selected = list.getSelectedValue();
-            notes = next;
-            refreshingList = true;
-            try {
-              noteModel.show(next);
-              if (selected != null) select(selected.id());
-            } finally {
-              refreshingList = false;
-            }
-            layer.show(next);
-          }
+          replaceNotes(next);
           rememberLinks();
           list.repaint();
           cards.show(content, next.isEmpty() ? "empty" : "notes");
@@ -1041,6 +1057,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
+    notesChanged.clear();
     cancelPicking();
     // Finish queued annotation saves, including a recorded missing association, before stopping.
     worker.shutdown();

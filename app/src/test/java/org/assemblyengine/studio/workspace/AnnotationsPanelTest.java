@@ -626,8 +626,9 @@ class AnnotationsPanelTest {
   void externalAtomicReplacementRefreshesTheListAndLayerWithoutAnExplicitReload() throws Exception {
     open();
     var changed = new CompletableFuture<List<Annotation>>();
+    // The notes announce a change made by another process, so a listener needs no poll of its own.
     SwingUtilities.invokeAndWait(() ->
-        panel.onChanged(() -> {
+        panel.onNotesChanged(() -> {
           if (panel.notes().size() == 2) changed.complete(panel.notes());
         }));
     Files.createDirectories(Annotations.file(root).getParent());
