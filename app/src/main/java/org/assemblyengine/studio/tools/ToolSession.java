@@ -74,6 +74,9 @@ public final class ToolSession implements AutoCloseable {
 
   private record LocalApply(List<Point> points, long connectionLifetime) {}
 
+  /// A host draft handed to its print. Only the host can report the outcome.
+  private record HostSave(long connectionLifetime) {}
+
   private static final Set<String> STOP_REASONS =
       Set.of("overflow", "exited", "unresponsive", "cancel_timeout", "tool_failure");
   private static final String EDIT_NOT_APPLIED =
@@ -85,6 +88,14 @@ public final class ToolSession implements AutoCloseable {
 
   private static final String HOST_DRAWING_KEPT =
       "The engine connection changed. Your drawing is kept.";
+
+  private static final String HOST_SAVE_UNCONFIRMED =
+      "The engine connection changed while saving. Wait for the result, or cancel to stop"
+          + " waiting.";
+
+  private static final String STOPPED_WAITING =
+      "Studio stopped waiting for the save. Check the design file to see whether the edit was"
+          + " saved.";
 
   private static final String DRAFT_KEPT =
       "The engine connection changed. Your draft hasn’t been saved.";
@@ -984,6 +995,7 @@ public final class ToolSession implements AutoCloseable {
   private long ownership;
   // The editor owns the result and the drawing stays reserved until the callback claims it.
   private LocalApply localApply;
+  private HostSave hostSave;
   private final List<Runnable> listeners = new ArrayList<>();
   private volatile long notificationLifetime;
 
@@ -1119,7 +1131,8 @@ public final class ToolSession implements AutoCloseable {
           switch (phase) {
             case IDLE -> hasRedrawHeightOffer() ? null : "No tool session is open.";
             case CANCELLING -> "Cancelling the edit.";
-            case APPLYING, FINISHING -> "Saving the edit to the design file.";
+            case APPLYING -> hostSaveOrphaned() ? null : "Saving the edit to the design file.";
+            case FINISHING -> "Saving the edit to the design file.";
             default -> null;
           };
       case "commit" -> commitUnavailable();
@@ -1533,6 +1546,7 @@ public final class ToolSession implements AutoCloseable {
     drawingError = null;
     long owner = ownership;
     var draft = hostDraft;
+    hostSave = new HostSave(link.lifetime());
     changed();
     draft
         .print()
@@ -1549,6 +1563,7 @@ public final class ToolSession implements AutoCloseable {
                     say("");
                   } else {
                     phase = Phase.ACTIVE;
+                    hostSave = null;
                     drawingError(reason);
                   }
                 }));
@@ -1667,6 +1682,12 @@ public final class ToolSession implements AutoCloseable {
 
   public void cancel() {
     if (!available("cancel")) return;
+    if (hostSaveOrphaned()) {
+      // The host still owns the save, so its outcome is unknown here and a late answer is dropped.
+      endTool();
+      say(STOPPED_WAITING);
+      return;
+    }
     if (phase == Phase.IDLE && hasRedrawHeightOffer()) {
       completedRedraw = null;
       changed();
@@ -1834,9 +1855,18 @@ public final class ToolSession implements AutoCloseable {
     return link.retire();
   }
 
+  /// Whether a host save outlived the connection it began on. Its print may never answer, so the
+  /// person can stop waiting for it.
+  private boolean hostSaveOrphaned() {
+    return phase == Phase.APPLYING
+        && hostSave != null
+        && hostSave.connectionLifetime() != link.lifetime();
+  }
+
   private void endTool() {
     ownership++;
     localApply = null;
+    hostSave = null;
     retireWorker();
     levelCheck.clear();
     pendingLevelPick = null;
@@ -1955,7 +1985,9 @@ public final class ToolSession implements AutoCloseable {
   private void keepHostDrawing() {
     link.rebind(channel.generation());
     levelCheck.refresh();
-    say(HOST_DRAWING_KEPT);
+    // A finished drawing with only its height offer left was saved already, so nothing changed.
+    if (hostDraft == null) return;
+    say(phase == Phase.APPLYING ? HOST_SAVE_UNCONFIRMED : HOST_DRAWING_KEPT);
   }
 
   private void keepDisconnectedDraft(String refusal) {

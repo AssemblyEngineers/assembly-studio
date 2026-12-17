@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,6 +146,108 @@ class DrawingRestartTest {
       assertTrue(
           session.hasRedrawHeightOffer(), "the offer is part of the drawing, not the worker");
     });
+  }
+
+  @Test
+  void aRestartAfterAFinishedDrawingClaimsNothingAboutIt() throws Exception {
+    edt(() -> {
+      session.beginDrawing(hostDraft(new ArrayList<>()));
+      session.addCell(CORNER);
+      session.oppositeCorner(OPPOSITE);
+      session.commit();
+      assertTrue(session.hasRedrawHeightOffer());
+      String before = session.message();
+
+      restart();
+
+      assertTrue(session.hasRedrawHeightOffer());
+      assertEquals(before, session.message(), "the drawing was already saved");
+    });
+  }
+
+  @Test
+  void aHostSaveThatSucceedsAfterARestartFinishesTheDrawing() throws Exception {
+    edt(() -> {
+      var save = savingHostDraft();
+      assertNotNull(session.unavailableReason("cancel"), "a save in progress can't be cancelled");
+
+      restart();
+
+      assertTrue(session.busy(), "the save is still waiting for its answer");
+      assertSaysNothingAboutTheOutcome(session.message());
+      save.getFirst().accept(null);
+
+      assertFalse(session.busy());
+      assertNull(session.hostDraft());
+      assertTrue(session.drawing().isEmpty());
+      assertTrue(session.hasRedrawHeightOffer());
+      assertEquals("", session.message());
+    });
+  }
+
+  @Test
+  void aHostSaveThatFailsAfterARestartKeepsTheDrawingToFinishAgain() throws Exception {
+    edt(() -> {
+      var save = savingHostDraft();
+      var drawn = List.copyOf(session.drawing());
+
+      restart();
+      save.getFirst().accept("Pad wasn’t saved. The engine stopped while Studio was waiting.");
+
+      assertFalse(session.busy());
+      assertEquals(drawn, session.drawing());
+      assertEquals(
+          "Pad wasn’t saved. The engine stopped while Studio was waiting.", session.message());
+      assertNull(session.finishRefusal(), "the drawing can be finished again");
+      session.commit();
+      assertEquals(2, save.size(), "finishing again saves on the replacement connection");
+    });
+  }
+
+  @Test
+  void aHostSaveThatNeverAnswersAfterARestartCanBeLeft() throws Exception {
+    edt(() -> {
+      var save = savingHostDraft();
+
+      restart();
+      assertNull(session.unavailableReason("cancel"), "the person can stop waiting");
+      session.cancel();
+
+      assertFalse(session.busy());
+      assertNull(session.hostDraft());
+      assertSaysNothingAboutTheOutcome(session.message());
+      assertNull(session.unavailableReason("begin"), "another drawing can start");
+
+      String stopped = session.message();
+      save.getFirst().accept(null);
+      assertFalse(session.hasRedrawHeightOffer(), "a late answer belongs to the abandoned save");
+      assertEquals(stopped, session.message());
+    });
+  }
+
+  /// A host draft whose print waits for the test to answer, finished and saving.
+  private List<Consumer<String>> savingHostDraft() {
+    var saves = new ArrayList<Consumer<String>>();
+    session.beginDrawing(
+        new ToolSession.HostDraft(
+            "Pad",
+            "",
+            false,
+            new ToolClient.Box(),
+            List.of(),
+            (points, done) -> saves.add(done),
+            (footprint, points, done) -> done.accept(null)));
+    session.addCell(CORNER);
+    session.oppositeCorner(OPPOSITE);
+    session.commit();
+    assertEquals(1, saves.size());
+    assertTrue(session.busy());
+    return saves;
+  }
+
+  private static void assertSaysNothingAboutTheOutcome(String message) {
+    for (var claim : List.of("kept", "wasn’t saved", "not saved", "changed.", "finished"))
+      assertFalse(message.contains(claim), message);
   }
 
   @Test
