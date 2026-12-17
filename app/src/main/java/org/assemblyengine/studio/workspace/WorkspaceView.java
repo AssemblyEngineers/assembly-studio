@@ -1922,7 +1922,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Whether an agent may be writing the site's files: from the checkpoint its turn reserves, which
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
-  boolean agentWriting() {
+  private boolean agentWriting() {
     return proposals != null && proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
   }
 
@@ -2005,7 +2005,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  void noteNewElements() {
+  private void noteNewElements() {
     elementDiscovery.checked(lsp).ifPresent(view3d::elementsChecked);
   }
 
@@ -2598,10 +2598,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return plans.standing().confirmation(plan);
   }
 
-  String planConfirmation(CommandTarget target) {
-    return plans.standing().confirmation(target);
-  }
-
   /// Why the plan `plan` is out of date, as its row, summary and render say it, or an empty text.
   String planOutOfDateSentence(String plan) {
     return plans.standing().outOfDateSentence(plan);
@@ -3173,7 +3169,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         dock.sourceJumpState());
   }
 
-  void jumpTo(LanguageServer.Diagnostic diagnostic) {
+  private void jumpTo(LanguageServer.Diagnostic diagnostic) {
     findingNavigation.jumpTo(diagnostic);
   }
 
@@ -3921,7 +3917,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
   /// before a solve or the saved plans.
-  String planPreparationReason() {
+  private String planPreparationReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
@@ -4632,7 +4628,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return tools.layer().drawingGuide();
   }
 
-  void cancelExtensionJobs() {
+  private void cancelExtensionJobs() {
     if (extensions != null) extensions.cancelRunning();
   }
 
