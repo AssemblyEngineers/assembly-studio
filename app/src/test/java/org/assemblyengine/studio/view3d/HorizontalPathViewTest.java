@@ -318,7 +318,8 @@ class HorizontalPathViewTest {
     void assertIndependentTopLayers() {
       pane.setMode(ViewMode.PLAN);
       pane.showSelectionInView();
-      assertEquals(-53, pane.sliceView().layerY());
+      // Show in view in 3D chose the path's place, so Top opens there rather than at its old -53.
+      assertEquals(-60, pane.sliceView().layerY());
       var top = pane.sliceView();
       top.setLayerY(-60);
       assertEquals("grade", top.visible().getFirst().element());

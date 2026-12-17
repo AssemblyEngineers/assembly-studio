@@ -28,8 +28,10 @@ import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
+import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTree;
@@ -57,9 +59,12 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AccessibleRowTree;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 /// The Site tool window: site files, elements and components.
@@ -137,6 +142,19 @@ final class SiteTree extends ToolWindow {
   private final Map<Path, List<Declaration>> symbols = new HashMap<>();
   private boolean disposed;
   private TreePath hovered;
+  private SiteStatus status;
+  private final Prose statusText = Prose.small("", "text-secondary");
+  private final JButton newFile = Buttons.secondary("New design file…", Buttons.Height.COMPACT);
+  private final JPanel statusBar =
+      new StudioPanel() {
+        @Override
+        public java.awt.Dimension getPreferredSize() {
+          // The sentence wraps to the dock's width, so the row is as tall as its words need.
+          var inset = getInsets();
+          statusText.setWidthHint(Math.max(0, body().getWidth() - inset.left - inset.right));
+          return super.getPreferredSize();
+        }
+      };
 
   SiteTree(DemoSite site, WorkspaceToolbar.Mode mode, FileActions files, Consumer<String> action) {
     super("site", "Site", "tree");
@@ -151,6 +169,27 @@ final class SiteTree extends ToolWindow {
     listenForTreeChanges();
     installTreeKeys();
     body().add(treeScroll(), BorderLayout.CENTER);
+    mountStatus();
+    refreshStatus();
+  }
+
+  private void mountStatus() {
+    statusText.setName("siteStatus");
+    newFile.setName("siteNewDesignFile");
+    newFile.putClientProperty("studio.actionId", NEW_FILE);
+    newFile.addActionListener(event -> files.create().accept(null));
+    int inset = PaneContent.inset();
+    // A border layout asks for the sentence's height at each layout, so a narrow dock grows the
+    // row instead of clipping the words. A box layout would reuse a height cached at zero width.
+    statusBar.setLayout(new BorderLayout(0, StudioTheme.px("space-6")));
+    statusBar.setBorder(Ui.pad(StudioTheme.px("space-6"), inset, inset, inset));
+    statusBar.setOpaque(false);
+    statusBar.add(statusText, BorderLayout.CENTER);
+    var actions = new StudioPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 0, 0));
+    actions.setOpaque(false);
+    actions.add(newFile);
+    statusBar.add(actions, BorderLayout.SOUTH);
+    body().add(statusBar, BorderLayout.SOUTH);
   }
 
   private void configureTree() {
@@ -225,6 +264,7 @@ final class SiteTree extends ToolWindow {
               }
             });
     tree.getInputMap().put(KeyStroke.getKeyStroke("shift F10"), "showSiteRowMenu");
+    tree.getInputMap().put(KeyStroke.getKeyStroke("CONTEXT_MENU"), "showSiteRowMenu");
     tree.getActionMap()
         .put(
             "showSiteRowMenu",
@@ -590,11 +630,13 @@ final class SiteTree extends ToolWindow {
         designRows = nextDesign;
         refreshDesignRows();
       }
-      return;
+    } else {
+      listing = nextListing;
+      designRows = nextDesign;
+      rebuildTree();
     }
-    listing = nextListing;
-    designRows = nextDesign;
-    rebuildTree();
+    // The engine's state can change the reason for an empty list without changing any row.
+    refreshStatus();
   }
 
   private Listing listing() {
@@ -729,6 +771,30 @@ final class SiteTree extends ToolWindow {
       synchronizing = false;
     }
     selectElementRow();
+  }
+
+  /// Says why there is nothing under the design files, in words that name the next step.
+  private void refreshStatus() {
+    var lsp = site.lsp();
+    boolean elements =
+        !designRows.elements().isEmpty()
+            || designRows.symbols().values().stream().anyMatch(list -> !list.isEmpty());
+    status =
+        SiteStatus.of(
+            !listing.files().isEmpty(),
+            !listing.designs().isEmpty(),
+            elements,
+            lsp.state(),
+            lsp.checkStop(),
+            !designRows.diagnostics().isEmpty());
+    statusText.setText(status == null ? "" : status.text());
+    statusText.getAccessibleContext().setAccessibleName(statusText.getText());
+    newFile.setVisible(status != null && status.offersNewFile() && files.create() != null);
+    statusBar.setVisible(status != null);
+  }
+
+  String statusTextForTest() {
+    return status == null ? null : status.text();
   }
 
   void dispose() {

@@ -140,6 +140,11 @@ final class SlicePane extends StudioPanel {
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
   private final java.util.EnumSet<Mode> framedModes = java.util.EnumSet.noneOf(Mode.class);
+
+  /// A place to show, waiting for the view to have a size.
+  private record PendingPlace(PlaceHandoff.Place place, int half) {}
+
+  private PendingPlace pendingPlace;
   // The views the builder has switched to. The pane reads its slice before it is ever shown, so a
   // frame made then is not one the builder has seen; the first switch frames the view again.
   private final java.util.EnumSet<Mode> arrived = java.util.EnumSet.noneOf(Mode.class);
@@ -787,6 +792,72 @@ final class SlicePane extends StudioPanel {
     }
     if (planShowing) updateCellNotice();
     else refresh(true);
+  }
+
+  /// Shows `place` once the view has a size to fit it in. A view that was never laid out would fit
+  /// at zero, so the place waits for its first real size and is dropped if the builder leaves.
+  void showPlaceWhenSized(PlaceHandoff.Place place, int half) {
+    pendingPlace = new PendingPlace(place, half);
+    arrivePlace();
+  }
+
+  /// Layout is the moment a view first has a size, and it runs on the event thread before paint.
+  @Override
+  public void doLayout() {
+    super.doLayout();
+    if (pendingPlace != null && !sized()) layoutDownToView();
+    arrivePlace();
+  }
+
+  /// The view sits below containers that this pass has sized but not yet laid out, so its own size
+  /// is still the old one. Lay them out from the top so the place can be fitted in this pass.
+  private void layoutDownToView() {
+    var chain = new java.util.ArrayDeque<java.awt.Container>();
+    for (var parent = view.getParent();
+        parent != null && parent != this;
+        parent = parent.getParent()) chain.push(parent);
+    for (var container : chain) container.doLayout();
+  }
+
+  void cancelPendingPlace() {
+    pendingPlace = null;
+  }
+
+  private boolean sized() {
+    var drawing = view.drawingBounds();
+    return drawing.width > 0 && drawing.height > 0;
+  }
+
+  private void arrivePlace() {
+    var pending = pendingPlace;
+    if (pending == null || !sized()) return;
+    pendingPlace = null;
+    showPlace(pending.place(), pending.half());
+  }
+
+  /// Shows `place` at its cut with `half` blocks on each side, as a switch from 3D asks.
+  void showPlace(PlaceHandoff.Place place, int half) {
+    if (planShowing) return;
+    boolean top = view.mode() == Mode.PLAN;
+    if (top) enter(Mode.PLAN, place.y(), view.sectionZ());
+    else enter(Mode.ELEVATION, view.layerY(), place.z());
+    view.fitBounds(
+        top
+            ? new Box(
+                place.x() - half,
+                view.layerY(),
+                place.z() - half,
+                place.x() + half,
+                view.layerY(),
+                place.z() + half)
+            : new Box(
+                place.x() - half,
+                place.y() - half,
+                view.sectionZ(),
+                place.x() + half,
+                place.y() + half,
+                view.sectionZ()));
+    framedModes.add(view.mode());
   }
 
   /// Returns to this view's cut and frame, independent of the other views.

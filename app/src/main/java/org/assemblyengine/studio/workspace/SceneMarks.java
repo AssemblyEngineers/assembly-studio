@@ -325,7 +325,7 @@ final class SceneMarks {
     var cell = finding.cells().cells().getFirst();
     // The cell's middle, from near enough that a single cell is not a speck.
     var base = pane.camera();
-    pane.moveTo(
+    pane.goToPlace(
         new Camera(
             cell.x() + 0.5,
             cell.y() + 0.5,

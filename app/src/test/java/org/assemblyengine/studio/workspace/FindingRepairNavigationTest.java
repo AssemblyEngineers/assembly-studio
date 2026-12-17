@@ -380,6 +380,7 @@ class FindingRepairNavigationTest {
 
   private static void checkSourceLinks(WorkspaceView view) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
+      var camera = view.view3dPane().camera();
       var editor = view.editorPanel().selectedEditor();
       editor.area().setCaretPosition(0);
       var source =
@@ -398,6 +399,8 @@ class FindingRepairNavigationTest {
       assertEquals("Go to source", inspectorSource.getText());
       inspectorSource.doClick();
       assertSource(view, 6);
+      assertEquals(
+          camera, view.view3dPane().camera(), "finding links go to source, not to a place");
     });
   }
 

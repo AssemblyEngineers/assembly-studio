@@ -262,7 +262,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param evenInside whether to bring an element closer even if it fits in the current frame
   private void frameSelection(SliceSource.Extent box, boolean evenInside) {
     var framing = sceneProjection().frameClipped(box, StudioTheme.px("space-8"), evenInside);
-    if (framing != null) moveTo(framing);
+    if (framing != null) goToPlace(framing);
   }
 
   /// Frames a finding with the same surrounding context as a selected shape.
@@ -274,7 +274,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var fitted =
         new SceneProjection(pose.camera(), w, h, area)
             .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
-    if (fitted != null) moveTo(fitted);
+    if (fitted != null) goToPlace(fitted);
   }
 
   private SceneProjection sceneProjection() {
@@ -386,6 +386,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
+  private boolean navigated;
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
@@ -568,9 +569,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Why Show in view cannot frame the selected geometry.
   public String selectionFramingUnavailable() {
-    return sliceSelectionHiddenByOutlines()
-        ? "Design outlines are hidden."
-        : footprintMessage(selection.framingUnavailable(selectionSituation()));
+    if (sliceSelectionHiddenByOutlines()) return "Design outlines are hidden.";
+    var unavailable = footprintMessage(selection.framingUnavailable(selectionSituation()));
+    if (unavailable != null || designBase == null) return unavailable;
+    // The footer stays free for the notices that already compete for it; this reason is for the
+    // command that cannot run and for anyone who asks why.
+    return selection.absence(selectionSituation(), designBase.engine());
   }
 
   /// The same settings that the preview names when the selection is hidden.
@@ -697,6 +701,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean offSiteChanged = offSite != siteOutOfView;
     siteOutOfView = offSite;
     previewNotices.selection(name, text);
+    previewNotices.absence(visibility.canShow() ? noPlaceReason(situation) : null);
     refreshNoticeSlot();
     var blocked = visibility.canShow() ? null : visibility.footerText();
     if (!Objects.equals(footprintStatus, blocked)) {
@@ -705,6 +710,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     if (offSiteChanged) refreshEmptyState();
     publishSelectionVisibility();
+  }
+
+  private String noPlaceReason(ViewSelection.Situation situation) {
+    return designBase == null ? null : selection.absence(situation, designBase.engine());
   }
 
   private String selectionMessage(ViewSelection.Visibility visibility, String name) {
@@ -1310,7 +1319,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void frameReview(double[] low, double[] high) {
     var pair = comparison;
     if (pair != null) pair.frame(low, high);
-    else moveTo(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
+    else goToPlace(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
   }
 
   public boolean comparisonDrawn() {
@@ -1560,16 +1569,29 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     framing.offerHome(suggestion, ground, authored, framingView());
   }
 
-  /// Moves the camera to `next` as a move by the user, as Go to coordinates does.
+  /// Sets the camera by code, not by a choice of place: an opening or whole-design fit, a restore,
+  /// an extension's camera. The camera is the builder's from now on, but Top and Side do not open
+  /// on it. A move whose purpose is a particular place goes through [#goToPlace].
   public void moveTo(Camera next) {
-    setCamera(next);
+    framing.builderMoved();
+    place(next, null);
+  }
+
+  /// Moves the camera because the builder asked to see a particular place: Show in view, going to a
+  /// finding or a changed element. Top and Side open on this place at their next switch.
+  public void goToPlace(Camera next) {
+    navigated = true;
+    moveTo(next);
   }
 
   private void setCamera(Camera next) {
     setCamera(next, null);
   }
 
+  /// A move the builder made by orbiting, panning, zooming, flying or going to a place. Fitting and
+  /// framing go through [#moveTo], which is not a choice of place.
   private void setCamera(Camera next, PreviewPointer.ZoomAnchor anchor) {
+    navigated = true;
     framing.builderMoved();
     place(next, anchor);
   }
@@ -2041,7 +2063,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
     if (mode == ViewMode.SCENE && getWidth() > 0) framing.leftMeasurableScene();
+    var from = mode;
     mode = next;
+    if (next != ViewMode.PLAN && next != ViewMode.ELEVATION) slices.cancelPendingPlace();
     pointer.modeChanged(next);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     boolean focusInView =
@@ -2052,6 +2076,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         var shape = next == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
         slices.enter(shape);
         show(SLICES_CARD);
+        carryPlaceIntoSlice(from);
         if (focusInView)
           SwingUtilities.invokeLater(() -> {
             if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) slices.focusView();
@@ -2068,6 +2093,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
     }
     modeChanged();
+  }
+
+  /// Top or Side opens on the place the camera looks at, but only when the builder navigated the
+  /// camera since the last switch, so a slice the builder left is not replaced by an unchanged one.
+  private void carryPlaceIntoSlice(ViewMode from) {
+    boolean carry = navigated && from == ViewMode.SCENE && !slices.isPlanShowing();
+    navigated = false;
+    if (carry)
+      slices.showPlaceWhenSized(
+          PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
   }
 
   // The schematic view switches between Top and Side on its own key.
@@ -2414,6 +2449,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void designFacts(DesignState.Facts base) {
     if (java.util.Objects.equals(designBase, base)) return;
     designBase = base;
+    refreshOutOfView();
     slices.designFacts(base);
     refreshSceneCaption();
     refreshNoticeSlot();
@@ -2769,6 +2805,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     header.revalidate();
     header.repaint();
     if (mode == ViewMode.PROFILE) showReadout();
+  }
+
+  /// The layer or section and the framing of the Top or Side the builder is looking at.
+  public record SliceSetting(ViewMode mode, SiteState.Slice slice) {}
+
+  /// The Top or Side now showing, with its cut and framing, or null in any other view or while a
+  /// saved plan is showing. Reveal keeps it so that a cut Show in view moved can be put back.
+  public SliceSetting sliceSetting() {
+    if ((mode != ViewMode.PLAN && mode != ViewMode.ELEVATION) || slices.isPlanShowing())
+      return null;
+    var plane = mode == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
+    return new SliceSetting(mode, slices.view().rememberSlice(plane, true));
+  }
+
+  /// Puts back a cut and framing, but only into the view they came from.
+  public void restoreSliceSetting(SliceSetting setting) {
+    if (setting == null || setting.mode() != mode || slices.isPlanShowing()) return;
+    boolean top = mode == ViewMode.PLAN;
+    slices.restoreSlices(top ? setting.slice() : null, top ? null : setting.slice());
   }
 
   /// The schematic view that draws Top and Side, for tests of what it shows.

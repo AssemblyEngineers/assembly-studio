@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
@@ -173,6 +174,30 @@ class ViewSelectionTest {
         pane.close();
       }
     });
+  }
+
+  @Test
+  void aSelectionWithNoPlaceSaysWhatStudioKnowsAboutWhy() {
+    var selection = new ViewSelection(new OutlineLayer());
+    var scene = situation(ViewMode.SCENE, false, false, RenderThread.NO_CUT);
+    assertNull(selection.absence(scene, DesignState.Engine.READY), "nothing is selected");
+
+    selection.select("post", null, null);
+    assertEquals(
+        "Studio can't tell where post is while the engine is not running.",
+        selection.absence(scene, DesignState.Engine.OFF));
+    assertEquals(
+        "Where post is isn't known yet. The engine is still checking the design.",
+        selection.absence(scene, DesignState.Engine.CHECKING));
+    assertEquals(
+        "The engine reports no cells or outline for post, so there is nothing to show.",
+        selection.absence(scene, DesignState.Engine.READY));
+
+    selection.unseen().add("post", POST);
+    assertNull(selection.absence(scene, DesignState.Engine.READY), "a new element has its cells");
+    selection.unseen().forget("post");
+    selection.select("post", null, new LanguageServer.Box(2, 80, 3, 2, 89, 3));
+    assertNull(selection.absence(scene, DesignState.Engine.READY), "it has a place");
   }
 
   private static ViewSelection.Situation situation(

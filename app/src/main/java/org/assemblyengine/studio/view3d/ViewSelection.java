@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes;
@@ -273,6 +274,26 @@ final class ViewSelection {
     // Ordinary outlines are drawn over the cutaway. Their lowered cells, if any, are cut.
     if (elementBounds == null && !selection.horizontalPath()) return null;
     return SelectionObstruction.at(selection, cut, !designLayerShown);
+  }
+
+  /// Why a selected element has no place to show, or null when it has one or nothing is selected.
+  /// Each answer says what Studio knows: an engine that is off or still checking cannot say where
+  /// the element is, and a ready engine that reports no cells or outline means there are none.
+  String absence(Situation situation, DesignState.Engine engine) {
+    if (situation.selectionSuppressed() || situation.mode() == ViewMode.RENDER) return null;
+    if (elementName == null || elementBounds != null || unseen.bounds(elementName) != null)
+      return null;
+    var geometry = outlines.selection();
+    if (geometry.horizontal() || geometry.bounds() != null) return null;
+    return switch (engine) {
+      case OFF -> "Studio can't tell where " + elementName + " is while the engine is not running.";
+      case CHECKING ->
+          "Where " + elementName + " is isn't known yet. The engine is still checking the design.";
+      case READY ->
+          "The engine reports no cells or outline for "
+              + elementName
+              + ", so there is nothing to show.";
+    };
   }
 
   String framingUnavailable(Situation situation) {
