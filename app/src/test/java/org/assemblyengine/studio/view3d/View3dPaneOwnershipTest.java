@@ -9,12 +9,15 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -124,6 +127,43 @@ class View3dPaneOwnershipTest {
       assertFalse(pane.elementPickOwnsPointer(left(pane, MouseEvent.MOUSE_PRESSED)));
       pane.pickElement("Pick.", name -> true, name -> {}, () -> {});
       assertTrue(pane.elementPickOwnsPointer(left(pane, MouseEvent.MOUSE_RELEASED)));
+    });
+  }
+
+  @Test
+  void aToolJobThatStartsDuringAGripDragEndsThatDragAtItsRelease() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = HandleLayerTest.pane();
+      var changes = new ArrayList<MemberValue>();
+      try (var session = ToolLayerTest.overlaySession(List.of())) {
+        HandleLayerTest.recordingBoxGrips(pane, changes);
+        var job = new AtomicBoolean();
+        new ToolLayer(pane, session).externalJobs(job::get);
+        var from = HandleLayerTest.pixel(pane, 7, 4, 9);
+        var end = HandleLayerTest.pixel(pane, 9, 4, 10);
+        HandleLayerTest.pointer(
+            pane, MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1, InputEvent.BUTTON1_DOWN_MASK);
+        // An extension's job makes a tool session active while the button is still down.
+        job.set(true);
+        HandleLayerTest.pointer(
+            pane, MouseEvent.MOUSE_DRAGGED, end, MouseEvent.NOBUTTON, InputEvent.BUTTON1_DOWN_MASK);
+        HandleLayerTest.pointer(pane, MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1, 0);
+        assertTrue(changes.isEmpty(), "a tool session hides the grips, which cancels their drag");
+        job.set(false);
+        // A later click on open ground is a gesture of its own and leaves the box alone.
+        var ground = HandleLayerTest.pixel(pane, -6, 4, -6);
+        HandleLayerTest.pointer(
+            pane,
+            MouseEvent.MOUSE_PRESSED,
+            ground,
+            MouseEvent.BUTTON1,
+            InputEvent.BUTTON1_DOWN_MASK);
+        HandleLayerTest.pointer(pane, MouseEvent.MOUSE_RELEASED, ground, MouseEvent.BUTTON1, 0);
+        assertEquals(List.of(), changes, "the grip that took the first press ended its drag");
+      } finally {
+        pane.close();
+      }
     });
   }
 

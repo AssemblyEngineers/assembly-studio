@@ -6,9 +6,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
@@ -21,9 +19,6 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Area;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -39,19 +34,13 @@ import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.accessibility.Accessible;
-import javax.accessibility.AccessibleAction;
 import javax.accessibility.AccessibleContext;
-import javax.accessibility.AccessibleRole;
-import javax.accessibility.AccessibleState;
-import javax.accessibility.AccessibleStateSet;
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JRadioButtonMenuItem;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -80,7 +69,6 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.RenderPanel;
 import org.assemblyengine.studio.ui.StudioLayers;
 import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PreviewNotices.TerrainNotice;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
@@ -100,6 +88,16 @@ import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 /// The thread, and with it the context and the native libraries, start the first time the pane is
 /// on screen, so a workspace that never shows it never loads them. [#close] ends them with the
 /// workspace.
+///
+/// The pane composes parts that each own one decision: [ViewPose] where the camera is and what is
+/// cut, [DisplayedFrame] which drawn frame input resolves against, [PointerOwnership] which layer
+/// takes a pointer event, [ModeBar] the header row, [ReadoutNotes] and [ReadoutRow] what the
+/// readout says and how it fits, [PreviewNotices] and [OpeningPreview] the footer notices and the
+/// opening, [AccessibleGrips] the grips that assistive technology sees, [ProfileFeeds] the
+/// profile's sources, and [CanvasHints], [LegendShelf] and [ElementPickBanner] what floats over the
+/// canvas. The pane keeps the mode, the render thread's lifetime, and the order in which one change
+/// reaches each part, which is why the overlay painting and the empty and opening cards stay here:
+/// each reads several parts at once and owns no state of its own.
 public final class View3dPane extends StudioPanel implements CameraMouse.Target {
   // Terrain within this many blocks of the camera's target is drawn translucent when see-through
   // is on, which is wide enough to show a tunnel the camera is inside and narrow enough that the
@@ -134,8 +132,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private boolean siteOutOfView;
   private int sightRechecks;
   private final Timer sightRecheck = sightRecheck();
-  private String leadingNotice;
-  private final Timer leadingNoticeTimer = leadingNoticeTimer();
 
   private Timer sightRecheck() {
     var timer = new Timer(200, event -> refreshOutOfView());
@@ -302,77 +298,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private boolean engineStarting;
   private boolean engineStartingSlowly;
   private final WorldSlices terrain;
-  private final JLabel readout = Ui.small("", "text-secondary");
-  private final javax.swing.JTextArea gripReadout = new javax.swing.JTextArea();
-  private final JPanel readoutCard =
-      new StudioPanel(new CardLayout()) {
-        @Override
-        public Dimension getPreferredSize() {
-          if (!gripReadout.isVisible()) return readout.getPreferredSize();
-          int width = Math.max(1, View3dPane.this.getWidth() - 2 * PaneContent.inset());
-          gripReadout.setSize(width, Short.MAX_VALUE);
-          return gripReadout.getPreferredSize();
-        }
-      };
-  private final JLabel coordinateMode = Ui.small("3D", "text-primary");
-  private final JLabel xValue = coordinateValue();
-  private final JLabel yValue = coordinateValue();
-  private final JLabel zValue = coordinateValue();
-  private final JLabel distance = Ui.small("", "text-secondary");
-  private final JPanel coordinates =
-      new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
-  private final JPanel sceneNumbers =
-      new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0)) {
-        // During a drawing the pointer's coordinates come and go as it crosses the canvas. The row
-        // keeps their line, so the drawing prompt above never moves under the pointer.
-        @Override
-        public Dimension getPreferredSize() {
-          var size = super.getPreferredSize();
-          if (drawingActive)
-            size.height = Math.max(size.height, coordinates.getPreferredSize().height);
-          return size;
-        }
-
-        @Override
-        public void doLayout() {
-          if (gripReadout.isVisible() || footprintReadout()) {
-            coordinates.setVisible(false);
-            distance.setVisible(false);
-            super.doLayout();
-            readoutCard.doLayout();
-            return;
-          }
-          boolean scene = showsScenePose();
-          // The cell under the pointer is what the builder asked for by pointing, so its
-          // coordinates keep their place and the notes take what is left.
-          boolean pointing = scene && pointer.shown() != null && drawingPointer == null;
-          int gap = ((BorderLayout) getLayout()).getHgap();
-          int noteWidth = firstReadoutWidth(gap);
-          int available = pointing ? getWidth() : getWidth() - noteWidth;
-          int coords = coordinates.getPreferredSize().width;
-          coordinates.setVisible((scene || drawingPointer != null) && coords <= available);
-          if (coordinates.isVisible()) available -= coords + gap;
-          if (pointing) available -= noteWidth;
-          distance.setVisible(scene && distance.getPreferredSize().width + gap <= available);
-          super.doLayout();
-          readoutCard.doLayout();
-          if (getWidth() > 0) fitReadout();
-        }
-
-        private int firstReadoutWidth(int gap) {
-          for (var part : readoutParts)
-            if (!part.isEmpty())
-              return readout.getFontMetrics(readout.getFont()).stringWidth(part) + gap;
-          return 0;
-        }
-      };
+  private final ReadoutNotes notes = new ReadoutNotes(this::leadingNoticeEnded);
+  private final ReadoutRow readout = new ReadoutRow(() -> getWidth() - 2 * PaneContent.inset());
   private final JPanel statusRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
   private final LegendShelf legendShelf = new LegendShelf();
-  private Camera readoutCamera;
   private String readoutText;
   private String footprintStatus;
-  private String[] readoutParts = {};
-  private Consumer<JPopupMenu> dockOptions;
   private final Runnable unsubscribeTheme;
   private final JPanel center = new StudioPanel(new CardLayout());
   private org.assemblyengine.studio.tools.DrawingPrompt toolPrompt;
@@ -412,14 +343,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   static final int POINTER_TRAVEL_PIXELS = PreviewPointer.TRAVEL_PIXELS;
   private final PreviewPointer pointer =
       new PreviewPointer(this::sceneProjection, this::showReadout);
-  private final JLabel pickPromptText = Ui.small("", "text-primary");
-  private final JLabel pickInstructionText =
-      Ui.small("Point at an element or use arrow keys, then press Enter.", "text-secondary");
-  private final JLabel pickTargetText = Ui.small("", "cad-hover");
-  private final JButton cancelElementPick = Buttons.quiet("Cancel", Buttons.Height.COMPACT);
-  private final JPanel pickBannerBody =
-      new StudioPanel(new BorderLayout(StudioTheme.px("space-12"), 0));
-  private final PaneContent pickBanner = PaneContent.bar(pickBannerBody);
+  private final ElementPickBanner pickBanner = new ElementPickBanner(this::cancelElementPick);
   private boolean usedGripKeys;
   private final javax.swing.JLayeredPane canvas =
       new StudioLayers() {
@@ -439,12 +363,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           if (toolPrompt != null && toolPrompt.isVisible())
             toolPrompt.setBounds(0, getHeight() - promptHeight, available, promptHeight);
           int top = canvasContentTop() + gap;
-          if (pickBanner.isVisible()) {
-            var size = pickBanner.getPreferredSize();
+          if (pickBanner.bar().isVisible()) {
+            var size = pickBanner.bar().getPreferredSize();
             int width = Math.min(size.width, Math.max(0, available - left - 2 * gap));
             int height = Math.min(size.height, Math.max(0, getHeight() - top - gap));
             int x = left + (getWidth() - left - width) / 2;
-            pickBanner.setBounds(x, top, width, height);
+            pickBanner.bar().setBounds(x, top, width, height);
             top += height + gap;
           }
           if (newElementsNotice.isVisible()) {
@@ -459,22 +383,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
-  private JComponent extraControls;
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
-  private ProfileFeed demoProfile;
-  private final LinkedHashMap<String, ProfileFeed> extensionProfiles = new LinkedHashMap<>();
+  private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
-  private final Tabs.Strip modeTabs =
-      Tabs.strip(
-          ViewMode.PREVIEW_MODES.stream().map(ViewMode::label).toList(),
-          0,
-          index -> chooseMode(ViewMode.PREVIEW_MODES.get(index)));
-  private final JCheckBoxMenuItem seeThroughButton =
-      new JCheckBoxMenuItem("See through nearby terrain");
-  private final JCheckBoxMenuItem renderDetails = new JCheckBoxMenuItem("Render details");
   private final List<Consumer<String>> elementPickListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> modeListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
@@ -496,15 +410,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
-  private String notice = "";
-  // What the design layer says (stale, missing, hidden layers) and what the last pick found, each
-  // on the readout after the notice.
-  private String designNote = "";
-  private String pickNote = "";
-  // What the plan and finding layers say, after the design's.
-  private String layerNote = "";
-  // What the slices say when a slice is cut short.
-  private String sliceNote = "";
   private ViewMode mode = ViewMode.SCENE;
   private volatile RenderThread thread;
   private volatile boolean closed;
@@ -933,9 +838,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         mode,
         openingPreview.explicitOpening() && openingShown(),
         tools != null,
-        gripReadout.isVisible(),
+        readout.showsGrip(),
         editHint,
-        noticeLeads() || footprintStatus != null && !editHint,
+        notes.leads() || footprintStatus != null && !editHint,
         drawingActive,
         designBase);
   }
@@ -1010,31 +915,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncCameraHint();
   }
 
-  private void mountElementPickBanner() {
-    pickPromptText.setName("elementPickPrompt");
-    pickPromptText.setFont(StudioTheme.font("ui-caption"));
-    pickInstructionText.setName("elementPickInstruction");
-    pickTargetText.setName("elementPickTarget");
-    pickTargetText.getAccessibleContext().setAccessibleName("Current element");
-    pickTargetText.setVisible(false);
-    cancelElementPick.getAccessibleContext().setAccessibleName("Cancel picking from view");
-    cancelElementPick.addActionListener(event -> elementPicker.cancel());
-    pickBannerBody.setOpaque(false);
-    pickBannerBody.add(
-        Ui.column(StudioTheme.px("space-2"), pickPromptText, pickInstructionText),
-        BorderLayout.CENTER);
-    pickBannerBody.add(
-        Ui.row(StudioTheme.px("space-8"), pickTargetText, cancelElementPick), BorderLayout.EAST);
-    pickBanner.setName("elementPickBanner");
-    pickBanner.getAccessibleContext().setAccessibleName("Pick from view");
-    pickBanner
-        .getAccessibleContext()
-        .setAccessibleDescription(
-            "Point at an element or use arrow keys, then press Enter. Escape cancels.");
-    pickBanner.setVisible(false);
-    canvas.add(pickBanner, javax.swing.JLayeredPane.PALETTE_LAYER);
-  }
-
   private int canvasContentTop() {
     boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
     return slice
@@ -1088,7 +968,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     slices =
         new SlicePane(
             text -> {
-              sliceNote = text;
+              notes.slice(text);
               showReadout();
             },
             this::sliceModeChanged);
@@ -1106,7 +986,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
     mountPreviewCards();
-    header = modeBar();
+    header = new ModeBar(this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on));
+    syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
     mountReadout();
@@ -1239,7 +1120,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.add(center, javax.swing.JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
-    mountElementPickBanner();
+    canvas.add(pickBanner.bar(), javax.swing.JLayeredPane.PALETTE_LAYER);
     canvas.add(newElementsNotice, javax.swing.JLayeredPane.PALETTE_LAYER);
     add(canvas, BorderLayout.CENTER);
   }
@@ -1290,35 +1171,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void mountReadout() {
     StudioTheme.bg(footer, "surface-header");
-    coordinates.setOpaque(false);
-    coordinates.setName("previewPointerCoordinates");
-    yValue.setName("previewPointerY");
-    coordinates.add(coordinateMode, BorderLayout.WEST);
-    coordinates.add(
-        Ui.row(
-            StudioTheme.px("space-4"),
-            axis("X", "cad-axis-x", xValue),
-            axis("Y", "cad-axis-y", yValue),
-            axis("Z", "cad-axis-z", zValue)),
-        BorderLayout.CENTER);
-    sceneNumbers.setOpaque(false);
-    readout.setName("previewReadout");
-    readout.putClientProperty("html.disable", true);
-    sceneNumbers.add(coordinates, BorderLayout.WEST);
-    gripReadout.setName("previewGripStatus");
-    gripReadout.setFont(StudioTheme.font("ui-small"));
-    StudioTheme.fg(gripReadout, "text-secondary");
-    gripReadout.setOpaque(false);
-    gripReadout.setBorder(null);
-    gripReadout.setLineWrap(true);
-    gripReadout.setWrapStyleWord(true);
-    gripReadout.setFocusable(false);
-    gripReadout.setEditable(false);
-    readoutCard.setOpaque(false);
-    readoutCard.add(readout, "regular");
-    readoutCard.add(gripReadout, "grip");
-    sceneNumbers.add(readoutCard, BorderLayout.CENTER);
-    sceneNumbers.add(distance, BorderLayout.EAST);
     statusRow.setOpaque(false);
     updateBadge.setName("previewUpdating");
     updateBadge.setIcon(Icons.get("reload", StudioTheme.px("icon-sm"), "accent-text"));
@@ -1328,7 +1180,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     updateBadge.setVisible(false);
     updateBadge.setToolTipText("The engine is checking the design.");
     statusRow.add(updateBadge, BorderLayout.WEST);
-    statusRow.add(sceneNumbers, BorderLayout.CENTER);
+    statusRow.add(readout.component(), BorderLayout.CENTER);
     statusRow.add(legendShelf.shelf(), BorderLayout.EAST);
     var footerReadout = PaneContent.bar(statusRow);
     footerReadout.setBorder(
@@ -1519,15 +1371,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     framing.cancelWait();
     pointer.close();
     previewNotices.close();
-    leadingNoticeTimer.stop();
+    notes.close();
     elementPicker.close();
     disconnectShapes.run();
     disconnectAvailability.run();
     compareReview(null, List.of(), ReviewMarks.NONE, null, false);
     extensionOverlays.close();
     if (declaredGeometry != null) declaredGeometry.close();
-    if (demoProfile != null) demoProfile.close();
-    for (var feed : List.copyOf(extensionProfiles.values())) feed.close();
+    profileFeeds.close();
     profile.setSeries(List.of());
     if (handles != null) handles.close();
     unsubscribeTheme.run();
@@ -1903,9 +1754,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Shows a short line after the camera's numbers, such as a failed request, or clears it for an
   /// empty text.
   public void notice(String text) {
-    boolean led = noticeLeads();
-    notice = text == null ? "" : text;
-    if (led && !noticeLeads()) refreshNoticeSlot();
+    if (notes.notice(text)) refreshNoticeSlot();
     showReadout();
   }
 
@@ -1914,30 +1763,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// stays in the status bar, then clears it. Otherwise the grip's line covers it while the grip
   /// keeps focus.
   public void leadingNotice(String text) {
-    leadingNotice = text;
-    leadingNoticeTimer.restart();
-    notice(text);
+    notes.lead(text);
+    showReadout();
     refreshNoticeSlot();
-  }
-
-  private boolean noticeLeads() {
-    return leadingNotice != null && leadingNotice.equals(notice) && leadingNoticeTimer.isRunning();
   }
 
   private void leadingNoticeEnded() {
-    if (leadingNotice != null && leadingNotice.equals(notice)) notice = "";
-    leadingNotice = null;
     refreshNoticeSlot();
     showReadout();
-  }
-
-  private Timer leadingNoticeTimer() {
-    var timer =
-        new Timer(
-            org.assemblyengine.studio.theme.Tokens.get().millis("status-message-duration"),
-            event -> leadingNoticeEnded());
-    timer.setRepeats(false);
-    return timer;
   }
 
   void handleReadoutChanged() {
@@ -1953,24 +1786,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// What the readout row shows now, the grip's line or the notes, for tests.
   public String shownReadoutForTest() {
-    return gripReadout.isVisible() ? gripReadout.getText() : readout.getText();
+    return readout.shown();
   }
 
   /// Says on the readout what is true of the design layer, or clears it for null.
   public void designNote(String text) {
-    designNote = text == null ? "" : text;
+    notes.design(text);
     showReadout();
   }
 
   /// Says on the readout what the last pick found, or clears it for null.
   public void pickNote(String text) {
-    pickNote = text == null ? "" : text;
+    notes.pick(text);
     showReadout();
   }
 
   /// Says on the readout what the plan and finding layers show, or clears it for null.
   public void layerNote(String text) {
-    layerNote = text == null ? "" : text;
+    notes.layer(text);
     showReadout();
   }
 
@@ -2252,11 +2085,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     elementPicker.clearTarget();
     outlines.clearHits();
     syncProfileTab();
-    int selected = ViewMode.PREVIEW_MODES.indexOf(mode);
-    if (selected >= 0 && showsTab(mode)) modeTabs.select(selected);
-    else modeTabs.tab(0).getModel().getGroup().clearSelection();
-    modeTabs.revalidate();
-    seeThroughButton.setVisible(mode == ViewMode.SCENE);
+    header.show(mode);
     framing.frameDesignIfPending(outlines::authoredFramingExtent, framingView());
     refreshOutOfView();
     syncTerrain();
@@ -2335,193 +2164,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     ((CardLayout) center.getLayout()).show(center, card);
   }
 
-  private ModeBar modeBar() {
-    modeTabs.getAccessibleContext().setAccessibleName("Preview modes");
-    for (int index = 0; index < ViewMode.PREVIEW_MODES.size(); index++) {
-      var previewMode = ViewMode.PREVIEW_MODES.get(index);
-      var tab = modeTabs.tab(index);
-      if (previewMode == ViewMode.RENDER) tab.setRequestFocusEnabled(false);
-      tab.getAccessibleContext().setAccessibleName(previewMode.label());
-      tab.setIcon(Icons.get(previewMode.icon(), StudioTheme.px("icon-sm"), "text-secondary"));
-      tab.setIconTextGap(StudioTheme.px("space-4"));
-      var action = org.assemblyengine.studio.actions.Actions.get(previewMode.actionId());
-      String keys = action.keyText();
-      tab.setToolTipText(previewMode.description() + (keys.isEmpty() ? "" : " (" + keys + ")"));
-    }
-    seeThroughButton.addActionListener(e -> setSeeThrough(seeThroughButton.isSelected()));
-    seeThroughButton
-        .getAccessibleContext()
-        .setAccessibleDescription("Makes terrain near the camera target partly transparent.");
-    renderDetails.addActionListener(event -> renders.showDetails(renderDetails.isSelected()));
-    var options = new JPopupMenu();
-    var modeItems = new EnumMap<ViewMode, JRadioButtonMenuItem>(ViewMode.class);
-    var menuGroup = new ButtonGroup();
-    for (var each : ViewMode.PREVIEW_MODES) {
-      var item = new JRadioButtonMenuItem(each.label());
-      item.addActionListener(event -> chooseMode(each));
-      menuGroup.add(item);
-      modeItems.put(each, item);
-    }
-    var divider = new JPopupMenu.Separator();
-    var more = Buttons.quiet(Icons.get("more"), "View options", Buttons.Height.COMPACT);
-    more.setName("previewOptions");
-    more.setFocusable(true);
-    more.addActionListener(event -> {
-      menuGroup.clearSelection();
-      options.removeAll();
-      modeItems.forEach((choice, item) -> {
-        if (showsTab(choice)) options.add(item);
-      });
-      options.add(divider);
-      options.add(seeThroughButton);
-      var selected = modeItems.get(mode);
-      if (selected != null) selected.setSelected(true);
-      divider.setVisible(seeThroughButton.isVisible());
-      if (mode == ViewMode.RENDER) {
-        options.addSeparator();
-        options.add(renderDetails);
-      }
-      if (extraControls != null && header.overflowFrom() < header.controlParts()) {
-        options.addSeparator();
-        if (extraControls.getComponentCount() == 0) addOverflowControls(options, extraControls);
-        for (int i = header.overflowFrom(); i < extraControls.getComponentCount(); i++)
-          addOverflowControls(options, extraControls.getComponent(i));
-      }
-      if (dockOptions != null) {
-        options.addSeparator();
-        dockOptions.accept(options);
-      }
-      options.show(more, 0, more.getHeight());
-    });
-    syncProfileTab();
-    return new ModeBar(more);
-  }
-
-  private static final int PROFILE_TAB = ViewMode.PREVIEW_MODES.indexOf(ViewMode.PROFILE);
-
-  private boolean showsTab(ViewMode candidate) {
-    return candidate != ViewMode.PROFILE || modeTabs.tab(PROFILE_TAB).getParent() == modeTabs;
-  }
-
+  /// An initial snapshot can be opened by command without adding a fifth mode at startup.
   private void syncProfileTab() {
-    var tab = modeTabs.tab(PROFILE_TAB);
-    boolean mounted = tab.getParent() == modeTabs;
-    // An initial snapshot can be opened by command without adding a fifth mode at startup.
-    boolean show = !profile.showsEmpty() && mode == ViewMode.PROFILE;
-    if (!show)
-      for (var feed : extensionProfiles.values())
-        if (feed.published && !feed.series.isEmpty()) {
-          show = true;
-          break;
-        }
-    if (show && !mounted) {
-      modeTabs.add(tab);
-      if (mode == ViewMode.PROFILE) modeTabs.select(PROFILE_TAB);
-    } else if (!show && mounted) {
-      if (tab.isSelected()) tab.getModel().getGroup().clearSelection();
-      modeTabs.remove(tab);
-    }
-  }
-
-  private final class ModeBar extends StudioPanel {
-    private final JButton more;
-    private final int gap = StudioTheme.px("space-4");
-    // Tool controls from this index on do not fit and are offered in the options menu instead.
-    private int overflowFrom = Integer.MAX_VALUE;
-
-    ModeBar(JButton more) {
-      super(null);
-      this.more = more;
-      StudioTheme.bg(this, "surface-header");
-      int inset = PaneContent.inset();
-      setBorder(Ui.pad(0, inset, 0, inset));
-      modeTabs.setLayout(null);
-      add(modeTabs);
-      add(more);
-    }
-
-    @Override
-    protected void paintChildren(Graphics graphics) {
-      super.paintChildren(graphics);
-      Tabs.paintFocusUnderline(this, graphics);
-    }
-
-    int overflowFrom() {
-      return overflowFrom;
-    }
-
-    /// The controls move to the options menu one child at a time; a single control moves whole.
-    int controlParts() {
-      return Math.max(1, extraControls.getComponentCount());
-    }
-
-    // The width the controls' flow layout gives its first `count` children, which keeps the tool
-    // menu in the header after later controls no longer fit.
-    private int controlsWidth(int count) {
-      if (extraControls.getComponentCount() == 0) return extraControls.getPreferredSize().width;
-      int hgap = extraControls.getLayout() instanceof FlowLayout flow ? flow.getHgap() : 0;
-      var insets = extraControls.getInsets();
-      int width = insets.left + insets.right + 2 * hgap;
-      for (int i = 0; i < count; i++)
-        width += extraControls.getComponent(i).getPreferredSize().width + (i > 0 ? hgap : 0);
-      return width;
-    }
-
-    @Override
-    public Dimension getPreferredSize() {
-      return new Dimension(0, StudioTheme.px("header-height"));
-    }
-
-    @Override
-    public void doLayout() {
-      int count = ViewMode.PREVIEW_MODES.size();
-      int tabsWidth = 0;
-      for (int i = 0; i < count; i++)
-        if (showsTab(ViewMode.PREVIEW_MODES.get(i)))
-          tabsWidth += modeTabs.tab(i).getPreferredSize().width;
-
-      var optionsSize = more.getPreferredSize();
-      var insets = getInsets();
-      int left = Math.min(insets.left, getWidth());
-      int right = Math.max(left, getWidth() - insets.right);
-      int optionsX = Math.max(left, right - optionsSize.width);
-      more.setBounds(
-          optionsX, (getHeight() - optionsSize.height) / 2, right - optionsX, optionsSize.height);
-      int tabsSpace = Math.max(0, optionsX - left - gap);
-
-      // Decide from the full row before assigning any bounds, even after a compact layout or
-      // when a tool changes size without resizing the dock.
-      if (extraControls != null) {
-        int shown = controlParts();
-        while (shown > 0 && tabsWidth + controlsWidth(shown) > tabsSpace) shown--;
-        overflowFrom = shown;
-        for (int i = 0; i < extraControls.getComponentCount(); i++)
-          extraControls.getComponent(i).setVisible(i < shown);
-        extraControls.setVisible(shown > 0);
-        if (shown > 0) {
-          int width = controlsWidth(shown);
-          int height = extraControls.getPreferredSize().height;
-          extraControls.setBounds(optionsX - width, (getHeight() - height) / 2, width, height);
-          tabsSpace -= width;
-        }
-      }
-
-      modeTabs.setBounds(left, 0, tabsSpace, getHeight());
-      boolean showAll = tabsWidth <= tabsSpace;
-      int x = 0;
-      for (int i = 0; i < count; i++) {
-        var tab = modeTabs.tab(i);
-        var size = tab.getPreferredSize();
-        var candidate = ViewMode.PREVIEW_MODES.get(i);
-        boolean fits =
-            showsTab(candidate) && (showAll || candidate == mode && size.width <= tabsSpace);
-        tab.setVisible(fits);
-        if (fits) {
-          tab.setBounds(x, (getHeight() - size.height) / 2, size.width, size.height);
-          x += size.width;
-        }
-      }
-    }
+    header.profileTab(
+        !profile.showsEmpty() && mode == ViewMode.PROFILE
+            || profileFeeds.hasPublishedExtensionLines());
   }
 
   private void chooseMode(ViewMode next) {
@@ -2531,7 +2178,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Leaves a single shared options menu when the mode tabs are the only dock header.
   public void dockOptions(Consumer<JPopupMenu> populate) {
-    dockOptions = populate;
+    header.dockOptions(populate);
   }
 
   private JPanel sceneControls() {
@@ -2588,7 +2235,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Native docking can recognize drags from the space next to the mode tabs.
   public JComponent headerDragArea() {
-    return modeTabs;
+    return header.tabs();
   }
 
   /// The mode row is also the pane header when the preview is docked alone.
@@ -2613,7 +2260,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       pointer.sceneInputsChanged();
     }
     pose.seeThrough(on);
-    seeThroughButton.setSelected(on);
+    header.seeThrough(on);
     showReadout();
     push();
     publishSelectionVisibility();
@@ -2668,12 +2315,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   void designCheck(LanguageServer.State state, boolean findings, boolean stale) {
-    engineStarting = state == LanguageServer.State.RELOADING;
+    boolean starting = state == LanguageServer.State.RELOADING;
+    // A starting engine hides the camera's numbers until the scene is placed.
+    boolean poseChanged = starting != engineStarting;
+    engineStarting = starting;
     olderBinding = stale;
     updateFindingAction();
     slices.designCheck(
         state, findings, stale, blockingFinding == null ? null : blockingFinding.file());
     refreshEmptyState();
+    if (poseChanged) showReadout();
   }
 
   public void onBlockingFinding(Consumer<LanguageServer.Diagnostic> open) {
@@ -3050,12 +2701,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         : sceneElementNames.get();
   }
 
+  private void cancelElementPick() {
+    elementPicker.cancel();
+  }
+
   private final class PickPresentation implements ElementPicker.Presentation {
     @Override
     public void showPrompt(String prompt, Predicate<String> accepts) {
-      pickPromptText.setText(prompt);
+      pickBanner.show(prompt);
       slices.hoverFilter(accepts);
-      pickBanner.setVisible(true);
       canvas.revalidate();
       canvas.doLayout();
       canvas.repaint();
@@ -3065,14 +2719,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     public void showTarget(ElementPicker.Target target) {
       String name = target == null ? null : target.name();
       outlines.hoverElement(name);
-      pickTargetText.setText(name == null ? "" : name);
-      pickTargetText.setVisible(name != null);
-      pickTargetText
-          .getAccessibleContext()
-          .setAccessibleDescription(
-              name == null
-                  ? "No accepted element is under the pointer."
-                  : "Current element " + name);
+      pickBanner.target(name);
       canvas.repaint();
       repaint();
       if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) sliceView().repaint();
@@ -3080,7 +2727,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
     @Override
     public void dismiss() {
-      pickBanner.setVisible(false);
+      pickBanner.hide();
       showTarget(null);
       slices.hoverFilter(ignored -> true);
       slices.select(selection.elementName());
@@ -3101,129 +2748,27 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Sets the demo profile source on the event thread. Null removes only the demo lines.
   public void useProfile(ProfileSource source) {
-    requireProfileEdt();
-    if (closed) throw new IllegalStateException("The 3D view is closed.");
-    if (demoProfile != null) demoProfile.close();
-    if (source != null) {
-      demoProfile = new ProfileFeed(null, source);
-      startProfile(demoProfile);
-    }
+    profileFeeds.useDemo(source);
   }
 
   /// Registers a source on the event thread, after the demo and earlier contributions. Closing the
   /// registration on the event thread removes its lines and listener. The pane closes all remaining
   /// registrations when it closes.
   public Registration extensionProfile(String id, ProfileSource source) {
-    requireProfileEdt();
-    if (closed) throw new IllegalStateException("The 3D view is closed.");
-    Objects.requireNonNull(id, "id");
-    Objects.requireNonNull(source, "source");
-    if (id.isBlank()) throw new IllegalArgumentException("A profile source needs an id.");
-    if (extensionProfiles.containsKey(id)) {
-      throw new IllegalArgumentException("Duplicate profile source id: " + id);
-    }
-    var feed = new ProfileFeed(id, source);
-    extensionProfiles.put(id, feed);
-    startProfile(feed);
-    return feed;
+    return profileFeeds.add(id, source);
   }
 
   /// Whether any extension supplies a profile, even if its current snapshot is empty.
   public boolean hasExtensionProfiles() {
-    return !extensionProfiles.isEmpty();
-  }
-
-  private void startProfile(ProfileFeed feed) {
-    try {
-      feed.start();
-    } catch (RuntimeException | Error failure) {
-      try {
-        feed.close();
-      } catch (RuntimeException | Error cleanup) {
-        if (cleanup != failure) failure.addSuppressed(cleanup);
-      }
-      throw failure;
-    }
+    return profileFeeds.hasExtensions();
   }
 
   private void refreshProfile() {
-    var demo = demoProfile == null ? List.<ProfileView.Series>of() : demoProfile.series;
-    if (extensionProfiles.isEmpty()) {
-      profile.setSeries(demo);
-    } else {
-      var series = new ArrayList<>(demo);
-      for (var feed : extensionProfiles.values()) series.addAll(feed.series);
-      profile.setSeries(List.copyOf(series));
-    }
+    profile.setSeries(profileFeeds.series());
     syncProfileTab();
     header.revalidate();
     header.repaint();
     if (mode == ViewMode.PROFILE) showReadout();
-  }
-
-  private static void requireProfileEdt() {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      throw new IllegalStateException("Profile sources belong to the event thread.");
-    }
-  }
-
-  private final class ProfileFeed implements Registration {
-    private final String id;
-    private final ProfileSource source;
-    private final AtomicBoolean pending = new AtomicBoolean();
-    private List<ProfileView.Series> series = List.of();
-    private boolean published;
-    private Registration listener;
-    private volatile boolean active = true;
-
-    ProfileFeed(String id, ProfileSource source) {
-      this.id = id;
-      this.source = source;
-    }
-
-    void start() {
-      var subscribed = Objects.requireNonNull(source.listen(this::changed), "profile listener");
-      if (!active) {
-        subscribed.close();
-        return;
-      }
-      listener = subscribed;
-      read();
-    }
-
-    private void changed() {
-      if (!active || closed || !pending.compareAndSet(false, true)) return;
-      SwingUtilities.invokeLater(() -> {
-        pending.set(false);
-        if (active && !closed) {
-          published = true;
-          read();
-        }
-      });
-    }
-
-    private void read() {
-      var snapshot = List.copyOf(source.lines());
-      if (!active) return;
-      series = ProfileView.Series.group(snapshot, source.sideOn());
-      refreshProfile();
-    }
-
-    @Override
-    public void close() {
-      requireProfileEdt();
-      if (!active) return;
-      active = false;
-      if (id == null) demoProfile = null;
-      else extensionProfiles.remove(id);
-      series = List.of();
-      try {
-        if (listener != null) listener.close();
-      } finally {
-        listener = null;
-        if (!closed) refreshProfile();
-      }
-    }
   }
 
   /// The schematic view that draws Top and Side, for tests of what it shows.
@@ -3339,24 +2884,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Adds built-in authoring tool controls at the right of the single-row mode bar.
   public void toolControls(JComponent controls) {
-    if (extraControls != null) header.remove(extraControls);
-    extraControls = controls;
-    header.add(controls);
-    header.revalidate();
-    header.repaint();
-  }
-
-  private static void addOverflowControls(JPopupMenu menu, java.awt.Component component) {
-    if (component instanceof javax.swing.AbstractButton button) {
-      var item = new javax.swing.JMenuItem(button.getText(), button.getIcon());
-      item.setEnabled(button.isEnabled());
-      item.setToolTipText(button.getToolTipText());
-      item.addActionListener(event -> button.doClick());
-      menu.add(item);
-    } else if (component instanceof Container container) {
-      for (var child : container.getComponents())
-        if (child.isVisible()) addOverflowControls(menu, child);
-    }
+    header.controls(controls);
   }
 
   void drawing(boolean active) {
@@ -3366,7 +2894,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncGripHint(showGripHint());
     refreshNoticeSlot();
     refreshEmptyState();
-    sceneNumbers.revalidate();
+    // The readout keeps the coordinates' height while a tool draws.
+    showReadout();
     canvas.revalidate();
   }
 
@@ -3445,7 +2974,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   void drawingPointer(org.assemblyengine.studio.serve.Point point) {
     if (java.util.Objects.equals(drawingPointer, point)) return;
     drawingPointer = point;
-    readoutCamera = null;
     showReadout();
   }
 
@@ -3594,7 +3122,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (shownStop != null) outlines.paintStop(g, shownStop, pose.camera(), getWidth(), getHeight());
     var target = elementPicker.target();
     if (target != null && target.cell() != null) {
-      clipAwayFrom(g, pickBanner);
+      clipAwayFrom(g, pickBanner.bar());
       outlines.paintHoverCell(g, target.cell(), pose.camera(), getWidth(), getHeight());
     }
   }
@@ -3984,28 +3512,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     emptyText.setVisible(text != null && !text.isEmpty());
   }
 
-  private static JLabel coordinateValue() {
-    var value = Ui.small("", "text-secondary");
-    value.setFont(StudioTheme.font("numeric"));
-    return value;
-  }
-
-  /// Shows or hides the Y of the coordinates with the space before it, so X and Z stand together
-  /// when far ground has no level to give.
-  private void showLevel(boolean shown) {
-    var axis = yValue.getParent();
-    var row = axis.getParent();
-    axis.setVisible(shown);
-    for (int at = 1; at < row.getComponentCount(); at++)
-      if (row.getComponent(at) == axis) row.getComponent(at - 1).setVisible(shown);
-  }
-
-  private static JPanel axis(String name, String token, JLabel value) {
-    var label = Ui.small(name, token);
-    label.setFont(StudioTheme.font("numeric"));
-    return Ui.row(StudioTheme.px("space-2"), label, value);
-  }
-
   private void syncReadoutVisibility() {
     var context = noticeContext();
     statusRow
@@ -4059,91 +3565,64 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void showReadout() {
     boolean canEdit = showGripHint();
-    boolean leads = noticeLeads();
-    String grip = updateGripReadout(canEdit, leads);
-    boolean showGrip = !grip.isEmpty();
-    boolean scene = showsScenePose() && !footprintReadout();
-    coordinates.setVisible(
-        !showGrip
-            && (scene
-                || (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)
-                    && drawingPointer != null));
-    coordinateMode.setVisible(scene);
-    var pointed = drawingPointer == null && scene ? pointer.shown() : null;
-    boolean pointing = pointed != null;
-    if (!pointing) showLevel(true);
-    String coordinateName = pointing ? "Pointer" : "3D";
-    if (!coordinateName.equals(coordinateMode.getText())) coordinateMode.setText(coordinateName);
+    boolean leads = notes.leads();
+    String grip = canEdit && !leads ? handles.focusedReadout() : "";
+    if (!grip.isEmpty()) usedGripKeys = true;
+    syncGripHint(canEdit);
+    readout.grip(grip);
+    boolean scenePose = showsScenePose();
+    boolean scene = scenePose && !footprintReadout();
+    boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
+    readout.coordinates(
+        scene,
+        scenePose,
+        drawingActive,
+        scene || slice ? drawingPointer : null,
+        drawingPointer == null && scene ? pointer.shown() : null,
+        pose.camera());
     syncReadoutVisibility();
-    readoutParts = readoutParts(leads);
-    String note = join(readoutParts);
-    updateReadoutCoordinates(scene, pointed);
     readoutText =
-        showGrip
-            ? join(grip, note)
-            : scene
-                ? join(
-                    coordinateName
-                        + " X "
-                        + xValue.getText()
-                        + (yValue.getParent().isVisible() ? " Y " + yValue.getText() : "")
-                        + " Z "
-                        + zValue.getText(),
-                    distance.getText(),
-                    note)
-                : note;
-    // Before the first dock layout the label has no width, not an instruction to erase its text.
-    // Publish the complete account now; layout fits it to the measured space when there is one.
-    if (sceneNumbers.getWidth() == 0) readout.setText(note);
-    else {
-      fitReadout();
-      sceneNumbers.revalidate();
-    }
-    String details = readoutText;
-    sceneNumbers.setToolTipText(details);
-    readout.setToolTipText(details);
-    gripReadout.setToolTipText(details);
-    gripReadout.getAccessibleContext().setAccessibleName(grip);
-    readoutCard.revalidate();
-    sceneNumbers.getAccessibleContext().setAccessibleName(details);
+        readout.show(
+            grip,
+            readoutParts(),
+            footprintReadout() ? footprintMessage(footprintStatus) : null,
+            leads ? notes.notice() : null);
   }
 
   private boolean showsScenePose() {
     return mode == ViewMode.SCENE && openingPreview.showsPose(engineStarting, drawingActive);
   }
 
-  private String updateGripReadout(boolean canEdit, boolean leads) {
-    String grip = canEdit && !leads ? handles.focusedReadout() : "";
-    if (!grip.isEmpty()) usedGripKeys = true;
-    syncGripHint(canEdit);
-    boolean showGrip = !grip.isEmpty();
-    if (!grip.equals(gripReadout.getText())) gripReadout.setText(grip);
-    ((CardLayout) readoutCard.getLayout()).show(readoutCard, showGrip ? "grip" : "regular");
-    return grip;
-  }
-
-  private String[] readoutParts(boolean leads) {
+  private String[] readoutParts() {
     if (footprintReadout()) return new String[] {footprintMessage(footprintStatus)};
-    var parts =
-        switch (mode) {
-          case SCENE -> sceneNote();
-          case PLAN, ELEVATION -> sliceReadout();
-          case RENDER -> new String[] {"Render: saved images for the selected plan."};
-          case PROFILE -> {
-            int lineCount = profile.series().size();
-            String description =
-                profile.showsEmpty()
-                    ? "No profile lines."
-                    : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.";
-            yield new String[] {description, notice};
-          }
-        };
-    if (leads) {
-      var first = new java.util.ArrayList<String>(List.of(notice));
-      for (var part : parts) if (!part.equals(notice)) first.add(part);
-      return first.toArray(String[]::new);
-    }
-    return parts;
+    String guidance = gripEditingGuidance();
+    String pointed = drawingPointer == null ? pointedNote() : "";
+    return switch (mode) {
+      case SCENE ->
+          notes.scene(
+              guidance,
+              pointed,
+              pose.isCut() ? "3D cutaway: Y " + pose.cutLevel() : "",
+              pose.seeThrough()
+                  ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
+                  : "");
+      case PLAN, ELEVATION -> {
+        var cell = shownPlanCell();
+        yield notes.slice(
+            guidance,
+            cell == null ? null : SchematicView.planCellDescription(cell),
+            drawingPointer == null ? pointer.sliceCoordinates() : "",
+            pointed);
+      }
+      case RENDER -> notes.render();
+      case PROFILE -> {
+        int lineCount = profile.series().size();
+        yield notes.profile(
+            profile.showsEmpty()
+                ? "No profile lines."
+                : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.");
+      }
+    };
   }
 
   /// A hidden outline needs its own explanation. For an editable path without a surface, the grip
@@ -4155,93 +3634,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean footprintReadout() {
-    return footprintStatus != null && !noticeLeads();
-  }
-
-  private void updateReadoutCoordinates(boolean scene, Pointed pointed) {
-    if (drawingPointer != null && (scene || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)) {
-      xValue.setText(Long.toString(drawingPointer.x()));
-      yValue.setText(Long.toString(drawingPointer.y()));
-      zValue.setText(Long.toString(drawingPointer.z()));
-      readoutCamera = null;
-    } else if (pointed != null) {
-      showLevel(pointed.exact());
-      xValue.setText(Long.toString(pointed.cell().x()));
-      yValue.setText(Long.toString(pointed.cell().y()));
-      zValue.setText(Long.toString(pointed.cell().z()));
-      readoutCamera = null;
-    } else if (scene && pose.camera() != readoutCamera) {
-      readoutCamera = pose.camera();
-      xValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().x()));
-      yValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().y()));
-      zValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().z()));
-      distance.setText("Distance " + Math.round(pose.camera().distance()));
-    }
-  }
-
-  /// Keep complete phrases. The full readout remains available to assistive technology and on
-  /// hover.
-  private void fitReadout() {
-    if (footprintReadout()) {
-      readout.setText(footprintMessage(footprintStatus));
-      return;
-    }
-    var metrics = readout.getFontMetrics(readout.getFont());
-    int available = readout.getWidth();
-    if (noticeLeads() && metrics.stringWidth(notice) > available) {
-      // Keep the important notice first even when the label has to clip it.
-      readout.setText(notice);
-      return;
-    }
-    int gap = metrics.stringWidth("   ");
-    var line = new StringBuilder();
-    boolean overflow = false;
-    for (String part : readoutParts) {
-      if (part.isEmpty()) continue;
-      int width = metrics.stringWidth(part);
-      if (width > available) {
-        overflow = true;
-        continue;
-      }
-      if (!line.isEmpty()) line.append("   ");
-      line.append(part);
-      available -= width + gap;
-    }
-    String visible = line.toString();
-    if (visible.isEmpty() && overflow && metrics.stringWidth("Details") <= readout.getWidth()) {
-      visible = "Details";
-    }
-    if (!visible.equals(readout.getText())) readout.setText(visible);
-  }
-
-  private String[] sceneNote() {
-    return new String[] {
-      gripEditingGuidance(),
-      drawingPointer == null ? pointedNote() : "",
-      pickNote,
-      designNote,
-      layerNote,
-      notice,
-      pose.isCut() ? "3D cutaway: Y " + pose.cutLevel() : "",
-      pose.seeThrough()
-          ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
-          : ""
-    };
-  }
-
-  // The slices show the cells the camera has brought in, without the 3D layers and cut readout.
-  private String[] sliceReadout() {
-    var cell = shownPlanCell();
-    return new String[] {
-      gripEditingGuidance(),
-      cell == null ? "" : SchematicView.planCellDescription(cell),
-      drawingPointer == null ? pointer.sliceCoordinates() : "",
-      drawingPointer == null ? pointedNote() : "",
-      sliceNote,
-      notice,
-      designNote,
-      cell == null ? pickNote : ""
-    };
+    return footprintStatus != null && !notes.leads();
   }
 
   private String gripEditingGuidance() {
@@ -4261,227 +3654,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         && !slices.isPlanShowing();
   }
 
-  private int shapeHandleCount() {
-    return handles == null ? 0 : handles.accessibleHandleCount();
-  }
-
-  private int accessibleGripCount() {
-    return shapeHandleCount() + (toolLayer == null ? 0 : toolLayer.accessibleHandleCount());
-  }
-
-  private boolean toolGripOrdinal(int ordinal) {
-    return ordinal >= shapeHandleCount();
-  }
-
-  private int accessibleGripIndex(int ordinal) {
-    if (ordinal < 0) return -1;
-    int shapes = shapeHandleCount();
-    return ordinal < shapes
-        ? handles.accessibleHandleIndex(ordinal)
-        : toolLayer == null ? -1 : toolLayer.accessibleHandleIndex(ordinal - shapes);
-  }
-
-  private String accessibleGripName(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleName(index)
-        : handles.accessibleHandleName(index);
-  }
-
-  private String accessibleGripValue(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleValue(index)
-        : handles.accessibleHandleValue(index);
-  }
-
-  private String accessibleGripDescription(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleDescription(index)
-        : handles.accessibleHandleDescription(index);
-  }
-
-  private String accessibleGripUnavailableReason(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "This handle is not visible in the current view.";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleUnavailableReason(index)
-        : handles.accessibleHandleUnavailableReason(index);
-  }
-
-  private boolean accessibleGripFocused(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return false;
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleFocused(index)
-        : handles.accessibleHandleFocused(index);
-  }
-
-  private void focusAccessibleGrip(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return;
-    if (toolGripOrdinal(ordinal)) toolLayer.focusAccessibleHandle(index);
-    else handles.focusAccessibleHandle(index);
-  }
-
+  /// The pane's components, then the grips of [AccessibleGrips] after them.
   protected class AccessibleView3dPane extends AccessibleJPanel {
-    private final List<AccessibleGrip> grips = new ArrayList<>();
-    private int previousHandleCount = handleCount();
-
-    private int handleCount() {
-      return View3dPane.this.accessibleGripCount();
-    }
+    private final AccessibleGrips grips =
+        new AccessibleGrips(View3dPane.this, () -> handles, () -> toolLayer);
 
     void gripsChanged() {
-      int next = handleCount();
-      if (next != previousHandleCount) {
-        firePropertyChange(AccessibleContext.ACCESSIBLE_CHILD_PROPERTY, previousHandleCount, next);
-        previousHandleCount = next;
-      }
-      for (int index = 0; index < Math.min(next, grips.size()); index++)
-        grips.get(index).context.changed();
+      grips.changed(this);
     }
 
     @Override
     public int getAccessibleChildrenCount() {
-      return super.getAccessibleChildrenCount() + handleCount();
+      return super.getAccessibleChildrenCount() + grips.count();
     }
 
     @Override
     public Accessible getAccessibleChild(int index) {
-      int ordinaryChildren = super.getAccessibleChildrenCount();
-      if (index < ordinaryChildren) return super.getAccessibleChild(index);
-      int ordinal = index - ordinaryChildren;
-      if (ordinal < 0 || ordinal >= handleCount()) return null;
-      while (grips.size() <= ordinal) grips.add(new AccessibleGrip(grips.size()));
-      return grips.get(ordinal);
+      int components = super.getAccessibleChildrenCount();
+      return index < components ? super.getAccessibleChild(index) : grips.node(index - components);
     }
-  }
-
-  private final class AccessibleGrip implements Accessible {
-    private final GripContext context;
-
-    AccessibleGrip(int ordinal) {
-      context = new GripContext(ordinal);
-      context.setAccessibleParent(View3dPane.this);
-    }
-
-    @Override
-    public AccessibleContext getAccessibleContext() {
-      return context;
-    }
-  }
-
-  private final class GripContext extends AccessibleContext {
-    private final int ordinal;
-
-    GripContext(int ordinal) {
-      this.ordinal = ordinal;
-    }
-
-    private int handleIndex() {
-      return View3dPane.this.accessibleGripIndex(ordinal);
-    }
-
-    @Override
-    public String getAccessibleName() {
-      int index = handleIndex();
-      return index < 0
-          ? "Handle"
-          : View3dPane.this.accessibleGripName(ordinal)
-              + ": "
-              + View3dPane.this.accessibleGripValue(ordinal);
-    }
-
-    @Override
-    public String getAccessibleDescription() {
-      return View3dPane.this.accessibleGripDescription(ordinal);
-    }
-
-    @Override
-    public AccessibleRole getAccessibleRole() {
-      return AccessibleRole.PUSH_BUTTON;
-    }
-
-    @Override
-    public AccessibleStateSet getAccessibleStateSet() {
-      var states = new AccessibleStateSet();
-      states.add(AccessibleState.FOCUSABLE);
-      int index = handleIndex();
-      if (index >= 0) {
-        states.add(AccessibleState.VISIBLE);
-        if (View3dPane.this.accessibleGripUnavailableReason(ordinal) == null)
-          states.add(AccessibleState.ENABLED);
-        if (View3dPane.this.accessibleGripFocused(ordinal)) states.add(AccessibleState.FOCUSED);
-      }
-      return states;
-    }
-
-    @Override
-    public int getAccessibleIndexInParent() {
-      return View3dPane.this.getAccessibleContext().getAccessibleChildrenCount()
-          - View3dPane.this.accessibleGripCount()
-          + ordinal;
-    }
-
-    @Override
-    public int getAccessibleChildrenCount() {
-      return 0;
-    }
-
-    @Override
-    public Accessible getAccessibleChild(int index) {
-      return null;
-    }
-
-    @Override
-    public java.util.Locale getLocale() {
-      return View3dPane.this.getLocale();
-    }
-
-    @Override
-    public AccessibleAction getAccessibleAction() {
-      return new AccessibleAction() {
-        @Override
-        public int getAccessibleActionCount() {
-          return handleIndex() < 0 ? 0 : 1;
-        }
-
-        @Override
-        public String getAccessibleActionDescription(int index) {
-          return index == 0 && handleIndex() >= 0 ? "Focus handle" : null;
-        }
-
-        @Override
-        public boolean doAccessibleAction(int index) {
-          if (index != 0 || handleIndex() < 0) return false;
-          View3dPane.this.focusAccessibleGrip(ordinal);
-          return true;
-        }
-      };
-    }
-
-    void changed() {
-      firePropertyChange(AccessibleContext.ACCESSIBLE_NAME_PROPERTY, null, getAccessibleName());
-      firePropertyChange(
-          AccessibleContext.ACCESSIBLE_DESCRIPTION_PROPERTY, null, getAccessibleDescription());
-      firePropertyChange(
-          AccessibleContext.ACCESSIBLE_STATE_PROPERTY, null, getAccessibleStateSet());
-    }
-  }
-
-  private static String join(String... parts) {
-    var text = new StringBuilder();
-    for (var part : parts) {
-      if (part == null || part.isEmpty()) continue;
-      if (!text.isEmpty()) text.append("   ");
-      text.append(part);
-    }
-    return text.toString();
   }
 
   @Override
