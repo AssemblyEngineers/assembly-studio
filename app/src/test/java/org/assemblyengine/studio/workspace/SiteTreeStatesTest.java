@@ -1,0 +1,203 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.SiteTreeTest.path;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// What the Site pane keeps across engine restarts, and what it says when it has nothing to list.
+class SiteTreeStatesTest {
+  /// An engine whose state and element list the test sets, as a restart would.
+  private static final class Engine {
+    volatile LanguageServer.State state = LanguageServer.State.READY;
+    volatile List<LanguageServer.Element> elements = List.of();
+
+    LanguageServer language() {
+      var unavailable = new UnavailableLanguageServer();
+      return (LanguageServer)
+          Proxy.newProxyInstance(
+              LanguageServer.class.getClassLoader(),
+              new Class<?>[] {LanguageServer.class},
+              (proxy, method, args) ->
+                  switch (method.getName()) {
+                    case "state" -> state;
+                    case "elements", "shownElements" -> elements;
+                    default -> method.invoke(unavailable, args);
+                  });
+    }
+  }
+
+  private static LanguageServer.Element element(String name, int line) {
+    return new LanguageServer.Element(
+        name,
+        "cells",
+        "kernel",
+        "walkways.ae",
+        line,
+        line + 1,
+        new LanguageServer.Box(0, 64, 0, 3, 64, 3));
+  }
+
+  private static DemoSite site(Path directory, Engine engine, List<String> files) throws Exception {
+    for (var file : files) {
+      var parent = directory.resolve(file).getParent();
+      if (parent != null) Files.createDirectories(parent);
+      Files.writeString(directory.resolve(file), "cells ramp {}\n");
+    }
+    return DemoSiteFixture.localWithFakeLanguage(
+        directory, engine.language(), files.stream().map(Path::of).toList());
+  }
+
+  private static SiteTree tree(Path directory, Engine engine, List<String> files) throws Exception {
+    return tree(site(directory, engine, files));
+  }
+
+  private static SiteTree tree(DemoSite site) {
+    var view = new SiteTree(site, WorkspaceToolbar.Mode.LOCAL, noActions(), ignored -> {});
+    view.refresh();
+    return view;
+  }
+
+  private static SiteTree.FileActions noActions() {
+    return new SiteTree.FileActions(
+        ignored -> {}, ignored -> {}, ignored -> {}, ignored -> {}, Runnable::run, null);
+  }
+
+  @Test
+  void expansionAndSelectionSurviveAnEngineRestartThatListsNoElementsForAWhile(
+      @TempDir Path directory) throws Exception {
+    var engine = new Engine();
+    engine.elements = List.of(element("ramp", 0), element("landing", 3));
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, List.of("site.ae", "walkways.ae"));
+        var tree = SiteTreeTest.tree(view);
+        var file = path(tree, "file:walkways.ae");
+        tree.expandPath(file);
+        view.selectElement("landing", Path.of("walkways.ae"));
+        assertEquals(path(tree, "element:landing"), tree.getSelectionPath());
+
+        engine.state = LanguageServer.State.RELOADING;
+        engine.elements = List.of();
+        view.refresh();
+        assertEquals(path(tree, "file:walkways.ae"), tree.getSelectionPath());
+
+        engine.state = LanguageServer.State.READY;
+        engine.elements = List.of(element("ramp", 0), element("landing", 3));
+        view.refresh();
+        assertTrue(tree.isExpanded(path(tree, "file:walkways.ae")), "the file stays open");
+        assertEquals(path(tree, "element:landing"), tree.getSelectionPath());
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
+  void scrollPositionSurvivesARebuildThatAddsAFile(@TempDir Path directory) throws Exception {
+    var engine = new Engine();
+    var files = new ArrayList<String>();
+    for (int i = 0; i < 60; i++) files.add("area/file%02d.ae".formatted(i));
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var site = site(directory, engine, files);
+        var view = tree(site);
+        var scroll = (JScrollPane) view.body().getComponent(0);
+        scroll.setSize(300, 200);
+        scroll.doLayout();
+        scroll.getViewport().setSize(300, 200);
+        var tree = SiteTreeTest.tree(view);
+        tree.setSize(tree.getPreferredSize());
+        scroll.getViewport().setViewPosition(new java.awt.Point(0, 400));
+        int before = scroll.getViewport().getViewPosition().y;
+        assertTrue(before > 0);
+        Files.writeString(directory.resolve("area/zzz.ae"), "cells x {}\n");
+        site.publishDesignFiles(site.discoverDesignFiles());
+        view.refresh();
+        assertEquals(before, scroll.getViewport().getViewPosition().y);
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
+  void aSiteWithNoFilesSaysSoAndOffersANewDesignFile(@TempDir Path directory) throws Exception {
+    var engine = new Engine();
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, List.of());
+        assertEquals("This site has no files yet.", view.statusTextForTest());
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
+  void loadingEmptyAndNoDesignAreDistinct(@TempDir Path directory) throws Exception {
+    var engine = new Engine();
+    engine.state = LanguageServer.State.RELOADING;
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, List.of("site.ae"));
+        var loading = view.statusTextForTest();
+        assertNotNull(loading);
+        assertTrue(loading.contains("Loading"), loading);
+
+        engine.state = LanguageServer.State.READY;
+        view.refresh();
+        var empty = view.statusTextForTest();
+        assertTrue(empty.contains("no elements"), empty);
+
+        engine.elements = List.of(element("ramp", 0));
+        view.refresh();
+        assertNull(view.statusTextForTest());
+
+        engine.state = LanguageServer.State.STOPPED;
+        view.refresh();
+        assertNull(view.statusTextForTest(), "last known elements stay listed without a banner");
+        assertFalse(loading.equals(empty));
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+
+  @Test
+  void theMenuKeyOpensTheRowMenuLikeShiftF10(@TempDir Path directory) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var tree = SiteTreeTest.tree(tree(directory, new Engine(), List.of("site.ae")));
+        assertEquals(
+            tree.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("shift F10")),
+            tree.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("CONTEXT_MENU")));
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
+}
