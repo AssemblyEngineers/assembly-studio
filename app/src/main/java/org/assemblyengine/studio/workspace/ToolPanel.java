@@ -40,8 +40,6 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -147,8 +145,7 @@ final class ToolPanel {
   private Supplier<List<Path>> designFiles = List::of;
   private Consumer<Path> openDesignFile;
   private BiConsumer<Path, Runnable> openDesignFileForDrawing;
-  private ScratchForm scratchForm;
-  private String scratchFileToOpen;
+  private ScratchDrawingForm scratchForm;
   private long drawingRequest;
   private OpenedDrawing openedDrawing;
   private DrawingToolCatalog.Choice unboundChoice;
@@ -944,7 +941,11 @@ final class ToolPanel {
   }
 
   private Path fileToOpen() {
-    String name = scratchFileToOpen != null ? scratchFileToOpen : session.fileToOpen();
+    var form = scratchForm == null ? null : scratchForm.fileToOpen();
+    return openable(form != null ? form : session.fileToOpen());
+  }
+
+  private Path openable(String name) {
     if (name == null || openDesignFile == null || text.apply(name) != null) return null;
     return designFiles.get().stream()
         .filter(
@@ -956,7 +957,7 @@ final class ToolPanel {
   private void catalogChanged() {
     refreshDiscovered();
     if (closed) return;
-    refreshScratchChoice();
+    if (scratchForm != null) scratchForm.refresh();
     startOpenedDrawing();
     layer.drawingInputChanged();
     changed.run();
@@ -1236,8 +1237,7 @@ final class ToolPanel {
     long request = ++drawingRequest;
     var form = scratchForm;
     scratchForm = null;
-    scratchFileToOpen = null;
-    if (form != null) form.dialog().dismiss();
+    if (form != null) form.retire();
     return request;
   }
 
@@ -1711,163 +1711,44 @@ final class ToolPanel {
     }
   }
 
-  private record ScratchFields(
-      JComboBox<String> tools,
-      JComboBox<String> kinds,
-      JTextField file,
-      JTextField name,
-      Prose refusal,
-      AbstractButton openFile) {}
-
-  private record ScratchForm(
-      DialogScaffold dialog, ScratchFields fields, DrawingToolCatalog.Result result) {
-    DrawingToolCatalog.Choice choice() {
-      return result.choose(result.tools().get(fields.tools().getSelectedIndex()));
-    }
-  }
-
   private void scratch() {
     var result = catalog.current();
     if (result == null || result.tools().isEmpty()) return;
     nextDrawingRequest();
     rememberFocus();
-    var fields = scratchFields(result.tools());
-    var dialog = scratchDialog(fields);
-    var form = new ScratchForm(dialog, fields, result);
+    var form =
+        new ScratchDrawingForm(
+            result,
+            this::toolTitle,
+            designFileForScratch(),
+            new ScratchDrawingForm.Rules() {
+              @Override
+              public String toolRefusal(DrawingToolCatalog.Choice choice) {
+                return externalJobs.getAsBoolean() ? externalJobReason() : catalog.refusal(choice);
+              }
+
+              @Override
+              public boolean waitingFor(DrawingToolCatalog.Choice choice) {
+                return catalog.waitingFor(choice);
+              }
+
+              @Override
+              public String startRefusal(String path, String element) {
+                return scratchReason(path, element);
+              }
+
+              @Override
+              public boolean canOpen(String path) {
+                return openable(path) != null;
+              }
+            },
+            () -> MenuBars.dispatch(context, "tools.open-design-file"),
+            (choice, path, kind, element) ->
+                startScratch(
+                    requestTool(choice, null, path), new NewDrawing(kind, null, ""), element));
     scratchForm = form;
-    dialog.onDismiss(() -> {
-      if (scratchForm != form) return;
-      scratchForm = null;
-      scratchFileToOpen = null;
-    });
-    clearScratchRefusalOnFileEdit(form);
-    dialog.primary("Start drawing").addActionListener(event -> submitScratch(form));
-    refreshScratchChoice();
-    presenter.show(dialog, "Create element with tool", true);
-  }
-
-  private ScratchFields scratchFields(List<ToolClient.ToolInfo> availableTools) {
-    var names = availableTools.stream().map(this::toolTitle).toArray(String[]::new);
-    var choice = new JComboBox<>(names);
-    var kind = new JComboBox<String>();
-    Runnable update =
-        () -> {
-          kind.removeAllItems();
-          for (String name : availableTools.get(choice.getSelectedIndex()).kinds())
-            kind.addItem(name);
-        };
-    choice.addActionListener(event -> {
-      update.run();
-      refreshScratchChoice();
-    });
-    update.run();
-    var file = new JTextField(designFileForScratch());
-    var name = new JTextField();
-    var refusal = Prose.small("", "danger-text");
-    refusal.setVisible(false);
-    var openFile = Buttons.secondary("Open design file");
-    openFile.setActionCommand("tools.open-design-file");
-    openFile.putClientProperty("studio.actionId", "tools.open-design-file");
-    openFile.addActionListener(event -> MenuBars.dispatch(context, "tools.open-design-file"));
-    openFile.setVisible(false);
-    choice.getAccessibleContext().setAccessibleName("Authoring tool");
-    kind.getAccessibleContext().setAccessibleName("Element kind");
-    file.getAccessibleContext().setAccessibleName("Design file");
-    name.getAccessibleContext().setAccessibleName("New element name");
-    return new ScratchFields(choice, kind, file, name, refusal, openFile);
-  }
-
-  private DialogScaffold scratchDialog(ScratchFields fields) {
-    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading("Choose the tool and name the new element.");
-    scaffold.body(
-        FormLayout.form()
-            .field("Tool", fields.tools())
-            .field("Kind", fields.kinds())
-            .field("Design file", fields.file())
-            .field("New element name", fields.name())
-            .full(fields.refusal())
-            .full(fields.openFile()));
-    scaffold.closeLabel("Cancel");
-    return scaffold;
-  }
-
-  /// The recovery action belongs to the refused path and expires when that input changes.
-  private void clearScratchRefusalOnFileEdit(ScratchForm form) {
-    form.fields()
-        .file()
-        .getDocument()
-        .addDocumentListener(
-            new DocumentListener() {
-              @Override
-              public void insertUpdate(DocumentEvent event) {
-                clear();
-              }
-
-              @Override
-              public void removeUpdate(DocumentEvent event) {
-                clear();
-              }
-
-              @Override
-              public void changedUpdate(DocumentEvent event) {}
-
-              private void clear() {
-                if (scratchForm == form
-                    && form.dialog().primaryButton().isEnabled()
-                    && form.fields().refusal().isVisible()) showScratchRefusal(form, null, null);
-              }
-            });
-  }
-
-  private String scratchChoiceRefusal(DrawingToolCatalog.Choice choice) {
-    return externalJobs.getAsBoolean() ? externalJobReason() : catalog.refusal(choice);
-  }
-
-  private void refreshScratchChoice() {
-    var form = scratchForm;
-    if (form == null) return;
-    var choice = form.choice();
-    var reason = scratchChoiceRefusal(choice);
-    var start = form.dialog().primaryButton();
-    if (reason != null || !start.isEnabled()) {
-      StudioTheme.fg(
-          form.fields().refusal(), catalog.waitingFor(choice) ? "text-secondary" : "danger-text");
-      showScratchRefusal(form, reason, null);
-    }
-    start.setEnabled(reason == null);
-  }
-
-  private void submitScratch(ScratchForm form) {
-    if (closed || scratchForm != form) return;
-    var fields = form.fields();
-    String path = fields.file().getText().strip();
-    String element = fields.name().getText().strip();
-    var choice = form.choice();
-    String reason = scratchChoiceRefusal(choice);
-    if (reason != null) {
-      refreshScratchChoice();
-      return;
-    }
-    reason = scratchReason(path, element);
-    if (reason != null) {
-      showScratchRefusal(form, reason, path);
-      return;
-    }
-
-    var requested = requestTool(choice, null, path);
-    startScratch(
-        requested, new NewDrawing((String) fields.kinds().getSelectedItem(), null, ""), element);
-  }
-
-  private void showScratchRefusal(ScratchForm form, String reason, String path) {
-    var fields = form.fields();
-    scratchFileToOpen = path;
-    fields.refusal().setText(reason == null ? "" : reason);
-    fields.refusal().getAccessibleContext().setAccessibleName(reason);
-    fields.refusal().setVisible(reason != null);
-    fields.openFile().setVisible(path != null && fileToOpen() != null);
-    form.dialog().fit();
+    form.refresh();
+    presenter.show(form.dialog(), "Create element with tool", true);
   }
 
   private String designFileForScratch() {
