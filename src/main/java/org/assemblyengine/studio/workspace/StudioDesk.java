@@ -44,6 +44,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
@@ -79,7 +80,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final JPanel top = surface(new BorderLayout(), "surface-panel");
   private final Map<String, Command> nav = new LinkedHashMap<>();
   private final Map<String, PanePage> pages = new HashMap<>();
-  private final List<Command> contextual = new ArrayList<>();
   private final JPanel left = deck(), right = deck(), drawer = deck(), source = deck();
   private final JPanel preview = surface(new BorderLayout(), "surface-panel");
   private final JPanel sceneDeck = deck();
@@ -360,10 +360,10 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     preview.add(notices, BorderLayout.NORTH);
     preview.add(
         bar(
-            link("view.show-selection", "Frame", "go-to"),
-            link("view.zoom-reset", "Fit", "axes"),
+            command(owner, "view.show-selection", "Frame", "go-to"),
+            command(owner, "view.zoom-reset", "Fit", "axes"),
             Box.createHorizontalGlue(),
-            link("annotations.add-by-click", "Pin note", "annotation")),
+            command(owner, "annotations.add-by-click", "Pin note", "annotation")),
         BorderLayout.SOUTH);
     owner.view3dPane().onOptionChange(this::updateCut);
     owner.view3dPane().onModeChange(this::updateCut);
@@ -425,12 +425,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     revalidate();
   }
 
-  private Command link(String id, String name, String icon) {
-    var button = command(owner, id, name, icon);
-    contextual.add(button);
-    return button;
-  }
-
   private static JPanel deck() {
     return surface(new CardLayout(), "surface-panel");
   }
@@ -470,33 +464,45 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       switch (pane.id()) {
         case "run", "findings" ->
             drawerControls = mountDrawerControls(pane, actions, dockedControls);
-        case "site" -> actions.add(link("file.new-design", "New file", "design-file"));
+        case "site" -> actions.add(command(owner, "file.new-design", "New file", "design-file"));
         case "inspector" -> addDockedControl(actions, dockedControls, inspectorPinButton(pane));
         case "annotations" ->
-            actions.add(link("annotations.add-by-click", "Pin note", "annotation"));
-        case "agent" -> actions.add(link("view.review", "Review", "proposal"));
-        case "review" -> actions.add(link("view.agent", "Agent", "agent"));
+            actions.add(command(owner, "annotations.add-by-click", "Pin note", "annotation"));
+        case "agent" -> actions.add(command(owner, "view.review", "Review", "proposal"));
+        case "review" -> actions.add(command(owner, "view.agent", "Agent", "agent"));
         default -> {}
       }
     }
     if (pane.id().equals("plan")) {
       var savedPlans = surface(new BorderLayout(), "surface-panel");
-      savedPlans.add(
-          bar(
-              command(owner, "studio.plan-current", "Current design", "design-file"),
-              command(owner, "plan.compare", "Compare", "proposal")),
-          BorderLayout.NORTH);
+      savedPlans.add(historyHead(), BorderLayout.NORTH);
       savedPlans.add(content);
       planBook.add(savedPlans, "history");
       page.add(planBook);
     } else page.add(content);
     if (pane.id().equals("annotations")) {
-      page.add(bar(link("studio.discuss-note", "Discuss with agent", "agent")), BorderLayout.SOUTH);
+      page.add(
+          bar(command(owner, "studio.discuss-note", "Discuss with agent", "agent")),
+          BorderLayout.SOUTH);
     }
     if (pane.id().equals("agent")) page.add(handoff, BorderLayout.SOUTH);
     if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
     pages.put(pane.id(), new PanePage(page, List.copyOf(dockedControls), drawerControls));
     deck(pane).add(page, pane.id());
+  }
+
+  /// History says what Compare needs until the site has two plans, since that is the step the
+  /// person can take next.
+  private JPanel historyHead() {
+    var compare = command(owner, "plan.compare", "Compare", "proposal");
+    var needs = compare.explanation();
+    needs.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));
+    var head = surface(new BorderLayout(), "surface-panel");
+    head.add(
+        bar(command(owner, "studio.plan-current", "Current design", "design-file"), compare),
+        BorderLayout.NORTH);
+    head.add(needs);
+    return head;
   }
 
   private DrawerControls mountDrawerControls(
@@ -527,7 +533,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   private Command inspectorPinButton(PaneSpec pane) {
     boolean pinned = pane.region() == PaneRegion.RIGHT;
-    var control = link("view.pin-inspector", pinned ? "Unpin" : "Pin", "snap");
+    var control = command(owner, "view.pin-inspector", pinned ? "Unpin" : "Pin", "snap");
     control.describe(pinned ? "Unpin Inspector" : "Pin Inspector on the right");
     return control;
   }
@@ -558,6 +564,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       if (mode != DrawerMode.CLOSED && !canResize && resize.isFocusOwner())
         FocusReturn.request(close);
       resize.setVisible(canResize);
+      // Fitting the drawer is what changes this answer, and it reports no other change.
+      resize.refresh();
       if (canResize) {
         boolean restoring = mode == DrawerMode.EXPANDED;
         String label = restoring ? "Restore" : "Expand";
@@ -603,7 +611,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     if (pane.viewAction() == null) return;
     var item = new Command(owner, pane.viewAction(), title, pane.tabIcon(), true);
     if (!labels.workspace()) item.setText("");
-    item.setToolTipText(pane.tabTooltip());
+    item.describe(pane.tabTooltip());
     item.beforeDispatch(() -> {
       if (isFloating(pane.id())) {
         focusPane(pane.id());
@@ -636,7 +644,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var removed = pages.remove(pane.id());
     if (removed != null) {
       var page = removed.component();
-      contextual.removeIf(button -> SwingUtilities.isDescendingFrom(button, page));
       if (page.getParent() != null) page.getParent().remove(page);
     }
     if (pane.id().equals(active)) active = "site";
@@ -667,11 +674,18 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     SwingUtilities.invokeLater(() -> {
       refreshQueued = false;
       if (disposed) return;
-      for (var button : contextual) if (button.isShowing()) button.refresh();
+      refreshCommandButtons();
       if (isOpen("explore")) explore.refresh();
       if (isOpen("agent")) handoff.refresh();
       if (isOpen("plan")) updatePlans();
     });
+  }
+
+  /// Asks every command button on the desk and in its floating panes again. A surface adds a button
+  /// by placing it, so none can be left out of this.
+  private void refreshCommandButtons() {
+    StudioKit.refreshCommands(this);
+    for (var pane : floating.values()) StudioKit.refreshCommands(pane.window);
   }
 
   private void updatePlans() {
@@ -694,14 +708,10 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             && (toolbar.contains(CommandFlow.APPLY) || toolbar.contains(CommandFlow.RENDER));
     history.setText(review ? "Review saved plans" : "View history");
     nextStep.setVisible(
-        !owner.demo()
-            && CommandFlow.PLAN.equals(current.nextAction())
-            && toolbar.contains(CommandFlow.PLAN));
+        CommandFlow.PLAN.equals(current.nextAction()) && toolbar.contains(CommandFlow.PLAN));
     nextStep.refresh();
     staging.setVisible(
-        !owner.demo()
-            && CommandFlow.STAGING.equals(current.nextAction())
-            && staging.refresh().isEmpty());
+        CommandFlow.STAGING.equals(current.nextAction()) && staging.refresh().isEmpty());
   }
 
   private String currentPlanMessage(PlanFreshness.CurrentDesignPlan current) {
@@ -732,7 +742,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private void sync() {
-    applyVisibility(fit().panes());
+    // A new arrangement changes what the desk's own actions can do, such as closing the drawer,
+    // and the site reports no change for it.
+    if (applyVisibility(fit().panes())) refreshCommandButtons();
     updateRailSelection();
     revalidate();
     repaint();
@@ -808,7 +820,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     if (title != null && !title.equals(restore.getText())) {
       restore.setText(title);
       restore.getAccessibleContext().setAccessibleName(title);
-      restore.setToolTipText(title);
+      restore.describe(title);
     }
   }
 
@@ -1279,11 +1291,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     commands.put("window.reset-layout", "Reset layout");
     for (var entry : commands.entrySet()) {
       if (entry.getKey().equals("studio.save-arrangement")) menu.addSeparator();
-      var item = new JMenuItem(entry.getValue());
       String id = entry.getKey();
-      String reason = owner.unavailableReason(id);
+      var availability = Availability.of(owner, id);
+      if (availability instanceof Availability.Hidden) continue;
+      var item = new JMenuItem(entry.getValue());
+      String reason = availability.reason();
       item.setEnabled(reason == null);
       item.setToolTipText(reason);
+      item.getAccessibleContext().setAccessibleDescription(reason);
       item.addActionListener(
           event -> org.assemblyengine.studio.actions.MenuBars.dispatch(owner, id));
       menu.add(item);
