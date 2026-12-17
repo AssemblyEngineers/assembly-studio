@@ -223,7 +223,27 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// One reported stop. The same report remains current until it is cleared or replaced. The retry
   /// flag describes the report. Availability also depends on the running service.
-  public record Notice(String headline, String details, boolean retry, String reason) {}
+  ///
+  /// `output` is read each time the details are, because the engine's stderr lines for a stop
+  /// arrive on another stream and may follow the notice. It yields nothing once a newer connection
+  /// has begun, so a stop never shows the output of a process that is not the one that stopped.
+  public record Notice(
+      String headline, String report, boolean retry, String reason, Supplier<List<String>> output) {
+    /// The report, then the recent engine output when there is any.
+    public String details() {
+      if (report == null) return null;
+      var lines = output.get();
+      if (lines.isEmpty()) return report;
+      return report + "\n\nRecent engine output:\n" + String.join("\n", lines);
+    }
+  }
+
+  /// The stderr lines kept for the connection `epoch`, or none once another connection has begun.
+  private List<String> recentOutput(long epoch) {
+    synchronized (errors) {
+      return epoch == generation ? List.copyOf(errors) : List.of();
+    }
+  }
 
   /// Keeps transport diagnostics separate from the explanation that belongs in the interface.
   public static final class RequestFailure extends IOException {
@@ -1183,12 +1203,12 @@ public final class LiveLanguageServer implements LanguageServer {
         // missed that check's elements, and is asked once more for each published check, which
         // starts the next process. A process that ends again surfaces as a stop.
         askAgain = refused != null && status.compile() != rereadCompile;
-        if (refused != null && !askAgain) recordCompileStop(stop, details(params));
+        if (refused != null && !askAgain) recordCompileStop(stop, details(params), epoch);
         if (askAgain) rereadCompile = status.compile();
         StudioDiagnostics.record(
             "engine compile process ended between checks reason=" + params.get("reason"));
       } else {
-        recordCompileStop(stop, details(params));
+        recordCompileStop(stop, details(params), epoch);
         askAgain = stop.checksAgainByItself();
       }
     }
@@ -1219,20 +1239,22 @@ public final class LiveLanguageServer implements LanguageServer {
               ServeRefusal.workerStopped(reason),
               "ae/worker/stopped\n" + Json.encode(params),
               false,
-              null);
+              null,
+              List::of);
       changed();
     }
     publish("ae/worker/stopped", params, epoch);
   }
 
-  private void recordCompileStop(CompileStop stop, String details) {
+  private void recordCompileStop(CompileStop stop, String details, long epoch) {
     markStale();
     if (state == State.READY) state = State.PAUSED;
     // ae/compile/stopped carries no identity of the inputs it was compiling. One that arrives late,
     // for the inputs chosen before the current ones, cannot be told from one for the current
     // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
     // stays until the next status clears it.
-    compileNotice = new Notice(stop.sentence(), details, stop.retry(), stop.word());
+    compileNotice =
+        new Notice(stop.sentence(), details, stop.retry(), stop.word(), () -> recentOutput(epoch));
   }
 
   private static List<String> serveNamespaces(Map<String, Object> capabilities) {
@@ -1517,7 +1539,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private void publishRefreshStop(RefreshStamp stamp, ServeRefusal refusal) {
     synchronized (this) {
       if (!currentRefresh(stamp)) return;
-      recordCompileStop(CompileStop.of(refusal.data().get("reason")), refusal.details());
+      recordCompileStop(
+          CompileStop.of(refusal.data().get("reason")), refusal.details(), stamp.generation());
     }
     changed();
   }
