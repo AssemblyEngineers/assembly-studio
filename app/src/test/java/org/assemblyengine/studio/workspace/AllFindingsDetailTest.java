@@ -25,6 +25,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.api.Test;
 
@@ -78,13 +80,13 @@ class AllFindingsDetailTest {
       findings.refresh();
       var pane = findings.pane(() -> {});
       var repair = component(component(pane, DesignMessagePanel.class), JButton.class);
-      assertTrue(repair.isEnabled());
+      assertTrue(Buttons.acts(repair));
       try (var focus = new Focus()) {
         focus.grant(repair);
         checking.set(true);
         findings.refresh();
         var blocked = component(component(pane, DesignMessagePanel.class), JButton.class);
-        assertFalse(blocked.isEnabled());
+        BlockedButtons.assertInert(blocked);
         assertEquals(reason, blocked.getToolTipText());
         assertSame(findings.listFocusTarget(), focus.getFocusOwner());
         repair.doClick(0);

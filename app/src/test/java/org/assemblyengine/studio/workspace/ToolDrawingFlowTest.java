@@ -38,6 +38,8 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 
@@ -119,7 +121,7 @@ class ToolDrawingFlowTest {
       ToolPanelHarness ui, DrawingWorker worker, DrawingSource source, JButton finish) {
     var session = ui.panel.session();
     ui.panel.layer().siteBounds(new Span(new Point(0, -64, 0), new Point(15, 0, 15)));
-    assertFalse(finish.isEnabled());
+    BlockedButtons.assertInert(finish);
     ui.panel.run("tools.draw");
     var invalid = field(ui.view, "Drawing point X, Y, Z in blocks");
     invalid.setText("111,-63,2");
@@ -137,7 +139,7 @@ class ToolDrawingFlowTest {
       field.postActionEvent();
     }
     assertTrue(source.dialogs.isEmpty());
-    assertTrue(finish.isEnabled(), "A typed corner is not itself the finish action");
+    assertTrue(Buttons.acts(finish), "A typed corner is not itself the finish action");
     assertTrue(finish.getToolTipText().contains("Writes to this design file."));
     assertTrue(
         finish
@@ -152,7 +154,7 @@ class ToolDrawingFlowTest {
     var height = field(ui.view, "Y in blocks");
     assertEquals("Set height", button(ui.view, "Set height").getText());
     height.setText("1");
-    assertFalse(finish.isEnabled(), "An unsubmitted coordinate must not be discarded");
+    assertFalse(Buttons.acts(finish), "An unsubmitted coordinate must not be discarded");
     height.postActionEvent();
     assertEquals(
         "Y 1 is outside the site, -64 to 0.",
@@ -160,7 +162,7 @@ class ToolDrawingFlowTest {
     assertEquals(-60, session.drawing().getLast().y());
     height.setText("-60");
     height.postActionEvent();
-    assertTrue(finish.isEnabled());
+    assertTrue(Buttons.acts(finish));
   }
 
   private static void assertGestureRefusalKeepsDraft(

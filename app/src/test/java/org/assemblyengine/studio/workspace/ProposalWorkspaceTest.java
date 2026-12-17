@@ -61,6 +61,7 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
@@ -1130,7 +1131,7 @@ class ProposalWorkspaceTest {
       assertTrue(editor.comparing());
       assertNull(editorDiff());
       assertFalse(editor.canSearch());
-      assertFalse(editorButton("openComparisonSource").isEnabled());
+      BlockedButtons.assertInert(editorButton("openComparisonSource"));
       var note = (javax.swing.JTextArea) ExtensionUiFixture.named(editor, "reviewNoDiff");
       assertNotNull(note);
       assertTrue(note.getText().startsWith(store + "/state.bin changed."));

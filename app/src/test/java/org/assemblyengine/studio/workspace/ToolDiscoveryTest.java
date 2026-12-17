@@ -41,6 +41,8 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -86,7 +88,7 @@ class ToolDiscoveryTest {
       fixture.channel.nextCatalog().succeed("replacement");
       fixture.assertReady("replacement");
       edt(() -> {
-        assertFalse(dialog.get().primaryButton().isEnabled());
+        BlockedButtons.assertInert(dialog.get().primaryButton());
         dialog.get().primaryButton().doClick(0);
         assertTrue(fixture.channel.starts.isEmpty());
       });
@@ -141,10 +143,10 @@ class ToolDiscoveryTest {
       var dialog = new AtomicReference<DialogScaffold>();
       edt(() -> fixture.openScratchDialog(dialog));
       fixture.change(() -> fixture.language.check++);
-      edt(() -> assertFalse(dialog.get().primaryButton().isEnabled()));
+      edt(() -> BlockedButtons.assertInert(dialog.get().primaryButton()));
       fixture.channel.nextCatalog().succeed("original");
       edt(() -> {
-        assertTrue(dialog.get().primaryButton().isEnabled());
+        assertTrue(Buttons.acts(dialog.get().primaryButton()));
         dialog.get().primaryButton().doClick(0);
         assertEquals(1, fixture.channel.starts.size());
         assertEquals("original", fixture.channel.starts.getFirst().get("tool"));

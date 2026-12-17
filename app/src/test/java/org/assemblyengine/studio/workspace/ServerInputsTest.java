@@ -25,6 +25,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -165,7 +166,7 @@ class ServerInputsTest {
     var field = (JTextField) find(form, configuration);
     assertFalse(visibleIn(form, field));
     assertEquals(path, field.getText());
-    assertFalse(find(form, command).isEnabled());
+    assertFalse(Buttons.acts((JButton) find(form, command)));
   }
 
   private static void assertMatched(Container form, String server) {
