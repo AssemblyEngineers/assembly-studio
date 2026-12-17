@@ -12,10 +12,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
@@ -38,6 +40,7 @@ final class EditorFileOperations {
   private final EditorFileQueue queue;
   private final LanguageServer lsp;
   private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
+  private volatile SaveWrite saveWrite = SaveWrite.DISK;
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
   private BiConsumer<Path, String> externalReload = (file, text) -> {};
   private DiskRequest pendingDisk;
@@ -66,6 +69,19 @@ final class EditorFileOperations {
     saveDelivery = delivery;
   }
 
+  /// Writes one captured save on the worker. Tests replace it to fail or race a chosen file's
+  /// write.
+  interface SaveWrite {
+    SaveWrite DISK = (file, snapshot, approved) -> snapshot.write(approved);
+
+    Optional<SaveConflict> write(
+        Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) throws IOException;
+  }
+
+  void saveWriteForTest(SaveWrite write) {
+    saveWrite = write == null ? SaveWrite.DISK : write;
+  }
+
   void reloadDeliveryForTest(Consumer<Runnable> delivery) {
     reloadDelivery = delivery;
   }
@@ -91,6 +107,13 @@ final class EditorFileOperations {
   }
 
   void save(Tab tab, SaveConflict approved, Consumer<SaveOutcome> done) {
+    save(tab, approved, NO_HOLD, done);
+  }
+
+  private static final Supplier<String> NO_HOLD = () -> null;
+
+  private void save(
+      Tab tab, SaveConflict approved, Supplier<String> hold, Consumer<SaveOutcome> done) {
     if (tab == null) return;
     var file = tab.editor.file();
     if (editor.fileOperationBlocked()) {
@@ -108,7 +131,7 @@ final class EditorFileOperations {
       return;
     }
     queue.submit(
-        () -> write(file, snapshot, approved),
+        () -> write(file, snapshot, approved, hold),
         saveDelivery,
         outcome -> finishSave(tab, snapshot.document(), outcome, done));
   }
@@ -121,9 +144,14 @@ final class EditorFileOperations {
     return new SaveOutcome(file, null, new IOException(reason), null, SaveCompletion.NOT_STARTED);
   }
 
-  private SaveOutcome write(Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) {
+  private SaveOutcome write(
+      Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved, Supplier<String> hold) {
+    // Checked on the worker right before the write, so nothing queued ahead of it can intervene.
+    var held = hold.get();
+    if (held != null)
+      return new SaveOutcome(file, null, new IOException(held), null, SaveCompletion.HELD);
     try (var recording = lsp.savedDocumentWrites().beginWrite(snapshot.document().path())) {
-      var conflict = snapshot.write(approved).orElse(null);
+      var conflict = saveWrite.write(file, snapshot, approved).orElse(null);
       if (conflict == null) recording.saved(snapshot.text());
       return new SaveOutcome(
           file,
@@ -178,7 +206,14 @@ final class EditorFileOperations {
         });
   }
 
-  record SaveTarget(Tab tab, BooleanSupplier approved) {}
+  /// @param approved whether the tab still holds the text this save may write, asked on the event
+  ///   thread before the write starts
+  /// @param hold a reason not to write, asked on the worker just before the write, or null
+  record SaveTarget(Tab tab, BooleanSupplier approved, Supplier<String> hold) {
+    SaveTarget(Tab tab, BooleanSupplier approved) {
+      this(tab, approved, NO_HOLD);
+    }
+  }
 
   /// Saves the approved targets. Typing after a target's write begins stays unsaved.
   void saveApproved(List<SaveTarget> targets, Consumer<SaveOutcome> done) {
@@ -200,6 +235,7 @@ final class EditorFileOperations {
     save(
         tab,
         null,
+        target.hold(),
         outcome -> {
           if (outcome.result() == SaveResult.SAVED) saveNext(remaining, done);
           else done.accept(outcome);

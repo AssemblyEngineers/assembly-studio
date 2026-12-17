@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -56,6 +57,138 @@ final class BlockMove {
     record MovedNotSaved(String message) implements Outcome {}
 
     record Saved() implements Outcome {}
+  }
+
+  /// Why one of a move's two saves did not finish.
+  sealed interface SaveStop {
+    record ChangedOnDisk() implements SaveStop {}
+
+    record TabChanged() implements SaveStop {}
+
+    record NotStarted() implements SaveStop {}
+
+    /// @param reason the error's words, or null when it gave none
+    record Failed(String reason) implements SaveStop {}
+
+    /// The destination on disk lost the block between its save and the source's.
+    record DestinationLost() implements SaveStop {}
+  }
+
+  /// What a move that stopped partway left in each file, in words for the builder. The destination
+  /// is saved first, so a stop before its save leaves the block only in the source on disk, and a
+  /// stop after it leaves the block in the destination, and in the source too unless its save
+  /// finished. Each message names the safe next step, which a later move can always be: a move into
+  /// a file that already holds the block only takes it out of the source.
+  record Partial(Path from, Path to) {
+    String destinationNotSaved(SaveStop stop) {
+      String source = SitePath.slashed(from), destination = SitePath.slashed(to);
+      String why =
+          switch (stop) {
+            case SaveStop.ChangedOnDisk _ ->
+                "Studio couldn't save " + destination + " because it changed on disk";
+            case SaveStop.TabChanged _ ->
+                "Studio didn't save " + destination + " because its tab changed";
+            case SaveStop.Failed failed -> "Studio couldn't save " + destination + cause(failed);
+            case SaveStop.NotStarted _, SaveStop.DestinationLost _ ->
+                "Studio couldn't save " + destination + " yet";
+          };
+      String next =
+          switch (stop) {
+            case SaveStop.ChangedOnDisk _ ->
+                "Compare " + destination + " with the disk version and save it";
+            case SaveStop.TabChanged _ -> "Review " + destination + " and save it";
+            default -> "Save " + destination;
+          };
+      return "The block is still in "
+          + source
+          + ". "
+          + why
+          + ", so the copy of the block is only in its tab. "
+          + next
+          + ", then move the block again.";
+    }
+
+    String destinationLost() {
+      return SitePath.slashed(to)
+          + " changed on disk after Studio saved the block there, and it no longer has the block."
+          + " Studio left "
+          + SitePath.slashed(from)
+          + " as it was, so the block is still there.";
+    }
+
+    String sourceChanged() {
+      String source = SitePath.slashed(from);
+      return SitePath.slashed(to)
+          + " now has the block, but "
+          + source
+          + " changed before Studio could take the block out of it, so Studio left "
+          + source
+          + " as it is. Check "
+          + source
+          + ": if it still has the block, move the block again to take it out.";
+    }
+
+    String sourceNotSaved(SaveStop stop) {
+      String source = SitePath.slashed(from), destination = SitePath.slashed(to);
+      String withoutBlock = " Its tab shows " + source + " without the block.";
+      String stillThere = ", so " + source + " on disk still has its copy.";
+      return switch (stop) {
+        case SaveStop.ChangedOnDisk _ ->
+            destination
+                + " now has the block. Studio couldn't save "
+                + source
+                + " because it changed on disk, so "
+                + source
+                + " on disk is as the other program left it."
+                + withoutBlock
+                + " Compare "
+                + source
+                + " with the disk version before you save it.";
+        case SaveStop.Failed failed ->
+            destination
+                + " now has the block. Studio couldn't save "
+                + source
+                + cause(failed)
+                + stillThere
+                + withoutBlock
+                + " Save "
+                + source
+                + " to finish the move.";
+        case SaveStop.NotStarted _ ->
+            destination
+                + " now has the block. Studio couldn't save "
+                + source
+                + " yet"
+                + stillThere
+                + withoutBlock
+                + " Save "
+                + source
+                + " to finish the move.";
+        case SaveStop.TabChanged _ ->
+            destination
+                + " now has the block. Studio didn't save "
+                + source
+                + " because its tab changed"
+                + stillThere
+                + " Review "
+                + source
+                + " and save it to finish the move.";
+        case SaveStop.DestinationLost _ ->
+            destination
+                + " changed on disk after Studio saved the block there, and it no longer has the"
+                + " block, so Studio didn't save "
+                + source
+                + ". "
+                + source
+                + " on disk still has the block."
+                + withoutBlock
+                + " Undo the move to put the block back in the tab.";
+      };
+    }
+
+    private static String cause(SaveStop.Failed failed) {
+      return failed.reason() == null ? "" : " (" + failed.reason() + ")";
+    }
   }
 
   /// Where a block is in its file's text.
@@ -145,9 +278,17 @@ final class BlockMove {
     return new Block(start, end, block);
   }
 
-  /// The edit that takes the block out of one file and adds it at the end of the other, in the line
+  /// The two halves of a move, in the order they must reach disk.
+  ///
+  /// @param addition adds the block at the end of the destination, or is null when the destination
+  ///   already holds it, as it does after a move that saved the destination but not the source
+  /// @param removal takes the block out of the source
+  /// @param moved the block as the destination holds it, in the destination's line ending
+  record Plan(WorkspaceEdit addition, WorkspaceEdit removal, String moved) {}
+
+  /// The edits that take the block out of one file and add it at the end of the other, in the line
   /// ending the other file uses.
-  static WorkspaceEdit edit(Source from, Block block, Source to) {
+  static Plan plan(Source from, Block block, Source to) {
     String ending = to.text().contains("\n") ? lineEnding(to.text()) : lineEnding(from.text());
     String moved = block.text().replace("\r\n", "\n").replace("\n", ending);
     String gap =
@@ -163,13 +304,26 @@ final class BlockMove {
             "");
     var end = position(to.text(), to.text().length());
     var added = new WorkspaceEdit.TextEdit(new WorkspaceEdit.Range(end, end), gap + moved);
-    return new WorkspaceEdit(
-        List.of(
-            change(
-                from,
-                removed,
-                from.text().substring(0, block.start()) + from.text().substring(block.end())),
-            change(to, added, to.text() + gap + moved)));
+    var removal =
+        new WorkspaceEdit(
+            List.of(
+                change(
+                    from,
+                    removed,
+                    from.text().substring(0, block.start()) + from.text().substring(block.end()))));
+    var addition =
+        holds(to.text(), moved)
+            ? null
+            : new WorkspaceEdit(List.of(change(to, added, to.text() + gap + moved)));
+    return new Plan(addition, removal, moved);
+  }
+
+  /// Whether a file's text has the block, starting on a line of its own, in either line ending. A
+  /// second copy of the same block would only make the engine report two elements of one name, so
+  /// finding it means an earlier move already added it.
+  static boolean holds(String text, String block) {
+    var lines = "\n" + text.replace("\r\n", "\n");
+    return lines.contains("\n" + block.replace("\r\n", "\n"));
   }
 
   /// An open file takes the text edit at its buffer's version. A file that is not open is replaced

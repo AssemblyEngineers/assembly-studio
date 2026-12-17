@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,7 +33,7 @@ class BlockMoveTest {
         "# The east platform\ncells platform {\n  block = \"minecraft:{odd}\" # a } here\n"
             + "  box = { min = [0, 0, 0] max = [1, 1, 1] }\n}\n",
         block.text());
-    var edit = BlockMove.edit(open("site.ae", 3L, text), block, open("p.ae", 1L, ""));
+    var edit = BlockMove.plan(open("site.ae", 3L, text), block, open("p.ae", 1L, ""));
     assertEquals(SITE + "\ncells after {\n}\n", apply(text, edit, 0));
     assertEquals(block.text(), apply("", edit, 1));
   }
@@ -42,7 +43,7 @@ class BlockMoveTest {
     var text = SITE + "cells p {\n}";
     var block = BlockMove.at(text, 3, "cells");
     assertEquals("cells p {\n}\n", block.text());
-    var edit = BlockMove.edit(open("site.ae", 2L, text), block, open("p.ae", 1L, "cells q {}"));
+    var edit = BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, "cells q {}"));
     assertEquals(SITE, apply(text, edit, 0));
     assertEquals("cells q {}\n\ncells p {\n}\n", apply("cells q {}", edit, 1));
   }
@@ -51,8 +52,22 @@ class BlockMoveTest {
   void aBlockLastInItsFileTakesTheBlankLinesBeforeIt() throws Exception {
     var text = SITE + "\n\ncells p {\n}\n";
     var block = BlockMove.at(text, 5, "cells");
-    var edit = BlockMove.edit(open("site.ae", 2L, text), block, open("p.ae", 1L, ""));
+    var edit = BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, ""));
     assertEquals(SITE, apply(text, edit, 0));
+  }
+
+  @Test
+  void aDestinationThatAlreadyHoldsTheBlockGetsNoSecondCopy() throws Exception {
+    var text = SITE + "\ncells p {\n}\n";
+    var block = BlockMove.at(text, 4, "cells");
+    var saved = "cells q {}\r\n\r\ncells p {\r\n}\r\n";
+    var plan = BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, saved));
+    assertNull(plan.addition());
+    assertEquals(SITE, apply(text, plan, 0));
+    // A block that only starts inside another line is a different block.
+    var nested = "cells q { cells p {\n}\n";
+    assertNotNull(
+        BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, nested)).addition());
   }
 
   @Test
@@ -89,11 +104,11 @@ class BlockMoveTest {
     var block = BlockMove.at(text, 4, "cells");
     assertEquals("cells p {\r\n}\r\n", block.text());
     var target = "cells q {\r\n}\r\n";
-    var edit = BlockMove.edit(open("site.ae", 2L, text), block, open("p.ae", 1L, target));
+    var edit = BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, target));
     assertEquals(site, apply(text, edit, 0));
     assertEquals(target + "\r\ncells p {\r\n}\r\n", apply(target, edit, 1));
     // A block from a file of one ending goes into a file of the other in that file's ending.
-    var unix = BlockMove.edit(open("site.ae", 2L, text), block, open("p.ae", 1L, "cells q {}\n"));
+    var unix = BlockMove.plan(open("site.ae", 2L, text), block, open("p.ae", 1L, "cells q {}\n"));
     assertEquals("cells q {}\n\ncells p {\n}\n", apply("cells q {}\n", unix, 1));
   }
 
@@ -108,12 +123,17 @@ class BlockMoveTest {
         new WorkspaceEditApplier(
             root, file -> file.equals(Path.of("site.ae")) ? Optional.of(buffer) : Optional.empty());
     var edit =
-        BlockMove.edit(
+        BlockMove.plan(
             new BlockMove.Source(root.resolve("site.ae").toUri().toString(), 5L, text),
             BlockMove.at(text, 5, "cells"),
             new BlockMove.Source(root.resolve("p.ae").toUri().toString(), null, ""));
-    var applied =
-        assertInstanceOf(WorkspaceEditApplier.Applied.class, applier.apply(edit), "applied");
+    var added =
+        assertInstanceOf(
+            WorkspaceEditApplier.Applied.class, applier.apply(edit.addition()), "added");
+    var removed =
+        assertInstanceOf(
+            WorkspaceEditApplier.Applied.class, applier.apply(edit.removal()), "removed");
+    var applied = added.followedBy(removed);
     assertEquals(SITE.replace("\n", "\r\n"), buffer.text);
     assertEquals("# east\r\ncells p {\r\n}\r\n", Files.readString(root.resolve("p.ae")));
 
@@ -130,12 +150,12 @@ class BlockMoveTest {
     Files.writeString(root.resolve("p.ae"), "");
     var applier = new WorkspaceEditApplier(root, file -> Optional.empty());
     var edit =
-        BlockMove.edit(
+        BlockMove.plan(
             new BlockMove.Source(root.resolve("site.ae").toUri().toString(), null, text),
             BlockMove.at(text, 3, "cells"),
             new BlockMove.Source(root.resolve("p.ae").toUri().toString(), null, ""));
     Files.writeString(root.resolve("site.ae"), text + "# typed elsewhere\n");
-    assertInstanceOf(WorkspaceEditApplier.Refused.class, applier.apply(edit));
+    assertInstanceOf(WorkspaceEditApplier.Refused.class, applier.apply(edit.removal()));
     assertEquals(text + "# typed elsewhere\n", Files.readString(root.resolve("site.ae")));
     assertEquals("", Files.readString(root.resolve("p.ae")));
   }
@@ -160,8 +180,10 @@ class BlockMoveTest {
     return new BlockMove.Source("file:///s/" + file, version, text);
   }
 
-  private static String apply(String text, WorkspaceEdit edit, int change) throws Exception {
-    var file = (WorkspaceEdit.FileEdit) edit.changes().get(change);
+  /// The text one half of a move leaves: 0 is the source's, 1 the destination's.
+  private static String apply(String text, BlockMove.Plan plan, int half) throws Exception {
+    var edit = half == 0 ? plan.removal() : plan.addition();
+    var file = (WorkspaceEdit.FileEdit) edit.changes().getFirst();
     return WorkspaceEditApplier.proposedText(Path.of("x.ae"), text, List.copyOf(file.edits()));
   }
 

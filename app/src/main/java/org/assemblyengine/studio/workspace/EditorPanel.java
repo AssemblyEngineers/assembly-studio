@@ -416,7 +416,9 @@ final class EditorPanel extends ToolWindow {
   enum SaveCompletion {
     COMPLETE,
     NEWER_EDITS,
-    NOT_STARTED
+    NOT_STARTED,
+    /// The save's own condition stopped it just before the write; the error gives the reason.
+    HELD
   }
 
   record SaveOutcome(
@@ -442,6 +444,10 @@ final class EditorPanel extends ToolWindow {
 
   void saveDeliveryForTest(Consumer<Runnable> delivery) {
     fileOperations.saveDeliveryForTest(delivery);
+  }
+
+  void saveWriteForTest(EditorFileOperations.SaveWrite write) {
+    fileOperations.saveWriteForTest(write);
   }
 
   void diagnosticDeliveryForTest(Consumer<Runnable> delivery) {
@@ -1626,6 +1632,11 @@ final class EditorPanel extends ToolWindow {
     private final BlockMove.Destination destination;
     private final Supplier<String> unavailable;
     private final Consumer<BlockMove.Outcome> done;
+    private BlockMove.Plan plan;
+    private Tab sourceTab;
+    private MoveBuffers buffers;
+    private WorkspaceEditApplier applier;
+    private WorkspaceEditApplier.Applied addition;
 
     MoveTransaction(
         MoveOffer offer,
@@ -1711,8 +1722,29 @@ final class EditorPanel extends ToolWindow {
       var finding = offer.finding().diagnostic();
       var block =
           BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
-      var edit = BlockMove.edit(inputs.source(), block, inputs.destination());
-      apply(edit);
+      var tabs = moveTabs(from(), to());
+      if (!tabs.stream().allMatch(EditorPanel.this::canEdit)) {
+        decline("Wait for the current file operation.");
+        return;
+      }
+      plan = BlockMove.plan(inputs.source(), block, inputs.destination());
+      sourceTab = openTab(from());
+      buffers = new MoveBuffers(tabs, offer.revisions());
+      applier = new WorkspaceEditApplier(site.root(), buffers::find, createdSettings);
+      // Keep both tabs in place until the source edit is made or the move stops.
+      busy = true;
+      tabs.forEach(tab -> tab.editor.area().setEditable(false));
+      if (plan.addition() == null) added(null);
+      else submit(this::addOnWorker, this::added);
+    }
+
+    private <T> void submit(Supplier<T> work, Consumer<T> next) {
+      try {
+        fileQueue.submit(work, next);
+      } catch (RuntimeException notStarted) {
+        buffers.release();
+        decline("Studio couldn't start the file operation. Try again.");
+      }
     }
 
     private String inputProblem(MoveInputs inputs) {
@@ -1726,27 +1758,7 @@ final class EditorPanel extends ToolWindow {
           finding.stale(lsp), lsp.diagnostics(), finding.diagnostic(), inputs.source().text());
     }
 
-    private void apply(WorkspaceEdit edit) {
-      var tabs = moveTabs(from(), to());
-      if (!tabs.stream().allMatch(EditorPanel.this::canEdit)) {
-        decline("Wait for the current file operation.");
-        return;
-      }
-      var buffers = new MoveBuffers(tabs, offer.revisions());
-      var applier = new WorkspaceEditApplier(site.root(), buffers::find, createdSettings);
-      // Keep tabs in place until the worker finishes both edits or rolls them back.
-      busy = true;
-      tabs.forEach(tab -> tab.editor.area().setEditable(false));
-      try {
-        fileQueue.submit(() -> applyOnWorker(edit, applier), outcome -> applied(outcome, buffers));
-      } catch (RuntimeException notStarted) {
-        buffers.release();
-        decline("Studio couldn't start the file operation. Try again.");
-      }
-    }
-
-    private WorkspaceEditApplier.Outcome applyOnWorker(
-        WorkspaceEdit edit, WorkspaceEditApplier applier) {
+    private WorkspaceEditApplier.Outcome addOnWorker() {
       try {
         var problem =
             onEventThread(() -> {
@@ -1759,13 +1771,19 @@ final class EditorPanel extends ToolWindow {
                   ? "The finding changed before the move. Wait for the check to finish, then try again."
                   : null;
             });
-        return problem == null ? applier.apply(edit) : new WorkspaceEditApplier.Refused(problem);
+        return problem == null
+            ? applier.apply(plan.addition())
+            : new WorkspaceEditApplier.Refused(problem);
       } catch (RuntimeException failure) {
         return new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit.");
       }
     }
 
-    private void applied(WorkspaceEditApplier.Outcome outcome, MoveBuffers buffers) {
+    /// The destination reaches disk before the source loses the block, so whichever save fails, one
+    /// file on disk still holds it. Saving the source first could leave the block's only copy in an
+    /// unsaved destination tab. This order at worst leaves the block in both files, which the
+    /// builder can see and a second move finishes.
+    private void added(WorkspaceEditApplier.Outcome outcome) {
       if (disposed || disposeRequested) {
         buffers.release();
         return;
@@ -1777,55 +1795,144 @@ final class EditorPanel extends ToolWindow {
             new BlockMove.Outcome.Declined("Studio couldn't move the block. " + no.message()));
         return;
       }
-      var edit = (WorkspaceEditApplier.Applied) outcome;
+      addition = (WorkspaceEditApplier.Applied) outcome;
+      if (addition != null) publishDiskWrites(addition.diskWrites());
+      var target = buffers.unlock(to());
+      busy = false;
+      if (target == null || !target.needsSave) {
+        remove();
+        return;
+      }
+      fileOperations.saveApproved(List.of(target.saveTarget()), this::destinationSaved);
+    }
+
+    private void destinationSaved(SaveOutcome saved) {
+      if (disposed || disposeRequested) {
+        buffers.release();
+        return;
+      }
+      if (saved.result() == StudioDocument.SaveResult.SAVED) remove();
+      else stop(addition, false, partial().destinationNotSaved(saveStop(saved)));
+    }
+
+    /// The source edit is made only while the destination on disk still holds the block.
+    private void remove() {
+      busy = true;
+      submit(this::removeOnWorker, this::removed);
+    }
+
+    private Removal removeOnWorker() {
+      try {
+        var problem =
+            onEventThread(() -> {
+              if (disposed || disposeRequested) return "This site is closed.";
+              return openTab(from()) == sourceTab
+                      && (sourceTab == null || offer.revisions().includes(sourceTab))
+                  ? null
+                  : "The source changed.";
+            });
+        if (problem != null) return new Removal(new WorkspaceEditApplier.Refused(problem), false);
+        if (!destinationHoldsBlock()) return new Removal(null, true);
+        return new Removal(applier.apply(plan.removal()), false);
+      } catch (RuntimeException failure) {
+        return new Removal(
+            new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit."), false);
+      }
+    }
+
+    private boolean destinationHoldsBlock() {
+      try {
+        return BlockMove.holds(StudioDocument.openInSite(site.root(), to()).text(), plan.moved());
+      } catch (IOException | RuntimeException unreadable) {
+        return false;
+      }
+    }
+
+    private void removed(Removal removal) {
+      if (disposed || disposeRequested) {
+        buffers.release();
+        return;
+      }
+      if (removal.destinationLost()) {
+        recheckSiteFiles();
+        stop(addition, true, partial().destinationLost());
+        return;
+      }
+      if (removal.edit() instanceof WorkspaceEditApplier.Refused) {
+        recheckSiteFiles();
+        stop(addition, true, partial().sourceChanged());
+        return;
+      }
+      var removed = (WorkspaceEditApplier.Applied) removal.edit();
+      publishDiskWrites(removed.diskWrites());
+      var edit = addition == null ? removed : addition.followedBy(removed);
       DesignHistory.Step step;
       List<MoveBuffer> saves;
       try {
-        publishDiskWrites(edit.diskWrites());
         step = rememberWorkspaceEdit("Move block to " + to(), edit);
       } finally {
         saves = buffers.release();
       }
-      if (disposed || disposeRequested) return;
-      var targets =
+      var source =
           saves.stream()
-              .filter(buffer -> buffer.needsSave)
-              .map(
-                  buffer -> new EditorFileOperations.SaveTarget(buffer.tab, buffer::approvedToSave))
+              .filter(buffer -> buffer.tab == sourceTab && buffer.needsSave)
+              .map(buffer -> buffer.saveTarget(this::sourceHold))
               .toList();
-      fileOperations.saveApproved(targets, saved -> finishSaves(step, saved));
+      fileOperations.saveApproved(source, saved -> sourceSaved(step, saved));
     }
 
-    private void finishSaves(DesignHistory.Step step, SaveOutcome saved) {
+    private String sourceHold() {
+      return destinationHoldsBlock() ? null : to() + " no longer has the block.";
+    }
+
+    private void sourceSaved(DesignHistory.Step step, SaveOutcome saved) {
       if (disposed || disposeRequested) return;
       if (saved.result() == StudioDocument.SaveResult.SAVED) {
         designHistory.savedWith(step);
         done.accept(new BlockMove.Outcome.Saved());
-      } else done.accept(new BlockMove.Outcome.MovedNotSaved(movedNotSaved(saved)));
+      } else
+        done.accept(new BlockMove.Outcome.MovedNotSaved(partial().sourceNotSaved(saveStop(saved))));
     }
 
-    private String movedNotSaved(SaveOutcome saved) {
-      var message = "The block was moved, but Studio couldn't save " + saved.path();
-      return switch (saved.completion()) {
-        case NEWER_EDITS -> message + " because its tab changed. Review the file before saving.";
-        case NOT_STARTED -> message + " yet. Save it to keep the move on disk.";
-        case COMPLETE ->
-            message
-                + saveFailureReason(saved)
-                + ". Its tab holds the move. Save it to keep the move on disk.";
-      };
+    /// Ends a move that put the block in the destination but left the source as it was. Undo takes
+    /// the copy out of the destination.
+    private void stop(WorkspaceEditApplier.Applied copy, boolean copySaved, String message) {
+      DesignHistory.Step step = null;
+      try {
+        if (copy != null) step = rememberWorkspaceEdit("Move block to " + to(), copy);
+      } finally {
+        buffers.release();
+      }
+      if (step != null && copySaved) designHistory.savedWith(step);
+      done.accept(new BlockMove.Outcome.MovedNotSaved(message));
     }
 
-    private String saveFailureReason(SaveOutcome saved) {
-      if (saved.result() == StudioDocument.SaveResult.CONFLICT)
-        return " because it changed on disk";
-      var error = saved.error();
-      return error == null || error.getMessage() == null ? "" : ": " + error.getMessage();
+    private BlockMove.Partial partial() {
+      return new BlockMove.Partial(from(), to());
     }
 
     private void decline(String problem) {
       done.accept(new BlockMove.Outcome.Declined("Studio didn't move the block. " + problem));
     }
+  }
+
+  /// What the worker found when it went to take the block out of the source.
+  ///
+  /// @param edit the source edit's outcome, or null when it was not tried
+  /// @param destinationLost whether the destination on disk no longer held the block
+  private record Removal(WorkspaceEditApplier.Outcome edit, boolean destinationLost) {}
+
+  private static BlockMove.SaveStop saveStop(SaveOutcome saved) {
+    return switch (saved.completion()) {
+      case NEWER_EDITS -> new BlockMove.SaveStop.TabChanged();
+      case NOT_STARTED -> new BlockMove.SaveStop.NotStarted();
+      case HELD -> new BlockMove.SaveStop.DestinationLost();
+      case COMPLETE ->
+          saved.result() == StudioDocument.SaveResult.CONFLICT
+              ? new BlockMove.SaveStop.ChangedOnDisk()
+              : new BlockMove.SaveStop.Failed(
+                  saved.error() == null ? null : saved.error().getMessage());
+    };
   }
 
   private EditBuffer openMoveInput(Path file) {
@@ -1864,6 +1971,17 @@ final class EditorPanel extends ToolWindow {
       });
     }
 
+    /// Lets the builder type in one file's tab again while the move goes on, and gives its buffer.
+    MoveBuffer unlock(Path file) {
+      for (var buffer : active) {
+        if (!buffer.file().equals(file)) continue;
+        if (hasOpenTab(buffer.tab))
+          buffer.tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+        return buffer;
+      }
+      return null;
+    }
+
     List<MoveBuffer> release() {
       var buffers = active;
       active = null;
@@ -1880,12 +1998,13 @@ final class EditorPanel extends ToolWindow {
     private final Tab tab;
     private final TabRevisions approved;
     private TabRevisions written;
-    private boolean needsSave = true;
+    private boolean needsSave;
 
     MoveBuffer(Tab tab, TabRevisions approved) {
       super(tab, null);
       this.tab = tab;
       this.approved = approved;
+      needsSave = tab.buffer.dirty();
     }
 
     Path file() {
@@ -1911,8 +2030,17 @@ final class EditorPanel extends ToolWindow {
       });
     }
 
+    /// A tab the move edited saves the text the edit left. Typing after it stays unsaved.
     boolean approvedToSave() {
-      return written != null && written.includes(tab);
+      return (written == null ? approved : written).includes(tab);
+    }
+
+    EditorFileOperations.SaveTarget saveTarget() {
+      return new EditorFileOperations.SaveTarget(tab, this::approvedToSave);
+    }
+
+    EditorFileOperations.SaveTarget saveTarget(Supplier<String> hold) {
+      return new EditorFileOperations.SaveTarget(tab, this::approvedToSave, hold);
     }
   }
 
