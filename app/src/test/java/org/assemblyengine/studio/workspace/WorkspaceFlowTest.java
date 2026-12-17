@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -32,6 +33,8 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -133,7 +136,7 @@ class WorkspaceFlowTest {
       if (primaryCount(view) != 0) return false;
       var pane = view.planPane();
       if (APPLICABLE.equals(pane.selectedPlanId()))
-        assertFalse(find(view, "applyPlan").isEnabled(), "Apply is not offered again");
+        BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
       assertEquals(applied, pane.applyReason(APPLICABLE, null));
       return true;
     });
@@ -142,7 +145,7 @@ class WorkspaceFlowTest {
     await(() -> APPLICABLE.equals(view.planPane().selectedPlanId()));
     var reviewed = new AtomicReference<MutationReview.Mode>();
     SwingUtilities.invokeAndWait(() -> {
-      assertFalse(find(view, "applyPlan").isEnabled());
+      BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
       assertEquals(applied, find(view, "applyPlan").getToolTipText());
       // Apply by the menu is refused with the same words.
       view.configureMutationReview((root, prefs, owner, mode, id) -> {
@@ -231,12 +234,12 @@ class WorkspaceFlowTest {
         assertEquals(view.currentDesignPlan().text(), lead.sentence());
         assertEquals("Apply asks for a server. None is chosen for this site.", lead.destination());
         assertEquals("Create plan…", lead.step().getText());
-        assertTrue(lead.step().isEnabled());
+        assertTrue(Buttons.acts(lead.step()));
         assertFalse(
             find(view.planPane(), "selectedPlanCreate").isVisible(), "one Create plan button");
         // Compare, beside the history, says why it waits in text a reader can reach.
         var compare = find(view.planPane(), "planHistoryCompare");
-        assertFalse(compare.isEnabled());
+        BlockedButtons.assertInert(compare);
         assertEquals(
             view.unavailableReason("plan.compare"),
             compare.getAccessibleContext().getAccessibleDescription());
@@ -806,7 +809,7 @@ class WorkspaceFlowTest {
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(button(view, "workspaceApply").isVisible());
         assertFalse(button(view, "workspaceRender").isVisible());
-        assertFalse(find(view, "applyPlan").isEnabled());
+        BlockedButtons.assertInert((AbstractButton) find(view, "applyPlan"));
         view.run(CommandFlow.APPLY);
         assertNull(opened.get());
         assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
@@ -885,7 +888,7 @@ class WorkspaceFlowTest {
       awaitNext(view, "workspacePlanAgain");
       await(() ->
           !button(view, "workspaceApply").isVisible()
-              && !find(view, "applyPlan").isEnabled()
+              && !Buttons.acts((AbstractButton) find(view, "applyPlan"))
               && "The saved plan is not valid.".equals(find(view, "applyPlan").getToolTipText()));
       var part = site.resolve(".ae/manifest.json.part");
       Files.writeString(part, whole);

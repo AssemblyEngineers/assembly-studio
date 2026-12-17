@@ -1515,9 +1515,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private void refreshButtons() {
     buttons.forEach((id, button) -> {
       var reason = availability(id).reason();
-      button.setEnabled(reason == null);
-      button.setToolTipText(reason);
-      button.getAccessibleContext().setAccessibleDescription(reason);
+      Buttons.block(button, reason);
     });
   }
 

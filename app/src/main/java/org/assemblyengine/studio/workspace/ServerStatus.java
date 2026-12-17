@@ -173,7 +173,7 @@ final class ServerStatus {
     for (var child : content.getComponents()) {
       if (!(child instanceof JComponent component)) continue;
       var button = child instanceof JButton found ? found : firstButton(component, id);
-      if (button == null || !button.isEnabled()) continue;
+      if (button == null || !Buttons.acts(button)) continue;
       if (id != null && id.equals(button.getClientProperty(ACTION))) return button;
       if (fallback == null) fallback = button;
     }
@@ -320,7 +320,7 @@ final class ServerStatus {
     var footer =
         state == State.SLOW_START
             ? foot(action("engine.keep-waiting", Buttons.Role.PRIMARY), stop)
-            : stop.isEnabled()
+            : Buttons.acts(stop)
                 ? foot(stop, Box.createHorizontalGlue(), settings)
                 : foot(Box.createHorizontalGlue(), settings);
     return statePanel(state.label, Progress.spinner(state.label), text, footer);
@@ -396,8 +396,7 @@ final class ServerStatus {
         };
     button.putClientProperty(ACTION, id);
     var reason = actions.unavailableReason(id);
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason);
+    Buttons.block(button, reason);
     button.addActionListener(event -> {
       close();
       actions.run(id);

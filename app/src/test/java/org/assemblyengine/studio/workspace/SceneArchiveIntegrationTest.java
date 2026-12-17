@@ -30,6 +30,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.junit.jupiter.api.Test;
@@ -88,7 +90,7 @@ class SceneArchiveIntegrationTest {
     var panel = edt(() -> renderForm(view, root, replacement));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(button(panel, "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(panel, "renderAllRun"));
         assertTrue(view.localScene().offeringAssets());
         view.localScene().chooseWith(() -> Optional.of(archive));
         view.run("scene.choose-assets");
@@ -151,7 +153,7 @@ class SceneArchiveIntegrationTest {
 
   private static void assertReviewedArchive(RenderAllPanel panel, Path archive) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(button(panel, "renderAllRun").isEnabled());
+      assertTrue(Buttons.acts(button(panel, "renderAllRun")));
       assertEquals(
           List.of(archive.toString(), archive.toString()),
           panel.invocations().stream().map(invocation -> invocation.arguments().get(4)).toList());

@@ -23,6 +23,8 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -49,7 +51,7 @@ class FormatRewritePanelTest {
   private void select(FormatRewritePanel panel, Engine engine) throws Exception {
     SwingUtilities.invokeAndWait(
         () -> LocalCommandPanel.withEngine(panel, WorkspaceEngine.fixed(engine)));
-    await(() -> ((JButton) named(panel, "formatRewriteRun")).isEnabled());
+    await(() -> Buttons.acts((JButton) named(panel, "formatRewriteRun")));
   }
 
   private void await(java.util.function.BooleanSupplier condition) throws Exception {
@@ -190,7 +192,7 @@ class FormatRewritePanelTest {
                   },
                   () -> {}),
               new LocalCommandRuns(owner));
-      assertFalse(((JButton) named(panel[0], "formatRewriteRun")).isEnabled());
+      BlockedButtons.assertInert((JButton) named(panel[0], "formatRewriteRun"));
       assertTrue(
           ((JTextArea) named(panel[0], "formatRewriteRunReason")).getText().contains("No engine"));
     });
@@ -329,7 +331,7 @@ class FormatRewritePanelTest {
             ((JTextArea) named(panel[0], "formatRewriteRunReason"))
                 .getText()
                 .contains("No engine"));
-        assertFalse(((JButton) named(panel[0], "formatRewriteRun")).isEnabled());
+        BlockedButtons.assertInert((JButton) named(panel[0], "formatRewriteRun"));
         image.set(
             new java.awt.image.BufferedImage(
                 size.width, size.height, java.awt.image.BufferedImage.TYPE_INT_ARGB));

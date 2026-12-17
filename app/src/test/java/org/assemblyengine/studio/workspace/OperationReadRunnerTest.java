@@ -57,6 +57,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
@@ -584,7 +585,7 @@ final class OperationReadRunnerTest {
         assertFetchPreview(fixture, panel, "snapshot", "fetchWorldPreview");
         assertFetchPreview(fixture, panel, "registry", "fetchWorldCommand2Preview");
         var fetch = button(panel, "fetchWorldRun");
-        assertTrue(fetch.isEnabled(), fetch.getToolTipText());
+        assertTrue(Buttons.acts(fetch), fetch.getToolTipText());
         fetch.doClick(0);
       });
       awaitState(

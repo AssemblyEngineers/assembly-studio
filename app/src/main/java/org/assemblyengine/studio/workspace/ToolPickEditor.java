@@ -124,8 +124,7 @@ final class ToolPickEditor extends StudioPanel {
   }
 
   private static void state(JButton button, String reason) {
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason);
+    Buttons.block(button, reason);
   }
 
   void states(List<ToolClient.PickState> states) {

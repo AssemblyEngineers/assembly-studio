@@ -37,6 +37,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
@@ -347,7 +349,7 @@ class FindingSurfacesTest {
       SwingUtilities.invokeAndWait(() -> {
         for (Component place : List.of(surface.problems(), surface.preview())) {
           var repair = assertInstanceOf(JButton.class, named(place, "designMessageAction"));
-          assertFalse(repair.isEnabled(), "A check in progress would refuse the move");
+          BlockedButtons.assertInert(repair);
           assertEquals(
               "Wait for the design check to finish before moving the block.",
               repair.getToolTipText());
@@ -357,7 +359,8 @@ class FindingSurfacesTest {
       assertTrue(asked.isEmpty());
       surface.language.checking = false;
       surface.language.fire();
-      surface.await(() -> named(surface.preview(), "designMessageAction").isEnabled());
+      surface.await(
+          () -> Buttons.acts((AbstractButton) named(surface.preview(), "designMessageAction")));
       SwingUtilities.invokeAndWait(() -> {
         surface.view.doLayout();
         for (Component place : List.of(surface.problems(), surface.preview())) {

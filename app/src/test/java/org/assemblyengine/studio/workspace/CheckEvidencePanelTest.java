@@ -36,6 +36,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,20 +82,20 @@ class CheckEvidencePanelTest {
               () -> {}));
       var p = panel.get();
       LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(executable)));
-      assertFalse(button(p, "Run").isEnabled());
+      BlockedButtons.assertInert(button(p, "Run"));
       field(p, "Snapshot").setText("sha256:abc123");
       for (String invalid : List.of("", "r-123", "R-123456789012", "r-12345678901a")) {
         field(p, "Receipt").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled(), invalid);
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Receipt").setText("r-123456789012");
-      assertTrue(button(p, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(p, "Run")));
       for (String invalid : List.of("ABC", "sha256:", "abc ", "g")) {
         field(p, "Snapshot").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled(), invalid);
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Snapshot").setText("sha256:abc123");
-      assertTrue(button(p, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(p, "Run")));
       assertEquals(0, created.get());
       button(p, "Run").doClick();
     });
@@ -107,7 +109,7 @@ class CheckEvidencePanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Receipt", "Snapshot"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
     } finally {
       release.countDown();
@@ -148,14 +150,14 @@ class CheckEvidencePanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Receipt", "Snapshot"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
       release.countDown();
       waitFor(() -> area(panel.get(), "Result").getText().contains("captured stderr"));
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Receipt", "Snapshot"))
           assertTrue(field(panel.get(), name).isEnabled(), name);
-        assertTrue(button(panel.get(), "Run").isEnabled());
+        assertTrue(Buttons.acts(button(panel.get(), "Run")));
         String evidence = area(panel.get(), "Result").getText();
         assertTrue(evidence.contains("--snapshot"));
         assertTrue(evidence.contains("abc"));
@@ -195,7 +197,7 @@ class CheckEvidencePanelTest {
       LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(executable)));
       field(check, "Receipt").setText(RECEIPT);
       field(check, "Snapshot").setText("abc");
-      assertTrue(button(check, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(check, "Run")));
       button(check, "Run").doClick(0);
     });
     try {
@@ -276,7 +278,7 @@ class CheckEvidencePanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Receipt", "Snapshot"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
         panel.get().close();
       });
       assertFalse(cancelOnEdt.get());
@@ -474,7 +476,7 @@ class CheckEvidencePanelTest {
         var picker = (JComboBox<?>) find(panel, "checkEvidenceReceiptPicker");
         var run = button(panel, "Run");
         assertEquals(done, picker.getSelectedItem());
-        assertTrue(run.isEnabled());
+        assertTrue(Buttons.acts(run));
         assertRefusal(picker, run, rollback, ReceiptEligibility.CHECK_ROLLBACK);
         assertRefusal(picker, run, rolledBack, ReceiptEligibility.CHECK_ROLLED_BACK);
         LocalCommandPanel.withDefaults(panel, defaults);
@@ -483,7 +485,7 @@ class CheckEvidencePanelTest {
         assertRefusal(picker, run, failed, ReceiptEligibility.CHECK_FAILED);
         assertRefusal(picker, run, prepared, ReceiptEligibility.CHECK_PREPARED);
         picker.setSelectedItem(unknown);
-        assertTrue(run.isEnabled(), "An unread header has no recorded-state refusal");
+        assertTrue(Buttons.acts(run), "An unread header has no recorded-state refusal");
       } finally {
         panel.close();
       }
@@ -493,7 +495,7 @@ class CheckEvidencePanelTest {
   private static void assertRefusal(JComboBox<?> picker, JButton run, String id, String reason) {
     picker.setSelectedItem(id);
     assertEquals(id, picker.getSelectedItem());
-    assertFalse(run.isEnabled());
+    BlockedButtons.assertInert(run);
     assertEquals(reason, run.getToolTipText());
     assertEquals(id + " · " + reason, picker.getToolTipText());
   }

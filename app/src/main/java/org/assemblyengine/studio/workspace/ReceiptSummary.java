@@ -347,9 +347,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   }
 
   private static void setAvailable(JButton button, String reason) {
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason);
-    button.getAccessibleContext().setAccessibleDescription(reason);
+    Buttons.block(button, reason);
   }
 
   private static String shortReceiptId(String id) {

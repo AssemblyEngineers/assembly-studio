@@ -121,14 +121,11 @@ final class EditorComparison {
   }
 
   void reviewAvailability(String source, String conversation, boolean hasConversation) {
-    openSource.setEnabled(source == null);
-    openSource.setToolTipText(source);
-    openSource.getAccessibleContext().setAccessibleDescription(source);
+    Buttons.block(openSource, source);
     this.hasConversation = hasConversation;
     updateControls();
-    chat.setEnabled(conversation == null);
-    chat.setToolTipText(conversation == null ? "Return to conversation" : conversation);
-    chat.getAccessibleContext().setAccessibleDescription(conversation);
+    Buttons.block(chat, conversation);
+    if (conversation == null) chat.setToolTipText("Return to conversation");
   }
 
   void reviewDiff(JComponent body) {
@@ -287,7 +284,7 @@ final class EditorComparison {
     if (!comparing()) return false;
     if (display instanceof Finding finding) DockHost.focusIn(finding.body());
     else if (text != null) text.requestFocusInWindow();
-    else if (chat.isVisible() && chat.isEnabled()) chat.requestFocusInWindow();
+    else if (chat.isVisible() && Buttons.acts(chat)) chat.requestFocusInWindow();
     else pause.requestFocusInWindow();
     return true;
   }

@@ -27,6 +27,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
@@ -50,6 +51,7 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -266,8 +268,15 @@ class EmptyPlanDeskTest {
   private static void assertInPlace(WorkspaceView view, SavedPlan plan) {
     assertEquals(PlanEvidence.IN_WORLD, applyReason(view));
     assertEquals(plan.id(), view.planPane().selectedPlanId());
-    assertFalse(find(view.planPane(), JButton.class, "applyPlan").isEnabled());
-    assertFalse(find(view.planPane(), JButton.class, "renderPlan").isEnabled());
+    for (var name : List.of("applyPlan", "renderPlan")) {
+      // Blocked, not disabled: a keyboard user reaches it and hears why, and pressing does nothing.
+      var button = find(view.planPane(), JButton.class, name);
+      assertTrue(Buttons.isBlocked(button), name);
+      var pressed = new AtomicInteger();
+      button.addActionListener(event -> pressed.incrementAndGet());
+      button.doClick(0);
+      assertEquals(0, pressed.get(), name);
+    }
     assertTrue(selectedRowDescription(rows(view)).contains(PlanList.IN_WORLD));
     assertNoToolbarCellActions(view);
   }

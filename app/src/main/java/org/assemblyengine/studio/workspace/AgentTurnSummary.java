@@ -75,9 +75,7 @@ final class AgentTurnSummary extends StudioPanel {
   void review(String notice, String blocked) {
     if (!notice.equals(decisions.getText())) decisions.setText(notice);
     decisions.setVisible(!notice.isEmpty());
-    route.setEnabled(blocked == null);
-    route.setToolTipText(blocked);
-    route.getAccessibleContext().setAccessibleDescription(blocked);
+    Buttons.block(route, blocked);
     route.setVisible(offersRoute || !notice.isEmpty());
     where.setVisible(route.isVisible());
   }

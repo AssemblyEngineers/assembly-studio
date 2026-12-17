@@ -59,6 +59,40 @@ class ButtonsTest {
     });
   }
 
+  @Test
+  void aButtonActsOnlyWhenItIsEnabledAndNotBlocked() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.secondary("Keep file");
+      assertTrue(Buttons.acts(button));
+      Buttons.block(button, "Wait for the design check.");
+      assertFalse(Buttons.acts(button));
+      Buttons.block(button, null);
+      button.setEnabled(false);
+      assertFalse(Buttons.acts(button));
+    });
+  }
+
+  @Test
+  void unblockingGivesBackTheButtonsOwnTooltipAndDescription() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.quiet(Icons.get("chevron-down"), "Refresh");
+      button.getAccessibleContext().setAccessibleDescription("Reads the list again.");
+
+      Buttons.block(button, "Wait for the list to load.");
+      Buttons.block(button, "Choose a server first.");
+      assertEquals("Choose a server first.", button.getToolTipText());
+      assertEquals(
+          "Choose a server first.", button.getAccessibleContext().getAccessibleDescription());
+
+      Buttons.block(button, null);
+      assertEquals("Refresh", button.getToolTipText());
+      assertEquals(
+          "Reads the list again.", button.getAccessibleContext().getAccessibleDescription());
+    });
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void losingFocusDisarmsBeforeTheUiReleasesAndAllowsAFreshGesture(boolean toggle)

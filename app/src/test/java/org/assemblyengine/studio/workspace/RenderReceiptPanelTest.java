@@ -32,6 +32,8 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ReceiptNote;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
@@ -84,13 +86,13 @@ class RenderReceiptPanelTest {
         assertEquals("previous-review", by.getText());
         var record = button(panel, "receiptNoteRun");
         assertTrue(available(panel).isSelectionEmpty());
-        assertFalse(record.isEnabled());
+        BlockedButtons.assertInert(record);
         ((JCheckBox) find(panel, "receiptNoteRememberBy")).setSelected(remember);
         by.setText("site_lead2");
         available(panel).setSelectedIndex(1);
         assertEquals("previous-review", store.read());
         assertNull(consumed.get());
-        assertTrue(record.isEnabled());
+        assertTrue(Buttons.acts(record));
         record.doClick(0);
       });
       CommandRunTestSignals.awaitCompletion(owner.history(site, "receiptNote").getFirst());
@@ -124,7 +126,7 @@ class RenderReceiptPanelTest {
       ((JCheckBox) find(p, "receiptNoteRollback")).doClick();
       assertEquals(1, available.getModel().getSize());
       assertEquals(List.of(before), selectedPaths(p));
-      assertTrue(button(p, "receiptNoteRun").isEnabled());
+      assertTrue(Buttons.acts(button(p, "receiptNoteRun")));
       var expected =
           ReceiptNote.invocation(site.resolve("ae"), site, plan, "inspector", List.of(before), true)
               .with(new Engine(site.resolve("ae").toAbsolutePath().normalize()));
@@ -161,11 +163,11 @@ class RenderReceiptPanelTest {
       var available = available(p);
       assertEquals(2, available.getModel().getSize());
       assertTrue(available.isSelectionEmpty());
-      assertFalse(button(p, "receiptNoteRun").isEnabled());
+      BlockedButtons.assertInert(button(p, "receiptNoteRun"));
       field(p, "receiptNoteBy").setText("inspector");
       available.setSelectedIndex(0);
       assertEquals(List.of(path), selectedPaths(p));
-      assertTrue(button(p, "receiptNoteRun").isEnabled());
+      assertTrue(Buttons.acts(button(p, "receiptNoteRun")));
     });
     SwingUtilities.invokeAndWait(() -> panel.get().close());
   }
@@ -201,7 +203,7 @@ class RenderReceiptPanelTest {
         remember.setSelected(changeName);
         available(panel).setSelectedIndex(0);
         var record = button(panel, "receiptNoteRun");
-        assertTrue(record.isEnabled());
+        assertTrue(Buttons.acts(record));
         var edited = changeName ? by : remember;
         // A control can deliver a final edit while confirmation disables the inputs.
         edited.addPropertyChangeListener(
@@ -307,14 +309,14 @@ class RenderReceiptPanelTest {
       field(p, "receiptNotePlan").setText(RealRenderFixture.PLAN);
       field(p, "receiptNoteBy").setText("inspector");
       available(p).setSelectionInterval(0, 1);
-      assertTrue(button(p, "receiptNoteRun").isEnabled());
+      assertTrue(Buttons.acts(button(p, "receiptNoteRun")));
     });
     try {
       Files.delete(site.resolve(top));
       SwingUtilities.invokeAndWait(() -> button(panel.get(), "receiptNoteRun").doClick(0));
       SwingTestSignals.awaitState(
           () ->
-              button(panel.get(), "receiptNoteRun").isEnabled()
+              Buttons.acts(button(panel.get(), "receiptNoteRun"))
                   && selectedPaths(panel.get()).equals(List.of(iso)),
           "a fresh command with the one unchanged image, waiting for another review");
       SwingUtilities.invokeAndWait(() -> {
@@ -388,7 +390,7 @@ class RenderReceiptPanelTest {
         assertEquals(2, available.getModel().getSize());
         assertEquals(paths, selectedPaths(p));
         assertTrue(find(p, prefix + "Boundary").isVisible());
-        assertTrue(button(p, prefix + "Run").isEnabled());
+        assertTrue(Buttons.acts(button(p, prefix + "Run")));
       });
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();

@@ -141,8 +141,8 @@ class NewDesignFileDialogTest {
       assertEquals(1, worker.waiting.size(), "the check starts with the dialog");
       assertTrue(dialog.primaryButton().isEnabled(), "and does not hold the dialog up");
       worker.work().run();
-      assertEquals("platform.ae already exists. Choose another name.", hint(dialog).getText());
-      assertEquals(StudioTheme.color("danger-text"), hint(dialog).getForeground());
+      assertEquals("platform.ae already exists. Choose another name.", problem(dialog).getText());
+      assertEquals(StudioTheme.color("danger-text"), problem(dialog).getForeground());
       assertFalse(dialog.dismissed());
       assertEquals("cells platform {}\n", read("platform.ae"));
 
@@ -150,6 +150,7 @@ class NewDesignFileDialogTest {
       var free = dialog("deck.ae", worker);
       worker.work().run();
       assertTrue(hint(free).getText().startsWith("Put a folder before the name"));
+      assertFalse(problem(free).isVisible());
       dialog("plots/", worker);
       dialog("", worker);
       assertTrue(worker.waiting.isEmpty());
@@ -159,6 +160,7 @@ class NewDesignFileDialogTest {
       field(retyped).setText("deck");
       worker.work().run();
       assertTrue(hint(retyped).getText().startsWith("Put a folder before the name"));
+      assertFalse(problem(retyped).isVisible());
       assertTrue(created.isEmpty());
     });
   }
@@ -187,8 +189,8 @@ class NewDesignFileDialogTest {
         field.setText(refusal.get(0));
         dialog.primaryButton().doClick();
         assertFalse(dialog.dismissed(), refusal.get(0));
-        assertEquals(refusal.get(1), hint(dialog).getText());
-        assertEquals(StudioTheme.color("danger-text"), hint(dialog).getForeground());
+        assertEquals(refusal.get(1), problem(dialog).getText());
+        assertEquals(StudioTheme.color("danger-text"), problem(dialog).getForeground());
         assertEquals(refusal.get(1), field.getAccessibleContext().getAccessibleDescription());
       }
       assertTrue(created.isEmpty());
@@ -234,7 +236,7 @@ class NewDesignFileDialogTest {
       blocked = "Wait for the agent to finish before creating a design file.";
       dialog.primaryButton().doClick();
       assertFalse(dialog.dismissed());
-      assertEquals(blocked, hint(dialog).getText());
+      assertEquals(blocked, problem(dialog).getText());
       assertTrue(created.isEmpty());
       assertEquals(List.of("site.ae"), siteFiles());
       blocked = null;
@@ -307,7 +309,7 @@ class NewDesignFileDialogTest {
     Files.writeString(root.resolve("example.ae"), "cells mine {}\n");
     SwingUtilities.invokeAndWait(worker.work());
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("example.ae already exists. Choose another name.", hint(dialog).getText());
+      assertEquals("example.ae already exists. Choose another name.", problem(dialog).getText());
       assertTrue(dialog.primaryButton().isEnabled());
       assertFalse(dialog.dismissed());
     });
@@ -358,7 +360,7 @@ class NewDesignFileDialogTest {
     SwingUtilities.invokeAndWait(() -> {
       blocked = "Wait for the agent to finish before creating a design file.";
       boundsRead.run();
-      assertEquals(blocked, hint(dialog).getText());
+      assertEquals(blocked, problem(dialog).getText());
       assertTrue(dialog.primaryButton().isEnabled());
     });
     assertTrue(worker.waiting.isEmpty());
@@ -396,7 +398,7 @@ class NewDesignFileDialogTest {
       dialog.primaryButton().doClick();
       worker.work().run();
       assertFalse(dialog.dismissed());
-      assertEquals("platform.ae already exists. Choose another name.", hint(dialog).getText());
+      assertEquals("platform.ae already exists. Choose another name.", problem(dialog).getText());
       assertTrue(dialog.primaryButton().isEnabled());
       assertTrue(field.isEditable());
       // A misspelt name is refused without the worker.
@@ -554,7 +556,7 @@ class NewDesignFileDialogTest {
       field(dialog).setText("platform");
       dialog.primaryButton().doClick();
       assertFalse(dialog.dismissed());
-      assertEquals("Studio couldn’t check the name. Try again.", hint(dialog).getText());
+      assertEquals("Studio couldn’t check the name. Try again.", problem(dialog).getText());
       assertTrue(dialog.primaryButton().isEnabled());
       assertTrue(field(dialog).isEditable());
       assertEquals(List.of("site.ae"), siteFiles());
@@ -574,9 +576,9 @@ class NewDesignFileDialogTest {
         field(refused).setText("data/roads/curve");
         refused.primaryButton().doClick();
         paint(refused, output.resolve("new-design-file-refused-" + theme.id() + ".png"));
-        var hint = hint(refused);
+        var said = problem(refused);
         assertTrue(
-            hint.getHeight() >= hint.getPreferredSize().height, "the whole reason is visible");
+            said.getHeight() >= said.getPreferredSize().height, "the whole reason is visible");
         assertTrue(created.isEmpty());
       });
     }
@@ -642,7 +644,7 @@ class NewDesignFileDialogTest {
       var named = move(null, null);
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
-      assertEquals(refusal, hint(named).getText());
+      assertEquals(refusal, problem(named).getText());
       assertTrue(named.primaryButton().isEnabled());
       assertTrue(field(named).isEditable());
 
@@ -666,7 +668,7 @@ class NewDesignFileDialogTest {
       var named = move(null, SOURCE_UNSAVED);
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
-      assertEquals(notSaved, hint(named).getText());
+      assertEquals(notSaved, problem(named).getText());
       assertFalse(named.primaryButton().isEnabled());
       assertEquals("Close", named.closeButton().getText());
       var existing = move(Path.of("platform.ae"), null);
@@ -703,7 +705,7 @@ class NewDesignFileDialogTest {
       dialog.primaryButton().doClick();
       assertFalse(dialog.dismissed());
       assertTrue(moves.isEmpty());
-      assertFalse(hint(dialog).getText().isEmpty());
+      assertFalse(problem(dialog).getText().isEmpty());
     });
   }
 
@@ -717,7 +719,7 @@ class NewDesignFileDialogTest {
       var checked = worker.work();
       blocked = "Finish the open review before creating a design file.";
       checked.run();
-      assertEquals(blocked, hint(dialog).getText());
+      assertEquals(blocked, problem(dialog).getText());
       assertTrue(dialog.primaryButton().isEnabled());
       assertTrue(moves.isEmpty());
     });
@@ -738,6 +740,43 @@ class NewDesignFileDialogTest {
         refusal = null;
       });
     }
+  }
+
+  /// A refusal is said under the buttons, so the button pressed again to retry stays where it was.
+  @Test
+  void aRefusalLeavesThePrimaryButtonWhereItWas() throws Exception {
+    Files.writeString(root.resolve("platform.ae"), "cells platform {}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var create = dialog("");
+      int before = primaryTop(create);
+      field(create).setText("platform");
+      create.primaryButton().doClick();
+      assertEquals(before, primaryTop(create), "New design file");
+      assertEquals(
+          "platform.ae already exists. Choose another name.",
+          field(create).getAccessibleContext().getAccessibleDescription());
+
+      refusal = "Studio couldn’t move the block. platform.ae already exists.";
+      var named = move(null, null);
+      before = primaryTop(named);
+      named.primaryButton().doClick();
+      assertEquals(before, primaryTop(named), "Move block to a new design file");
+      assertTrue(problem(named).isVisible());
+      assertEquals(
+          problem(named).getText(), field(named).getAccessibleContext().getAccessibleDescription());
+
+      var existing = move(Path.of("platform.ae"), BOTH_UNSAVED);
+      before = primaryTop(existing);
+      existing.primaryButton().doClick();
+      assertEquals(before, primaryTop(existing), "Move block to a design file");
+    });
+  }
+
+  private static int primaryTop(DialogScaffold scaffold) {
+    scaffold.setSize(scaffold.getPreferredSize());
+    layout(scaffold);
+    return SwingUtilities.convertPoint(scaffold.primaryButton(), 0, 0, scaffold).y;
   }
 
   private static void paint(DialogScaffold scaffold, Path file) {
@@ -777,7 +816,13 @@ class NewDesignFileDialogTest {
     return (JTextField) named(root, NewDesignFileDialog.FIELD);
   }
 
-  /// The line under the field, which holds the hint and then the reason a name was refused.
+  /// The line under the buttons that says why a name or a move was refused.
+  private static Prose problem(Container root) {
+    var said = named(root, NewDesignFileDialog.PROBLEM);
+    return (Prose) (said != null ? said : named(root, NewDesignFileDialog.MOVE_PROBLEM));
+  }
+
+  /// The line under the field, which explains how to name a file.
   private static Prose hint(Container root) {
     return ((org.assemblyengine.studio.ui.FormLayout.Form)
             javax.swing.SwingUtilities.getAncestorOfClass(

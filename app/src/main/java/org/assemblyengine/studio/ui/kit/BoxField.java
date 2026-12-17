@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.math.BigInteger;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import javax.swing.JLabel;
@@ -72,8 +73,12 @@ public final class BoxField extends StudioPanel {
     maximum = new CoordinateField(name + " Max", max.x(), max.y(), max.z());
     var rows = new StudioPanel(new GridLayout(2, 1, 0, StudioTheme.px("space-4")));
     rows.setOpaque(false);
-    rows.add(new FormRow("Min", minimum));
-    rows.add(new FormRow("Max", maximum));
+    var minimumRow = new FormRow("Min", minimum);
+    var maximumRow = new FormRow("Max", maximum);
+    // Min and Max differ in width, so the corners share one label column to start together.
+    FormRow.alignLabels(List.of(minimumRow, maximumRow));
+    rows.add(minimumRow);
+    rows.add(maximumRow);
     add(rows, BorderLayout.CENTER);
     message.setFont(StudioTheme.font("ui-small"));
     message.setIcon(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));

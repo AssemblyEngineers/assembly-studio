@@ -21,6 +21,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -211,7 +213,7 @@ class EnginePageTest {
       assertEquals("No engine yet.", text(page, "engineSettingsState"));
       assertEquals(
           "Choose the ae program of an installed engine.", text(page, "engineSettingsFix"));
-      assertTrue(named(page, "engineSettingsChoose", JButton.class).isEnabled());
+      assertTrue(Buttons.acts(named(page, "engineSettingsChoose", JButton.class)));
 
       choice.searching = true;
       choice.changed();
@@ -229,7 +231,7 @@ class EnginePageTest {
       var page = open(new Choice(null), context);
       assertTrue(text(page, "engineSettingsState").startsWith("This demo uses recorded"));
       var choose = named(page, "engineSettingsChoose", JButton.class);
-      assertFalse(choose.isEnabled());
+      BlockedButtons.assertInert(choose);
       assertEquals("The demo uses recorded replies and runs no engine.", choose.getToolTipText());
     });
   }
@@ -241,7 +243,7 @@ class EnginePageTest {
       context.unavailable = "Studio can’t save an engine choice without its settings folder.";
       var page = open(new Choice(null), context);
       var choose = named(page, "engineSettingsChoose", JButton.class);
-      assertFalse(choose.isEnabled());
+      BlockedButtons.assertInert(choose);
       assertEquals(context.unavailable, choose.getToolTipText());
     });
   }

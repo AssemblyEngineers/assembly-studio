@@ -35,6 +35,8 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,7 +82,7 @@ class PlanGenerationPanelTest {
         assertTrue(area(panel, "RunReason").getText().contains("world snapshot and block list"));
         assertTrue(area(panel, "SnapshotHint").isVisible());
         assertTrue(area(panel, "RegistryHint").isVisible());
-        assertFalse(button(panel, "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel, "Run"));
         var fetch = (JButton) find(panel, "planGenerationRemedy");
         assertEquals("Fetch world…", fetch.getText());
         assertTrue(fetch.isVisible() && fetch.isEnabled());
@@ -121,21 +123,21 @@ class PlanGenerationPanelTest {
               () -> {}));
       var p = panel.get();
       setEngine(p, executable);
-      assertFalse(button(p, "Run").isEnabled());
+      BlockedButtons.assertInert(button(p, "Run"));
       field(p, "Snapshot").setText("sha256:abc123");
       field(p, "Registry").setText("def456");
-      assertTrue(button(p, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(p, "Run")));
       for (String invalid : List.of("ABC", "sha256:", "abc ", "g")) {
         field(p, "Snapshot").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled(), invalid);
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Snapshot").setText("sha256:abc123");
       for (String invalid : List.of("0", "01", "-1", "2000001", "1.5")) {
         field(p, "Stage").setText(invalid);
-        assertFalse(button(p, "Run").isEnabled(), invalid);
+        BlockedButtons.assertInert(button(p, "Run"));
       }
       field(p, "Stage").setText("42");
-      assertTrue(button(p, "Run").isEnabled());
+      assertTrue(Buttons.acts(button(p, "Run")));
       assertEquals(0, created.get());
       button(p, "Run").doClick();
     });
@@ -157,7 +159,7 @@ class PlanGenerationPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
     } finally {
       release.countDown();
@@ -251,14 +253,14 @@ class PlanGenerationPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
           assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "Run"));
       });
       release.countDown();
       awaitPlanResult(panel.get(), "captured stderr");
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
           assertTrue(field(panel.get(), name).isEnabled(), name);
-        assertTrue(button(panel.get(), "Run").isEnabled());
+        assertTrue(Buttons.acts(button(panel.get(), "Run")));
         var details = resultDetails(panel.get());
         assertTrue(details.isVisible(), "Completed output has a Details control");
         assertFalse(details.content().isVisible(), "Output stays collapsed by default");
@@ -317,7 +319,7 @@ class PlanGenerationPanelTest {
       assertTrue(result.contains("This site stays blocked in this Studio session."));
       assertTrue(result.contains("Check and stop it"));
       assertTrue(result.contains("terminal event"));
-      assertFalse(button(panel.get(), "Run").isEnabled());
+      BlockedButtons.assertInert(button(panel.get(), "Run"));
       assertTrue(result.startsWith("The command may still be running"));
       panel.get().close();
     });
@@ -333,7 +335,7 @@ class PlanGenerationPanelTest {
         assertTrue(result.contains("The command may still be running"));
         assertTrue(result.contains("This site stays blocked in this Studio session."));
         assertTrue(result.contains("terminal event"));
-        assertFalse(button(reopened.get(), "Run").isEnabled());
+        BlockedButtons.assertInert(button(reopened.get(), "Run"));
         assertTrue(result.startsWith("The command may still be running"));
         StudioTheme.refreshTree(reopened.get());
         settle(reopened.get());
@@ -366,7 +368,7 @@ class PlanGenerationPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
           assertFalse(field(panel, name).isEnabled(), name);
-        assertFalse(button(panel, "Run").isEnabled());
+        BlockedButtons.assertInert(button(panel, "Run"));
         panel.close();
       });
       assertFalse(command.cancelOnEdt.get());
@@ -421,7 +423,7 @@ class PlanGenerationPanelTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(area(observing, "Result").getText().contains("Running."));
-        assertFalse(button(observing, "Run").isEnabled());
+        BlockedButtons.assertInert(button(observing, "Run"));
         assertFalse(button(observing, "ChooseEngine").isEnabled());
       });
       // Publication to the open observer is later than the worker returning its report.

@@ -17,6 +17,7 @@ import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -115,7 +116,7 @@ class JobResultScreenshotTest {
       collectButtons(pane, buttons);
       var accept =
           buttons.stream().filter(b -> "reviewSolveAccept".equals(b.getName())).findFirst();
-      Assertions.assertFalse(accept.orElseThrow().isEnabled());
+      BlockedButtons.assertInert(accept.orElseThrow());
     });
   }
 

@@ -44,6 +44,8 @@ import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -122,7 +124,7 @@ class EmptyAgentReviewTest {
       assertNull(view.unavailableReason(FINISH));
       var close = closeButton();
       assertEquals("Close unchanged review", close.getText());
-      assertTrue(close.isVisible() && close.isEnabled() && close.isFocusable());
+      assertTrue(close.isVisible() && Buttons.acts(close) && close.isFocusable());
     });
     ReviewScreenshotTest.shootEveryTheme(
         "review-no-saved-changes", review.pane(), new Dimension(420, 740));
@@ -740,7 +742,7 @@ class EmptyAgentReviewTest {
         "the comparison failure");
     SwingUtilities.invokeAndWait(() -> {
       assertNotNull(view.unavailableReason(FINISH));
-      assertFalse(closeButton().isEnabled());
+      BlockedButtons.assertInert(closeButton());
     });
     assertTrue(review.proposal().isOpen());
 

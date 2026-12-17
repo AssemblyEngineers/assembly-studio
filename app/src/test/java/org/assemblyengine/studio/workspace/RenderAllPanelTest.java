@@ -44,6 +44,8 @@ import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
@@ -218,13 +220,13 @@ class RenderAllPanelTest {
       assertTrue(entered.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
         field(panel.get(), "renderAllPlan").setText("p-aaaaaaaaaaaaaaaa");
-        assertFalse(button(panel.get(), "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "renderAllRun"));
         panel.get().close();
       });
       release.countDown();
       SwingUtilities.invokeAndWait(() -> {});
       SwingUtilities.invokeAndWait(
-          () -> assertFalse(button(panel.get(), "renderAllRun").isEnabled()));
+          () -> assertFalse(Buttons.acts(button(panel.get(), "renderAllRun"))));
     } finally {
       release.countDown();
       SwingUtilities.invokeAndWait(() -> panel.get().close());
@@ -247,10 +249,10 @@ class RenderAllPanelTest {
       button(panel.get(), "renderAllLoad").doClick();
     });
     try {
-      await(() -> button(panel.get(), "renderAllRun").isEnabled());
+      await(() -> Buttons.acts(button(panel.get(), "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         field(panel.get(), "renderAllPlan").setText("p-aaaaaaaaaaaaaaaa");
-        assertFalse(button(panel.get(), "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "renderAllRun"));
         var preview = find(panel.get(), "renderAllPreview");
         assertFalse(SwingUtilities.getAncestorOfClass(CommandBlock.class, preview).isVisible());
       });
@@ -301,11 +303,11 @@ class RenderAllPanelTest {
       release.countDown();
       await(() -> button(panel.get(), "renderAllLoad").isEnabled());
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(button(panel.get(), "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "renderAllRun"));
         button(panel.get(), "renderAllLoad").doClick();
       });
       await(() -> {
-        if (!button(panel.get(), "renderAllRun").isEnabled()) return false;
+        if (!Buttons.acts(button(panel.get(), "renderAllRun"))) return false;
         String preview = ((JTextArea) find(panel.get(), "renderAllPreview")).getText();
         return preview.contains(newer)
             && preview.contains("custom")
@@ -361,10 +363,10 @@ class RenderAllPanelTest {
               .getText()
               .contains("More than 64"));
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(button(panel.get(), "renderAllRun").isEnabled());
+        BlockedButtons.assertInert(button(panel.get(), "renderAllRun"));
         button(panel.get(), "renderAllLoad").doClick();
       });
-      await(() -> button(panel.get(), "renderAllRun").isEnabled());
+      await(() -> Buttons.acts(button(panel.get(), "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> button(panel.get(), "renderAllRun").doClick());
       await(() ->
           !owner.history(site, "renderAll").isEmpty()
@@ -539,7 +541,7 @@ class RenderAllPanelTest {
       button(panel.get(), "renderAllLoad").doClick(0);
     });
     try {
-      await(() -> button(panel.get(), "renderAllRun").isEnabled());
+      await(() -> Buttons.acts(button(panel.get(), "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> button(panel.get(), "renderAllRun").doClick(0));
       assertTrue(entered.await(5, TimeUnit.SECONDS));
       var entry = owner.history(site, "renderAll").getFirst();

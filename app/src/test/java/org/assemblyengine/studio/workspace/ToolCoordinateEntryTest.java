@@ -35,6 +35,8 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
@@ -244,7 +246,7 @@ class ToolCoordinateEntryTest {
     assertSame(view.view3dPane().sliceView(), focus.getFocusOwner());
     assertEquals(new Point(9, -59, 9), view.toolsForTest().session().drawing().getLast());
     assertNull(view.unavailableReason("tools.commit"));
-    assertTrue(button(prompt, "Add area").isEnabled());
+    assertTrue(Buttons.acts(button(prompt, "Add area")));
   }
 
   private static void click(Component component, int x, int y) {
@@ -266,7 +268,7 @@ class ToolCoordinateEntryTest {
     assertTrue(submitBounds.width >= submit.getPreferredSize().width, "submit label fits");
     assertTrue(fieldBounds.x + fieldBounds.width <= submitBounds.x, "entry row separates controls");
     assertTrue(submit.isEnabled());
-    assertFalse(button(prompt, "Add area").isEnabled());
+    BlockedButtons.assertInert(button(prompt, "Add area"));
     for (var label : List.of("Back", "Cancel", "Add area"))
       assertFalse(visibleBounds(prompt, button(prompt, label)).intersects(fieldBounds), label);
     for (var text : List.of("First corner", "Click a corner or type X, Y, and Z.")) {

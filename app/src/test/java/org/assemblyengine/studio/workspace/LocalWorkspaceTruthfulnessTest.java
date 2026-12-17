@@ -22,6 +22,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,8 +60,8 @@ class LocalWorkspaceTruthfulnessTest {
     assertFalse(button(toolbar, "workspaceRender").isVisible());
     assertFalse(button(toolbar, "workspaceApply").isVisible());
     assertNull(find(toolbar, javax.swing.JLabel.class, "workspaceGuidance"));
-    assertFalse(button((Container) components.get()[1], "agentSend").isEnabled());
-    assertFalse(button((Container) components.get()[1], "agentCancel").isEnabled());
+    BlockedButtons.assertInert(button((Container) components.get()[1], "agentSend"));
+    BlockedButtons.assertInert(button((Container) components.get()[1], "agentCancel"));
     assertNull(find((Container) components.get()[1], JButton.class, "agentCloseSession"));
     assertFalse(text(toolbar).contains("sandbox-1"));
     assertFalse(text((Container) components.get()[1]).contains("east_approach"));

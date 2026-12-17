@@ -179,7 +179,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
             && active == null
             && !preparing
             && engines.current().isPresent()
-            && !start.isEnabled()
+            && !Buttons.acts(start)
             && (serverInputs == null || !serverInputs.blocked());
     offeredRemedy =
         available ? CommandRemedy.forBlockedCommand(operation, choices, owner.blocked(site)) : null;
@@ -709,8 +709,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   private void setStartReason(String reason) {
-    start.setEnabled(reason == null);
-    start.setToolTipText(reason);
+    Buttons.block(start, reason);
     startReason.setText(reason == null ? "" : reason);
     startReason.setVisible(reason != null && failureShown == null);
   }

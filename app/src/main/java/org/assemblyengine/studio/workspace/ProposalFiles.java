@@ -673,8 +673,7 @@ final class ProposalFiles extends StudioPanel {
     elsewhere.setText(elsewhereText(stoppingElsewhere));
     elsewhereRow.setVisible(stoppingElsewhere > 0);
     var why = Availability.of(actions, "view.findings").reason();
-    showAll.setEnabled(why == null);
-    showAll.setToolTipText(why);
+    Buttons.block(showAll, why);
     findingSection.setVisible(held || !findings.isEmpty() || stoppingElsewhere > 0);
     long stopping = findings.stream().filter(Finding::isError).count();
     // Keep is the pane's main action only once a current check has found nothing that stops a
@@ -912,14 +911,11 @@ final class ProposalFiles extends StudioPanel {
     var row = selectedRow();
     for (var button : List.of(accept, reject)) {
       var why = unavailableReason(button);
-      button.setEnabled(why == null);
+      Buttons.block(button, why);
       describeFileAction(button, row, why);
     }
     for (var b : List.of(acceptAll, rejectAll, openConflict, closeUnchanged)) {
-      var why = unavailableReason(b);
-      b.setEnabled(why == null);
-      b.setToolTipText(why);
-      b.getAccessibleContext().setAccessibleDescription(why);
+      Buttons.block(b, unavailableReason(b));
     }
     showDecisionBlocked();
     refreshFileActions(row);
@@ -966,7 +962,7 @@ final class ProposalFiles extends StudioPanel {
   private void refreshKeepAction(JButton button, Review.FileDiff row, boolean applies) {
     var why = unavailableReason(button);
     if (why != null || !applies) Buttons.cancelPress(button);
-    button.setEnabled(applies && why == null);
+    Buttons.block(button, why);
     button.setVisible(applies && (why == null || button == undoKeep));
     describeFileAction(button, row, why);
   }

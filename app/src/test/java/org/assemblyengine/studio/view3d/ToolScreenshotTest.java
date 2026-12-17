@@ -33,6 +33,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -1004,7 +1006,7 @@ class ToolScreenshotTest {
     pick(pane, 7, 7, true);
     layoutAll(pane);
     var finish = button(prompt(pane), "Add pad");
-    assertFalse(finish.isEnabled());
+    BlockedButtons.assertInert(finish);
     assertTrue(finish.getToolTipText().contains("No ground is loaded"));
     assertVisibleInstruction(prompt(pane), GROUND_INSTRUCTION);
     pick(pane, 7, 7, false);
@@ -1152,9 +1154,9 @@ class ToolScreenshotTest {
               component, component.getWidth() / 2, component.getHeight() / 2, prompt);
       assertEquals(component, SwingUtilities.getDeepestComponentAt(prompt, at.x, at.y));
     }
-    assertEquals(canFinish, finish.isEnabled());
-    assertEquals(canBack, back.isEnabled());
-    assertTrue(cancel.isEnabled());
+    assertEquals(canFinish, Buttons.acts(finish));
+    assertEquals(canBack, Buttons.acts(back));
+    assertTrue(Buttons.acts(cancel));
   }
 
   private static void click(java.awt.Container prompt, String label) {

@@ -47,6 +47,8 @@ import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -198,7 +200,7 @@ class CommandSelectionTest {
     var panel = onEdt(() -> openCheck(selection, owner, calls, launched));
     try {
       var run = onEdt(() -> button(panel, "checkEvidenceRun"));
-      assertTrue(onEdt(run::isEnabled));
+      assertTrue(onEdt(() -> Buttons.acts(run)));
       replaceReceipt(RECEIPT);
       SwingUtilities.invokeAndWait(() -> {
         panel.refreshDefaults(defaults);
@@ -240,7 +242,7 @@ class CommandSelectionTest {
       Files.writeString(record, rolledBack(record));
       SwingUtilities.invokeAndWait(() -> {
         var run = button(panel, "checkEvidenceRun");
-        assertTrue(run.isEnabled(), "The picker still shows the original reading");
+        assertTrue(Buttons.acts(run), "The picker still shows the original reading");
         run.doClick(0);
       });
       var entry = owner.history(site, "checkEvidence").getFirst();
@@ -426,7 +428,7 @@ class CommandSelectionTest {
   private static void assertRenderRefused(RenderAllPanel panel) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var discovery = named(panel, "renderAllDiscovery", JTextComponent.class).getText();
-      assertFalse(button(panel, "renderAllRun").isEnabled(), discovery);
+      BlockedButtons.assertInert(button(panel, "renderAllRun"));
       assertTrue(discovery.contains("plan changed"), discovery);
     });
   }

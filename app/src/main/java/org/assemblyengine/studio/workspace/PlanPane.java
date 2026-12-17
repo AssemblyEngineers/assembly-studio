@@ -259,9 +259,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showPlanCreation();
     historyActions.setVisible(records.isVisible());
     var reason = actions == null ? null : actions.unavailableReason("plan.compare");
-    compare.setEnabled(reason == null);
-    compare.setToolTipText(reason);
-    compare.getAccessibleContext().setAccessibleDescription(reason);
+    Buttons.block(compare, reason);
   }
 
   PlanLead planLead() {
@@ -663,8 +661,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
 
   private void updateActions() {
     var evidence = evidence(selectedPlan);
-    availability(render, renderRequested, evidence.renderReason(renderReason));
-    renders.setRetryUnavailable(render.isEnabled() ? null : render.getToolTipText());
+    renders.setRetryUnavailable(
+        availability(render, renderRequested, evidence.renderReason(renderReason)));
     var decision =
         decision(selectedPlan, version(selectedPlan), evidence).withCommandReason(applyReason);
     String reason = decision.reason();
@@ -765,20 +763,21 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         .reason();
   }
 
-  private void availability(JButton button, Consumer<String> callback, String reason) {
+  /// Blocks `button` for why it cannot open its command now, and returns that reason.
+  private String availability(JButton button, Consumer<String> callback, String reason) {
     String unavailable =
         closed
             ? "This plan pane is closed."
             : selectedPlan == null || receiptShowing
                 ? "Select a plan first."
                 : reason != null ? reason : callback == null ? "The command is unavailable." : null;
-    button.setEnabled(unavailable == null);
-    button.setToolTipText(
-        unavailable == null ? "Open command confirmation for " + selectedPlan : unavailable);
+    Buttons.block(button, unavailable);
+    if (unavailable == null) button.setToolTipText("Open command confirmation for " + selectedPlan);
+    return unavailable;
   }
 
   private void renderDisplayedPlan() {
-    if (!closed && !receiptShowing && selectedPlan != null && render.isEnabled())
+    if (!closed && !receiptShowing && selectedPlan != null && Buttons.acts(render))
       renderRequested.accept(selectedPlan);
   }
 

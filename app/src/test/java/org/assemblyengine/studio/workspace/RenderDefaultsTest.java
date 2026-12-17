@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -37,6 +36,8 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,7 +114,7 @@ class RenderDefaultsTest {
     var panel = new AtomicReference<RenderAllPanel>();
     SwingUtilities.invokeAndWait(() -> panel.set(panel(archive)));
     try {
-      await(() -> ((JButton) find(panel.get(), "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel.get(), "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
         assertEquals(PLAN, ((JTextField) find(p, "renderAllPlan")).getText());
@@ -139,7 +140,7 @@ class RenderDefaultsTest {
     var panel = new AtomicReference<RenderAllPanel>();
     SwingUtilities.invokeAndWait(() -> panel.set(panel(archive)));
     try {
-      await(() -> ((JButton) find(panel.get(), "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel.get(), "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
         @SuppressWarnings("unchecked")
@@ -183,11 +184,11 @@ class RenderDefaultsTest {
       SwingUtilities.invokeAndWait(() -> {
         var choose = (JButton) find(panel, "renderAllAssetsChoose");
         var run = (JButton) find(panel, "renderAllRun");
-        assertFalse(run.isEnabled());
+        BlockedButtons.assertInert(run);
         assertTrue(choose.isVisible() && choose.isEnabled());
         choose.doClick(0);
       });
-      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel, "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         assertArchiveCommand(panel, first);
         panel.refreshDefaults(later);
@@ -196,7 +197,7 @@ class RenderDefaultsTest {
         assertArchiveCommand(panel, first);
         choose.doClick(0);
       });
-      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel, "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> assertArchiveCommand(panel, second));
       assertEquals(Optional.of(second), initial.files().archives().read());
       assertEquals(3, folders.size());
@@ -227,7 +228,7 @@ class RenderDefaultsTest {
     try {
       await(() ->
           find(panel, "renderAllRetryArchiveSave") != null
-              && ((JButton) find(panel, "renderAllRun")).isEnabled());
+              && Buttons.acts((JButton) find(panel, "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> assertArchiveCommand(panel, archive));
       assertTrue(store.read().isEmpty());
 
@@ -279,7 +280,7 @@ class RenderDefaultsTest {
         });
     var panel = owners.panel();
     try {
-      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel, "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         assertArchiveCommand(panel, currentArchive);
         ((JComboBox<?>) find(panel, "renderAllPlanPicker")).setSelectedItem(oldPlan);
@@ -287,13 +288,13 @@ class RenderDefaultsTest {
       await(() ->
           ((Prose) find(panel, "renderAllArchiveHint")).getText().contains("saved plan uses 1.19"));
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(((JButton) find(panel, "renderAllRun")).isEnabled());
+        BlockedButtons.assertInert((JButton) find(panel, "renderAllRun"));
         assertEquals(
             currentArchive.toString(),
             ((JLabel) find(panel, "renderAllAssetsDisplay")).getToolTipText());
         ((JButton) find(panel, "renderAllAssetsChoose")).doClick(0);
       });
-      await(() -> ((JButton) find(panel, "renderAllRun")).isEnabled());
+      await(() -> Buttons.acts((JButton) find(panel, "renderAllRun")));
       SwingUtilities.invokeAndWait(() -> {
         var reviewed = panel.invocations().getFirst().arguments();
         assertEquals(oldPlan, reviewed.get(2));
@@ -308,7 +309,7 @@ class RenderDefaultsTest {
               .getText()
               .contains("saved plan uses 1.20.1"));
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(((JButton) find(panel, "renderAllRun")).isEnabled());
+        BlockedButtons.assertInert((JButton) find(panel, "renderAllRun"));
         assertEquals(
             oldArchive.toString(),
             ((JLabel) find(panel, "renderAllAssetsDisplay")).getToolTipText());
@@ -349,7 +350,7 @@ class RenderDefaultsTest {
     assertEquals(archive.getFileName().toString(), display.getText());
     assertEquals(archive.toString(), display.getToolTipText());
     assertEquals("Asset archive: " + archive, display.getAccessibleContext().getAccessibleName());
-    assertTrue(((JButton) find(panel, "renderAllRun")).isEnabled());
+    assertTrue(Buttons.acts((JButton) find(panel, "renderAllRun")));
     assertEquals(expected(VIEWS.getFirst(), archive.toString(), "change"), preview.getText());
     assertEquals(archive.toString(), panel.invocations().getFirst().arguments().get(4));
   }

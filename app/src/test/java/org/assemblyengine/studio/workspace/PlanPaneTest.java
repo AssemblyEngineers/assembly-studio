@@ -51,6 +51,8 @@ import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.view3d.TestScene;
@@ -219,12 +221,12 @@ class PlanPaneTest {
         assertEquals(PLAN, requested.get());
         requested.set(null);
         pane.showReceipt(new ReceiptSummary(id -> {}, id -> {}, id -> {}));
-        assertFalse(((JButton) find(pane, "renderPlan")).isEnabled());
+        BlockedButtons.assertInert((JButton) find(pane, "renderPlan"));
         ((JButton) find(pane, "renderPlan")).doClick();
         assertNull(requested.get());
         pane.clearPlan();
         assertNull(pane.selectedPlanId());
-        assertFalse(((JButton) find(pane, "renderPlan")).isEnabled());
+        BlockedButtons.assertInert((JButton) find(pane, "renderPlan"));
         assertThrows(IllegalArgumentException.class, () -> pane.showPlan("p-0000", inspected()));
         var other =
             new PlanInspection.Result(
@@ -331,7 +333,7 @@ class PlanPaneTest {
     assertEquals(PLAN, applied.get());
     pane.setActionAvailability("Choose assets first.", "Plan has changed.");
     for (String name : List.of("renderPlan", "applyPlan")) {
-      assertFalse(((JButton) find(pane, name)).isEnabled());
+      BlockedButtons.assertInert((JButton) find(pane, name));
       assertNotNull(((JButton) find(pane, name)).getToolTipText());
     }
     assertNull(find(pane, "renderSelectedPlan"), "The action row has the only Render button");
@@ -339,7 +341,7 @@ class PlanPaneTest {
     assertEquals("Material", tabs(pane).getTitleAt(tabs(pane).getSelectedIndex()));
     pane.clearPlan();
     for (String name : List.of("renderPlan", "applyPlan"))
-      assertFalse(((JButton) find(pane, name)).isEnabled());
+      BlockedButtons.assertInert((JButton) find(pane, name));
   }
 
   private static JTabbedPane tabs(Container root) {
@@ -583,7 +585,7 @@ class PlanPaneTest {
       edt(() -> pane.showPlan(PLAN, inspected())).get(5, TimeUnit.SECONDS);
       edt(() -> {
         var apply = (JButton) find(pane, "applyPlan");
-        assertFalse(apply.isEnabled());
+        BlockedButtons.assertInert(apply);
         assertTrue(apply.getToolTipText().contains("no cells"));
         apply.doClick();
         assertTrue(planRecordDescription(pane).contains("No cells"));
@@ -642,7 +644,7 @@ class PlanPaneTest {
       edt(() -> {
         var apply = (JButton) find(pane, "applyPlan");
         var reason = (JTextArea) find(pane, "selectedPlanApplyReason");
-        assertFalse(apply.isEnabled());
+        BlockedButtons.assertInert(apply);
         assertEquals(
             "Apply r-1 wrote this plan to the world. Roll back to undo it, or create a new plan"
                 + " for the next change.",
@@ -660,7 +662,7 @@ class PlanPaneTest {
         pane.updateMetadata(
             new PlanPane.Metadata(
                 "Confirmed", PlanPane.ApplyReceipt.ROLLED_BACK, "Matches the design."));
-        assertTrue(apply.isEnabled());
+        assertTrue(Buttons.acts(apply));
         assertNull(pane.applyReason(PLAN, null));
         assertFalse(next.getParent().isVisible());
         apply.doClick();
@@ -670,7 +672,7 @@ class PlanPaneTest {
             "An earlier Apply stopped partway: 1 of 2 stages are applied on sandbox. Apply"
                 + " sends the rest.";
         pane.stoppedPartway(id -> id.equals(PLAN) ? partway : null);
-        assertTrue(apply.isEnabled());
+        assertTrue(Buttons.acts(apply));
         assertEquals(partway, reason.getText());
         assertTrue(reason.isVisible());
         return null;
@@ -778,8 +780,8 @@ class PlanPaneTest {
     var reason = (JTextArea) find(pane, "selectedPlanApplyReason");
     assertEquals(PlanEvidence.IN_WORLD, reason.getText());
     assertTrue(reason.isVisible());
-    assertFalse(((JButton) find(pane, "applyPlan")).isEnabled());
-    assertFalse(((JButton) find(pane, "renderPlan")).isEnabled());
+    BlockedButtons.assertInert((JButton) find(pane, "applyPlan"));
+    BlockedButtons.assertInert((JButton) find(pane, "renderPlan"));
     assertFalse(find(pane, "selectedPlanNext").getParent().isVisible(), "nothing to do next");
     assertTrue(planRecordDescription(pane).contains(PlanList.IN_WORLD));
   }
@@ -792,7 +794,7 @@ class PlanPaneTest {
             + " holds now.",
         reason);
     assertFalse(reason.contains("already in the world"));
-    assertFalse(((JButton) find(pane, "applyPlan")).isEnabled());
+    BlockedButtons.assertInert((JButton) find(pane, "applyPlan"));
     var next = (JButton) find(pane, "selectedPlanNext");
     assertEquals("Fetch world…", next.getText());
     assertTrue(next.getParent().isVisible());
@@ -810,7 +812,7 @@ class PlanPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           PlanEvents.RENAMED, ((JTextArea) find(pane, "selectedPlanApplyReason")).getText());
-      assertTrue(((JButton) find(pane, "applyPlan")).isEnabled());
+      assertTrue(Buttons.acts((JButton) find(pane, "applyPlan")));
       assertNull(pane.applyReason(PLAN, null));
       assertFalse(find(pane, "selectedPlanNext").getParent().isVisible());
     });
@@ -1227,7 +1229,7 @@ class PlanPaneTest {
     for (Component component = line; component != pane; component = component.getParent())
       assertTrue(component.isVisible(), "the sentence is hidden by " + component);
     assertEquals("Rolled back", ((JLabel) find(pane, "selectedPlanState")).getText());
-    assertTrue(((JButton) find(pane, "applyPlan")).isEnabled());
+    assertTrue(Buttons.acts((JButton) find(pane, "applyPlan")));
   }
 
   private static void assertDesignDifferenceTakesPriority(

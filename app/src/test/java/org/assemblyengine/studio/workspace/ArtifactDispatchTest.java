@@ -50,6 +50,7 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -355,7 +356,7 @@ class ArtifactDispatchTest {
           () -> ReceiptEligibility.CHECK_ROLLBACK.equals(check.getToolTipText()),
           "the receipt summary's Check refusal");
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(check.isEnabled());
+        BlockedButtons.assertInert(check);
         assertEquals(check.getToolTipText(), view.unavailableReason("server.check"));
         view.run("server.check");
       });

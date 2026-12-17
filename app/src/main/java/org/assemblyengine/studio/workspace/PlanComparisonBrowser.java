@@ -369,9 +369,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     for (var button : java.util.List.of(swap, render, apply)) {
       String reason = unavailable(button.getActionCommand());
       button.setVisible(backend != null);
-      button.setEnabled(reason == null);
-      button.setToolTipText(reason);
-      button.getAccessibleContext().setAccessibleDescription(reason);
+      Buttons.block(button, reason);
     }
   }
 

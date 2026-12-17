@@ -30,6 +30,8 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,9 +81,9 @@ class FormatCheckPanelTest {
               onChange(() -> {
                 if (result(panel).getText().contains("raw stderr")) published.countDown();
               }));
-      assertFalse(button(panel, "formatCheckRun").isEnabled());
+      BlockedButtons.assertInert(button(panel, "formatCheckRun"));
       setEngine(panel, executable);
-      assertTrue(button(panel, "formatCheckRun").isEnabled());
+      assertTrue(Buttons.acts(button(panel, "formatCheckRun")));
       assertEquals(0, runsCreated.get(), "choosing an engine must not execute the command");
     });
 
@@ -98,7 +100,7 @@ class FormatCheckPanelTest {
       SwingUtilities.invokeAndWait(edtResponsive::countDown);
       assertTrue(edtResponsive.await(1, TimeUnit.SECONDS), "the check must not block the EDT");
       SwingUtilities.invokeAndWait(() -> {
-        assertFalse(button(panelRef.get(), "formatCheckRun").isEnabled());
+        BlockedButtons.assertInert(button(panelRef.get(), "formatCheckRun"));
         assertFalse(button(panelRef.get(), "formatCheckChooseEngine").isEnabled());
       });
 
@@ -109,7 +111,7 @@ class FormatCheckPanelTest {
         assertTrue(text.contains("Finished: 1 file"));
         assertTrue(text.contains("raw stdout"));
         assertTrue(text.contains("raw stderr"));
-        assertTrue(button(panelRef.get(), "formatCheckRun").isEnabled());
+        assertTrue(Buttons.acts(button(panelRef.get(), "formatCheckRun")));
       });
     } finally {
       release.countDown();
@@ -153,7 +155,7 @@ class FormatCheckPanelTest {
       assertTrue(cancellationRequested.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(1, cancelled.get());
-        assertFalse(button(panelRef.get(), "formatCheckRun").isEnabled());
+        BlockedButtons.assertInert(button(panelRef.get(), "formatCheckRun"));
         assertFalse(button(panelRef.get(), "formatCheckChooseEngine").isEnabled());
         assertFalse(button(panelRef.get(), "formatCheckCancel").isEnabled());
         assertTrue(
@@ -173,7 +175,7 @@ class FormatCheckPanelTest {
       release.countDown();
       assertTrue(unlocked.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(
-          () -> assertTrue(button(panelRef.get(), "formatCheckRun").isEnabled()));
+          () -> assertTrue(Buttons.acts(button(panelRef.get(), "formatCheckRun"))));
     } finally {
       release.countDown();
       SwingUtilities.invokeAndWait(() -> panelRef.get().close());
@@ -514,7 +516,7 @@ class FormatCheckPanelTest {
         assertEquals(CommandConfirmation.commands(List.of(expected)), preview.getText());
         assertTrue(details.endsWith(expected.preview()));
         assertTrue(preview.getParent().getHeight() > 0);
-        assertTrue(button(panel.get(), "formatCheckRun").isEnabled());
+        assertTrue(Buttons.acts(button(panel.get(), "formatCheckRun")));
         paint(panel.get(), "format-check-engine-" + theme.id());
         panel.get().close();
       });

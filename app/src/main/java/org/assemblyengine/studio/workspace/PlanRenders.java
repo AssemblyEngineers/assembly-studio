@@ -150,9 +150,7 @@ final class PlanRenders extends StudioPanel {
 
   private void updateRenderAvailability(JButton button, boolean viewRunning) {
     var reason = viewRunning ? "This render is already running." : renderUnavailable;
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason);
-    button.getAccessibleContext().setAccessibleDescription(reason);
+    Buttons.block(button, reason);
   }
 
   void clear() {

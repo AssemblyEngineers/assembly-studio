@@ -23,6 +23,7 @@ import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
@@ -163,7 +164,7 @@ class RealNewDesignFileTest {
   private DialogScaffold submitExistingMove(
       WorkspaceView view, String warning, Runnable beforeClick) throws Exception {
     awaitState(
-        () -> moveAction(view) != null && moveAction(view).isEnabled(),
+        () -> moveAction(view) != null && Buttons.acts(moveAction(view)),
         "the preview's Move block action",
         20);
     return onEdt(() -> {
@@ -220,7 +221,7 @@ class RealNewDesignFileTest {
 
   private void moveBlockFromFinding(WorkspaceView view) throws Exception {
     awaitState(
-        () -> moveAction(view) != null && moveAction(view).isEnabled(),
+        () -> moveAction(view) != null && Buttons.acts(moveAction(view)),
         "the preview's Move block action",
         20);
     SwingUtilities.invokeAndWait(() -> {

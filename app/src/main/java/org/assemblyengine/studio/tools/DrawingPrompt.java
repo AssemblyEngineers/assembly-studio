@@ -484,13 +484,11 @@ public final class DrawingPrompt extends StudioPanel {
     String unavailable = unavailableReason(id, reason);
     button.putClientProperty("studio.unavailableReason", unavailable);
     button.setFocusable(true);
-    button.setEnabled(unavailable == null);
+    Buttons.block(button, unavailable);
     button.putClientProperty(
         FlatClientProperties.STYLE_CLASS,
         button != finish ? null : unavailable == null ? "primary" : "secondary");
-    StudioTheme.fg(
-        button,
-        unavailable != null ? "text-disabled" : button == finish ? "on-accent" : "text-primary");
+    StudioTheme.fg(button, unavailable == null && button == finish ? "on-accent" : "text-primary");
     button.setToolTipText(
         button.getText() + " (" + key + ")" + (unavailable == null ? "" : ". " + unavailable));
     button.getAccessibleContext().setAccessibleDescription(button.getToolTipText());

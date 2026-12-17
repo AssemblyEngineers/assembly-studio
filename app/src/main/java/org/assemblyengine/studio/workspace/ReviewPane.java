@@ -1517,20 +1517,16 @@ final class ReviewPane extends ToolWindow {
     emptyNext.setEnabled(emptyReason == null);
     if (showingAgent() && resumeBar.isVisible()) {
       var reason = Availability.of(context, REVIEW_FILES).reason();
-      resumeComparison.setEnabled(reason == null);
-      resumeComparison.setToolTipText(reason);
-      resumeComparison.getAccessibleContext().setAccessibleDescription(reason);
+      Buttons.block(resumeComparison, reason);
     }
     if (storeReview.isVisible()) {
       var why = Availability.of(context, acceptStore.getActionCommand()).reason();
-      acceptStore.setEnabled(why == null);
-      acceptStore.setToolTipText(why);
+      Buttons.block(acceptStore, why);
       var notice = showingSet ? host.setAcceptNotice() : null;
       acceptBlocked.setText(notice == null ? "" : notice);
       acceptBlocked.setVisible(notice != null);
       why = Availability.of(context, REJECT).reason();
-      declineStore.setEnabled(why == null);
-      declineStore.setToolTipText(why);
+      Buttons.block(declineStore, why);
       why = Availability.of(context, ProposalController.TOGGLE_PREVIEW).reason();
       previewBefore.setEnabled(solveSide != null && why == null);
       previewProposed.setEnabled(solveSide != null && why == null);
@@ -1541,9 +1537,7 @@ final class ReviewPane extends ToolWindow {
       var id = host.solveAction();
       var why = id == null ? host.solveUnavailableReason() : Availability.of(context, id).reason();
       solveAgain.putClientProperty("studio.actionId", id);
-      solveAgain.setEnabled(why == null);
-      solveAgain.setToolTipText(why);
-      solveAgain.getAccessibleContext().setAccessibleDescription(why);
+      Buttons.block(solveAgain, why);
       solveAgainReason.setText(why == null ? "" : why);
       solveAgainReason.setVisible(why != null);
     }
@@ -1551,10 +1545,9 @@ final class ReviewPane extends ToolWindow {
     for (var entry : buttons.entrySet()) {
       var reason = Availability.of(context, entry.getKey()).reason();
       var button = entry.getValue();
-      button.setEnabled(reason == null);
-      button.setToolTipText(
-          button == refreshButton ? (reason == null ? "Refresh" : "Refresh. " + reason) : reason);
-      button.getAccessibleContext().setAccessibleDescription(reason);
+      Buttons.block(button, reason);
+      // The icon says nothing on its own, so its tooltip keeps the name beside the reason.
+      if (button == refreshButton && reason != null) button.setToolTipText("Refresh. " + reason);
     }
   }
 

@@ -123,11 +123,11 @@ final class ScratchDrawingForm {
     var choice = choice();
     var reason = rules.toolRefusal(choice);
     var start = dialog.primaryButton();
-    if (reason != null || !start.isEnabled()) {
+    if (reason != null || !Buttons.acts(start)) {
       StudioTheme.fg(refusal, rules.waitingFor(choice) ? "text-secondary" : "danger-text");
       showRefusal(reason, null);
     }
-    start.setEnabled(reason == null);
+    Buttons.block(start, reason);
   }
 
   private DrawingToolCatalog.Choice choice() {
@@ -179,7 +179,7 @@ final class ScratchDrawingForm {
               public void changedUpdate(DocumentEvent event) {}
 
               private void clear() {
-                if (!retired && dialog.primaryButton().isEnabled() && refusal.isVisible())
+                if (!retired && Buttons.acts(dialog.primaryButton()) && refusal.isVisible())
                   showRefusal(null, null);
               }
             });

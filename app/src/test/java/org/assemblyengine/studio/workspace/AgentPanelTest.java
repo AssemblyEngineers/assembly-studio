@@ -74,6 +74,7 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
@@ -304,7 +305,7 @@ class AgentPanelTest {
       var send = (JButton) component(panel, "agentSend");
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(send));
       assertEquals(Buttons.Height.COMPACT.pixels(), send.getPreferredSize().height);
-      assertFalse(send.isEnabled());
+      BlockedButtons.assertInert(send);
     });
   }
 
@@ -538,7 +539,7 @@ class AgentPanelTest {
       var stop = (JButton) component(panel, "agentCancel");
       assertEquals("Stop turn", stop.getText());
       stop.doClick();
-      assertFalse(stop.isEnabled());
+      BlockedButtons.assertInert(stop);
     });
     await(panel, () -> !panel.turnRunning());
     send(panel);
@@ -2580,7 +2581,7 @@ class AgentPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         var sendButton = (JButton) component(panel, "agentSend");
         assertEquals("Preparing…", sendButton.getText());
-        assertFalse(sendButton.isEnabled());
+        BlockedButtons.assertInert(sendButton);
         assertEquals("Run tools", label(panel, "agentComposer").getText());
         refuseSave.get().accept("Studio couldn’t save grade.ae.");
       });

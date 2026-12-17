@@ -3,7 +3,6 @@ package org.assemblyengine.studio.workspace;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,6 +17,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -48,8 +48,8 @@ class PlanComparisonIdentityTest {
         assertEquals(
             "Wait for Studio to read two different plans.",
             browser.unavailable(PlanComparisonBrowser.APPLY));
-        assertFalse(find(browser, PlanComparisonBrowser.RENDER, JButton.class).isEnabled());
-        assertFalse(find(browser, PlanComparisonBrowser.APPLY, JButton.class).isEnabled());
+        BlockedButtons.assertInert(find(browser, PlanComparisonBrowser.RENDER, JButton.class));
+        BlockedButtons.assertInert(find(browser, PlanComparisonBrowser.APPLY, JButton.class));
         assertTrue(
             find(browser, "planComparisonRawDetailsOutput", JTextArea.class)
                 .getText()

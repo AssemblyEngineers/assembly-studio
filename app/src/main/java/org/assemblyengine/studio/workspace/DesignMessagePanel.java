@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import java.awt.event.FocusListener;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
@@ -27,7 +28,8 @@ final class DesignMessagePanel extends StudioPanel {
   private final JLabel icon;
   private final WrapRow controls;
   private final JToggleButton details;
-  private final AbstractButton primary, secondary, copy;
+  private final JButton primary;
+  private final AbstractButton secondary, copy;
   private DesignMessage.Action primaryAction;
   private final String stopActionId;
   private final int gap = StudioTheme.px("space-6");
@@ -135,7 +137,7 @@ final class DesignMessagePanel extends StudioPanel {
     return body;
   }
 
-  private AbstractButton primaryButton(DesignMessage.Action action) {
+  private JButton primaryButton(DesignMessage.Action action) {
     var button = Buttons.secondary(action.label(), Buttons.Height.COMPACT);
     button.setName("designMessageAction");
     button.addActionListener(e -> primaryAction.invoke());
@@ -151,14 +153,15 @@ final class DesignMessagePanel extends StudioPanel {
         && DesignMessages.MOVE_BLOCK.equals(action.id())) updatePrimary(primary, action);
   }
 
-  private void updatePrimary(AbstractButton button, DesignMessage.Action action) {
+  private void updatePrimary(JButton button, DesignMessage.Action action) {
     primaryAction = action;
     button.setText(action.label());
     button.setActionCommand(action.id());
-    button.setEnabled(action.unavailable() == null);
-    var description = action.unavailable() == null ? action.description() : action.unavailable();
-    button.setToolTipText(description);
-    button.getAccessibleContext().setAccessibleDescription(description);
+    Buttons.block(button, action.unavailable());
+    if (action.unavailable() == null) {
+      button.setToolTipText(action.description());
+      button.getAccessibleContext().setAccessibleDescription(action.description());
+    }
   }
 
   private WrapRow actionRow() {
@@ -219,7 +222,7 @@ final class DesignMessagePanel extends StudioPanel {
 
   /// A source finding sends its first Tab to the repair, or to Details for a state message.
   void focusFirstAction() {
-    (primary == null || !primary.isEnabled() ? details : primary).requestFocusInWindow();
+    (primary == null || !Buttons.acts(primary) ? details : primary).requestFocusInWindow();
   }
 
   void toggleDetails() {

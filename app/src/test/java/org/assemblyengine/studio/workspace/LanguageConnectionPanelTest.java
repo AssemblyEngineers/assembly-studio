@@ -31,6 +31,8 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.junit.jupiter.api.Test;
@@ -52,7 +54,7 @@ class LanguageConnectionPanelTest {
           var connect = button(panel, "Start engine");
           var shown = (javax.swing.JLabel) byName(panel, "languageEngine");
           assertEquals("No engine chosen", shown.getText());
-          assertFalse(connect.isEnabled());
+          BlockedButtons.assertInert(connect);
           assertEquals("Choose an engine in Settings.", connect.getToolTipText());
           assertFalse(button(panel, "Copy").isEnabled());
           connect.doClick();
@@ -64,7 +66,7 @@ class LanguageConnectionPanelTest {
           engines.use(org.assemblyengine.studio.cli.Engine.of(executable));
           assertEquals(executable.toString(), shown.getText());
           assertEquals(executable.toString(), shown.getToolTipText());
-          assertTrue(connect.isEnabled());
+          assertTrue(Buttons.acts(connect));
           var preview = findNamed(panel, JTextArea.class, "Engine command preview");
           assertTrue(preview.getText().contains(executable.toString()));
           assertTrue(preview.getText().contains("Arguments:\n\"serve\""));
@@ -80,7 +82,7 @@ class LanguageConnectionPanelTest {
           assertSame(connect, controls.getComponent(controls.getComponentCount() - 1));
           assertFalse(preview.getText().contains("--snapshot"));
           assertFalse(preview.getText().contains("--registry"));
-          assertFalse(button(panel, "Use selected files").isEnabled());
+          BlockedButtons.assertInert(button(panel, "Use selected files"));
           assertNotNull(button(panel, "Use selected files").getToolTipText());
           assertTrue(preview.getText().contains(site.toString()));
           assertFalse(button(panel, "Stop engine").isVisible());
@@ -247,7 +249,9 @@ class LanguageConnectionPanelTest {
                   10,
                   event -> {
                     var button = actionButton(panel.get(), "language.refresh-saved-files");
-                    if (button != null && button.isEnabled() && button.getText().equals("Retry")) {
+                    if (button != null
+                        && Buttons.acts(button)
+                        && button.getText().equals("Retry")) {
                       retry.set(button);
                       done.countDown();
                     }
@@ -285,7 +289,7 @@ class LanguageConnectionPanelTest {
               new javax.swing.Timer(
                   10,
                   event -> {
-                    if (retry.get().isEnabled() && retry.get().getText().equals("Refresh list"))
+                    if (Buttons.acts(retry.get()) && retry.get().getText().equals("Refresh list"))
                       recovered.countDown();
                   });
           SwingUtilities.invokeAndWait(refresh::start);
@@ -467,7 +471,7 @@ class LanguageConnectionPanelTest {
               site,
               installed.environment());
           long before = session.connectionGeneration();
-          button(panel, "Restart engine").setEnabled(true);
+          Buttons.block(button(panel, "Restart engine"), null);
           button(panel, "Restart engine").doClick();
           assertEquals(2, asked.get());
           assertEquals(before, session.connectionGeneration());
@@ -512,7 +516,7 @@ class LanguageConnectionPanelTest {
           assertEquals("language.trust", invoked.getLast());
           var fetchButton = button(panel, "Fetch world…");
           assertTrue(fetchButton.isVisible());
-          assertTrue(fetchButton.isEnabled());
+          assertTrue(Buttons.acts(fetchButton));
           fetchButton.doClick();
           assertEquals("server.fetch-world", invoked.getLast());
           assertNotNull(findNamed(panel, javax.swing.JComboBox.class, "World snapshot"));

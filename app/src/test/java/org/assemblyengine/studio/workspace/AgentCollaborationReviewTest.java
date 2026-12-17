@@ -59,6 +59,7 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -265,7 +266,7 @@ class AgentCollaborationReviewTest {
     pressFileButton(UNDO_KEEP);
     chooseFile(RAIL);
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(fileButton(UNDO_KEEP).isEnabled());
+      assertTrue(Buttons.acts(fileButton(UNDO_KEEP)));
       releaseFileButton(UNDO_KEEP);
       chooseFromPalette.run();
       assertFalse(review.busy(), "the old palette choice cannot undo keep on the approach");

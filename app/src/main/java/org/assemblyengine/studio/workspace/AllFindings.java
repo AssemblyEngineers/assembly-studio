@@ -225,11 +225,12 @@ final class AllFindings {
   }
 
   void reviewControls(String unavailable, boolean deciding) {
-    reviewFixes.setEnabled(unavailable == null);
-    var description =
-        unavailable == null ? "Review fixes for the filtered live findings." : unavailable;
-    reviewFixes.setToolTipText(description);
-    reviewFixes.getAccessibleContext().setAccessibleDescription(description);
+    Buttons.block(reviewFixes, unavailable);
+    if (unavailable == null) {
+      var description = "Review fixes for the filtered live findings.";
+      reviewFixes.setToolTipText(description);
+      reviewFixes.getAccessibleContext().setAccessibleDescription(description);
+    }
     boolean returnFocus = !deciding && closeFixes.isFocusOwner();
     ((CardLayout) fixActions.getLayout()).show(fixActions, deciding ? "close" : "review");
     if (returnFocus) focusList();

@@ -33,6 +33,8 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -120,7 +122,7 @@ class AgentPanelHeldSendTest {
         assertEquals("approach", view.selectedElementForTest());
         assertEquals("Taking a checkpoint…", agentText("agentState").getText());
         assertEquals(MESSAGE, composer().getText());
-        assertFalse(sendButton().isEnabled());
+        BlockedButtons.assertInert(sendButton());
         assertFalse(transcript().contains(MESSAGE));
       });
     } finally {
@@ -169,7 +171,7 @@ class AgentPanelHeldSendTest {
       assertTrue(details.contains(checkpointRoot.toString()), details);
       assertEquals(MESSAGE, composer().getText());
       assertTrue(composer().isEditable());
-      assertTrue(sendButton().isEnabled());
+      assertTrue(Buttons.acts(sendButton()));
     });
 
     requestAfterFailure(askPermission, cancelled);

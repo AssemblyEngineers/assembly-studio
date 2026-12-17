@@ -33,9 +33,11 @@ import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JViewport;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -49,6 +51,8 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -344,17 +348,22 @@ class AgentChangesReviewTest {
         List.of(
             "proposal.accept-file", "proposal.reject-file", "proposal.accept", "proposal.reject")) {
       var decision = button(action);
-      assertTrue(ui(() -> decision.isVisible() && !decision.isEnabled()), action);
+      assertTrue(ui(decision::isVisible), action);
+      // Each one changes files, so a blocked one must do nothing however it is pressed.
+      SwingUtilities.invokeAndWait(() -> BlockedButtons.assertInert(decision, shortcuts(action)));
       var reason = ui(() -> view.unavailableReason(action));
       assertNotNull(reason, action);
       var description = action.endsWith("-file") ? reason + "\ngate.ae" : reason;
       assertEquals(
           description, ui(() -> decision.getAccessibleContext().getAccessibleDescription()));
     }
+    until(() -> !view.proposals().busy());
+    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+    assertEquals(MOVED, read("gate.ae"));
     assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
     assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
     var open = button("proposal.open-conflicting-file");
-    assertTrue(ui(() -> open.isVisible() && open.isEnabled() && open.isFocusable()));
+    assertTrue(ui(() -> open.isVisible() && Buttons.acts(open) && open.isFocusable()));
     ReviewScreenshotTest.shoot(
         "agent-edit-conflict", theme, view, new java.awt.Dimension(1440, 900));
     assertTrue(
@@ -585,7 +594,7 @@ class AgentChangesReviewTest {
   }
 
   private static void assertButtonFullyVisible(AbstractButton button) {
-    assertTrue(button.isVisible() && button.isEnabled(), button.getName());
+    assertTrue(button.isVisible() && Buttons.acts(button), button.getName());
     var bounds = new Rectangle(button.getSize());
     assertTrue(bounds.width > 0 && bounds.height > 0, button.getName());
     assertEquals(bounds, button.getVisibleRect(), button.getName());
@@ -1199,7 +1208,7 @@ class AgentChangesReviewTest {
     var undoKeep = button(ProposalController.UNDO_KEEP);
     SwingUtilities.invokeAndWait(() -> {
       assertFileButtonTarget(undoKeep, "Undo keep", path);
-      assertTrue(undoKeep.isVisible() && undoKeep.isEnabled());
+      assertTrue(undoKeep.isVisible() && Buttons.acts(undoKeep));
       undoKeep.doClick();
     });
     awaitFileDecision(path, null);
@@ -1225,14 +1234,14 @@ class AgentChangesReviewTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         assertFileButtonTarget(redoKeep, "Redo keep", path);
-        assertTrue(redoKeep.isVisible() && redoKeep.isEnabled());
+        assertTrue(redoKeep.isVisible() && Buttons.acts(redoKeep));
         redoKeep.doClick();
         // Preparation is queued. The editor commits separately, so this holds the next read.
         controller.holdWorkerForTest(release);
       });
       until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
       assertSelectedFile(path + ", " + pendingStanding);
-      assertFalse(ui(redoKeep::isEnabled));
+      assertFalse(ui(() -> Buttons.acts(redoKeep)));
       assertEquals(
           ReviewDecisions.Block.REFRESHING_COMPARISON.reason(),
           ui(() -> view.unavailableReason(ProposalController.UNDO_KEEP)));
@@ -1292,8 +1301,8 @@ class AgentChangesReviewTest {
     });
     var keep = button("proposal.accept");
     var undo = button("proposal.reject");
-    assertTrue(ui(() -> keep.isVisible() && keep.isEnabled() && keep.isFocusable()));
-    assertTrue(ui(() -> undo.isVisible() && undo.isEnabled() && undo.isFocusable()));
+    assertTrue(ui(() -> keep.isVisible() && Buttons.acts(keep) && keep.isFocusable()));
+    assertTrue(ui(() -> undo.isVisible() && Buttons.acts(undo) && undo.isFocusable()));
     assertEquals("Undo changes", ui(() -> undo.getAccessibleContext().getAccessibleName()));
   }
 
@@ -1304,7 +1313,8 @@ class AgentChangesReviewTest {
     var keep = button("proposal.accept");
     var reason = ui(() -> view.unavailableReason("proposal.accept"));
     assertNotNull(reason);
-    assertFalse(ui(keep::isEnabled));
+    SwingUtilities.invokeAndWait(
+        () -> BlockedButtons.assertInert(keep, shortcuts("proposal.accept")));
     assertEquals(reason, ui(() -> keep.getAccessibleContext().getAccessibleDescription()));
     run("proposal.reject");
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());
@@ -1324,6 +1334,11 @@ class AgentChangesReviewTest {
     });
   }
 
+  private static KeyStroke[] shortcuts(String action) {
+    var key = Actions.get(action).keyStroke();
+    return key == null ? new KeyStroke[0] : new KeyStroke[] {key};
+  }
+
   private void selectReviewFile(String path) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var files = (JList<?>) ExtensionUiFixture.named(view.proposals().pane(), "proposalFiles");
@@ -1341,7 +1356,7 @@ class AgentChangesReviewTest {
     for (var action : List.of("proposal.accept-file", "proposal.reject-file")) {
       var control = button(action);
       assertEquals(visible, ui(() -> control.getParent().isVisible()), action);
-      if (visible) assertTrue(ui(() -> control.isEnabled() && control.isFocusable()), action);
+      if (visible) assertTrue(ui(() -> Buttons.acts(control) && control.isFocusable()), action);
       else
         assertEquals(
             0, ui(() -> control.getParent().getAccessibleContext().getAccessibleChildrenCount()));
