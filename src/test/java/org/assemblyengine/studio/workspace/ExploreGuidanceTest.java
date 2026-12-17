@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.EventQueue;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,7 +36,6 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,17 +51,6 @@ class ExploreGuidanceTest {
   private static final String BLOCKED = "extension.fixture.action.blocked";
 
   @TempDir Path directory;
-
-  /// JUnit deletes the site and Studio's state folder once this returns. A disposed workspace saves
-  /// its layout and site state from background writers, so wait for every accepted write, as Quit
-  /// does, or the deletion can race a file being created.
-  @AfterEach
-  void settleWrites() throws Exception {
-    CompletableFuture.runAsync(() -> {}, EventQueue::invokeLater)
-        .thenCompose(ignored ->
-            WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites()).completion())
-        .get(8, TimeUnit.SECONDS);
-  }
 
   @Test
   void aSearchWithNoMatchesSaysSoWithoutBlamingAnExtension() throws Exception {

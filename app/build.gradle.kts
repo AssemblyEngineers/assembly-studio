@@ -17,6 +17,7 @@ import java.util.concurrent.TimeoutException
 
 plugins {
     `java-library`
+    `java-test-fixtures`
     jacoco
     alias(libs.plugins.spotless)
 }
@@ -48,6 +49,9 @@ dependencies {
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-macos-arm64")
     runtimeOnly("org.lwjgl:lwjgl-opengl:$lwjglVersion:natives-macos-arm64")
 
+    // The guards a test needs wherever it opens a workspace, shared with the root project's tests.
+    testFixturesImplementation(platform(libs.junit.bom))
+    testFixturesImplementation(libs.junit.jupiter)
     testImplementation(platform(libs.junit.bom))
     testImplementation(project(":studio-testkit"))
     testImplementation(libs.junit.jupiter)

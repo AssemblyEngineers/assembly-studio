@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":studio-api"))
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(testFixtures(project(":app")))
     testRuntimeOnly(libs.junit.launcher)
 }
 

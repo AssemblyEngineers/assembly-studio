@@ -1,3 +1,2 @@
 org.assemblyengine.studio.ThreadErrorGuard
-org.assemblyengine.studio.WorkspacePersistenceGuard
 org.assemblyengine.studio.EngineExitGuard
