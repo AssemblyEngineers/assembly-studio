@@ -185,6 +185,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final LanguageServer lsp;
   // Null unless this is a local site with preferences to remember trust and context in.
   private final LanguageStartup startup;
+  private final EngineState engineStage;
   private final Consumer<Path> openSite;
   private final Consumer<Theme> changeTheme;
   private final Runnable appQuit;
@@ -464,8 +465,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       documents = createDocumentActions();
       closing = createClosing();
       configureEditorActions();
-      var mode = site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
-      tree = createSiteTree(mode);
+      engineStage = new EngineState(site, lsp, startup, this.engines, this::localScene);
+      tree = createSiteTree(mode());
       designFileWorkflow = new DesignFileWorkflow(this, site, tree, elementDiscovery);
       findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
       preview = new PreviewData(lsp, site.isDemo());
@@ -494,14 +495,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       inline = new InlineFindings(editor, lsp, findings, messages, this::run, this::openFinding);
       selectionReveal = connectInspectorMessagesAndSelection();
       proposals = createReview();
-      agent = createAgent(mode);
+      agent = createAgent(mode());
       dock = createDock();
       findingFixes = createFindingFixes();
       workspaceLayout = createWorkspaceLayout();
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       elementRename = createElementRename();
-      toolbar = createToolbar(mode);
+      toolbar = createToolbar(mode());
       unsubscribeWorkspace = mountAndObserveWorkspace();
       extensions = createLocalExtensions();
       startWorkspace();
@@ -553,6 +554,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         editor,
         rememberedSelection,
         new PreviewPresentation(view3d, localScene, marks, layers));
+  }
+
+  private WorkspaceToolbar.Mode mode() {
+    return site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -997,7 +1002,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     });
     if (localScene != null) {
       localScene.onTilesChanged(() -> {
-        if (serverStatus.showingWorldTiles()) serverStatus.updateWorldTiles(completedWorldTiles());
+        if (serverStatus.showingWorldTiles())
+          serverStatus.updateWorldTiles(engineStage.completedWorldTiles());
         tools.layer().terrainChanged();
       });
       tools
@@ -3286,7 +3292,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private ServerStatus.State engineState() {
-    return ServerStatus.state(lsp, site.isDemo(), enginePhase());
+    return engineStage.state();
   }
 
   private void fillStatus() {
@@ -3360,7 +3366,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void refreshEnginePopover(ServerStatus.State state) {
     if (!serverStatus.isOpen()) return;
     serverStatus.refresh(
-        state == ServerStatus.State.READY ? engineInputs() : null,
+        state == ServerStatus.State.READY ? engineStage.inputs() : null,
         state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
         lsp.exit().orElse(null),
         site.name(),
@@ -3387,67 +3393,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     status.setTasks(tasks.available() ? tasks.control() : null);
   }
 
-  private LanguageStartup.Phase enginePhase() {
-    if (site.isDemo()) return null;
-    if (startup != null) {
-      var phase = startup.phase();
-      if (phase != LanguageStartup.Phase.UNTRUSTED || !startup.trusted()) return phase;
-    }
-    if (lsp instanceof LanguageServerSession session && session.connected())
-      return LanguageStartup.Phase.RUNNING;
-    if (engines.searching()) return LanguageStartup.Phase.SEARCHING;
-    return engines.current().isPresent()
-        ? LanguageStartup.Phase.RUNNING
-        : LanguageStartup.Phase.NO_ENGINE;
-  }
-
-  private ServerStatus.Inputs engineInputs() {
-    var engine = engines.current().orElse(null);
-    var selection = lsp.context().orElse(null);
-    var snapshot = selection == null ? null : ServerStatus.selector(selection.snapshot());
-    var registry = selection == null ? null : ServerStatus.selector(selection.registry());
-    var summary =
-        startup != null
-            ? startup.snapshotSummary()
-            : snapshot == null ? "None chosen" : CommandDefaults.shortId(snapshot);
-    var archive = localScene == null ? null : localScene.selectedArchive().orElse(null);
-    return new ServerStatus.Inputs(
-        engine == null ? "Not identified" : engine.name(),
-        engine == null ? null : engine.executable().toString(),
-        summary,
-        snapshot,
-        registry,
-        archive,
-        ServerStatus.lastCheck(lsp),
-        completedWorldTiles());
-  }
-
-  private int completedWorldTiles() {
-    return localScene == null
-        ? 0
-        : localScene.streamer().map(streamer -> streamer.worldProgress().completed()).orElse(0);
-  }
-
   private void showEngineOutput() {
     lsp.exit()
         .ifPresent(
             exit -> ServerStatus.output(exit).show(this, Actions.get("engine.output").name()));
-  }
-
-  private void restartEngine() {
-    if (startup != null) {
-      startup.restart();
-    } else if (lsp instanceof LanguageServerSession session && !session.connected()) {
-      engines
-          .current()
-          .ifPresent(engine ->
-              session.connect(
-                  List.of(engine.executable().toString(), "serve"),
-                  site.root(),
-                  engine.environment()));
-    } else {
-      lsp.restart();
-    }
   }
 
   /// The plan and finding layers, for tests.
@@ -4423,7 +4372,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindEngine() {
     var connection =
         new EngineCommands(lsp, startup, engines, site.isDemo(), this::engineSettingsPanel);
-    connection.bind(commands, this::restartEngine);
+    connection.bind(commands, engineStage::restart);
     commands.bind(
         "language.choose-engine",
         () -> showSettings(SettingsDialog.Page.ENGINE),
@@ -4467,7 +4416,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showEngineDetails() {
     var state = engineState();
     serverStatus.show(
-        state == ServerStatus.State.READY ? engineInputs() : null,
+        state == ServerStatus.State.READY ? engineStage.inputs() : null,
         state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
         lsp.exit().orElse(null),
         site.name(),
