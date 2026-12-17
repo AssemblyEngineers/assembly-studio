@@ -4671,10 +4671,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindPlans() {
-    commands.bindPlan(
-        "plan.compare",
-        this::comparePlans,
-        () -> ComparablePlans.of(savedArtifacts.artifacts().plans()).unavailableReason());
+    commands.bindPlan("plan.compare", this::comparePlans, () -> knownPlans().compareReason());
     commands.bind(
         "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
     commands.bind(
@@ -4725,15 +4722,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : savedPlanReason("record renders for"));
   }
 
-  /// A command that works on a saved plan has nothing to work on until the site has one. The list
-  /// of plans is read in the background, so it can be unread, or trail a plan that was just created
-  /// and selected. Neither is evidence that the site has no plan.
   private String savedPlanReason(String verb) {
-    boolean knownEmpty =
-        savedArtifacts.loaded()
-            && savedArtifacts.artifacts().plans().isEmpty()
-            && selectedPlanId() == null;
-    return knownEmpty ? "No saved plans to " + verb + " yet. Create a plan first." : null;
+    return knownPlans().noneReason(verb);
+  }
+
+  /// The plans the last read listed, and those created or selected since that it may not list yet.
+  private KnownPlans knownPlans() {
+    var listed = new java.util.HashSet<String>();
+    for (var plan : savedArtifacts.artifacts().plans()) listed.add(plan.id());
+    var unlisted = new java.util.HashSet<String>();
+    var selected = selectedPlanId();
+    if (selected != null) unlisted.add(selected);
+    for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
+      if (!entry.running()
+          && entry.report() != null
+          && entry.report().observation() instanceof CommandReport.Plan plan
+          && plan.result() instanceof PlanEvents.Finished finished) unlisted.add(finished.planId());
+    unlisted.removeAll(listed);
+    return new KnownPlans(savedArtifacts.loaded(), artifactReads.scanning(), listed, unlisted);
   }
 
   private String planReadRetryReason() {
