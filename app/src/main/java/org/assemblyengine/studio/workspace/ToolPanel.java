@@ -49,6 +49,7 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Member;
@@ -653,7 +654,10 @@ final class ToolPanel {
         && active.component().equals(componentId)
         && (active.name().equals(toolId)
             || moduleToolOwner != null
-                && moduleToolOwner.declaration.id().endsWith(".tool." + toolId));
+                && moduleToolOwner
+                    .declaration
+                    .id()
+                    .equals(ModuleContext.toolId(componentId, toolId)));
   }
 
   OptionalLong activeToolOwnership(String componentId, String toolId) {

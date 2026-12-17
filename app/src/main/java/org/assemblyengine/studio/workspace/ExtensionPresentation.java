@@ -75,7 +75,7 @@ final class ExtensionPresentation implements AutoCloseable {
   }
 
   static String paneActionId(String componentId, String localId) {
-    return "extension." + componentId.replace('_', '-') + ".pane." + localId;
+    return ModuleContext.paneActionId(componentId, localId);
   }
 
   private void refreshToolbar() {

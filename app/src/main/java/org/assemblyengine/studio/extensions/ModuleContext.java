@@ -58,6 +58,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 public final class ModuleContext implements StudioContext {
   private static final Pattern CONTRIBUTION_ID =
       Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
+  // Every id a component contributes is the prefix, the component id with dashes for
+  // underscores, a kind, and the contribution's own id. The kit action has no id of its own.
+  private static final String PREFIX = "extension.";
+  private static final String ACTION = ".action.";
+  private static final String TOOL = ".tool.";
+  private static final String PANE = ".pane.";
+  private static final String KIT_OPEN = ".kit-open";
 
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
@@ -587,7 +594,7 @@ public final class ModuleContext implements StudioContext {
     try {
       var qualified =
           new Viewport.Tool(
-              "extension." + componentId.replace('_', '-') + ".tool." + tool.id(),
+              toolId(componentId, tool.id()),
               tool.title(),
               tool.description(),
               tool.icon(),
@@ -1019,7 +1026,46 @@ public final class ModuleContext implements StudioContext {
 
   /// The one action namespace shared by contribution presentation and authoring tool activation.
   public static String actionId(String componentId, String localId) {
-    return "extension." + componentId.replace('_', '-') + ".action." + validId(localId);
+    return qualified(componentId, ACTION) + validId(localId);
+  }
+
+  /// The id of a tool a component contributes to the viewport.
+  public static String toolId(String componentId, String localId) {
+    return qualified(componentId, TOOL) + localId;
+  }
+
+  /// The id of the action that opens a pane a component contributes.
+  public static String paneActionId(String componentId, String localId) {
+    return qualified(componentId, PANE) + localId;
+  }
+
+  /// The id of the action that opens a kit in the format a component publishes.
+  public static String kitOpenId(String componentId) {
+    return PREFIX + componentId.replace('_', '-') + KIT_OPEN;
+  }
+
+  /// Whether `id` is in the namespace of what components contribute.
+  public static boolean contributed(String id) {
+    return id.startsWith(PREFIX);
+  }
+
+  /// The component an id from this namespace names, as the id spells it, or empty for an id from
+  /// anywhere else. A component id can hold dots, so the kind that follows it ends it, not a dot.
+  public static Optional<String> contributor(String id) {
+    if (!contributed(id)) return Optional.empty();
+    var rest = id.substring(PREFIX.length());
+    if (rest.endsWith(KIT_OPEN))
+      return Optional.of(rest.substring(0, rest.length() - KIT_OPEN.length()));
+    int cut = -1;
+    for (var kind : List.of(ACTION, TOOL, PANE)) {
+      int at = rest.indexOf(kind);
+      if (at > 0 && (cut < 0 || at < cut)) cut = at;
+    }
+    return cut < 0 ? Optional.empty() : Optional.of(rest.substring(0, cut));
+  }
+
+  private static String qualified(String componentId, String kind) {
+    return PREFIX + componentId.replace('_', '-') + kind;
   }
 
   private <T> Registration contribute(Map<String, T> collection, String id, T value) {

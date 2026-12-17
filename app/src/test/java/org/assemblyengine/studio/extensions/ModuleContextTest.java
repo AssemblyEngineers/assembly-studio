@@ -1436,4 +1436,22 @@ class ModuleContextTest {
       return isTerminated();
     }
   }
+
+  /// Every id a component contributes names that component, however many dots its id holds.
+  @Test
+  void everyContributedIdNamesItsComponent() {
+    for (var id :
+        List.of(
+            ModuleContext.actionId("terrain.tools", "grade.flat"),
+            ModuleContext.toolId("terrain.tools", "brush"),
+            ModuleContext.paneActionId("terrain.tools", "layers"),
+            ModuleContext.kitOpenId("terrain.tools"))) {
+      assertTrue(ModuleContext.contributed(id), id);
+      assertEquals(Optional.of("terrain.tools"), ModuleContext.contributor(id), id);
+    }
+    assertEquals(
+        Optional.of("rail-kit"), ModuleContext.contributor(ModuleContext.toolId("rail_kit", "x")));
+    assertFalse(ModuleContext.contributed("view.solve"));
+    assertEquals(Optional.empty(), ModuleContext.contributor("view.solve"));
+  }
 }

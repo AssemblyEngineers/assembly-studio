@@ -323,7 +323,7 @@ final class Explore extends StudioPanel {
         }
     var declared = declaredDescriptions();
     for (var action : owner.siteActions().actions()) {
-      if (!action.id().startsWith("extension.") || !seen.add(action.id())) continue;
+      if (!ModuleContext.contributed(action.id()) || !seen.add(action.id())) continue;
       var tool = owner.toolCommand(action.id());
       String who = contributorOf(action.id());
       String description =
@@ -384,14 +384,15 @@ final class Explore extends StudioPanel {
     return found;
   }
 
-  /// Who provides an extension action, read from its id: `extension.<component>.action.<id>`.
+  /// Who provides an action, named from the component in its id.
   private static String contributorOf(String id) {
-    if (!id.startsWith("extension.")) return STUDIO;
-    String rest = id.substring("extension.".length());
-    int cut = rest.length();
-    for (var marker : List.of(".action.", ".tool.", ".pane."))
-      if (rest.contains(marker)) cut = Math.min(cut, rest.indexOf(marker));
-    String name = rest.substring(0, cut).replace('.', ' ').replace('-', ' ').replace('_', ' ');
+    if (!ModuleContext.contributed(id)) return STUDIO;
+    String name =
+        ModuleContext.contributor(id)
+            .orElse("")
+            .replace('.', ' ')
+            .replace('-', ' ')
+            .replace('_', ' ');
     return name.isEmpty() ? "Extension" : Character.toUpperCase(name.charAt(0)) + name.substring(1);
   }
 
@@ -439,7 +440,7 @@ final class Explore extends StudioPanel {
       next.put(entry.id(), result);
       result.appendRows(rows, !entry.section().equals(group));
       group = entry.section();
-      if (entry.id().startsWith("extension.")) extensionRows = rows.size();
+      if (ModuleContext.contributed(entry.id())) extensionRows = rows.size();
     }
     visibleResults = next;
     rows.add(updateGuidance(rows.size()), guidance);

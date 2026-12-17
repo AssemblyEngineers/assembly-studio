@@ -26,6 +26,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.KitEditor;
 
 /// Opens kit files in Studio's grid editor, through the kit format an extension's Studio module
@@ -60,7 +61,7 @@ final class KitPanes implements AutoCloseable {
       String componentId,
       String extensionLabel,
       Supplier<Optional<Contributions.KitFormat>> source) {
-    var id = "extension." + componentId.replace('_', '-') + ".kit-open";
+    var id = ModuleContext.kitOpenId(componentId);
     var offer = new Offer(id, extensionLabel, source);
     owner
         .siteActions()
