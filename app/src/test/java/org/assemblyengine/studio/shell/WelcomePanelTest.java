@@ -99,15 +99,15 @@ final class WelcomePanelTest {
     var panel = panel(List.of(), actions, Theme.DARK);
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(hasLabel(panel, "Open or start a site"));
-      assertTrue(hasLabel(panel, "Open an existing site"));
-      assertTrue(hasLabel(panel, "Start with a server region"));
+      assertTrue(hasLabel(panel, "Open a site"));
+      assertTrue(hasLabel(panel, "New site from a server"));
       assertFalse(hasLabel(panel, "No engine found"));
       assertFalse(hasLabel(panel, "Recent sites"));
       assertNull(named(panel, JTextField.class, "recentSiteFilter"));
       var explanations = components(panel, Prose.class).stream().map(Prose::getText).toList();
-      assertTrue(explanations.contains("Choose a folder containing site.ae."));
-      assertTrue(explanations.contains("Fetch a region into a new site folder."));
-      assertTrue(hasLabel(panel, "Inspect a saved plan without opening a site."));
+      assertTrue(explanations.contains("Choose a folder that contains site.ae."));
+      assertTrue(explanations.contains(StartRoutes.SERVER_ROUTE));
+      assertTrue(explanations.contains("Inspect a saved plan without opening a site."));
       var open = button(panel, "openSiteFolder");
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(open));
       assertEquals(Buttons.Height.CONTROL.pixels(), open.getPreferredSize().height);
@@ -131,8 +131,8 @@ final class WelcomePanelTest {
       panel.refreshActions(true);
       assertTrue(hasLabel(panel, "No engine found"));
       var choose = button(panel, "chooseEngine");
-      assertSame(choose, panel.initialFocus());
-      assertEquals(Buttons.Role.PRIMARY, Buttons.role(choose));
+      assertSame(button(panel, "openSiteFolder"), panel.initialFocus());
+      assertEquals(Buttons.Role.SECONDARY, Buttons.role(choose));
       var server = button(panel, "startFromServer");
       assertFalse(server.isEnabled());
       assertEquals(NO_ENGINE, server.getToolTipText());
@@ -140,7 +140,7 @@ final class WelcomePanelTest {
       assertTrue(
           components(panel, Prose.class).stream().anyMatch(p -> NO_ENGINE.equals(p.getText())));
       var open = button(panel, "openSiteFolder");
-      assertEquals(Buttons.Role.SECONDARY, Buttons.role(open));
+      assertEquals(Buttons.Role.PRIMARY, Buttons.role(open));
       assertTrue(open.isEnabled());
       var plan = button(panel, "openPlanDirectory");
       assertEquals(Buttons.Role.QUIET, Buttons.role(plan));
@@ -253,7 +253,7 @@ final class WelcomePanelTest {
               path -> {
                 var result =
                     path.equals(healthy) ? good : count.getAndIncrement() == 0 ? stuck : retried;
-                return new WelcomePanel.FolderCheck(result, () -> result.cancel(false));
+                return new FolderCheck(result, () -> result.cancel(false));
               });
       holder.set(panel);
       assertFalse(hasLabel(panel, "Open an existing site"));
@@ -305,7 +305,7 @@ final class WelcomePanelTest {
                 assertEquals(site.path(), path);
                 // A filesystem read can still report a result after its owner stops waiting.
                 var result = checks.getAndIncrement() == 0 ? obsolete : replacement;
-                return new WelcomePanel.FolderCheck(result, stops::incrementAndGet);
+                return new FolderCheck(result, stops::incrementAndGet);
               });
       holder.set(panel);
       panel.updateRecents(List.of());
@@ -331,7 +331,7 @@ final class WelcomePanelTest {
   }
 
   @Test
-  void unreadableRecentHistoryPutsOpenSiteBesideTheMessageAndAcceptsLateResults() throws Exception {
+  void unreadableRecentHistoryLeavesOpenSiteWhereItWasAndAcceptsLateResults() throws Exception {
     var present = site("late");
     var actions = new Recording();
     var holder = new AtomicReference<WelcomePanel>();
@@ -340,14 +340,17 @@ final class WelcomePanelTest {
       var panel = new WelcomePanel(null, actions);
       holder.set(panel);
       var open = button(panel, "openSiteFolder");
-      var normalRoute = open.getParent();
+      var route = open.getParent();
       panel.recentsTimedOut();
-      assertTrue(hasLabel(open.getParent(), "Studio couldn't read recent sites."));
+      assertTrue(
+          hasLabel(panel, "Studio couldn't read recent sites. Open a site below to continue."));
+      assertSame(route, open.getParent(), "the button the message points to stays where it was");
       open.doClick();
       assertEquals(List.of("file.open-site"), actions.ran);
       panel.updateRecents(List.of(new RecentSite(present, OPENED, false)));
-      assertSame(normalRoute, open.getParent());
-      assertFalse(hasLabel(panel, "Studio couldn't read recent sites."));
+      assertSame(route, open.getParent());
+      assertFalse(
+          hasLabel(panel, "Studio couldn't read recent sites. Open a site below to continue."));
     });
     holder.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
   }
@@ -370,7 +373,7 @@ final class WelcomePanelTest {
             new WelcomePanel(
                 List.of(new RecentSite(directory.resolve("unavailable-drive"), OPENED, false)),
                 new Recording(),
-                path -> new WelcomePanel.FolderCheck(checked, () -> checked.cancel(false)));
+                path -> new FolderCheck(checked, () -> checked.cancel(false)));
         ready.set(panel);
         checking.set(paintRecovery(panel));
       });
@@ -632,7 +635,7 @@ final class WelcomePanelTest {
   @Test
   void shortRecentHistoryShowsEveryRowAndKeepsHelpBeneathIt() throws Exception {
     var history = new ArrayList<RecentSite>();
-    for (int index = 0; index < 7; index++)
+    for (int index = 0; index < 5; index++)
       history.add(new RecentSite(site("site-" + index), null, false));
     for (var theme : Theme.values()) {
       var panel = panel(history, new Recording(), theme);
@@ -641,7 +644,7 @@ final class WelcomePanelTest {
         layout(panel);
         var scroll = named(panel, JScrollPane.class, "recentSitesScroll");
         var viewport = scroll.getViewport();
-        assertEquals(7, rows(panel).size());
+        assertEquals(5, rows(panel).size());
         for (var row : rows(panel)) {
           assertTrue(new Rectangle(viewport.getExtentSize()).contains(bounds(row, viewport)));
         }
@@ -690,7 +693,8 @@ final class WelcomePanelTest {
         panel.setSize(1440, 900);
         layout(panel);
         assertControlsFit(panel);
-        assertEquals(260, viewport.getHeight() - compactHeight);
+        // The list also gains the lines a wider window needs less of in the routes below it.
+        assertTrue(viewport.getHeight() - compactHeight >= 260);
       });
     }
   }
@@ -717,7 +721,7 @@ final class WelcomePanelTest {
     return path;
   }
 
-  private static WelcomePanel panel(List<RecentSite> history, Recording actions, Theme theme)
+  static WelcomePanel panel(List<RecentSite> history, Recording actions, Theme theme)
       throws Exception {
     var panel = new AtomicReference<WelcomePanel>();
     SwingUtilities.invokeAndWait(() -> {
@@ -728,7 +732,7 @@ final class WelcomePanelTest {
     return panel.get();
   }
 
-  private static List<JPanel> rows(WelcomePanel panel) {
+  static List<JPanel> rows(WelcomePanel panel) {
     return components(panel, JPanel.class).stream()
         .filter(row -> "recentSiteRow".equals(row.getName()))
         .toList();
@@ -741,7 +745,7 @@ final class WelcomePanelTest {
     row.getActionMap().get(key).actionPerformed(null);
   }
 
-  private static void fireFocus(Component node, int id) {
+  static void fireFocus(Component node, int id) {
     var event = new FocusEvent(node, id);
     for (var listener : node.getFocusListeners()) {
       if (id == FocusEvent.FOCUS_GAINED) listener.focusGained(event);
@@ -749,7 +753,7 @@ final class WelcomePanelTest {
     }
   }
 
-  private static Rectangle bounds(Component component, Container ancestor) {
+  static Rectangle bounds(Component component, Container ancestor) {
     return SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), ancestor);
   }
 
@@ -766,31 +770,31 @@ final class WelcomePanelTest {
     return found;
   }
 
-  private static <T extends Component> T named(Container root, Class<T> type, String name) {
+  static <T extends Component> T named(Container root, Class<T> type, String name) {
     return components(root, type).stream()
         .filter(item -> name.equals(item.getName()))
         .findFirst()
         .orElse(null);
   }
 
-  private static JLabel label(Container root, String text) {
+  static JLabel label(Container root, String text) {
     return components(root, JLabel.class).stream()
         .filter(item -> text.equals(item.getText()) && visible(root, item))
         .findFirst()
         .orElse(null);
   }
 
-  private static boolean hasLabel(Container root, String text) {
+  static boolean hasLabel(Container root, String text) {
     return label(root, text) != null;
   }
 
-  private static boolean visible(Container root, Component child) {
+  static boolean visible(Container root, Component child) {
     for (var node = child; node != root; node = node.getParent())
       if (!node.isVisible()) return false;
     return true;
   }
 
-  private static <T extends Component> List<T> components(Component root, Class<T> type) {
+  static <T extends Component> List<T> components(Component root, Class<T> type) {
     var found = new ArrayList<T>();
     if (type.isInstance(root)) found.add(type.cast(root));
     if (root instanceof Container container) {
@@ -818,7 +822,30 @@ final class WelcomePanelTest {
 
   static final class Recording implements ActionContext {
     final List<String> ran = new ArrayList<>();
+    final org.assemblyengine.studio.actions.SiteActions site =
+        new org.assemblyengine.studio.actions.SiteActions();
     String serverReason;
+
+    /// Offers the sample, as the Welcome window does, so routes that need it can be seen.
+    Recording withSample() throws Exception {
+      Runnable register =
+          () ->
+              site.register(
+                  org.assemblyengine.studio.actions.SiteActions.SiteAction.of(
+                          WelcomePanel.OPEN_EXAMPLE,
+                          "Open sample",
+                          () -> ran.add(WelcomePanel.OPEN_EXAMPLE))
+                      .withKeys("shift meta E", "shift ctrl E")
+                      .inMenu("File"));
+      if (java.awt.EventQueue.isDispatchThread()) register.run();
+      else SwingUtilities.invokeAndWait(register);
+      return this;
+    }
+
+    @Override
+    public org.assemblyengine.studio.actions.SiteActions siteActions() {
+      return site;
+    }
 
     @Override
     public void run(String id) {

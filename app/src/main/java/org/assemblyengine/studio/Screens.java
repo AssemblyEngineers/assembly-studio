@@ -909,7 +909,7 @@ public final class Screens {
     WelcomePanel createPanel() {
       var loaded = preferences == null ? null : preferences.loaded();
       boolean loading = loaded != null && !loaded.isDone();
-      panel = new WelcomePanel(loading ? null : welcomeRecents(), this);
+      panel = new WelcomePanel(loading ? null : welcomeRecents(), this, example.sourceSite());
       Runnable refreshRecents =
           () -> {
             if (frame == null || frame.isDisplayable()) panel.updateRecents(welcomeRecents());
