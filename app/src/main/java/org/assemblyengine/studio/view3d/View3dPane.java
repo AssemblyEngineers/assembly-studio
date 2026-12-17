@@ -570,9 +570,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Why Show in view cannot frame the selected geometry.
   public String selectionFramingUnavailable() {
-    return sliceSelectionHiddenByOutlines()
-        ? "Design outlines are hidden."
-        : footprintMessage(selection.framingUnavailable(selectionSituation()));
+    if (sliceSelectionHiddenByOutlines()) return "Design outlines are hidden.";
+    var unavailable = footprintMessage(selection.framingUnavailable(selectionSituation()));
+    if (unavailable != null || designBase == null) return unavailable;
+    // The footer stays free for the notices that already compete for it; this reason is for the
+    // command that cannot run and for anyone who asks why.
+    return selection.absence(selectionSituation(), designBase.engine());
   }
 
   /// The same settings that the preview names when the selection is hidden.

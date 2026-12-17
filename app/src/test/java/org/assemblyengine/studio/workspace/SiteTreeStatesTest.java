@@ -200,4 +200,38 @@ class SiteTreeStatesTest {
       }
     });
   }
+
+  @Test
+  void followingAnotherPaneNeitherScrollsNorExpandsWhenTheRowIsAlreadyShown(@TempDir Path directory)
+      throws Exception {
+    var engine = new Engine();
+    engine.elements = List.of(element("ramp", 0), element("landing", 3));
+    var files = new ArrayList<String>();
+    for (int i = 0; i < 40; i++) files.add("area/file%02d.ae".formatted(i));
+    files.add("walkways.ae");
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        var view = tree(directory, engine, files);
+        var scroll = (JScrollPane) view.body().getComponent(0);
+        scroll.setSize(300, 200);
+        scroll.doLayout();
+        var tree = SiteTreeTest.tree(view);
+        tree.setSize(tree.getPreferredSize());
+        var folder = path(tree, "directory:area");
+        tree.collapsePath(folder);
+        tree.expandPath(path(tree, "file:walkways.ae"));
+        scroll.getViewport().setViewPosition(new java.awt.Point(0, 0));
+        var before = scroll.getViewport().getViewPosition();
+
+        view.selectElement("ramp", Path.of("walkways.ae"));
+        assertEquals(path(tree, "element:ramp"), tree.getSelectionPath());
+        assertEquals(before, scroll.getViewport().getViewPosition());
+        assertFalse(tree.isExpanded(folder), "an unrelated folder stays as arranged");
+        assertFalse(tree.isFocusOwner());
+      } catch (Exception e) {
+        throw new AssertionError(e);
+      }
+    });
+  }
 }
