@@ -249,8 +249,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final View3dPane view3d;
   private final HandleLayer handles;
   private final ToolPanel tools;
-  private long solveOwnerRequest;
-  private List<LanguageServer.Element> solveOwners = List.of();
+  private final SolveOwnerLookup solveOwners =
+      new SolveOwnerLookup(
+          this::findSolveOwners,
+          this::stillReads,
+          this::markSolvingElements,
+          this::syncNeedsSolve,
+          this::announceAvailability);
   private final ElementSolveWorkflow solves;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
@@ -2166,45 +2171,45 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void clearSolveOwners() {
-    solveOwnerRequest++;
-    solveOwners = List.of();
-    view3d.solvingElements(false, List.of());
+    solveOwners.clear();
   }
 
+  /// A selection with a solve of its own, or on a demo site, needs no solving element.
   private void syncSolveOwners(ElementInspector.MemberSelection selected) {
-    clearSolveOwners();
-    if (site.isDemo() || selected == null || !selected.members().solved().isEmpty()) {
-      syncNeedsSolve();
-      return;
-    }
-    view3d.solvingElements(true, List.of());
-    syncNeedsSolve();
-    var reply = selected.members();
-    var declaration =
-        RetainedDeclaration.find(lsp, reply.element().name(), Path.of(selected.target().path()));
-    if (declaration == null) return;
-    long request = solveOwnerRequest;
-    String snapshot = reply.retained().snapshot();
-    SolveOwners.find(site.root(), lsp, declaration.element(), snapshot)
-        .whenComplete((owners, failure) ->
-            SwingUtilities.invokeLater(() -> {
-              if (disposed
-                  || request != solveOwnerRequest
-                  || lsp.elementsSnapshot().filter(snapshot::equals).isEmpty()
-                  || failure != null
-                  || owners.isEmpty()) return;
-              solveOwners = owners;
-              view3d.solvingElements(
-                  true, owners.stream().map(LanguageServer.Element::name).toList());
-              syncNeedsSolve();
-              for (var listener : List.copyOf(availabilityListeners)) listener.run();
-            }));
+    solveOwners.follow(
+        site.isDemo() || selected == null || !selected.members().solved().isEmpty()
+            ? null
+            : new SolveOwnerLookup.Lookup(
+                selected.members().element().name(),
+                Path.of(selected.target().path()),
+                selected.members().retained().snapshot()));
+  }
+
+  private boolean stillReads(String snapshot) {
+    return lsp.elementsSnapshot().filter(snapshot::equals).isPresent();
+  }
+
+  private void markSolvingElements(boolean looking, List<String> names) {
+    view3d.solvingElements(looking, names);
+  }
+
+  private void announceAvailability() {
+    for (var listener : List.copyOf(availabilityListeners)) listener.run();
+  }
+
+  private CompletableFuture<List<LanguageServer.Element>> findSolveOwners(
+      SolveOwnerLookup.Lookup lookup) {
+    var declaration = RetainedDeclaration.find(lsp, lookup.element(), lookup.file());
+    return declaration == null
+        ? null
+        : SolveOwners.find(site.root(), lsp, declaration.element(), lookup.snapshot());
   }
 
   private void goToSolvingElement() {
-    if (solveOwners.size() == 1) selectTreeElement(solveOwners.getFirst());
+    var owners = solveOwners.owners();
+    if (owners.size() == 1) selectTreeElement(owners.getFirst());
     else if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
-    else elementDialog = ElementNavigator.open(this, solveOwners, this::selectTreeElement, this);
+    else elementDialog = ElementNavigator.open(this, owners, this::selectTreeElement, this);
   }
 
   /// Says what is true of the design to the preview, which makes its sentences from it.
@@ -2370,9 +2375,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (solveEngine() == ExtensionWorkspace.SolveEngine.STARTING) return "The engine is starting.";
     var name = selection.current();
     if (name == null) return ElementSelection.SELECT_TO_SOLVE;
-    if (!solveOwners.isEmpty())
+    var owners = solveOwners.owners();
+    if (!owners.isEmpty())
       return org.assemblyengine.studio.ui.SolveOwnerText.disabledSolve(
-          name, solveOwners.stream().map(LanguageServer.Element::name).toList());
+          name, owners.stream().map(LanguageServer.Element::name).toList());
     return extensions.missingSolveReason();
   }
 
@@ -3694,7 +3700,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         "scene.go-to-solving-element",
         this::goToSolvingElement,
-        () -> solveOwners.isEmpty() ? "No solving element is known for the selection." : null);
+        () ->
+            solveOwners.owners().isEmpty()
+                ? "No solving element is known for the selection."
+                : null);
     commands.bind("scene.show-finding", () -> showFindingInPreview(findings.selectedFinding()));
     shapeNavigation.bind(commands);
     selectionReveal.bind(shapes);
@@ -5127,6 +5136,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .then(
             "stop new work",
             built(selectionReveal, () -> selectionReveal.close()),
+            // A solver answer still on its way would otherwise reach a closed preview.
+            solveOwners::close,
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
