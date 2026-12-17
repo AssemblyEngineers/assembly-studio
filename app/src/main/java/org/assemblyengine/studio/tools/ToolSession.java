@@ -1702,7 +1702,7 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     phase = Phase.CANCELLING;
-    say("Cancelling tool...");
+    say("Cancelling tool…");
     cancelling
         .cancel(link.lifetime())
         .whenComplete((nothing, failure) ->

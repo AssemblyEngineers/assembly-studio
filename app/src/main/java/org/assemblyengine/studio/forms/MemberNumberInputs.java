@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.util.function.Consumer;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.api.Contributions;
@@ -62,14 +63,28 @@ final class MemberNumberInputs {
     var maximum = presentation.maximum().orElse(null);
     if (minimum == null || maximum == null) return;
     if (field.type() == MemberType.INTEGER) {
-      number.setRange(
-          ((MemberValue.IntegerValue) minimum).value(),
-          ((MemberValue.IntegerValue) maximum).value());
+      long low = ((MemberValue.IntegerValue) minimum).value();
+      long high = ((MemberValue.IntegerValue) maximum).value();
+      number.setRange(low, high, openRangeRefusal(low, high));
     } else {
       number.setRatioRange(
           ((MemberValue.NumberValue) minimum).spelling(),
           ((MemberValue.NumberValue) maximum).spelling());
     }
+  }
+
+  /// A kind often declares the integer storage limit as its other bound. The row's hint then reads
+  /// "At least 1", so the refusal names the same single bound instead of 2147483647. A number past
+  /// the storage limit is told only which way to go.
+  ///
+  /// @return null when both bounds are real, so the field's own "from … to …" refusal stands
+  private static LongFunction<String> openRangeRefusal(long low, long high) {
+    boolean noFloor = low == Integer.MIN_VALUE || low == Long.MIN_VALUE;
+    boolean noCeiling = high == Integer.MAX_VALUE || high == Long.MAX_VALUE;
+    if (noFloor == noCeiling) return null;
+    String tooSmall = noFloor ? "Enter a larger number." : "Enter at least " + low + ".";
+    String tooLarge = noCeiling ? "Enter a smaller number." : "Enter at most " + high + ".";
+    return value -> value < low ? tooSmall : tooLarge;
   }
 
   private static void configureSubmission(NumberField number, MemberInputs.Binding binding) {

@@ -750,7 +750,7 @@ public final class HandleLayer {
     cancelledText = null;
     expected = text.apply(path);
     if (expected == null) {
-      String message = "Could not move " + gripName(index) + ". Its design file must be active.";
+      String message = "Studio couldn’t move " + gripName(index) + ". Open its design file first.";
       if (openDesignFile == null) pane.notice(message);
       else {
         fileToOpen = path;
@@ -882,7 +882,7 @@ public final class HandleLayer {
         pane.showPreviewProblem(
             MOVE_PROBLEM,
             new TileStreamer.PreviewProgress(
-                "Could not move " + edit.label + ".", 0, 0, refusal, null, null));
+                "Studio couldn’t move " + edit.label + ".", 0, 0, refusal, null, null));
     }
   }
 

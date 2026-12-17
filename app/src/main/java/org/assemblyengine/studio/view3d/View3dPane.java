@@ -1451,6 +1451,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return failure;
   }
 
+  /// Puts a frame on screen as the render thread's delivery would, for tests.
+  void showFrameForTest(RenderThread.Frame frame) {
+    displayed.show(frame);
+  }
+
   /// Starts the render thread as showing the pane would, for tests with no window.
   void startForTest() {
     start();
@@ -3491,7 +3496,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void fail(Throwable cause) {
     if (closed) return;
-    frameMailbox.close(null);
+    // The last frame drawn is of a renderer that has stopped, so it must not stay visible behind
+    // the empty state or answer a pick.
+    frameMailbox.close(displayed.clear());
     thread = null;
     failure = cause.toString();
     if (mode == ViewMode.SCENE) elementPicker.clearTarget();

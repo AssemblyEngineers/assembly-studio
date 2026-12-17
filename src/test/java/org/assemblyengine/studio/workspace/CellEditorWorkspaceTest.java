@@ -108,6 +108,7 @@ class CellEditorWorkspaceTest {
         assertEquals("Browse blocks…", surface.choose().getText());
         checkRecordedCells(surface, source);
         paint(surface.view().elementInspector(), "demo-block-inspector-" + theme.id());
+        assertSectionsSpacedAlike(surface.view().elementInspector());
         var menu = find(MenuBars.build(surface.view()), JMenuItem.class, CHOOSE);
         assertNotNull(menu);
         assertTrue(menu.isEnabled());
@@ -816,6 +817,44 @@ class CellEditorWorkspaceTest {
       }
     }
     return false;
+  }
+
+  /// "Existing blocks" starts a section as "Block" does, so it is set apart from the help above it
+  /// by at least the section padding, not only the gap between the rows of one setting.
+  private static void assertSectionsSpacedAlike(JComponent inspector) {
+    int section = StudioTheme.px("space-8");
+    assertTrue(gapAbove(inspector, "Block") >= section);
+    int existing = gapAbove(inspector, "Existing blocks");
+    assertTrue(existing >= section, "Existing blocks is " + existing + " px below the text above");
+  }
+
+  private static int gapAbove(JComponent root, String title) {
+    var heading = findText(root, title);
+    assertNotNull(heading, title);
+    int top = SwingUtilities.convertRectangle(heading.getParent(), heading.getBounds(), root).y;
+    int above = Integer.MIN_VALUE;
+    for (var text : texts(root, new java.util.ArrayList<>())) {
+      if (text == heading) continue;
+      var bounds = SwingUtilities.convertRectangle(text.getParent(), text.getBounds(), root);
+      if (bounds.y + bounds.height <= top) above = Math.max(above, bounds.y + bounds.height);
+    }
+    return top - above;
+  }
+
+  private static JComponent findText(Component component, String text) {
+    for (var candidate : texts(component, new java.util.ArrayList<>()))
+      if (candidate instanceof javax.swing.JLabel label && text.equals(label.getText()))
+        return candidate;
+    return null;
+  }
+
+  private static List<JComponent> texts(Component component, List<JComponent> found) {
+    if (!component.isVisible() || component.getHeight() == 0) return found;
+    if (component instanceof javax.swing.JLabel
+        || component instanceof javax.swing.text.JTextComponent) found.add((JComponent) component);
+    else if (component instanceof Container parent)
+      for (var child : parent.getComponents()) texts(child, found);
+    return found;
   }
 
   static <T extends Component> T find(Component component, Class<T> type, String name) {

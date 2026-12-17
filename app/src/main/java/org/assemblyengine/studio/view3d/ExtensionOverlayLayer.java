@@ -671,7 +671,7 @@ final class ExtensionOverlayLayer {
     String message =
         stoppedResponding
             ? "The extension overlay stopped responding"
-            : "Could not draw the extension overlay";
+            : "Studio couldn’t draw the extension overlay";
     entry.failure = name.isBlank() ? message + "." : message + ": " + name;
     publishFailure();
   }

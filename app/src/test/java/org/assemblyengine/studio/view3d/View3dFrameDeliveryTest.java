@@ -72,10 +72,11 @@ class View3dFrameDeliveryTest {
     var delivery = openPane();
     var pane = delivery.pane();
     var sink = delivery.sink();
+    var shown = frame(pane, false);
     var held = frame(pane, true);
     var late = frame(pane, false);
     try {
-      sink.frame(frame(pane, false));
+      sink.frame(shown);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(pane.showsEmptyState());
         pane.updating(true);
@@ -89,7 +90,7 @@ class View3dFrameDeliveryTest {
       sink.frame(late);
       SwingUtilities.invokeAndWait(() -> {
         assertNull(delivery.mailbox().take());
-        assertEquals(List.of(held, late), delivery.recycled());
+        assertEquals(List.of(held, shown, late), delivery.recycled());
       });
     } finally {
       SwingUtilities.invokeAndWait(pane::close);

@@ -2331,7 +2331,10 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         layoutAll(pane[0]);
         var notice =
-            find(pane[0], javax.swing.JTextArea.class, "Could not show the world snapshot in Top.");
+            find(
+                pane[0],
+                javax.swing.JTextArea.class,
+                "Studio couldn’t show the world snapshot in Top.");
         assertNotNull(notice, "The graphics diagnostic is not in the headline");
         assertTrue(notice.getWidth() > 0);
         assertNull(pane[0].previewProgressUnavailable("scene.loading-details"));
@@ -2390,7 +2393,8 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         pane[0].showEmpty("No world", "An unrelated empty state.", "Fetch world…", () -> {});
         layoutAll(pane[0]);
-        assertNotNull(find(pane[0], javax.swing.JTextArea.class, "Could not start 3D graphics."));
+        assertNotNull(
+            find(pane[0], javax.swing.JTextArea.class, "Studio couldn’t start 3D graphics."));
         assertNotNull(find(pane[0], JLabel.class, "3D view unavailable"));
         var showTop = find(pane[0], JButton.class, "Show Top");
         assertNotNull(showTop);
@@ -2401,6 +2405,48 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         find(pane[0], JButton.class, "Show Top").doClick();
         assertEquals(ViewMode.PLAN, pane[0].mode());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void graphicsFailureTakesTheLastFrameOffScreen(Theme theme) throws Exception {
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      pane[0] =
+          new View3dPane(
+              new SceneSource() {
+                @Override
+                public TextureAtlas atlas() {
+                  throw new IllegalStateException("fixture graphics failure");
+                }
+
+                @Override
+                public List<TileMesh> meshes() {
+                  return List.of();
+                }
+
+                @Override
+                public void onChange(Runnable listener) {}
+              },
+              ignored -> {});
+      pane[0].setSize(420, 280);
+      layoutAll(pane[0]);
+      pane[0].startForTest();
+      // The failure reaches the event thread after this block, so the frame is on screen first.
+      pane[0].showFrameForTest(new RenderThread.Frame());
+      assertTrue(pane[0].hasFrame());
+    });
+    try {
+      awaitPreviewAction(pane[0], "scene.loading-details", true);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(pane[0].failure());
+        assertFalse(pane[0].hasFrame());
+        assertTrue(pane[0].showsEmptyState());
       });
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);

@@ -57,9 +57,16 @@ public final class CoordinateField extends StudioPanel {
   public void setAxisVisible(int axis, boolean visible) {
     fields[axis].setVisible(visible);
     row.removeAll();
-    for (var field : fields) if (field.isVisible()) row.add(field);
+    // A hidden axis keeps its cell, so the remaining fields stay where they were.
+    for (var field : fields) row.add(field.isVisible() ? field : placeholder());
     row.revalidate();
     row.repaint();
+  }
+
+  private static StudioPanel placeholder() {
+    var empty = new StudioPanel();
+    empty.setOpaque(false);
+    return empty;
   }
 
   public void setValues(long x, long y, long z) {

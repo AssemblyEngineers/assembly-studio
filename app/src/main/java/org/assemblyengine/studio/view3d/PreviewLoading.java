@@ -32,14 +32,15 @@ final class PreviewLoading {
   }
 
   void graphicsFailed(String diagnostic) {
-    graphics = new PreviewProgress("Could not start 3D graphics.", 0, 0, diagnostic, null, null);
+    graphics =
+        new PreviewProgress("Studio couldn’t start 3D graphics.", 0, 0, diagnostic, null, null);
   }
 
   void sliceFailed(ViewMode mode, Throwable cause, Runnable retry) {
     String view = mode == ViewMode.PLAN ? "Top" : "Side";
     slices =
         new PreviewProgress(
-            "Could not show the world snapshot in " + view + ".",
+            "Studio couldn’t show the world snapshot in " + view + ".",
             0,
             0,
             cause.toString(),
