@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -30,6 +31,7 @@ class InspectorHoldTest {
 
   private final List<Element> elements = new ArrayList<>(List.of(GRADE, PAD));
   private final ElementSelection selection = new ElementSelection();
+  private final List<String> commands = new ArrayList<>();
 
   @Test
   void caretMovesAndAClearedSelectionLeaveAHeldElement() throws Exception {
@@ -128,6 +130,24 @@ class InspectorHoldTest {
     });
   }
 
+  /// The hold says what to do next, so it offers that command where a keyboard user reaches it.
+  @Test
+  void aHeldElementOffersToFollowTheSelection() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      assertFalse(find(inspector, "inspectorHold").isVisible());
+      inspector.hold();
+      selection.select("pad", Path.of("pad.ae"));
+      var follow = (JButton) find(inspector, "inspectorFollowSelection");
+      assertTrue(follow != null && follow.isVisible() && follow.isEnabled());
+      assertTrue(follow.isFocusable());
+      assertEquals("Follow selection", follow.getText());
+      assertEquals("view.inspector-follow", follow.getClientProperty("studio.actionId"));
+      follow.doClick(0);
+      assertEquals(List.of("view.inspector-follow"), commands);
+    });
+  }
+
   private interface Check {
     void run(ElementInspector inspector) throws Exception;
   }
@@ -138,7 +158,7 @@ class InspectorHoldTest {
       StudioTheme.install(Theme.DARK);
       var inspector =
           new ElementInspector(
-              languageServer(), new SchematicView(), selection, null, null, id -> {});
+              languageServer(), new SchematicView(), selection, null, null, commands::add);
       try {
         check.run(inspector);
       } catch (Exception | AssertionError thrown) {

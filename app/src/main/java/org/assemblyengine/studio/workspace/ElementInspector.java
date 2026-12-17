@@ -119,9 +119,11 @@ final class ElementInspector extends ToolWindow {
   private InspectorHold hold = InspectorHold.FOLLOWING;
   private Runnable heldSubjectChanged = () -> {};
   private Path shownFile;
+  private static final String FOLLOW_SELECTION = "view.inspector-follow";
   private final JPanel holdBar = new StudioPanel(new BorderLayout());
   private final JLabel holdNote = Ui.small("", "text-secondary");
   private final Prose holdProblem = Prose.small("", "warning-text");
+  private final JButton followSelection = Buttons.link("Follow selection", Buttons.Height.COMPACT);
   private final Runnable unsubscribeTheme;
   private final JPanel content = new StudioPanel(new BorderLayout());
   private final InspectorPage elementPage = new InspectorPage(content);
@@ -1100,7 +1102,21 @@ final class ElementInspector extends ToolWindow {
     holdProblem.setName("inspectorHoldProblem");
     holdProblem.setVisible(false);
     holdBar.setBorder(Ui.pad(StudioTheme.px("space-4"), inset, 0, inset));
-    holdBar.add(holdNote, BorderLayout.NORTH);
+    // The note and the problem both tell the builder to follow the selection, so the command that
+    // does it sits on the note's line, where Tab reaches it before the settings.
+    followSelection.setName("inspectorFollowSelection");
+    followSelection.putClientProperty("studio.actionId", FOLLOW_SELECTION);
+    followSelection
+        .getAccessibleContext()
+        .setAccessibleDescription("Show the selected element and follow the selection again.");
+    followSelection.addActionListener(event -> {
+      if (actions != null) actions.accept(FOLLOW_SELECTION);
+    });
+    var holdLine = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
+    holdLine.setOpaque(false);
+    holdLine.add(holdNote, BorderLayout.CENTER);
+    holdLine.add(followSelection, BorderLayout.LINE_END);
+    holdBar.add(holdLine, BorderLayout.NORTH);
     holdBar.add(holdProblem, BorderLayout.CENTER);
     holdBar.setVisible(false);
     var fixed = new StudioPanel(new BorderLayout());
