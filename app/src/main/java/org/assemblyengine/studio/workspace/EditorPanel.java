@@ -416,7 +416,9 @@ final class EditorPanel extends ToolWindow {
   enum SaveCompletion {
     COMPLETE,
     NEWER_EDITS,
-    NOT_STARTED
+    NOT_STARTED,
+    /// The save's own condition stopped it just before the write; the error gives the reason.
+    HELD
   }
 
   record SaveOutcome(
@@ -442,6 +444,10 @@ final class EditorPanel extends ToolWindow {
 
   void saveDeliveryForTest(Consumer<Runnable> delivery) {
     fileOperations.saveDeliveryForTest(delivery);
+  }
+
+  void saveWriteForTest(EditorFileOperations.SaveWrite write) {
+    fileOperations.saveWriteForTest(write);
   }
 
   void diagnosticDeliveryForTest(Consumer<Runnable> delivery) {
@@ -483,7 +489,7 @@ final class EditorPanel extends ToolWindow {
     siteDiskChanged.accept(new SiteDiskChange.Recheck(paths));
   }
 
-  private void publishDiskWrites(List<Path> paths) {
+  void publishDiskWrites(List<Path> paths) {
     if (!paths.isEmpty()) siteDiskChanged.accept(new SiteDiskChange.Written(paths));
   }
 
@@ -1205,8 +1211,7 @@ final class EditorPanel extends ToolWindow {
         });
   }
 
-  private DesignHistory.Step rememberWorkspaceEdit(
-      String title, WorkspaceEditApplier.Applied edit) {
+  DesignHistory.Step rememberWorkspaceEdit(String title, WorkspaceEditApplier.Applied edit) {
     var step =
         new DesignHistory.Step(
             title,
@@ -1593,7 +1598,7 @@ final class EditorPanel extends ToolWindow {
         finding, existing, TabRevisions.capture(tabs), unsavedMoveFiles(finding.file(), existing));
   }
 
-  private List<Path> unsavedMoveFiles(Path from, Path to) {
+  List<Path> unsavedMoveFiles(Path from, Path to) {
     var files = new ArrayList<Path>(2);
     var source = openTab(from);
     if (source != null && dirty(source)) files.add(from);
@@ -1602,7 +1607,7 @@ final class EditorPanel extends ToolWindow {
     return List.copyOf(files);
   }
 
-  private List<Tab> moveTabs(Path from, Path to) {
+  List<Tab> moveTabs(Path from, Path to) {
     return openTabs.stream()
         .filter(tab -> tab.editor.file().equals(from) || tab.editor.file().equals(to))
         .toList();
@@ -1613,307 +1618,53 @@ final class EditorPanel extends ToolWindow {
       BlockMove.Destination destination,
       Supplier<String> unavailable,
       Consumer<BlockMove.Outcome> done) {
-    new MoveTransaction(offer, destination, unavailable, done).start();
+    new BlockMoveTransaction(this, lsp, offer, destination, unavailable, done).start();
   }
 
-  private record MoveInputs(BlockMove.Source source, BlockMove.Source destination) {}
-
-  /// Reads without locking tabs. Once the inputs have been checked, the participating tabs stay
-  /// read-only until the applier commits or rolls back the whole edit. Saves then use only the
-  /// revisions produced by that edit, while typing is available again.
-  private final class MoveTransaction {
-    private final MoveOffer offer;
-    private final BlockMove.Destination destination;
-    private final Supplier<String> unavailable;
-    private final Consumer<BlockMove.Outcome> done;
-
-    MoveTransaction(
-        MoveOffer offer,
-        BlockMove.Destination destination,
-        Supplier<String> unavailable,
-        Consumer<BlockMove.Outcome> done) {
-      this.offer = offer;
-      this.destination = destination;
-      this.unavailable = unavailable;
-      this.done = done;
-    }
-
-    void start() {
-      var problem = readiness();
-      if (problem != null) {
-        decline(problem);
-        return;
-      }
-      var source = openMoveInput(from());
-      var target = openMoveInput(to());
-      if (source != null && source.version() == null
-          || target != null && target.version() == null) {
-        decline("Wait for the design check to finish, then try again.");
-        return;
-      }
-      try {
-        fileQueue.read(() -> read(source, target), this::prepare);
-      } catch (RuntimeException notStarted) {
-        decline("Studio couldn't start the file operation. Try again.");
-      }
-    }
-
-    private Path from() {
-      return offer.finding().file();
-    }
-
-    private Path to() {
-      return destination.file();
-    }
-
-    private String readiness() {
-      var problem = unavailable.get();
-      if (problem != null) return problem;
-      if (site.isDemo()) return "A recorded site's files are not changed.";
-      if (disposed || disposeRequested) return "This site is closed.";
-      if (isBusy() || drawingEdit != null || designHistory.replaying())
-        return "Wait for the current file operation.";
-      if (from().equals(to())
-          || !Objects.equals(offer.existing(), destination.createsFile() ? null : to()))
-        return "Choose a different design file.";
-      if (destination.createsFile() && openTab(to()) != null)
-        return to() + " is already open. Choose another name.";
-      if (!sameApprovedEdits())
-        return "The open files changed. Reopen Move block to review the current edits.";
-      return null;
-    }
-
-    private boolean sameApprovedEdits() {
-      return offer.revisions().matchesOpenTabs(moveTabs(from(), to()))
-          && offer.unsaved().equals(unsavedMoveFiles(from(), to()));
-    }
-
-    private MoveInputs read(EditBuffer sourceTab, EditBuffer targetTab) {
-      var source = readMoveInput(from(), sourceTab);
-      if (destination.createsFile()) {
-        var path = site.root().resolve(to());
-        return new MoveInputs(
-            source,
-            Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-                ? new BlockMove.Source(path.toUri().toString(), null, "", true)
-                : null);
-      }
-      return new MoveInputs(source, readMoveInput(to(), targetTab));
-    }
-
-    private void prepare(MoveInputs inputs) {
-      var problem = readiness();
-      if (problem == null) problem = inputProblem(inputs);
-      if (problem != null) {
-        decline(problem);
-        return;
-      }
-      var finding = offer.finding().diagnostic();
-      var block =
-          BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
-      var edit = BlockMove.edit(inputs.source(), block, inputs.destination());
-      apply(edit);
-    }
-
-    private String inputProblem(MoveInputs inputs) {
-      if (inputs.source() == null) return "Studio couldn't read " + from() + ".";
-      if (inputs.destination() == null)
-        return destination.createsFile()
-            ? to() + " already exists. Choose another name."
-            : "Studio couldn't read " + to() + ".";
-      var finding = offer.finding();
-      return BlockMove.refusal(
-          finding.stale(lsp), lsp.diagnostics(), finding.diagnostic(), inputs.source().text());
-    }
-
-    private void apply(WorkspaceEdit edit) {
-      var tabs = moveTabs(from(), to());
-      if (!tabs.stream().allMatch(EditorPanel.this::canEdit)) {
-        decline("Wait for the current file operation.");
-        return;
-      }
-      var buffers = new MoveBuffers(tabs, offer.revisions());
-      var applier = new WorkspaceEditApplier(site.root(), buffers::find, createdSettings);
-      // Keep tabs in place until the worker finishes both edits or rolls them back.
-      busy = true;
-      tabs.forEach(tab -> tab.editor.area().setEditable(false));
-      try {
-        fileQueue.submit(() -> applyOnWorker(edit, applier), outcome -> applied(outcome, buffers));
-      } catch (RuntimeException notStarted) {
-        buffers.release();
-        decline("Studio couldn't start the file operation. Try again.");
-      }
-    }
-
-    private WorkspaceEditApplier.Outcome applyOnWorker(
-        WorkspaceEdit edit, WorkspaceEditApplier applier) {
-      try {
-        var problem =
-            onEventThread(() -> {
-              if (disposed || disposeRequested) return "This site is closed.";
-              var blocked = unavailable.get();
-              if (blocked != null) return blocked;
-              if (!sameApprovedEdits()) return "The open files changed before the move.";
-              var finding = offer.finding();
-              return finding.stale(lsp) || !lsp.diagnostics().contains(finding.diagnostic())
-                  ? "The finding changed before the move. Wait for the check to finish, then try again."
-                  : null;
-            });
-        return problem == null ? applier.apply(edit) : new WorkspaceEditApplier.Refused(problem);
-      } catch (RuntimeException failure) {
-        return new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit.");
-      }
-    }
-
-    private void applied(WorkspaceEditApplier.Outcome outcome, MoveBuffers buffers) {
-      if (disposed || disposeRequested) {
-        buffers.release();
-        return;
-      }
-      if (outcome instanceof WorkspaceEditApplier.Refused no) {
-        buffers.release();
-        recheckSiteFiles();
-        done.accept(
-            new BlockMove.Outcome.Declined("Studio couldn't move the block. " + no.message()));
-        return;
-      }
-      var edit = (WorkspaceEditApplier.Applied) outcome;
-      DesignHistory.Step step;
-      List<MoveBuffer> saves;
-      try {
-        publishDiskWrites(edit.diskWrites());
-        step = rememberWorkspaceEdit("Move block to " + to(), edit);
-      } finally {
-        saves = buffers.release();
-      }
-      if (disposed || disposeRequested) return;
-      var targets =
-          saves.stream()
-              .filter(buffer -> buffer.needsSave)
-              .map(
-                  buffer -> new EditorFileOperations.SaveTarget(buffer.tab, buffer::approvedToSave))
-              .toList();
-      fileOperations.saveApproved(targets, saved -> finishSaves(step, saved));
-    }
-
-    private void finishSaves(DesignHistory.Step step, SaveOutcome saved) {
-      if (disposed || disposeRequested) return;
-      if (saved.result() == StudioDocument.SaveResult.SAVED) {
-        designHistory.savedWith(step);
-        done.accept(new BlockMove.Outcome.Saved());
-      } else done.accept(new BlockMove.Outcome.MovedNotSaved(movedNotSaved(saved)));
-    }
-
-    private String movedNotSaved(SaveOutcome saved) {
-      var message = "The block was moved, but Studio couldn't save " + saved.path();
-      return switch (saved.completion()) {
-        case NEWER_EDITS -> message + " because its tab changed. Review the file before saving.";
-        case NOT_STARTED -> message + " yet. Save it to keep the move on disk.";
-        case COMPLETE ->
-            message
-                + saveFailureReason(saved)
-                + ". Its tab holds the move. Save it to keep the move on disk.";
-      };
-    }
-
-    private String saveFailureReason(SaveOutcome saved) {
-      if (saved.result() == StudioDocument.SaveResult.CONFLICT)
-        return " because it changed on disk";
-      var error = saved.error();
-      return error == null || error.getMessage() == null ? "" : ": " + error.getMessage();
-    }
-
-    private void decline(String problem) {
-      done.accept(new BlockMove.Outcome.Declined("Studio didn't move the block. " + problem));
-    }
+  /// Why no Move block can start now, or null.
+  String moveBlocked() {
+    if (site.isDemo()) return "A recorded site's files are not changed.";
+    if (disposed || disposeRequested) return "This site is closed.";
+    if (isBusy() || drawingEdit != null || designHistory.replaying())
+      return "Wait for the current file operation.";
+    return null;
   }
 
-  private EditBuffer openMoveInput(Path file) {
-    var tab = openTab(file);
-    if (tab == null) return null;
-    var version = lsp.fileVersions().get(SitePath.slashed(file));
-    return new EditBuffer(tab.buffer.liveText(), version == null ? null : version.longValue());
+  Path siteRoot() {
+    return site.root();
   }
 
-  private BlockMove.Source readMoveInput(Path file, EditBuffer open) {
-    try {
-      var uri = site.root().resolve(file).toUri().toString();
-      return open == null
-          ? new BlockMove.Source(uri, null, StudioDocument.openInSite(site.root(), file).text())
-          : new BlockMove.Source(uri, open.version(), open.text());
-    } catch (IOException | RuntimeException unreadable) {
-      return null;
-    }
+  EditorFileQueue fileQueue() {
+    return fileQueue;
   }
 
-  /// The original edit and its rollback use the approved tab identities. History replay resolves
-  /// the live buffers again, since the builder may close and reopen the files after the move.
-  private final class MoveBuffers {
-    private List<MoveBuffer> active;
+  EditorFileOperations fileOperations() {
+    return fileOperations;
+  }
 
-    MoveBuffers(List<Tab> tabs, TabRevisions approved) {
-      active = tabs.stream().map(tab -> new MoveBuffer(tab, approved)).toList();
-    }
+  WorkspaceEditApplier workspaceApplier(WorkspaceEditApplier.OpenBuffers buffers) {
+    return new WorkspaceEditApplier(site.root(), buffers, createdSettings);
+  }
 
-    Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
-      return onEventThread(() -> {
-        if (active == null) return openBuffer(file);
-        if (disposed) throw new IllegalStateException("The editor was closed during the move.");
-        for (var buffer : active) if (buffer.file().equals(file)) return Optional.of(buffer);
-        return openBuffer(file);
-      });
-    }
-
-    List<MoveBuffer> release() {
-      var buffers = active;
-      active = null;
-      busy = false;
-      for (var buffer : buffers) {
-        if (hasOpenTab(buffer.tab))
-          buffer.tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+  /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
+  /// says so on the event thread. The owner of an operation that locked the tab decides that.
+  WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable) {
+    return new TabBuffer(tab, null) {
+      @Override
+      public boolean editable() {
+        return onEventThread(writable::getAsBoolean);
       }
-      return buffers;
-    }
+    };
   }
 
-  private final class MoveBuffer extends TabBuffer {
-    private final Tab tab;
-    private final TabRevisions approved;
-    private TabRevisions written;
-    private boolean needsSave = true;
+  /// Gives a tab that an operation made read-only back to the builder, unless Studio is closing or
+  /// formatting.
+  void unlockTab(Tab tab) {
+    if (hasOpenTab(tab)) tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+  }
 
-    MoveBuffer(Tab tab, TabRevisions approved) {
-      super(tab, null);
-      this.tab = tab;
-      this.approved = approved;
-    }
-
-    Path file() {
-      return tab.editor.file();
-    }
-
-    @Override
-    public boolean editable() {
-      return onEventThread(() ->
-          !disposed && hasOpenTab(tab) && (written == null ? approved : written).includes(tab));
-    }
-
-    @Override
-    public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
-      return onEventThread(() -> {
-        if (!super.replace(expected, text, patch)) return false;
-        // Capture inside the replacement's event, before any later typing can enter a save.
-        if (text.equals(tab.buffer.liveText())) {
-          written = TabRevisions.capture(List.of(tab));
-          needsSave = tab.buffer.dirty();
-        }
-        return true;
-      });
-    }
-
-    boolean approvedToSave() {
-      return written != null && written.includes(tab);
-    }
+  void savedWithHistory(DesignHistory.Step step) {
+    designHistory.savedWith(step);
   }
 
   /// Reads an open tab without depending on an engine connection or touching the disk.
@@ -1948,7 +1699,7 @@ final class EditorPanel extends ToolWindow {
     return version == null || version.isEmpty() ? null : version.getAsLong();
   }
 
-  private Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file) {
+  Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file) {
     return openBuffer(file, null);
   }
 
@@ -1961,7 +1712,7 @@ final class EditorPanel extends ToolWindow {
     });
   }
 
-  private static <T> T onEventThread(Supplier<T> task) {
+  static <T> T onEventThread(Supplier<T> task) {
     if (SwingUtilities.isEventDispatchThread()) return task.get();
     var result = new AtomicReference<T>();
     try {
@@ -2256,14 +2007,9 @@ final class EditorPanel extends ToolWindow {
       done.accept(List.of());
       return;
     }
-    for (var tab : List.copyOf(openTabs)) {
-      if (!files.deleted().contains(tab.editor.file())) continue;
-      if (approved.includes(tab)) removeTab(tab);
-      else {
-        tab.buffer.removedDuringEdit();
-        refreshTab(tab);
-      }
-    }
+    fileOperations.reconcileDeleted(
+        openTabs.stream().filter(tab -> files.deleted().contains(tab.editor.file())).toList(),
+        approved::includes);
     fileOperations.reloadRestored(files, approved, keepHistory, done);
   }
 
@@ -2909,7 +2655,7 @@ final class EditorPanel extends ToolWindow {
         site.root(), pending.file(), delivery, result -> deliverLocation(attempt, pending, result));
   }
 
-  private Tab openTab(Path file) {
+  Tab openTab(Path file) {
     int index = indexOf(file);
     return index < 0 ? null : openTabs.get(index);
   }
@@ -3803,7 +3549,7 @@ final class EditorPanel extends ToolWindow {
     return true;
   }
 
-  private boolean canEdit(Tab tab) {
+  boolean canEdit(Tab tab) {
     return !disposed && !comparing() && !isBusy() && tab != null && tab.editor.area().isEditable();
   }
 

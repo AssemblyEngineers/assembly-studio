@@ -88,6 +88,12 @@ class EditorProposalAdoptionTest {
       adoption.publish();
     }
     assertUnsavedEditSurvives();
+    // The tab now stands for a deleted file, so undoing the typing still leaves it to save.
+    assertTrue(edt(editor::undoCurrent));
+    assertEquals(ORIGINAL, edt(editor::currentText));
+    assertTrue(edt(editor::currentDirty));
+    assertTrue(edt(editor::redoCurrent));
+    assertEquals(ORIGINAL + UNSAVED, edt(editor::currentText));
   }
 
   @Test
@@ -103,6 +109,7 @@ class EditorProposalAdoptionTest {
     }
     assertSame(original, edt(editor::current));
     assertEquals(ORIGINAL, edt(editor::currentText));
+    assertTrue(edt(editor::currentDirty), "the deleted file can be saved back from its tab");
   }
 
   @Test

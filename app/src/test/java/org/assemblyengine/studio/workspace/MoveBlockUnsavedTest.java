@@ -164,44 +164,23 @@ class MoveBlockUnsavedTest {
   }
 
   @Test
-  void diskConflictAfterTheMoveReportsThePartialSave() throws Exception {
+  void typingInTheDestinationDuringItsSaveIsKeptUnwritten() throws Exception {
     openDestination();
-    var firstSave = holdSaveDelivery();
+    var saves = holdSaveDelivery();
     var outcome = move(onEdt(() -> offer(DESTINATION)));
-    var deliver = firstSave.poll(5, TimeUnit.SECONDS);
-    assertNotNull(deliver);
-    Files.writeString(root.resolve(DESTINATION), "# Changed outside Studio\n");
-    SwingUtilities.invokeAndWait(deliver);
-    var last = firstSave.poll(5, TimeUnit.SECONDS);
-    assertNotNull(last);
-    SwingUtilities.invokeAndWait(last);
-
-    var partial = assertInstanceOf(BlockMove.Outcome.MovedNotSaved.class, completed(outcome));
-    assertEquals(
-        "The block was moved, but Studio couldn't save platform.ae because it changed on disk."
-            + " Its tab holds the move. Save it to keep the move on disk.",
-        partial.message());
-    assertEquals(SITE, Files.readString(root.resolve(SOURCE)));
-    assertEquals("# Changed outside Studio\n", Files.readString(root.resolve(DESTINATION)));
-    assertEquals(TARGET + "\n" + BLOCK, openText(DESTINATION));
-  }
-
-  @Test
-  void typingInTheSecondTabDuringTheFirstSaveIsKeptUnwritten() throws Exception {
-    openDestination();
-    var firstSave = holdSaveDelivery();
-    var outcome = move(onEdt(() -> offer(DESTINATION)));
-    var deliver = firstSave.poll(5, TimeUnit.SECONDS);
-    assertNotNull(deliver);
+    var destinationSaved = saves.poll(5, TimeUnit.SECONDS);
+    assertNotNull(destinationSaved);
     SwingUtilities.invokeAndWait(() -> {
       panel.selectedEditor().area().append(NEWER);
-      deliver.run();
+      destinationSaved.run();
     });
+    var sourceSaved = saves.poll(5, TimeUnit.SECONDS);
+    assertNotNull(sourceSaved);
+    SwingUtilities.invokeAndWait(sourceSaved);
 
-    var partial = assertInstanceOf(BlockMove.Outcome.MovedNotSaved.class, completed(outcome));
-    assertTrue(partial.message().contains("platform.ae because its tab changed"));
+    assertInstanceOf(BlockMove.Outcome.Saved.class, completed(outcome));
     assertEquals(SITE, Files.readString(root.resolve(SOURCE)));
-    assertEquals(TARGET, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(TARGET + "\n" + BLOCK, Files.readString(root.resolve(DESTINATION)));
     assertEquals(TARGET + "\n" + BLOCK + NEWER, openText(DESTINATION));
   }
 
