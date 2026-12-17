@@ -701,6 +701,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean offSiteChanged = offSite != siteOutOfView;
     siteOutOfView = offSite;
     previewNotices.selection(name, text);
+    previewNotices.absence(visibility.canShow() ? noPlaceReason(situation) : null);
     refreshNoticeSlot();
     var blocked = visibility.canShow() ? null : visibility.footerText();
     if (!Objects.equals(footprintStatus, blocked)) {
@@ -709,6 +710,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     if (offSiteChanged) refreshEmptyState();
     publishSelectionVisibility();
+  }
+
+  private String noPlaceReason(ViewSelection.Situation situation) {
+    return designBase == null ? null : selection.absence(situation, designBase.engine());
   }
 
   private String selectionMessage(ViewSelection.Visibility visibility, String name) {
@@ -2444,6 +2449,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void designFacts(DesignState.Facts base) {
     if (java.util.Objects.equals(designBase, base)) return;
     designBase = base;
+    refreshOutOfView();
     slices.designFacts(base);
     refreshSceneCaption();
     refreshNoticeSlot();

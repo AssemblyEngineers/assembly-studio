@@ -36,6 +36,21 @@ import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 
 /// Owns the shared footer slot and the notices that compete for it on the event thread.
+///
+/// One notice shows at a time, chosen by [#nextNotice] in this order. The order puts what blocks or
+/// changes what the builder sees ahead of what explains or suggests, and a notice that names a next
+/// step ahead of one that only explains.
+///
+/// 1. A finding that blocks the design: nothing else is true until it is fixed.
+/// 2. An edit being saved, then loading progress: they say the picture is not final yet.
+/// 3. A message from the design itself (the address row).
+/// 4. The pointer readout, while a gesture has just ended.
+/// 5. A saved plan's review notice, then a selection outside the slice or hidden by a setting: each
+///    has a recovery action.
+/// 6. The owner of a solve: a selected element with no cells is usually waiting for one, so this
+///    names the element to go to and explains the empty place better than anything below it.
+/// 7. The selection has no place Studio knows of: it explains, and has no action to run.
+/// 8. Terrain, asset and slice hints about the view in general.
 final class PreviewNotices {
   private static final String CHOOSE_ASSETS = "scene.choose-assets";
   private static final String SHOW_SELECTION = "view.show-selection";
@@ -129,6 +144,10 @@ final class PreviewNotices {
       PaneContent.bar(new WrappingNoticeRow(terrainText, terrainAction, true));
   private TerrainNotice terrainNotice;
 
+  private final Prose absenceText = Prose.small("", "text-secondary");
+  private final PaneContent absenceBar =
+      PaneContent.bar(new WrappingNoticeRow(absenceText, Ui.row(0)));
+
   private final Prose solveText = Prose.small("", "text-secondary");
   private final JButton solveAction = Buttons.link("Go to element", Buttons.Height.COMPACT);
   private final PaneContent solveBar =
@@ -177,6 +196,7 @@ final class PreviewNotices {
   }
 
   private void mountSelection() {
+    absenceText.setName("previewNoPlace");
     selectionText.setName("previewOutOfView");
     selectionText.setFocusable(false);
     selectionAction.setName("previewShowSelection");
@@ -271,6 +291,17 @@ final class PreviewNotices {
   void selectionOverride(SelectionNotice notice) {
     selectionOverride = notice;
     updateSelectionRow();
+  }
+
+  /// Says why the selection has no place to show, or clears it with null. It carries no action:
+  /// there is nothing to reveal until the engine knows where the element is.
+  void absence(String message) {
+    String text = message == null ? "" : message;
+    if (absenceText.getText().equals(text)) return;
+    absenceText.setText(text);
+    absenceText.getAccessibleContext().setAccessibleName(text);
+    absenceBar.revalidate();
+    absenceBar.repaint();
   }
 
   void terrainNotice(TerrainNotice notice) {
@@ -483,6 +514,7 @@ final class PreviewNotices {
 
   private Component secondaryNotice(Context context) {
     if (showSolveOwner(context)) return solveBar;
+    if (!absenceText.getText().isEmpty()) return absenceBar;
     boolean bannerShown = showBanner(context);
     if (terrainNotice != null && (!bannerShown || assetHint)) return terrainBar;
     if (bannerShown) return bannerBar;
