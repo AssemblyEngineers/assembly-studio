@@ -229,6 +229,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
   private final InlineFindings inline;
+  private final ConflictPreview conflicts;
   private final PreviewData preview;
   private final PlanPane planPane;
   private final ReceiptSummary receiptSummary;
@@ -269,7 +270,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final HostShapeDrawing shapeDrawing;
   private final DesignMessages messages;
   private AddressAction pendingAddressAction;
-  private String shownConflict;
 
   private record AddressAction(DesignAddress address, String actionId) {}
 
@@ -480,7 +480,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       annotations = new AnnotationsPanel(site, layers.annotations(), view3d, this);
       connectDesignAnnotations();
       marks = new SceneMarks(view3d, layers);
-      connectPreviewAndFindings();
+      conflicts = connectPreviewAndFindings();
       localScene = createLocalScene(worldScene);
       connectLocalScene();
       inspector = createInspector();
@@ -794,7 +794,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return selected == null ? inspector.formMembers() : selected;
   }
 
-  private void connectPreviewAndFindings() {
+  /// The preview's conflict drawing follows each preview change, so it is made here.
+  private ConflictPreview connectPreviewAndFindings() {
+    // The dock is built later; a conflict is only shown once the window is running.
+    var conflicts =
+        new ConflictPreview(
+            status, preview, view3d, selection, () -> dock.revealPreview(), this::run);
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
 
@@ -808,7 +813,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       view3d.updating(PreviewData.updating(lsp));
       if (!site.isDemo()) view3d.refreshDesign(lsp, site.root(), site.designFiles());
       syncDesignState();
-      retireConflictPreview();
+      conflicts.previewChanged();
     });
 
     findings.onShown(shown -> {
@@ -818,6 +823,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     findings.onFindingSelected(marks::findingSelected);
     findings.onShowInView(this::showFindingInPreview);
     marks.onSelect(findings::select);
+    return conflicts;
   }
 
   private void connectRecordedCells() {
@@ -3687,58 +3693,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void showConflict(String element) {
-    status.clearProblem("engine.settings");
-    status.clearProblem("conflict-preview");
-    switch (preview.conflictResult(element)) {
-      case SHOWN -> {
-        shownConflict = element;
-        status.message(null);
-        view3d.showConflict(element, preview.conflictRuns(element));
-        selection.select(element, null, ElementSelection.Origin.PICKED);
-        dock.revealPreview();
-      }
-      case LIMIT_EXCEEDED -> status.message("This conflict is too large to show in the preview.");
-      case PENDING -> conflictReading();
-      case READ_FAILED -> offerConflictRetry();
-      case NOT_FOUND -> status.message("Conflict is not available in the current preview.");
-      case NO_OVERLAP -> status.message("Studio found no overlapping cells in the checked design.");
-      case UNAVAILABLE -> {
-        if (preview.isPlanShowing())
-          status.message("Show the live design to inspect this conflict.");
-        else
-          status.problem(
-              "The engine is needed to show conflicts in the preview.",
-              "engine.settings",
-              Actions.get("engine.settings").name(),
-              () -> run("engine.settings"));
-      }
-    }
-  }
-
-  private void conflictReading() {
-    status.message("Reading the cells for this conflict. Try Show in view again when ready.");
-  }
-
-  private void offerConflictRetry() {
-    var retry = preview.conflictRetry();
-    status.problem(
-        "conflict-preview",
-        "Studio couldn’t read the cells for this conflict.",
-        "status.retry",
-        "Retry",
-        () -> {
-          status.clearProblem("conflict-preview");
-          if (retry.getAsBoolean()) conflictReading();
-        });
-  }
-
-  private void retireConflictPreview() {
-    if (!preview.conflictReadFailed()) status.clearProblem("conflict-preview");
-    if (shownConflict != null
-        && preview.conflictResult(shownConflict) != PreviewData.ConflictResult.SHOWN) {
-      shownConflict = null;
-      view3d.clearConflict();
-    }
+    conflicts.show(element);
   }
 
   private void showFindingInPreview(Findings.Finding finding) {
