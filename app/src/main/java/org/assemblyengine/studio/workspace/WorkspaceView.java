@@ -202,7 +202,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final TasksPopover tasks;
   private final EditorPanel editor;
   private final DesignFileWorkflow designFileWorkflow;
-  private final ElementRenameWorkflow elementRename;
+  private final Editing editing;
   private final ServerBanners banners;
   private final SiteTree tree;
   private final AllFindings findings;
@@ -482,7 +482,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       selections = createSelections();
-      elementRename = createElementRename();
+      editing = createEditing();
       siteCommands = createSiteCommands();
       toolbar = createToolbar(mode());
       unsubscribeWorkspace = mountAndObserveWorkspace();
@@ -526,9 +526,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
   }
 
-  private ElementRenameWorkflow createElementRename() {
-    return new ElementRenameWorkflow(
-        site, selection, editor, proposals, this::agentWriting, operations);
+  /// The owners of the commands that edit the design as a whole. Only the window holds them
+  /// together.
+  private record Editing(DesignReplay replay, ElementRenameWorkflow rename) {}
+
+  private Editing createEditing() {
+    var replay =
+        new DesignReplay(
+            editor, annotations, inspector, messages, status, this::refreshCommandAvailability);
+    var rename =
+        new ElementRenameWorkflow(
+            site, selection, editor, proposals, this::agentWriting, operations);
+    return new Editing(replay, rename);
   }
 
   private HostShapeDrawing createShapeDrawing() {
@@ -1811,7 +1820,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void renameDisplayForTest(Consumer<DialogScaffold> display) {
-    elementRename.displayForTest(display);
+    editing.rename().displayForTest(display);
   }
 
   /// The file and 1-based line of the editor's caret, such as `plots/yard.ae:2`.
@@ -3299,38 +3308,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   CompletableFuture<Optional<String>> undoDesignEdit() {
-    return replayDesignEdit(false);
+    return editing.replay().undo();
   }
 
   CompletableFuture<Optional<String>> redoDesignEdit() {
-    return replayDesignEdit(true);
-  }
-
-  private CompletableFuture<Optional<String>> replayDesignEdit(boolean redo) {
-    String name = editor.historyName(redo, true);
-    int separator = name.indexOf(' ');
-    String named = editor.historyOutcome(redo);
-    String outcome =
-        named != null
-            ? named
-            : separator < 0
-                ? name + " complete."
-                : (redo ? "Redid “" : "Undid “") + name.substring(separator + 1) + "”.";
-    return editor
-        .replayDesign(redo)
-        .thenApply(refusal -> {
-          if (!disposed) {
-            if (refusal.isEmpty()) inspector.refresh();
-            status.message(refusal.orElse(outcome));
-            // The status line is easy to miss, so the refusal also shows where the builder is
-            // looking: in the preview and the Inspector.
-            if (refusal.isPresent() && !EditorPanel.UNDO_CANCELED.equals(refusal.get()))
-              messages.refuse(refusal.get());
-            else messages.clearRefusal();
-            refreshCommandAvailability();
-          }
-          return refusal;
-        });
+    return editing.replay().redo();
   }
 
   PlanComparisonBrowser activeComparison() {
@@ -3502,14 +3484,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindEditing() {
-    commands.bind("edit.undo-workspace-edit", this::undoDesignEdit, () -> historyReason(false));
-    commands.bind("edit.redo-workspace-edit", this::redoDesignEdit, () -> historyReason(true));
+    editing.replay().bind(commands);
     commands.bind(
         ElementRenameWorkflow.ACTION,
         () ->
-            elementRename.open(
-                this, () -> elementNavigationReason() == null, this::showElementNavigator),
-        elementRename::unavailableReason);
+            editing
+                .rename()
+                .open(this, () -> elementNavigationReason() == null, this::showElementNavigator),
+        editing.rename()::unavailableReason);
     commands.bind(
         "edit.check-format",
         this::checkFormatting,
@@ -3527,12 +3509,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               ? "Wait for formatting and reloading design files to finish."
               : null;
         });
-  }
-
-  private String historyReason(boolean redo) {
-    return annotations.saving()
-        ? "Wait for the annotation to be saved."
-        : editor.designHistoryReason(redo);
   }
 
   private void checkFormatting() {
@@ -4257,7 +4233,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(startup, () -> startup.close()),
             built(toolbar, () -> toolbar.closeSolveMenu()),
             built(solves, () -> solves.close()),
-            built(elementRename, () -> elementRename.close()),
+            built(editing, () -> editing.replay().close()),
+            built(editing, () -> editing.rename().close()),
             built(designFileWorkflow, () -> designFileWorkflow.close()),
             built(closing, () -> closing.close()),
             built(documents, () -> documents.close()),
