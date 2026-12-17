@@ -406,4 +406,24 @@ class StudioDocumentTest {
     assertEquals(List.of("forced after\n", "moved", "synced"), order.of(file));
     assertEquals("after\n", Files.readString(file));
   }
+
+  /// The contents are on disk and the file is in place, so a folder that cannot be forced after the
+  /// rename does not make the save a failure or the next save a conflict.
+  @Test
+  void aSaveWhoseFolderCannotBeForcedIsStillASave() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+    var result = new java.util.concurrent.atomic.AtomicReference<StudioDocument.SaveResult>();
+
+    DiskOrder.failingFolders(
+        new IOException("Invalid argument"), () -> result.set(document.save()));
+
+    assertEquals(StudioDocument.SaveResult.SAVED, result.get());
+    assertEquals("after\n", Files.readString(file));
+    assertFalse(document.dirty());
+    document.setText("again\n");
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+  }
 }

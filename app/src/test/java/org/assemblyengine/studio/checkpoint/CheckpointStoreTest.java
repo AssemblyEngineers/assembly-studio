@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DiskOrder;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
 import org.junit.jupiter.api.BeforeEach;
@@ -1749,5 +1750,37 @@ class CheckpointStoreTest {
       List<DiskOrder.Step> steps, java.util.function.Predicate<DiskOrder.Step> match, int from) {
     for (int i = from; i < steps.size(); i++) if (match.test(steps.get(i))) return i;
     throw new AssertionError("No such step in " + steps);
+  }
+
+  /// A restore whose folders could not be forced keeps its record, so the next open finishes it.
+  @Test
+  void aRestoreWhoseFoldersCannotBeForcedStaysRecorded() throws Exception {
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+
+    DiskOrder.failingFolders(
+        new IOException("Input/output error"),
+        () -> assertThrows(IOException.class, store::restore));
+
+    assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
+    assertTrue(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  /// A filesystem that never forces folders cannot leave a restore unfinished forever.
+  @Test
+  void aRestoreOnAFilesystemThatNeverForcesFoldersFinishes() throws Exception {
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+    var restored = new AtomicReference<CheckpointStore.Restoration>();
+
+    DiskOrder.failingFolders(
+        new DurableFiles.FolderSyncUnsupported("nfs", new IOException("Invalid argument")),
+        () -> restored.set(store.restore()));
+
+    assertEquals(List.of("floor.ae"), restored.get().written());
+    assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
   }
 }
