@@ -455,6 +455,7 @@ public final class MenuBars {
     if (!ids.contains("view.findings")) ids.add("view.findings");
     ids.add("view.material");
     ids.add("view.pin-inspector");
+    ids.add("view.inspector-follow");
     ids.addAll(List.of(SEPARATOR, "run.cancel", "run.clear-finished"));
     ids.addAll(List.of(SEPARATOR, "view.zoom-in", "view.zoom-out", "view.zoom-reset", SEPARATOR));
     ids.add("view.soft-wrap-source");
@@ -1119,7 +1120,8 @@ public final class MenuBars {
       case "scene.toggle-plan" -> new JCheckBoxMenuItem("Plan changes");
       case "scene.toggle-findings" -> new JCheckBoxMenuItem("Finding markers");
       case "scene.toggle-outlines" -> new JCheckBoxMenuItem("Outlines");
-      case "view.soft-wrap-source", "view.pin-inspector" -> new JCheckBoxMenuItem(action.name());
+      case "view.soft-wrap-source", "view.pin-inspector", "view.inspector-follow" ->
+          new JCheckBoxMenuItem(action.name());
       default -> new JMenuItem(action.name());
     };
   }

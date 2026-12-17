@@ -534,12 +534,14 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     docked.add(control);
   }
 
-  /// Pressed while the Inspector follows the selection, the same state the View menu checks.
+  /// Pressed while the Inspector follows the selection, the same state the View menu checks. It
+  /// shows only while the builder has pinned the Inspector, since pinning is what starts holding.
   private Command inspectorFollowButton() {
     var control = command(owner, "view.inspector-follow", "Follow", "link");
     String name = Actions.get("view.inspector-follow").name();
     control.getAccessibleContext().setAccessibleName(name);
     control.showsSelection();
+    control.shownWhen(owner::inspectorPinChosen);
     return control;
   }
 

@@ -24,15 +24,16 @@ class InspectorHoldWorkspaceTest {
   private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
 
   @Test
-  void theCaretLeavesAHeldElementAndPicksReplaceIt() throws Exception {
+  void pinningHoldsTheElementAndPicksReplaceIt() throws Exception {
     inWorkspace(view -> {
       var inspector = inspector(view);
       assertEquals("east_approach", inspector.shownElement());
       assertTrue(view.isActionSelected("view.inspector-follow"));
-      assertNull(view.unavailableReason("view.inspector-follow"));
+      assertEquals("Pin the Inspector first.", view.unavailableReason("view.inspector-follow"));
 
-      view.run("view.inspector-follow");
+      view.run("view.pin-inspector");
       assertFalse(view.isActionSelected("view.inspector-follow"));
+      assertNull(view.unavailableReason("view.inspector-follow"));
       view.reveal("old_shed");
       assertEquals("old_shed", view.selectedElementForTest());
       assertEquals("east_approach", inspector.shownElement());
@@ -40,13 +41,31 @@ class InspectorHoldWorkspaceTest {
       // A click in the preview is a pick, as are the Site tree, Go to and opening a finding.
       view.previewSlice().choose("platform_deck");
       assertEquals("platform_deck", inspector.shownElement());
-      assertFalse(view.isActionSelected("view.inspector-follow"));
-
       view.reveal("old_shed");
       assertEquals("platform_deck", inspector.shownElement());
+    });
+  }
+
+  @Test
+  void aPinnedInspectorCanFollowAndUnpinningFollowsAtOnce() throws Exception {
+    inWorkspace(view -> {
+      var inspector = inspector(view);
+      view.run("view.pin-inspector");
+      view.reveal("old_shed");
+      assertEquals("east_approach", inspector.shownElement());
+
+      // Kept open but following the caret, for as long as the builder wants.
       view.run("view.inspector-follow");
       assertTrue(view.isActionSelected("view.inspector-follow"));
       assertEquals("old_shed", inspector.shownElement());
+      view.run("view.inspector-follow");
+      view.reveal("platform_deck");
+      assertEquals("old_shed", inspector.shownElement());
+
+      view.pinInspector(false);
+      assertTrue(inspector.following());
+      assertEquals("platform_deck", inspector.shownElement());
+      assertEquals("Pin the Inspector first.", view.unavailableReason("view.inspector-follow"));
     });
   }
 

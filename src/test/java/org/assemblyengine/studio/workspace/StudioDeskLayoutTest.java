@@ -194,28 +194,35 @@ class StudioDeskLayoutTest {
   }
 
   @Test
-  void inspectorFollowToggleShowsTheStateTheMenuChecks() throws Exception {
+  void theFollowToggleShowsOnlyWhilePinnedAndShowsTheStateTheMenuChecks() throws Exception {
     SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
     SwingUtilities.invokeAndWait(() -> {
       resize(owner, 1440, 900);
       owner.run("view.inspector");
+      assertNull(
+          StudioDeskTest.find(owner, AbstractButton.class, "view.inspector-follow"),
+          "not pinned yet");
+      pressEnter(pinButton("Pin", "Pin Inspector on the right"));
     });
     SwingUtilities.invokeAndWait(() -> {
       var follow = find(owner, AbstractButton.class, "view.inspector-follow");
       var context = follow.getAccessibleContext();
       assertEquals("Inspector follows selection", context.getAccessibleName());
       assertEquals(AccessibleRole.TOGGLE_BUTTON, context.getAccessibleRole());
-      assertTrue(follow.isSelected());
-      assertTrue(context.getAccessibleStateSet().contains(AccessibleState.CHECKED));
+      assertFalse(follow.isSelected(), "pinning holds the element");
       pressEnter(follow);
-      assertFalse(owner.isActionSelected("view.inspector-follow"));
+      assertTrue(owner.isActionSelected("view.inspector-follow"));
     });
     SwingUtilities.invokeAndWait(() -> {
       var follow = find(owner, AbstractButton.class, "view.inspector-follow");
-      assertFalse(follow.isSelected());
-      assertFalse(
+      assertTrue(follow.isSelected());
+      assertTrue(
           follow.getAccessibleContext().getAccessibleStateSet().contains(AccessibleState.CHECKED));
+      pressEnter(pinButton("Unpin", "Unpin Inspector"));
     });
+    SwingUtilities.invokeAndWait(() ->
+        assertNull(
+            StudioDeskTest.find(owner, AbstractButton.class, "view.inspector-follow"), "unpinned"));
   }
 
   @Test

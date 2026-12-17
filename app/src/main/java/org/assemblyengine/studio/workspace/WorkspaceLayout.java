@@ -37,6 +37,7 @@ final class WorkspaceLayout {
   private PaneResize resize;
   // A null choice lets the width decide. A narrow window suspends the pin without changing it.
   private Boolean inspectorPin;
+  private java.util.function.Consumer<Boolean> pinChosen = choice -> {};
 
   WorkspaceLayout(LayoutStore store, PaneRegistry panes, DockHost dock, StatusBar status) {
     this(store, panes, dock, status, BackgroundRead.readers());
@@ -108,6 +109,18 @@ final class WorkspaceLayout {
     if (closed || failure != null || inspectorPin != null) return;
     inspectorPin = pin;
     fitInspector();
+    if (pin != null) pinChosen.accept(pin);
+  }
+
+  /// Whether the builder pinned the Inspector, unpinned it, or left the width to decide (null). A
+  /// narrow window keeps the choice while the pane waits in the task slot.
+  Boolean pinChoice() {
+    return inspectorPin;
+  }
+
+  /// Hears each pin choice the builder makes, and one restored for this site.
+  void onPinChoice(java.util.function.Consumer<Boolean> listener) {
+    pinChosen = listener;
   }
 
   void pinInspector(boolean pinned) {
@@ -115,6 +128,7 @@ final class WorkspaceLayout {
     inspectorPin = pinned;
     store.saveInspectorPin(pinned);
     fitInspector();
+    pinChosen.accept(pinned);
     if (pinned && !inspectorPinned())
       status.message("The Inspector goes on the right when the window is wider.");
     else if (pinned) dock.focusPane(INSPECTOR);

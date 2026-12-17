@@ -95,6 +95,14 @@ final class StudioKit {
     private Availability availability = Availability.READY;
     private Prose explanation;
     private boolean toggle;
+    private java.util.function.BooleanSupplier relevant = () -> true;
+
+    /// Shows this button only while `relevant` holds, asked each time the commands refresh. The
+    /// action itself stays in the menu and palette, which say why it cannot run.
+    void shownWhen(java.util.function.BooleanSupplier relevant) {
+      this.relevant = relevant;
+      refresh();
+    }
 
     /// Makes this a toggle that shows whether its action is selected, as the menu's check mark
     /// does, and reports it to assistive technology as a checked toggle button.
@@ -144,7 +152,8 @@ final class StudioKit {
     String refresh() {
       availability = Availability.of(owner, id);
       if (toggle) setSelected(owner.isActionSelected(id));
-      super.setVisible(offered && !(availability instanceof Availability.Hidden));
+      super.setVisible(
+          offered && relevant.getAsBoolean() && !(availability instanceof Availability.Hidden));
       var reason = availability.reason();
       setEnabled(reason == null);
       showHelp(reason == null ? hint : Html.literal(reason), reason == null ? hint : reason);
@@ -174,7 +183,8 @@ final class StudioKit {
     @Override
     public void setVisible(boolean offered) {
       this.offered = offered;
-      super.setVisible(offered && !(availability instanceof Availability.Hidden));
+      super.setVisible(
+          offered && relevant.getAsBoolean() && !(availability instanceof Availability.Hidden));
       if (explanation != null) explain();
     }
 

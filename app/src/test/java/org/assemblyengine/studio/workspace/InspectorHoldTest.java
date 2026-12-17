@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -97,13 +96,35 @@ class InspectorHoldTest {
   }
 
   @Test
-  void holdingNeedsAnElementOnShow() throws Exception {
+  void aPanePinnedWithNothingShownHoldsTheFirstElementItShows() throws Exception {
     onEdt(inspector -> {
-      assertEquals("Select an element to keep it in the Inspector.", inspector.holdUnavailable());
       inspector.hold();
-      assertTrue(inspector.following());
+      assertEquals(InspectorHold.WAITING, inspector.holdState());
+      assertEquals(
+          "Pinned. The Inspector keeps the next element it shows.",
+          text(inspector, "inspectorHoldNote"));
       selection.select("grade", Path.of("grade.ae"));
-      assertNull(inspector.holdUnavailable());
+      assertEquals(
+          new InspectorHold.Holding(new ElementSelection.Pick("grade", Path.of("grade.ae"))),
+          inspector.holdState());
+      selection.select("pad", Path.of("pad.ae"));
+      assertEquals("grade", shownName(inspector));
+      assertEquals("Held: grade. Selected: pad.", text(inspector, "inspectorHoldNote"));
+    });
+  }
+
+  @Test
+  void aMissingElementSaysWhatCanHaveHappenedToIt() throws Exception {
+    onEdt(inspector -> {
+      selection.select("grade", Path.of("grade.ae"));
+      inspector.hold();
+      elements.remove(GRADE);
+      inspector.refresh();
+      assertEquals(
+          "Studio can't find grade in the design. It may have been renamed or removed."
+              + " Follow the selection to show another element.",
+          ((JTextComponent) find(inspector, "inspectorHoldProblem")).getText());
+      assertTrue(((InspectorHold.Holding) inspector.holdState()).missing());
     });
   }
 

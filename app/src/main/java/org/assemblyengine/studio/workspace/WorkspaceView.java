@@ -504,7 +504,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       agent = createAgent(mode);
       dock = createDock();
       findingFixes = createFindingFixes();
-      workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
+      workspaceLayout = createWorkspaceLayout();
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       elementRename = createElementRename();
@@ -528,6 +528,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     } catch (RuntimeException closing) {
       failure.addSuppressed(closing);
     }
+  }
+
+  private WorkspaceLayout createWorkspaceLayout() {
+    var layout = new WorkspaceLayout(layoutStore, panes, dock, status);
+    layout.onPinChoice(this::inspectorPinChosen);
+    return layout;
   }
 
   private RememberedSelection createRememberedSelection() {
@@ -4557,7 +4563,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         EditorPanel.DISMISS_MOVE_NOTICE,
         editor::dismissMoveNotice,
         () -> editor.moveNotice().isPresent() ? null : "No block move message is showing.");
-    commands.bind("view.inspector-follow", this::toggleInspectorFollow, inspector::holdUnavailable);
+    commands.bind(
+        "view.inspector-follow", this::toggleInspectorFollow, this::inspectorFollowUnavailable);
     commands.bind(
         "annotations.frame",
         () -> {
@@ -5267,7 +5274,26 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     workspaceLayout.pinInspector(pinned);
   }
 
+  /// Pinning the Inspector keeps its element, and unpinning returns it to the selection. While
+  /// pinned, Follow lets the pane stay open and follow the caret.
+  private void inspectorPinChosen(boolean pinned) {
+    if (pinned) inspector.hold();
+    else inspector.follow();
+    notifyCommandAvailability();
+  }
+
+  /// Whether the builder pinned the Inspector, wherever the window's width has put it.
+  boolean inspectorPinChosen() {
+    return workspaceLayout != null && Boolean.TRUE.equals(workspaceLayout.pinChoice());
+  }
+
+  private String inspectorFollowUnavailable() {
+    if (disposed) return "This site is closed.";
+    return inspectorPinChosen() ? null : "Pin the Inspector first.";
+  }
+
   private void toggleInspectorFollow() {
+    if (inspectorFollowUnavailable() != null) return;
     if (inspector.following()) inspector.hold();
     else inspector.follow();
     notifyCommandAvailability();
