@@ -559,7 +559,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of the commands that act on the site. Only the window holds them together.
   private record SiteCommands(
-      SolveAvailability solveAvailability, SolveOptions solveOptions, ServerCommands servers) {}
+      SolveAvailability solveAvailability,
+      SolveCommands solve,
+      SolveOptions solveOptions,
+      ServerCommands servers) {}
 
   /// Built before the toolbar, which asks about these commands as it is made.
   private SiteCommands createSiteCommands() {
@@ -572,6 +575,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> extensions,
             this::solveEngine,
             this::agentWriting);
+    var solve =
+        new SolveCommands(
+            site,
+            solves,
+            solveAvailability,
+            () -> extensions,
+            engines,
+            proposals,
+            status,
+            new SolveUpdates());
     var solveOptions =
         new SolveOptions(
             solves::options,
@@ -596,7 +609,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
-    return new SiteCommands(solveAvailability, solveOptions, servers);
+    return new SiteCommands(solveAvailability, solve, solveOptions, servers);
+  }
+
+  /// What the window updates as a solve chooses its target.
+  private final class SolveUpdates implements SolveCommands.Updates {
+    @Override
+    public void choosing() {
+      rememberedSelection.supersede();
+      if (preview.isPlanShowing()) clearInspectedPlan();
+    }
+
+    @Override
+    public void chosen() {
+      inspector.showElementTab();
+      syncNeedsSolve();
+    }
+
+    @Override
+    public void cancelled() {
+      refreshExtensionAvailability();
+    }
   }
 
   /// The toolbar's Solve options menu. The toolbar is built after the commands are bound.
@@ -646,7 +679,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     bindPreviewCommands();
     bindMessages();
     findingFixes.bind(commands);
-    bindSolve();
+    siteCommands.solve().bind(commands);
+    siteCommands.solveOptions().bind(commands);
     ReviewCommands.bind(commands, proposals, agent);
     bindPlans();
     bindRuns();
@@ -2327,11 +2361,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
   void offerPlanSolve(List<String> names) {
-    String step = PlanEvents.solveNextStep(names);
-    if (names.isEmpty()) status.message(step);
-    else
-      status.message(
-          step, "solve.for-plan", "Solve", () -> commandForms.planning().solveForPlan(names));
+    siteCommands.solve().offerForPlan(names, commandForms.planning()::solveForPlan);
   }
 
   boolean trustedSite() {
@@ -2339,9 +2369,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void solveForPlan(List<String> names) {
-    var target = solves.planTarget(names);
-    if (target == null) status.message("The listed elements no longer need a solve.");
-    else startSolveTarget(target);
+    siteCommands.solve().solveForPlan(names);
   }
 
   /// The component that owns the selected element, or empty when none is selected.
@@ -2438,26 +2466,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         lsp, pendingSolves, selection, siteActions, () -> extensions, this::agentWriting);
   }
 
-  /// Solve with nothing selected selects its target, which shows it in the Inspector and the
-  /// preview and leaves the caret where it is, then solves it once its module has read it.
-  private void solveLastTarget() {
-    var recall = solves.rememberedSolve();
-    if (recall != null && recall.unavailableReason() == null) startSolveTarget(recall.intent());
-  }
-
-  private void startSolveTarget(ElementSolveWorkflow.Intent intent) {
-    var refusal = siteCommands.solveAvailability().startRefusal();
-    if (refusal != null) {
-      status.message(refusal);
-      return;
-    }
-    rememberedSelection.supersede();
-    if (preview.isPlanShowing()) clearInspectedPlan();
-    solves.selectForSolve(intent);
-    inspector.showElementTab();
-    syncNeedsSolve();
-  }
-
   // A test reads what was copied here, where a headless run has no clipboard.
   private Consumer<String> clipboard =
       text ->
@@ -2490,40 +2498,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "Retry",
           this::copyPosition);
     }
-  }
-
-  /// Solves every element that is out of date as one review set, against the world snapshot and
-  /// block list the design checks use.
-  private void solveOutOfDate() {
-    var why = solveOutOfDateUnavailable();
-    if (why != null) {
-      status.message(why);
-      return;
-    }
-    var engine = engines.current().orElse(null);
-    if (engine == null) {
-      // Only a test answers the command without an engine.
-      proposals.solveOutOfDate(null);
-      return;
-    }
-    var context = lsp.chosenContext().orElse(null);
-    var invocation =
-        org.assemblyengine.studio.cli.StaleSolve.invocation(
-                engine.executable(),
-                site.root(),
-                context == null || context.snapshot() == null
-                    ? null
-                    : context.snapshot().selector(),
-                context == null || context.registry() == null
-                    ? null
-                    : context.registry().selector())
-            .with(engine);
-    proposals.solveOutOfDate(invocation);
-  }
-
-  private String solveOutOfDateUnavailable() {
-    if (site.isDemo()) return "Solving requires a local site. The demo changes no files.";
-    return proposals.solveOutOfDateReason(engines.current().isPresent());
   }
 
   boolean solveElementLoading() {
@@ -3715,34 +3689,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
     commands.bind("finding.close", inline::close, inline::closeReason);
     commands.bind("finding.fix", inline::fix, inline::fixReason);
-  }
-
-  private void bindSolve() {
-    commands.bind(
-        "solve.last-element",
-        this::solveLastTarget,
-        siteCommands.solveAvailability()::lastSolveReason);
-    commands.bind("solve.out-of-date", this::solveOutOfDate, this::solveOutOfDateUnavailable);
-    commands.bind(
-        "solve.for-plan",
-        () -> status.runAction("solve.for-plan"),
-        () -> status.hasAction("solve.for-plan") ? null : "No plan is waiting for a solve.");
-    siteCommands.solveOptions().bind(commands);
-    commands.bind(
-        "solve.cancel",
-        () -> {
-          if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
-          else if (extensions != null && extensions.solveWaitingForCheck())
-            extensions.cancelSolveWait();
-          else {
-            solves.cancelPending();
-            refreshExtensionAvailability();
-          }
-        },
-        () ->
-            proposals.staleSolveRunning() || siteCommands.solveAvailability().waitingForCheck()
-                ? null
-                : "No solve is running or waiting for the design check.");
   }
 
   private void bindFiles(EditorCommands text) {
