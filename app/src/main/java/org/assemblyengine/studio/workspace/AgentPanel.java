@@ -643,23 +643,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       Thread.ofVirtual()
           .name("agent-command-check")
           .start(() -> {
-            AgentDiscovery.Result result;
-            try {
-              result = AgentDiscovery.system().find(text, site);
-              if (result instanceof AgentDiscovery.Found
-                  && preferences != null
-                  && !cancelled.get()) {
-                preferences.setAgentCommand(text);
-              }
-            } catch (IOException | RuntimeException failure) {
-              result =
-                  new AgentDiscovery.Missing(
-                      "Studio couldn’t save the agent command.",
-                      "",
-                      failure.toString(),
-                      AgentDiscovery.Cause.NOT_SAVED);
-            }
-            var checked = result;
+            var checked = findAndRemember(text, cancelled);
             edt(() -> {
               if (scaffold.dismissed()) return;
               if (checked instanceof AgentDiscovery.Found accepted) {
@@ -682,6 +666,30 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             });
           });
     });
+  }
+
+  /// Looks the command up, then remembers it for this site if it was found and the setup is still
+  /// open. A lookup that fails saved nothing, so only a failure to remember says the save failed.
+  private AgentDiscovery.Result findAndRemember(String command, AtomicBoolean cancelled) {
+    AgentDiscovery.Result result;
+    try {
+      result = AgentDiscovery.system().find(command, site);
+    } catch (RuntimeException failure) {
+      return new AgentDiscovery.Missing(
+          "Studio couldn’t check the agent command.", "", failure.toString());
+    }
+    if (!(result instanceof AgentDiscovery.Found) || preferences == null || cancelled.get())
+      return result;
+    try {
+      preferences.setAgentCommand(command);
+      return result;
+    } catch (IOException | RuntimeException failure) {
+      return new AgentDiscovery.Missing(
+          "Studio couldn’t save the agent command.",
+          "",
+          failure.toString(),
+          AgentDiscovery.Cause.NOT_SAVED);
+    }
   }
 
   private static void setupError(JTextField command, Prose feedback, String error) {

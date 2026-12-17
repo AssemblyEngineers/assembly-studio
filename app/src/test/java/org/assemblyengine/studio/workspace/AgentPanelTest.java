@@ -198,6 +198,32 @@ class AgentPanelTest {
     SwingUtilities.invokeAndWait(panel::close);
   }
 
+  /// A command Studio can't look up was never saved, so the setup must not say a save failed.
+  @Test
+  void aFailedLookupIsNotReportedAsAFailedSave() throws Exception {
+    var panel = panel(Theme.DARK, () -> new AgentDiscovery.Missing("No agent is set up.", ""));
+    var command = new javax.swing.JTextField("agent\u0000--acp");
+    var dialog = new AtomicReference<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> {
+      dialog.set(panel.agentSetup(command, ignored -> fail("A failed lookup must not connect")));
+      dialog.get().primaryButton().doClick();
+    });
+    var feedback =
+        (javax.swing.text.JTextComponent) component(dialog.get(), "agentCommandFeedback");
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var shown = new AtomicReference<String>("");
+    while (System.nanoTime() < deadline) {
+      SwingUtilities.invokeAndWait(() -> shown.set(command.isEnabled() ? feedback.getText() : ""));
+      if (!shown.get().isEmpty()) break;
+      Thread.sleep(10);
+    }
+    assertEquals("Studio couldn’t check the agent command.", shown.get());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Connect agent", dialog.get().primaryButton().getText());
+      panel.close();
+    });
+  }
+
   private static void layoutAll(Component component) {
     if (component instanceof Container container) {
       container.doLayout();
