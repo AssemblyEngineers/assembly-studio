@@ -22,6 +22,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -91,6 +92,8 @@ public final class LiveLanguageServer implements LanguageServer {
   private static final int PROCESS_LAUNCH_TIMEOUT_SECONDS = 60;
 
   private static final int OUTBOX_LIMIT = 1024;
+  // The id of a connection's one `shutdown`. Request ids count up from 1.
+  private static final long SHUTDOWN_ID = 0;
   // The requests a connection holds unanswered. Past them, a request is refused as busy.
   static final int MAX_PENDING = 256;
   // The most of them background streams hold. The tiles and cells of a far view once took every
@@ -150,9 +153,10 @@ public final class LiveLanguageServer implements LanguageServer {
         Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("ae-lsp-writer").factory());
     final Outbox<Out> outbox = new Outbox<>(OUTBOX_LIMIT);
-    final Map<Long, CompletableFuture<Object>> pending = new ConcurrentHashMap<>();
-    // The ids in `pending` of background requests.
-    final Set<Long> background = ConcurrentHashMap.newKeySet();
+    final PendingRequests requests = new PendingRequests(MAX_PENDING, MAX_BACKGROUND, RESERVED);
+    // Answered by the reply to `shutdown`, which no caller waits for and the end of the
+    // connection does not fail: a process that exits instead is simply never sent `exit`.
+    final CompletableFuture<Void> shutdownAnswered = new CompletableFuture<>();
     final CompletableFuture<Void> exitWritten = new CompletableFuture<>();
     final CompletableFuture<Void> watchesRegistered = new CompletableFuture<>();
     volatile Process process;
@@ -224,14 +228,31 @@ public final class LiveLanguageServer implements LanguageServer {
   /// Keeps transport diagnostics separate from the explanation that belongs in the interface.
   public static final class RequestFailure extends IOException {
     private final String detail;
+    private final ConnectionEnding ending;
 
     RequestFailure(String headline, String detail) {
+      this(headline, detail, null);
+    }
+
+    private RequestFailure(String headline, String detail, ConnectionEnding ending) {
       super(headline);
       this.detail = detail;
+      this.ending = ending;
+    }
+
+    /// The failure of a request whose connection ended before it was answered.
+    static RequestFailure ended(ConnectionEnding ending) {
+      return new RequestFailure(
+          ending.sentence(), "Connection ended: " + ending.name().toLowerCase(Locale.ROOT), ending);
     }
 
     public String details() {
       return detail;
+    }
+
+    /// How the connection ended, when that is why the request failed.
+    public Optional<ConnectionEnding> ending() {
+      return Optional.ofNullable(ending);
     }
   }
 
@@ -282,6 +303,15 @@ public final class LiveLanguageServer implements LanguageServer {
   private record CellRead(long generation, ElementSnapshot.Binding binding, ElementKey key) {}
 
   private volatile ElementSnapshot elementView = ElementSnapshot.EMPTY;
+  // Under this server's lock: the versions of the latest status, the query a stop refused that
+  // waits for the stop's announcement, and the compile whose elements were last asked for again
+  // after its process ended between checks.
+  private Object statusVersions;
+  private RefreshStamp refusedByStop;
+  // The refresh sequence when the latest stop was announced. A refusal of an earlier query came
+  // after its announcement, against the engine's order, and is not held for another.
+  private long announcedThrough;
+  private long rereadCompile = -1;
   // Under this server's lock, the cache belongs to elementView's binding and generation.
   private final Map<ElementKey, ElementCells> cachedCells = new HashMap<>();
   private final Set<CellRead> loadingCells = ConcurrentHashMap.newKeySet();
@@ -375,7 +405,9 @@ public final class LiveLanguageServer implements LanguageServer {
         new SavedDocumentWrites());
   }
 
-  private LiveLanguageServer(
+  /// As above, with every seam a test can drive: the clock, the process start, the launch deadline
+  /// and the timer.
+  LiveLanguageServer(
       List<String> argv,
       Path cwd,
       Map<String, String> environment,
@@ -530,7 +562,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private void startNew() {
     var previous = transport;
-    if (previous != null) retire(previous, initialized);
+    if (previous != null) retire(previous, initialized, ConnectionEnding.REPLACED);
     releaseWatcher();
     process = null;
     state = State.RELOADING;
@@ -543,6 +575,8 @@ public final class LiveLanguageServer implements LanguageServer {
     cachedCells.clear();
     inputs.reconnecting();
     status = null;
+    statusVersions = null;
+    refusedByStop = null;
     compileNotice = null;
     workerNotice = null;
     startupNotice = null;
@@ -676,7 +710,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private void startupFailed(Transport target, String reason, Throwable failure) {
     synchronized (this) {
       if (closed || target != transport || target.terminal || initialized) return;
-      finishTransport(target);
+      finishTransport(target, ConnectionEnding.EXITED);
       releaseWatcher();
       process = null;
       var details = new ArrayList<String>();
@@ -697,7 +731,11 @@ public final class LiveLanguageServer implements LanguageServer {
     changed();
   }
 
-  private void retire(Transport target, boolean polite) {
+  /// Ends a connection that is closed or replaced. In order: the connection stops accepting
+  /// messages and drops the ones not yet written, every request waiting on it settles as `ending`,
+  /// `shutdown` is sent, `exit` follows its reply, and a process still running two seconds later is
+  /// killed. An impolite end, before the handshake finished, kills the process at once.
+  private void retire(Transport target, boolean polite, ConnectionEnding ending) {
     if (target.terminal || target.retiring) return;
     target.cancelDeadline.run();
     target.retiring = true;
@@ -709,63 +747,56 @@ public final class LiveLanguageServer implements LanguageServer {
             + (p == null ? "not started" : p.pid())
             + " deadlineMs=2000");
     if (p == null || !polite) {
-      finishTransport(target);
+      finishTransport(target, ending);
       if (p != null) kill(p);
       return;
     }
     target.outbox.removeIf(out -> true);
-    failPending(target);
-    sendRequest(target, "shutdown", null, null)
-        .thenRun(() -> {
-          // Seen while ae serve is still their parent, so a process it leaves behind on exit,
-          // such as one still writing scene tiles, is killed when it exits.
-          ChildProcesses.shared().remember(p);
-          byte[] exit = encode(notification("exit", null));
-          enqueue(
-              target,
-              null,
-              false,
-              new Out(true, () -> exit, () -> true, () -> {}, target.exitWritten));
-        });
+    endRequests(target, ending);
+    send(target, request(SHUTDOWN_ID, "shutdown", null), null, () -> true, () -> {});
+    target.shutdownAnswered.thenRun(() -> {
+      // Seen while ae serve is still their parent, so a process it leaves behind on exit,
+      // such as one still writing scene tiles, is killed when it exits.
+      ChildProcesses.shared().remember(p);
+      byte[] exit = encode(notification("exit", null));
+      enqueue(
+          target, null, false, new Out(true, () -> exit, () -> true, () -> {}, target.exitWritten));
+    });
     timer.schedule(
         () ->
             Thread.ofVirtual()
                 .start(() -> {
                   if (!target.terminal) {
                     if (!target.exitWritten.isDone() || !ChildProcesses.shared().exiting()) kill(p);
-                    finishTransport(target);
+                    finishTransport(target, ending);
                   }
                 }),
         Duration.ofSeconds(2));
   }
 
-  private void failPending(Transport target) {
-    if (target.pending.isEmpty()) return;
-    target.pending.forEach((id, future) -> {
-      if (target.pending.remove(id, future))
-        Thread.ofVirtual()
-            .start(() -> {
-              // Waits out whoever holds the lock, so the state and generation that end
-              // this transport, and any replacement for it, are in place before a caller
-              // hears that its request failed. A caller that then sees the old generation
-              // as ready would keep the dead engine's worker session ids.
-              synchronized (this) {
-              }
-              future.completeExceptionally(
-                  new RequestFailure(
-                      "The engine disconnected before it could finish.",
-                      "Language server disconnected"));
-            });
-    });
+  /// Settles every request still waiting on the connection as `ending`, and refuses any later one.
+  private void endRequests(Transport target, ConnectionEnding ending) {
+    var left = target.requests.end(ending);
+    if (left.isEmpty()) return;
+    Thread.ofVirtual()
+        .start(() -> {
+          // Waits out whoever holds the lock, so the state and generation that end this
+          // transport, and any replacement for it, are in place before a caller hears that its
+          // request ended. A caller that then sees the old generation as ready would keep the
+          // dead engine's worker session ids.
+          synchronized (this) {
+          }
+          for (var request : left) request.completeExceptionally(RequestFailure.ended(ending));
+        });
   }
 
-  private void finishTransport(Transport target) {
+  private void finishTransport(Transport target, ConnectionEnding ending) {
     target.terminal = true;
     target.cancelDeadline.run();
     target.startup.close();
     target.outbox.removeIf(out -> true);
     target.writer.shutdown();
-    failPending(target);
+    endRequests(target, ending);
   }
 
   private void start(Transport target) {
@@ -816,7 +847,7 @@ public final class LiveLanguageServer implements LanguageServer {
             p,
             ignored -> {
               synchronized (this) {
-                retire(target, initialized && target == transport);
+                retire(target, initialized && target == transport, ConnectionEnding.CLOSED);
               }
             },
             target.exitWritten);
@@ -904,7 +935,7 @@ public final class LiveLanguageServer implements LanguageServer {
     synchronized (this) {
       // Inside the lock, so the requests it fails are told only after the state below has left
       // ready and a replacement, if any, holds the next generation.
-      finishTransport(target);
+      finishTransport(target, ConnectionEnding.EXITED);
       if (target != transport || p != process) return;
       boolean hadStarted = initialized;
       initialized = false;
@@ -1030,7 +1061,11 @@ public final class LiveLanguageServer implements LanguageServer {
   private void receive(Transport target, Map<String, Object> message) {
     Object id = message.get("id");
     if (id instanceof Number n && !message.containsKey("method")) {
-      var f = target.pending.remove(n.longValue());
+      if (n.longValue() == SHUTDOWN_ID) {
+        if (target.retiring) target.shutdownAnswered.complete(null);
+        return;
+      }
+      var f = target.requests.answer(n.longValue());
       if (f != null) {
         if (message.containsKey("error"))
           f.completeExceptionally(ServeRefusal.of(message.get("error")));
@@ -1103,6 +1138,7 @@ public final class LiveLanguageServer implements LanguageServer {
         && statusCoversOpenText(params.get("versions"))) documents.retireFindingsAwaitingStatus();
     compileNotice = null;
     status = report;
+    statusVersions = params.get("versions");
     return true;
   }
 
@@ -1128,12 +1164,51 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// A compile that ended early leaves the retained elements stale until a later one publishes.
+  ///
+  /// The engine answers the queries the stopped process held before it announces the stop, so a
+  /// query refused by an announced stop waits here, still counted as a running check, and is
+  /// settled only once the announcement says whether the check really ended.
   private void compileStopped(Map<String, Object> params, long epoch) {
+    var stop = CompileStop.of(params.get("reason"));
+    RefreshStamp refused;
+    boolean askAgain;
     synchronized (this) {
       if (!currentConnection(epoch)) return;
-      recordCompileStop(params.get("reason"), "ae/compile/stopped\n" + Json.encode(params));
+      refused = refusedByStop;
+      refusedByStop = null;
+      announcedThrough = refreshSequence.get();
+      if (publishedText(params.get("versions"))) {
+        // The process ended between checks. The engine keeps what the last check published and
+        // seeds its next process from it, so no check was stopped. A query it refused only
+        // missed that check's elements, and is asked once more for each published check, which
+        // starts the next process. A process that ends again surfaces as a stop.
+        askAgain = refused != null && status.compile() != rereadCompile;
+        if (refused != null && !askAgain) recordCompileStop(stop, details(params));
+        if (askAgain) rereadCompile = status.compile();
+        StudioDiagnostics.record(
+            "engine compile process ended between checks reason=" + params.get("reason"));
+      } else {
+        recordCompileStop(stop, details(params));
+        askAgain = stop.checksAgainByItself();
+      }
     }
+    // Asked before the refused query settles, so a caller never sees the check end in between.
+    if (askAgain) refreshElements(epoch, false);
+    if (refused != null) settleRefresh(refused);
     changed();
+  }
+
+  private static String details(Map<String, Object> params) {
+    return "ae/compile/stopped\n" + Json.encode(params);
+  }
+
+  /// Whether `versions`, those of a stopped compile, are the ones the last status published for the
+  /// text open now, with the lock held.
+  private boolean publishedText(Object versions) {
+    return status != null
+        && versions != null
+        && versions.equals(statusVersions)
+        && statusCoversOpenText(versions);
   }
 
   private void workerStopped(Map<String, Object> params, long epoch) {
@@ -1150,19 +1225,14 @@ public final class LiveLanguageServer implements LanguageServer {
     publish("ae/worker/stopped", params, epoch);
   }
 
-  private void recordCompileStop(Object reason, String details) {
+  private void recordCompileStop(CompileStop stop, String details) {
     markStale();
     if (state == State.READY) state = State.PAUSED;
     // ae/compile/stopped carries no identity of the inputs it was compiling. One that arrives late,
     // for the inputs chosen before the current ones, cannot be told from one for the current
     // inputs, so it sets this notice again after a change of inputs cleared it. The notice then
     // stays until the next status clears it.
-    compileNotice =
-        new Notice(
-            ServeRefusal.compileStopped(reason, null),
-            details,
-            "exited".equals(reason),
-            reason instanceof String named ? named : null);
+    compileNotice = new Notice(stop.sentence(), details, stop.retry(), stop.word());
   }
 
   private static List<String> serveNamespaces(Map<String, Object> capabilities) {
@@ -1412,6 +1482,9 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void completeRefresh(RefreshStamp stamp, Object result, Throwable failure) {
+    if (failure instanceof ServeRefusal refusal
+        && refusal.compileStopped()
+        && awaitAnnouncement(stamp, refusal)) return;
     try {
       if (failure != null) {
         if (failure instanceof ServeRefusal refusal && refusal.compileStopped())
@@ -1430,11 +1503,21 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
+  /// Holds the current query refused by a stop until [#compileStopped] reads its announcement. A
+  /// time limit is the exception: a process that keeps inputs blocked after one refuses them with
+  /// no announcement, so only the reply explains that stop.
+  private synchronized boolean awaitAnnouncement(RefreshStamp stamp, ServeRefusal refusal) {
+    if (CompileStop.of(refusal.data().get("reason")) == CompileStop.TIME_LIMIT
+        || stamp.sequence() <= announcedThrough
+        || !currentRefresh(stamp)) return false;
+    refusedByStop = stamp;
+    return true;
+  }
+
   private void publishRefreshStop(RefreshStamp stamp, ServeRefusal refusal) {
     synchronized (this) {
       if (!currentRefresh(stamp)) return;
-      // A blocked input is refused without compiling again, so only the reply explains the stop.
-      recordCompileStop(refusal.data().get("reason"), refusal.details());
+      recordCompileStop(CompileStop.of(refusal.data().get("reason")), refusal.details());
     }
     changed();
   }
@@ -1825,7 +1908,9 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private CompletableFuture<Object> request(
       Transport target, String method, Map<String, Object> params, boolean background) {
-    if (!initialized || closed || state == State.RELOADING)
+    if (closed)
+      return CompletableFuture.failedFuture(RequestFailure.ended(ConnectionEnding.CLOSED));
+    if (!initialized || state == State.RELOADING)
       return CompletableFuture.failedFuture(
           new RequestFailure("The engine isn’t ready.", "Server not ready"));
     var stopped = workerNotice;
@@ -1920,65 +2005,53 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private CompletableFuture<Object> sendRequest(
       Transport target, String method, Object params, Object key, boolean background) {
-    var pending = target.pending;
-    if (pending.size() >= MAX_PENDING
-        || background
-            && (pending.size() >= MAX_PENDING - RESERVED
-                || target.background.size() >= MAX_BACKGROUND))
-      return CompletableFuture.failedFuture(
-          new RequestFailure("The engine is busy.", "Too many pending requests"));
     long id = ids.incrementAndGet();
-    var f = new CompletableFuture<Object>();
+    var requests = target.requests;
+    CompletableFuture<Object> f;
+    switch (requests.admit(id, background)) {
+      case PendingRequests.Admission.Admitted(var reply) -> f = reply;
+      case PendingRequests.Admission.Refused(var failure) -> {
+        return CompletableFuture.failedFuture(failure);
+      }
+    }
     var activity =
         StudioDiagnostics.activity(
             method.matches("[a-zA-Z0-9_/$-]{1,80}") ? "rpc " + method : "rpc");
     f.whenComplete((value, failure) -> activity.close());
-    pending.put(id, f);
-    if (background) {
-      target.background.add(id);
-      f.whenComplete((value, failure) -> target.background.remove(id));
-    }
-    var msg = new LinkedHashMap<String, Object>();
-    msg.put("jsonrpc", "2.0");
-    msg.put("id", id);
-    msg.put("method", method);
-    if (params != null) msg.put("params", params);
     try {
       if (!send(
           target,
-          msg,
+          request(id, method, params),
           key,
-          () -> pending.get(id) == f,
+          () -> requests.waiting(id, f),
           () -> {
-            if (pending.remove(id, f))
+            if (requests.withdraw(id, f))
               f.completeExceptionally(new IOException("Superseded by a newer request"));
           })) {
-        pending.remove(id, f);
-        f.completeExceptionally(
-            new RequestFailure(
-                "Studio couldn’t reach the engine.", "Unable to send language server request"));
+        if (requests.withdraw(id, f))
+          f.completeExceptionally(
+              new RequestFailure(
+                  "Studio couldn’t reach the engine.", "Unable to send language server request"));
         return f;
       }
     } catch (RuntimeException e) {
-      pending.remove(id, f);
-      f.completeExceptionally(e);
+      if (requests.withdraw(id, f)) f.completeExceptionally(e);
       return f;
     }
-    // Initialize waits for the live process or a user stop; retirement bounds shutdown.
-    if (!method.equals("initialize") && !method.equals("shutdown"))
-      armRequestTimeout(target, method, id, f);
+    // Initialize waits for the live process or a user stop, either of which ends it.
+    if (!method.equals("initialize")) armRequestTimeout(target, method, id, f);
     return f;
   }
 
   private void armRequestTimeout(
       Transport target, String method, long id, CompletableFuture<Object> f) {
-    var pending = target.pending;
+    var requests = target.requests;
     final Runnable timeout;
     try {
       timeout =
           timer.schedule(
               () -> {
-                if (pending.remove(id, f)) {
+                if (requests.withdraw(id, f)) {
                   Thread.ofVirtual()
                       .start(() -> {
                         f.completeExceptionally(new RequestTimeout(method));
@@ -1993,15 +2066,23 @@ public final class LiveLanguageServer implements LanguageServer {
               },
               Duration.ofSeconds(COMPILE_REQUEST_TIMEOUT_SECONDS));
     } catch (RejectedExecutionException e) {
-      pending.remove(id, f);
-      f.completeExceptionally(e);
+      if (requests.withdraw(id, f)) f.completeExceptionally(e);
       return;
     }
     f.whenComplete((v, e) -> {
       timeout.run();
-      if (f.isCancelled() && pending.remove(id, f))
+      if (f.isCancelled() && requests.withdraw(id, f))
         send(target, notification("$/cancelRequest", Map.of("id", id)), null, () -> true, () -> {});
     });
+  }
+
+  private static Map<String, Object> request(long id, String method, Object params) {
+    var m = new LinkedHashMap<String, Object>();
+    m.put("jsonrpc", "2.0");
+    m.put("id", id);
+    m.put("method", method);
+    if (params != null) m.put("params", params);
+    return m;
   }
 
   private static Map<String, Object> notification(String method, Object params) {
@@ -2307,7 +2388,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (closed) return;
     closed = true;
     var active = transport;
-    retire(active, initialized);
+    retire(active, initialized, ConnectionEnding.CLOSED);
     initialized = false;
     releaseWatcher();
     if (active.process == null) state = State.STOPPED;

@@ -465,12 +465,7 @@ final class CheckpointReview {
         || state == LanguageServer.State.RELOADING
         || lsp.selectingSavedInputs()) return Optional.of(CHECKING);
     var stop = lsp.checkStop();
-    if (stop.isPresent()) {
-      var stopped = stop.get();
-      return Optional.of(
-          stopped.sentence()
-              + (stopped.retry() ? " Choose Retry design checks." : " Review the file changes."));
-    }
+    if (stop.isPresent()) return stop.map(LanguageServer.CheckStop::sentence);
     if (!lsp.checkedWithChosenInputs()) return Optional.of(CHECKING);
     if (lsp.completedDesignCheck().filter(check -> !check.bound()).isPresent())
       return Optional.of(
