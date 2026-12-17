@@ -14,7 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -63,6 +62,7 @@ import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
@@ -215,8 +215,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ReceiptSummary receiptSummary;
   private final SavedArtifactCatalog savedArtifacts = new SavedArtifactCatalog();
   private final Plans plans;
-  // Fetches whose stored files the engine has been told about, or that ended before this window.
-  private final Set<Long> seenManualFetches = new HashSet<>();
   private final Runs runs;
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
@@ -1449,7 +1447,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void watchWorkspaceInputs() {
-    unsubscribeCommandRuns = watchCommandRuns();
+    unsubscribeCommandRuns = runs.following().watch();
     unsubscribeOperations =
         operations.onAvailabilityChanged(() -> {
           if (disposed) return;
@@ -1462,27 +1460,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::siteFilesChanged,
         this::artifactWatchFailed);
     refreshArtifacts();
-  }
-
-  private Runnable watchCommandRuns() {
-    // Local sites open with a resolved root. Registration needs no filesystem access here.
-    var root = site.root();
-    // Earlier fetches are available to the startup selection. Reconcile after subscribing so a
-    // fetch that finishes during registration still reaches the running workspace.
-    for (var entry : localCommandRuns.manualFetchesForCanonical(root))
-      if (!entry.running()) seenManualFetches.add(entry.id);
-    var stopLocal = localCommandRuns.onHistoryChange(root, this::localCommandsChanged);
-    var stopMutation = mutationRuns.onCompletion(root, this::mutationHistoryChanged);
-    var stopLateExit = mutationRuns.onLateExit(root, this::mutationHistoryChanged);
-    var stopOwnership = mutationRuns.ownership().onChange(root, this::commandOwnershipChanged);
-    refreshLocalRunViews();
-    refreshLocalRunResults();
-    return () -> {
-      stopOwnership.run();
-      stopLateExit.run();
-      stopMutation.run();
-      stopLocal.run();
-    };
   }
 
   Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
@@ -2705,67 +2682,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : null;
   }
 
-  private void localCommandsChanged(LocalCommandRuns.HistoryChange change) {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(() -> localCommandsChanged(change));
-      return;
-    }
-    if (disposed) return;
-    for (var run : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
-      commandForms.planning().started(run);
-    refreshLocalRunViews();
-    if (change != LocalCommandRuns.HistoryChange.ACTIVITY) refreshLocalRunResults();
-    if (change == LocalCommandRuns.HistoryChange.POSSIBLE_WRITE)
-      files.commandFinished(this::refreshArtifacts);
-  }
-
-  private void refreshLocalRunViews() {
-    refreshTasks();
-    runPane.refreshLocalRuns(localCommandRuns.runHistoryForCanonical(site.root()));
-    planPane
-        .renders()
-        .activeRun(
-            localCommandRuns.historyForCanonical(site.root(), "renderAll").stream()
-                .filter(LocalCommandRuns.Entry::running)
-                .findFirst()
-                .orElse(null));
-  }
-
-  private void refreshLocalRunResults() {
-    findings.refresh();
-    for (var entry : localCommandRuns.manualFetchesForCanonical(site.root())) {
-      if (entry.running() || !seenManualFetches.add(entry.id)) continue;
-      if (startup != null && entry.batchReport() != null) startup.fetched(entry.batchReport());
-    }
-    rememberFinishedPlans();
-  }
-
-  private void mutationHistoryChanged(MutationRuns.Run run) {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(() -> mutationHistoryChanged(run));
-      return;
-    }
-    if (disposed) return;
-    commandOwnershipChanged();
-    if (run.savedFilesMayHaveChanged()) files.commandFinished(this::refreshArtifacts);
-  }
-
-  private void commandOwnershipChanged() {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(this::commandOwnershipChanged);
-      return;
-    }
-    if (disposed) return;
-    if (!mutationRuns.active(site.root())) status.clearProblem("close-world");
-    var form = commandForms.mutation();
-    // The review's admission follows ownership even when no catalog refresh is due.
-    if (form != null) form.siteFilesMayHaveChanged(List.of());
-  }
-
-  private void rememberFinishedPlans() {
-    plans.confirmed().finished(localCommandRuns.historyForCanonical(site.root(), "planGeneration"));
-  }
-
   /// Runs on the EDT after the site's files changed on disk or a command finished. Open tabs follow
   /// the disk too, since the engine checks an open file's text rather than the file.
   ///
@@ -2882,13 +2798,66 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private record Runs(
       SiteOperationVerification verification,
       OperationVerificationCommand check,
-      OperationNotices notices) {}
+      OperationNotices notices,
+      CommandRunFollowing following) {
+    /// Drops what a check or a run history reports from now on.
+    void close() {
+      verification.close();
+      following.close();
+    }
+  }
 
   private Runs createRuns() {
     var verification = createOperationVerification();
     var check = new OperationVerificationCommand(verification, !site.isDemo());
     var notices = new OperationNotices(status, verification, siteActions, this::run);
-    return new Runs(verification, check, notices);
+    var following =
+        new CommandRunFollowing(site.root(), localCommandRuns, mutationRuns, new RunUpdates());
+    return new Runs(verification, check, notices, following);
+  }
+
+  /// What the window updates as the site's runs change.
+  private final class RunUpdates implements CommandRunFollowing.Updates {
+    @Override
+    public void planRuns(List<LocalCommandRuns.Entry> planRuns) {
+      for (var run : planRuns) commandForms.planning().started(run);
+    }
+
+    @Override
+    public void runsChanged(
+        List<LocalCommandRuns.Entry> history, LocalCommandRuns.Entry rendering) {
+      refreshTasks();
+      runPane.refreshLocalRuns(history);
+      planPane.renders().activeRun(rendering);
+    }
+
+    @Override
+    public void resultsChanged() {
+      findings.refresh();
+    }
+
+    @Override
+    public void fetched(RenderBatch.Result report) {
+      if (startup != null) startup.fetched(report);
+    }
+
+    @Override
+    public void plansFinished(List<LocalCommandRuns.Entry> planRuns) {
+      plans.confirmed().finished(planRuns);
+    }
+
+    @Override
+    public void savedFilesMayHaveChanged() {
+      files.commandFinished(WorkspaceView.this::refreshArtifacts);
+    }
+
+    @Override
+    public void ownershipChanged(boolean worldCommandActive) {
+      if (!worldCommandActive) status.clearProblem("close-world");
+      var form = commandForms.mutation();
+      // The review's admission follows ownership even when no catalog refresh is due.
+      if (form != null) form.siteFilesMayHaveChanged(List.of());
+    }
   }
 
   private SiteOperationVerification createOperationVerification() {
@@ -4448,7 +4417,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(plans, () -> plans.display().close()),
             built(plans, () -> plans.savedFiles().close()),
             built(plans, () -> plans.extensionReceipts().close()),
-            built(runs, () -> runs.verification().close()),
+            built(runs, () -> runs.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
             built(siteCommands, () -> siteCommands.snapshots().close()),
