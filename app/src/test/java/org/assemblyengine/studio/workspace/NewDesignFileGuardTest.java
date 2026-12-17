@@ -22,7 +22,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -112,7 +112,7 @@ class NewDesignFileGuardTest {
     // Create in the dialog that was already open asks again.
     SwingUtilities.invokeAndWait(() -> dialogs.getFirst().primaryButton().doClick());
     assertFalse(ui(() -> dialogs.getFirst().dismissed()));
-    assertEquals(AGENT, ui(() -> hint(dialogs.getFirst())));
+    assertEquals(AGENT, ui(() -> problem(dialogs.getFirst())));
     assertTrue(created.isEmpty());
     assertEquals(List.of("gate.ae", "site.ae"), designFilesOnDisk());
 
@@ -144,7 +144,7 @@ class NewDesignFileGuardTest {
     assertEquals(REVIEW, ui(() -> view.statusBar().message()));
     SwingUtilities.invokeAndWait(() -> dialogs.getFirst().primaryButton().doClick());
     assertFalse(ui(() -> dialogs.getFirst().dismissed()));
-    assertEquals(REVIEW, ui(() -> hint(dialogs.getFirst())));
+    assertEquals(REVIEW, ui(() -> problem(dialogs.getFirst())));
     assertTrue(created.isEmpty());
     assertEquals(List.of("gate.ae", "site.ae"), designFilesOnDisk());
   }
@@ -186,11 +186,17 @@ class NewDesignFileGuardTest {
     return null;
   }
 
-  private static String hint(Container dialog) {
-    return ((FormLayout.Form)
-            SwingUtilities.getAncestorOfClass(FormLayout.Form.class, field(dialog)))
-        .hintAt(0, 0)
-        .getText();
+  /// Why the dialog refused, said under its buttons.
+  private static String problem(Container dialog) {
+    for (Component child : dialog.getComponents()) {
+      if (child instanceof Prose said && NewDesignFileDialog.PROBLEM.equals(said.getName()))
+        return said.getText();
+      if (child instanceof Container nested) {
+        var found = problem(nested);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   private static JTextField field(Container root) {

@@ -14,7 +14,6 @@ import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.documents.NewDesignFile;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
@@ -26,6 +25,8 @@ import org.assemblyengine.studio.ui.Prose;
 final class NewDesignFileDialog {
   static final String ACTION = "file.new-design";
   static final String FIELD = "newDesignFileName";
+  static final String PROBLEM = "newDesignFileProblem";
+  static final String MOVE_PROBLEM = "moveBlockProblem";
   private static final String HINT =
       "Put a folder before the name to group design files, such as plots/east.ae."
           + " Studio adds .ae when you leave it out.";
@@ -93,7 +94,7 @@ final class NewDesignFileDialog {
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
             .closeLabel("Cancel");
-    var submission = namedSubmission(dialog, "Create", suggested);
+    var submission = namedSubmission(dialog, "Create", suggested, PROBLEM);
     var creation = new Creation(root, io, submission, blocked, created, left, example);
     // Read by the worker, which must not start writing for a dialog that has been cancelled.
     var cancelled = new AtomicBoolean();
@@ -234,7 +235,7 @@ final class NewDesignFileDialog {
     var label = unsaved == null ? "Move" : "Save and move";
     var submission =
         existing == null
-            ? namedSubmission(dialog, label, suggested)
+            ? namedSubmission(dialog, label, suggested, MOVE_PROBLEM)
             : existingFileSubmission(dialog, label);
     if (problem != null) submission.showRefusal(problem);
     var movement = new Movement(root, io, submission, mover);
@@ -328,7 +329,8 @@ final class NewDesignFileDialog {
     }
   }
 
-  private static Submission namedSubmission(DialogScaffold dialog, String label, String suggested) {
+  private static Submission namedSubmission(
+      DialogScaffold dialog, String label, String suggested, String problem) {
     var field = new JTextField(suggested);
     field.setName(FIELD);
     // Keep the folder prefix when typing starts. A suggested file name is ready to replace.
@@ -338,37 +340,40 @@ final class NewDesignFileDialog {
     dialog.body(form).initialFocus(field);
     var action = dialog.primary(label);
     action.setActionCommand(ACTION);
+    var note = refusalNote(dialog, problem);
     return new Submission(
         dialog,
         action,
         field,
         reason -> {
-          var hint = form.hintAt(0, 0);
-          hint.setText(reason);
-          StudioTheme.fg(hint, "danger-text");
+          say(dialog, note, reason);
           field.getAccessibleContext().setAccessibleDescription(reason);
-          dialog.fit();
           field.requestFocusInWindow();
         });
   }
 
   private static Submission existingFileSubmission(DialogScaffold dialog, String label) {
-    var said = Prose.small("", "danger-text");
-    said.setName("moveBlockProblem");
-    said.setVisible(false);
-    dialog.body(said);
     var action = dialog.primary(label);
     action.setActionCommand(ACTION);
-    return new Submission(
-        dialog,
-        action,
-        null,
-        reason -> {
-          said.setText(reason);
-          said.getAccessibleContext().setAccessibleName(reason);
-          said.setVisible(true);
-          dialog.fit();
-        });
+    var note = refusalNote(dialog, MOVE_PROBLEM);
+    return new Submission(dialog, action, null, reason -> say(dialog, note, reason));
+  }
+
+  /// The line under the buttons that says why a name or a move was refused. It sits below them, so
+  /// the button pressed to try again does not move when the reason appears or changes.
+  private static Prose refusalNote(DialogScaffold dialog, String name) {
+    var note = Prose.small("", "danger-text");
+    note.setName(name);
+    note.setVisible(false);
+    dialog.buttonNote(note);
+    return note;
+  }
+
+  private static void say(DialogScaffold dialog, Prose note, String reason) {
+    note.setText(reason);
+    note.getAccessibleContext().setAccessibleName(reason);
+    note.setVisible(true);
+    dialog.fit();
   }
 
   /// The site's answer for a name, read on the worker. A name that can't be checked is refused.
