@@ -1079,7 +1079,7 @@ class ToolSessionTest {
       begin();
       var old = session.session();
       session.onChange(() -> {
-        if (hostDisconnects && "Cancelling tool...".equals(session.message()))
+        if (hostDisconnects && "Cancelling tool…".equals(session.message()))
           session.connectionChanged(ToolSession.CONNECTION_CHANGED);
       });
 
@@ -1320,7 +1320,7 @@ class ToolSessionTest {
         session.runJob(SOLVER, JOB_TARGET);
       });
       startJob();
-      assertEquals("Starting job...", session.message());
+      assertEquals("Starting job…", session.message());
       assertTrue(session.jobPending());
       assertNull(session.job());
       assertEquals(0, channel.count("ae/job/result"));
@@ -1339,7 +1339,7 @@ class ToolSessionTest {
       session.onJobStarted((start, solver) -> session.close());
       startJob();
       assertFalse(session.busy());
-      assertEquals("Starting job...", session.message());
+      assertEquals("Starting job…", session.message());
       assertNull(session.job());
       assertEquals(Map.of("job", JOB), channel.pending("ae/job/cancel").params());
       assertEquals(0, channel.count("ae/job/result"));
@@ -1351,7 +1351,7 @@ class ToolSessionTest {
     edt(() -> {
       startJob();
       session.onChange(() -> {
-        if (!session.message().equals("Cancelling job...")) return;
+        if (!session.message().equals("Cancelling job…")) return;
         channel.reply("ae/job/result", RESULT);
         startJob();
       });
@@ -1436,7 +1436,7 @@ class ToolSessionTest {
       startJob();
       session.cancelJob();
       channel.emit("ae/job/progress", Map.of("job", JOB, "done", 4L, "total", 10L));
-      assertEquals("Cancelling job...", session.message());
+      assertEquals("Cancelling job…", session.message());
       channel.reply("ae/job/cancel", null);
 
       var draft =

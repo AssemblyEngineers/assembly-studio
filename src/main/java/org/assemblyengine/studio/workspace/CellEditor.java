@@ -284,9 +284,9 @@ final class CellEditor implements MemberForm.CellControls {
   private static Prose adoptionNote(boolean adopted, boolean canAdopt) {
     var description =
         adopted
-            ? "The design takes ownership of matching blocks without replacing them."
+            ? "This element takes ownership of matching blocks without replacing them."
             : canAdopt
-                ? "Keep matching blocks in place and let this design take ownership of them."
+                ? "Keeps matching blocks where they are and lets this element take ownership of them."
                 : "Adoption is not set for this element.";
     return StudioKit.copy(description);
   }

@@ -55,7 +55,7 @@ final class SolverJob {
   private record Completed(long generation, JobClient.Result result) {}
 
   private static final String CANCEL_ACTION = "tools.cancel-job";
-  private static final String CANCELLING = "Cancelling job...";
+  private static final String CANCELLING = "Cancelling job…";
 
   private final ServeChannel channel;
   private final Consumer<Update> publish;
@@ -93,7 +93,7 @@ final class SolverJob {
     var run = new Run(generation, connectionLifetime, new JobClient(pinned));
     current = run;
     completed = null;
-    status("Starting job...");
+    status("Starting job…");
     if (!owns(run)) return;
     run.client
         .startForReview(solver.component(), solver.name(), target)

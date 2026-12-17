@@ -2407,6 +2407,48 @@ public class View3dPaneTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void graphicsFailureTakesTheLastFrameOffScreen(Theme theme) throws Exception {
+    var pane = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      pane[0] =
+          new View3dPane(
+              new SceneSource() {
+                @Override
+                public TextureAtlas atlas() {
+                  throw new IllegalStateException("fixture graphics failure");
+                }
+
+                @Override
+                public List<TileMesh> meshes() {
+                  return List.of();
+                }
+
+                @Override
+                public void onChange(Runnable listener) {}
+              },
+              ignored -> {});
+      pane[0].setSize(420, 280);
+      layoutAll(pane[0]);
+      pane[0].startForTest();
+      // The failure reaches the event thread after this block, so the frame is on screen first.
+      pane[0].showFrameForTest(new RenderThread.Frame());
+      assertTrue(pane[0].hasFrame());
+    });
+    try {
+      awaitPreviewAction(pane[0], "scene.loading-details", true);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(pane[0].failure());
+        assertFalse(pane[0].hasFrame());
+        assertTrue(pane[0].showsEmptyState());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
   private static void awaitPreviewAction(View3dPane pane, String action, boolean enabled)
       throws Exception {
     var matched = new AtomicBoolean();
