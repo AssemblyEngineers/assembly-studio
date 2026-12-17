@@ -63,7 +63,6 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchSnapshot;
-import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -771,7 +770,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SavedFileRefresh savedFiles,
       PlanNotices notices,
       PlanComparison comparison,
-      ConfirmedPlan confirmed) {}
+      ConfirmedPlan confirmed,
+      FinishedPlans finished) {}
 
   private Plans createPlans() {
     var answers = new PlanCommandAnswers();
@@ -825,7 +825,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var confirmed =
         new ConfirmedPlan(
             confirmations, memory, savedArtifacts, artifactReads, savedFiles, standing);
-    return new Plans(standing, display, savedFiles, notices, comparison, confirmed);
+    var finished =
+        new FinishedPlans(
+            confirmed,
+            display,
+            savedArtifacts,
+            artifactReads,
+            status,
+            (view, image) -> {
+              view3d.setMode(ViewMode.RENDER);
+              view3d.renders().selectRender(view, image);
+            });
+    return new Plans(standing, display, savedFiles, notices, comparison, confirmed, finished);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -4383,7 +4394,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   void commandResultAction(LocalCommandRuns.Entry entry) {
     if (disposed) return;
     if (!entry.renderFindings().isEmpty()) findings.showEarlier(entry, status);
-    else if (entry.operation.equals("renderAll")) openRenderResult(entry.invocations);
+    else if (entry.operation.equals("renderAll"))
+      plans.finished().renderFinished(entry.invocations);
     else commandForms.planning().followUp(entry);
   }
 
@@ -4391,73 +4403,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   ///
   /// @param note a sentence to add about the plan, or null
   void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
-    selectStoredPlan(finished.planId());
-    // The form has closed, so warnings and cells already in place need a result here.
-    int count = finished.problems().size();
-    var version = observed == null ? null : observed.manifestFingerprint();
-    String said = null;
-    if (count > 0) said = "Plan created with " + (count == 1 ? "1 finding." : count + " findings.");
-    else if (!finished.findings().isEmpty()) said = "Plan created. " + finished.counted();
-    if (note != null) said = said == null ? note : said + " " + note;
-    if (said != null) showPlanResult(finished.planId(), version, said);
-  }
-
-  private void openRenderResult(List<Invocation> renders) {
-    var arguments = renders.getFirst().arguments();
-    var said = renderFinished(renders);
-    if (arguments.size() != 9) {
-      status.result(said);
-      return;
-    }
-    var id = arguments.get(2);
-    showPlanResult(id, null, said);
-    selectStoredPlan(
-        id,
-        () -> {
-          view3d.setMode(ViewMode.RENDER);
-          view3d.renders().selectRender(arguments.get(6), arguments.get(8));
-        });
+    plans.finished().planFinished(finished, observed, note);
   }
 
   void openMatchingPlan(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay display) {
     if (disposed) return;
-    if (!plans.confirmed().choose(confirmation)) return;
-    var id = display.plan().manifest().planId();
-    plans.display().show(id, display);
-    showPlanResult(id, display.plan().version(), "Opened the saved plan with these inputs.");
+    plans.finished().reused(confirmation, display);
   }
 
   void observeStageOrigin(CommandForm.Selection selection) {
     plans.confirmed().observeStage(selection);
-  }
-
-  private void showPlanResult(String plan, String version, String text) {
-    status.result(savedArtifacts.keepResult(plan, artifactReads.generation(), version), text);
-  }
-
-  /// What the status bar says once a render has finished and its form has closed: what was drawn,
-  /// and where to see it.
-  static String renderFinished(List<Invocation> renders) {
-    var first = renders.getFirst().arguments();
-    // Only a command of the form the selection beside reads names the plan and the view.
-    if (first.size() != 9)
-      return renders.size() == 1
-          ? "Render finished. It shows in Render and under Renders in the Plan pane."
-          : "Render finished: "
-              + renders.size()
-              + " views. They show in Render and under Renders in the Plan pane.";
-    var plan = CommandDefaults.shortId(first.get(2));
-    return renders.size() == 1
-        ? "Render finished: the "
-            + first.get(6)
-            + " view of plan "
-            + plan
-            + ". It shows in Render and under Renders in the Plan pane."
-        : "Render finished: "
-            + renders.size()
-            + " views of plan "
-            + plan
-            + ". They show in Render and under Renders in the Plan pane.";
   }
 
   /// Opens the Servers window on what a command form could not use. The form offers choosing

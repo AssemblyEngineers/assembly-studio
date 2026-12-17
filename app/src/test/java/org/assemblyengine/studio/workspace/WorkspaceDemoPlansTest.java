@@ -212,10 +212,10 @@ class WorkspaceDemoPlansTest {
             SITE.resolve("ae"), SITE, java.util.List.of("render", PLAN));
     assertEquals(
         "Render finished. It shows in Render and under Renders in the Plan pane.",
-        WorkspaceView.renderFinished(java.util.List.of(other)));
+        FinishedPlans.renderSentence(java.util.List.of(other)));
     assertEquals(
         "Render finished: 2 views. They show in Render and under Renders in the Plan pane.",
-        WorkspaceView.renderFinished(java.util.List.of(other, other)));
+        FinishedPlans.renderSentence(java.util.List.of(other, other)));
   }
 
   /// The status bar identifies the finished render after the Render form closes.
