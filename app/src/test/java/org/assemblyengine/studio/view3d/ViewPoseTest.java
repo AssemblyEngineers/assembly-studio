@@ -1,0 +1,49 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+class ViewPoseTest {
+  private static final Camera HOME = new Camera(5, 70.5, 3, 0.6, 0.8, 14);
+
+  @Test
+  void aCutStartsFromTheCameraHeightAndReportsChanges() {
+    var pose = new ViewPose(HOME);
+    assertFalse(pose.isCut());
+    assertEquals(72, pose.cutSteppedBy(2));
+    assertTrue(pose.cutAbove(72));
+    assertFalse(pose.cutAbove(72));
+    assertEquals("72", pose.lastCutHeight());
+    assertEquals(70, pose.cutSteppedBy(-2));
+    assertTrue(pose.cutAbove(RenderThread.NO_CUT));
+    assertEquals("72", pose.lastCutHeight(), "the prompt offers the last height again");
+  }
+
+  @Test
+  void aMoveProposesACameraWithoutPlacingIt() {
+    var pose = new ViewPose(HOME);
+    var next = pose.pannedBySteps(1, 0);
+    assertEquals(HOME, pose.camera());
+    pose.place(next);
+    assertEquals(next, pose.camera());
+  }
+
+  @Test
+  void goingToTwoNumbersKeepsTheHeightAndNeverLandsInsideTheTerrain() {
+    var pose = new ViewPose(new Camera(0, 70, 0, 0, Math.toRadians(5), 3));
+    var next = pose.lookingAt(Coordinates.parse("12, -20"));
+    assertEquals(70, next.y());
+    assertEquals(24, next.distance());
+    assertEquals(Math.toRadians(30), next.pitch(), 1e-9);
+  }
+
+  @Test
+  void seeThroughReportsChanges() {
+    var pose = new ViewPose(HOME);
+    assertTrue(pose.seeThrough(true));
+    assertFalse(pose.seeThrough(true));
+  }
+}
