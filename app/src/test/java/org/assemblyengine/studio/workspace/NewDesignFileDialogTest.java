@@ -677,6 +677,23 @@ class NewDesignFileDialogTest {
     });
   }
 
+  /// Once the move has happened partway, the dialog no longer asks whether to move or promises that
+  /// both files are saved.
+  @Test
+  void aMoveThatStoppedPartwayStopsAskingAndDropsTheSavePromise() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      notSaved = "The block is still in site.ae. Studio couldn’t save platform.ae yet.";
+      for (var existing : new Path[] {null, Path.of("platform.ae")}) {
+        var dialog = move(existing, SOURCE_UNSAVED);
+        assertTrue(dialog.headingText().endsWith("?") || existing == null);
+        dialog.primaryButton().doClick();
+        assertEquals("The block move stopped partway.", dialog.headingText());
+        assertFalse(dialog.introText().isVisible(), "the promise to save both files is gone");
+      }
+    });
+  }
+
   @Test
   void aNameTheSiteCannotHoldIsRefusedBeforeAnyMove() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
