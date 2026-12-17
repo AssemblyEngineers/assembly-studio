@@ -1116,7 +1116,7 @@ final class MutationPanel extends DialogScaffold {
   // The run ended with no process, so the generic "could not determine the result" and its advice
   // to stop child processes would send the person looking for something that never existed.
   private static final String CANCELED_BEFORE_START =
-      "The command was canceled before Studio started it. Nothing was sent to the server.";
+      "The command was cancelled before Studio started it. Nothing was sent to the server.";
 
   private boolean noReceipts() {
     return mode != MutationReview.Mode.APPLY

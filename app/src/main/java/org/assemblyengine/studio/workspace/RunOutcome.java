@@ -41,13 +41,13 @@ sealed interface RunOutcome {
   /// and checked since.
   record VerificationPending(Pending why) implements RunOutcome {}
 
-  /// The world was read again and does not match what the command reported.
+  /// The world was read again, and some of what was checked does not match.
   record DoneWithDifferences() implements RunOutcome {}
 
   /// Studio never started the command, because the review failed its last check. Nothing was sent.
   record FailedNothingChanged() implements RunOutcome {}
 
-  /// The command was canceled before Studio started it. Nothing was sent.
+  /// The command was cancelled before Studio started it. Nothing was sent.
   record CanceledBeforeStart() implements RunOutcome {}
 
   /// The command failed, was interrupted, was cut short or cannot be accounted for. Some cells may
@@ -71,6 +71,8 @@ sealed interface RunOutcome {
     COMPARISON_FAILED,
     /// The rollback comparison ran and could not say anything.
     COMPARISON_UNAVAILABLE,
+    /// Nothing compared differs, but the rollback left positions alone or none could be compared.
+    NOT_FULLY_COMPARED,
     /// Studio has the saved reads but cannot identify the engine to check them with.
     CHECK_NOT_POSSIBLE
   }
@@ -145,8 +147,12 @@ sealed interface RunOutcome {
 
   private static RunOutcome rolledBack(State verification) {
     return switch (verification.restoration().orElse(null)) {
+      case RollbackComparison.Compared compared when compared.different() > 0 ->
+          new DoneWithDifferences();
       case RollbackComparison.Compared compared ->
-          OperationStatusText.fullMatch(compared) ? new Verified() : new DoneWithDifferences();
+          OperationStatusText.fullMatch(compared)
+              ? new Verified()
+              : new VerificationPending(Pending.NOT_FULLY_COMPARED);
       case RollbackComparison.Unavailable _ ->
           new VerificationPending(Pending.COMPARISON_UNAVAILABLE);
       case null -> new VerificationPending(Pending.IN_PROGRESS);
@@ -174,11 +180,11 @@ sealed interface RunOutcome {
   /// The banner's one line.
   default String headline(Subject subject) {
     return switch (this) {
-      case Verified _ -> subject.command() + " finished and the world matches";
+      case Verified _ -> subject.command() + " finished and the world matched";
       case VerificationPending _ -> "The engine reported completion";
       case DoneWithDifferences _ -> "The engine reported completion, but the world differs";
-      case CanceledBeforeStart _ -> subject.command() + " was canceled before it started";
-      case FailedNothingChanged _ -> subject.command() + " stopped before it finished";
+      case CanceledBeforeStart _ -> subject.command() + " was cancelled before it started";
+      case FailedNothingChanged _ -> subject.command() + " did not start";
       case WorldUnknown u ->
           switch (u.cause()) {
             case STILL_RUNNING -> "Studio lost track of this command";
@@ -200,17 +206,16 @@ sealed interface RunOutcome {
               : "The world was read again after the rollback and the compared positions match their"
                   + " original block states.";
       case DoneWithDifferences _ ->
-          "The world was read again after the command and does not match what it reported. Open the"
-              + " check in Run for the cells.";
+          "The world was read again after the command, and some of what was checked does not match."
+              + " Open the check in Run for the cells.";
       case CanceledBeforeStart _ ->
-          "You canceled before Studio started the command, so nothing was sent to "
+          "You cancelled before Studio started the command, so nothing was sent to "
               + subject.server()
-              + " and the world is unchanged.";
+              + " and this command changed no cells.";
       case FailedNothingChanged _ ->
-          "Studio did not start the command, because the review no longer matched the site, so"
-              + " nothing was sent to "
+          "The last check before sending did not pass, so nothing was sent to "
               + subject.server()
-              + " and the world is unchanged. Review the command again.";
+              + " and this command changed no cells. Review the command again.";
       case WorldUnknown u -> unknown(u, subject);
       case VerificationPending p -> pending(p.why(), subject, choice, live);
     };
@@ -233,8 +238,12 @@ sealed interface RunOutcome {
 
   private static String pending(
       Pending why, Subject subject, ReadChoice choice, Optional<String> live) {
+    // A check that cannot run now says why, instead of naming an action that is not offered.
     String retry =
-        " Check completed operation reads the world again and never sends the command again.";
+        live.map(text -> " " + text)
+            .orElse(
+                " Check completed operation reads the world again and never sends the command"
+                    + " again.");
     return switch (why) {
       case LATER, NOT_RECORDED ->
           MutationEventDisplay.readChoice(choice) + live.map(text -> " " + text).orElse("");
@@ -257,7 +266,11 @@ sealed interface RunOutcome {
               + retry;
       case COMPARISON_FAILED ->
           "The command finished, but the rollback comparison did not complete, so the result is not"
-              + " verified. Retrying uses the same saved snapshot.";
+              + " verified."
+              + live.map(text -> " " + text).orElse(" Retrying uses the same saved snapshot.");
+      case NOT_FULLY_COMPARED ->
+          "The command finished and no compared position differs, but not every rollback position"
+              + " was compared, so the result is not fully verified. The Run pane has the counts.";
       case COMPARISON_UNAVAILABLE ->
           "The command finished, but the engine could not compare the rollback with the saved"
               + " snapshot, so the result is not verified. Fetch a world snapshot to inspect the"

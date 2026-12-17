@@ -32,11 +32,8 @@ final class RunSentence {
 
   /// The sentence for a run in the log.
   static String of(RunLog.Run run) {
-    var summary = RunLog.summary(run);
-    if (run.recorded())
-      return summary.substring(0, summary.lastIndexOf(" · ")) + ". This replays a recording.";
-    int split = summary.lastIndexOf(" · ");
-    if (split < 0) return of(summary, "");
-    return of(summary.substring(0, split), summary.substring(split + 3));
+    var label = RunLog.stateLabel(run);
+    if (run.recorded()) return label + ". This replays a recording.";
+    return of(label, RunLog.format(run.elapsed()));
   }
 }

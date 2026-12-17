@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -383,5 +384,84 @@ class RunOutcomeTest {
     assertEquals(
         new RunOutcome.VerificationPending(Pending.COMPARISON_UNAVAILABLE),
         RunOutcome.of(run, unavailable));
+  }
+
+  private static State rolledBack(long compared, long different, long left) {
+    var base = state(Phase.ROLLED_BACK, "a".repeat(64), List.of());
+    var examples =
+        different == 0
+            ? List.<RollbackComparison.At>of()
+            : List.of(new RollbackComparison.At(1, 2, 3));
+    var counts =
+        new RollbackComparison.Compared(
+            "minecraft:overworld", 10, compared, different, left, examples);
+    return new State(
+        base.operation(),
+        Phase.ROLLED_BACK,
+        base.snapshot(),
+        List.of(),
+        List.of(),
+        "text",
+        Optional.of(counts));
+  }
+
+  /// Positions a rollback leaves alone on purpose are not differences.
+  @Test
+  void positionsTheRollbackLeftAloneAreNeitherADifferenceNorAMatch(@TempDir Path temporary)
+      throws Exception {
+    var run = completedWrite(temporary, ReadChoice.AFTER_COMMAND);
+    var partly = new RunOutcome.VerificationPending(Pending.NOT_FULLY_COMPARED);
+    assertEquals(partly, RunOutcome.of(run, rolledBack(5, 0, 2)));
+    assertEquals(partly, RunOutcome.of(run, rolledBack(0, 0, 2)));
+    assertInstanceOf(RunOutcome.Verified.class, RunOutcome.of(run, rolledBack(5, 0, 0)));
+    assertInstanceOf(RunOutcome.DoneWithDifferences.class, RunOutcome.of(run, rolledBack(5, 1, 2)));
+  }
+
+  /// Nothing the executor does after it was given the command can read as "nothing was sent".
+  @Test
+  void anExecutorThatGivesNoResultNeverReadsAsNothingSent(@TempDir Path temporary)
+      throws Exception {
+    var refusal =
+        assertThrows(
+            MutationReview.ReviewException.class,
+            () ->
+                MutationReview.capture(
+                    MutationReview.Mode.APPLY,
+                    Path.of("/bin/ae"),
+                    temporary,
+                    temporary,
+                    "sandbox",
+                    "not a plan"));
+    List<Function<String, ProcessRunner.Result>> endings =
+        List.of(
+            plan -> null,
+            plan -> {
+              throw RunOutcomeTest.<RuntimeException>unchecked(refusal);
+            });
+    for (int i = 0; i < endings.size(); i++) {
+      var folder = java.nio.file.Files.createDirectory(temporary.resolve("case-" + i));
+      var run = settled(folder, endings.get(i), AGREE);
+      assertFalse(run.observation().orElseThrow().commandNeverEntered());
+      assertInstanceOf(RunOutcome.WorldUnknown.class, RunOutcome.of(run, null));
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <E extends Throwable> E unchecked(Throwable failure) throws E {
+    throw (E) failure;
+  }
+
+  @Test
+  void aBlockedRetrySaysWhyInsteadOfNamingTheActionItCannotOffer(@TempDir Path temporary)
+      throws Exception {
+    var run = completedWrite(temporary, ReadChoice.AFTER_COMMAND);
+    var words =
+        RunOutcome.of(run, state(Phase.READ_FAILED, null, List.of("r-000000000001")))
+            .guidance(
+                RunOutcome.Subject.of(run),
+                ReadChoice.AFTER_COMMAND,
+                Optional.of("Choose an engine first."));
+    assertTrue(words.contains("not verified"), words);
+    assertTrue(words.endsWith("Choose an engine first."), words);
   }
 }

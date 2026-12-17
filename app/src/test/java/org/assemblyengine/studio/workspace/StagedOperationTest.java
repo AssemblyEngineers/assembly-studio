@@ -320,8 +320,7 @@ class StagedOperationTest {
             "You chose to read the world later.",
             summary.getText().lines().findFirst().orElseThrow());
         history.setSelectedIndex(1);
-        assertTrue(
-            summary.getText().contains("The last operation has been checked."), summary::getText);
+        assertTrue(summary.getText().contains("the Apply receipt matches it."), summary::getText);
         var latest = runs.history(fixture.site).getLast();
         var unrelated =
             new OperationFollowThrough.Operation(
@@ -467,10 +466,7 @@ class StagedOperationTest {
         () -> view.statusBar().message().contains("Applied and verified on sandbox."),
         "the site's verification result for the second Apply");
     awaitState(
-        () ->
-            text(panel, "mutationSummary")
-                .getText()
-                .contains("The last operation has been checked."),
+        () -> text(panel, "mutationSummary").getText().contains("the Apply receipt matches it."),
         "the selected review's verification result");
     assertTrue(fixture.arguments().contains(SECOND));
     assertFalse(fixture.arguments().contains(FIRST));

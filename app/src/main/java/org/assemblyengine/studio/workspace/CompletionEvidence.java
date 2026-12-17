@@ -18,7 +18,7 @@ import org.assemblyengine.studio.cli.MutationRuns.Run;
 /// @param saved Studio's reading of the site's receipts after the run, if it made one
 /// @param terminationUnconfirmed whether Studio never saw the command stop
 /// @param ownershipUnresolved whether the site is still held for a command that may be running
-/// @param beforeLaunch whether the run ended without a process ever starting
+/// @param beforeLaunch whether the run ended before Studio handed the command to its executor
 /// @param cancelRequested whether a cancel was accepted before the run settled
 record CompletionEvidence(
     MutationOutcome.Result reported,
@@ -36,15 +36,12 @@ record CompletionEvidence(
     var reported =
         MutationOutcome.interpret(
             observation, review.mode(), review.artifact(), review.server().name());
-    // A failed review before launch is the only case where Studio itself knows no process began.
-    // An unexpected failure inside the executor happened after the command was entered.
-    boolean noProcess = observation.process() == null && !observation.unexpectedFailure();
     return new CompletionEvidence(
         reported,
         run.evidence(),
         run.terminationWasUnconfirmed(),
         run.ownershipUnresolved(),
-        noProcess,
+        observation.commandNeverEntered(),
         observation.cancellationRequested());
   }
 

@@ -351,9 +351,9 @@ class MutationOutcomeCharacterizationTest {
     assertTrue(
         shown.details().contains("Local review refused the run; no process was launched."),
         shown.details());
-    assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
+    assertTrue(shown.banner().contains("Apply did not start"), shown.banner());
     assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
-    assertTrue(shown.summary().contains("the world is unchanged"), shown.summary());
+    assertTrue(shown.summary().contains("this command changed no cells"), shown.summary());
   }
 
   @Test
@@ -385,12 +385,12 @@ class MutationOutcomeCharacterizationTest {
     run.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
     var shown = open(fixture, runs, run);
     assertTrue(
-        shown.details().contains("The command was canceled before Studio started it."),
+        shown.details().contains("The command was cancelled before Studio started it."),
         shown.details());
     assertFalse(shown.summary().contains("Some cells may already have changed"), shown.summary());
     assertFalse(shown.details().contains("child processes"), shown.details());
-    assertTrue(shown.banner().contains("Apply was canceled before it started"), shown.banner());
-    assertTrue(shown.summary().contains("the world is unchanged"), shown.summary());
+    assertTrue(shown.banner().contains("Apply was cancelled before it started"), shown.banner());
+    assertTrue(shown.summary().contains("this command changed no cells"), shown.summary());
   }
 
   @Test
