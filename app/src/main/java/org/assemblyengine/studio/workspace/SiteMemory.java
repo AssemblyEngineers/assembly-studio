@@ -179,7 +179,14 @@ public final class SiteMemory {
     try {
       current = capture.apply(current);
     } catch (RuntimeException unreadable) {
-      // A window that cannot say what it shows leaves the state as it was.
+      // A window that cannot say what it shows leaves the state as it was. The message can name
+      // the site's files, so only where the failure happened is recorded.
+      System.getLogger(SiteMemory.class.getName())
+          .log(
+              System.Logger.Level.WARNING,
+              "Studio couldn’t read this window’s view settings: {0} at {1}",
+              unreadable.getClass().getName(),
+              unreadable.getStackTrace().length == 0 ? "unknown" : unreadable.getStackTrace()[0]);
     }
   }
 

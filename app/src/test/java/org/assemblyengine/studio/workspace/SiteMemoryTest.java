@@ -228,4 +228,49 @@ class SiteMemoryTest {
     assertEquals("latest", load().server());
     onEventThread(memory::close);
   }
+
+  /// A window that can't read its own state keeps the last state and records only where it failed,
+  /// since the failure's words can name the site's files.
+  @Test
+  void anUnreadableWindowKeepsTheStateAndLogsWithoutTheMessage() throws Exception {
+    var memory = open();
+    var logged = new CopyOnWriteArrayList<String>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            logged.add(
+                record.getMessage()
+                    + " "
+                    + java.util.Arrays.toString(record.getParameters())
+                    + " "
+                    + record.getThrown());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    var logger = java.util.logging.Logger.getLogger(SiteMemory.class.getName());
+    logger.addHandler(handler);
+    try {
+      var before = new AtomicReference<SiteState>();
+      onEventThread(() -> {
+        before.set(memory.state());
+        memory.begin(state -> {
+          throw new IllegalStateException("/private/site/secret.ae");
+        });
+        memory.save();
+      });
+      onEventThread(() -> assertEquals(before.get(), memory.state()));
+      assertFalse(logged.isEmpty());
+      assertTrue(logged.getFirst().contains("IllegalStateException"), logged.getFirst());
+      assertFalse(logged.getFirst().contains("secret"), logged.getFirst());
+      onEventThread(memory::close);
+    } finally {
+      logger.removeHandler(handler);
+    }
+  }
 }

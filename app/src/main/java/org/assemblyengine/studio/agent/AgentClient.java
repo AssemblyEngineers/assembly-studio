@@ -42,6 +42,7 @@ import org.assemblyengine.studio.lifecycle.ChildProcesses;
 /// lifecycle changes before dispatching updates or completing requests elsewhere. There is no
 /// automatic restart: a crash must not silently repeat a turn or permission decision.
 public final class AgentClient implements AutoCloseable {
+  private static final System.Logger LOG = System.getLogger(AgentClient.class.getName());
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
 
@@ -334,8 +335,14 @@ public final class AgentClient implements AutoCloseable {
     for (var listener : listeners) {
       try {
         listener.accept(update);
-      } catch (RuntimeException ignored) {
-        /* One disposed view must not stop other listeners. */
+      } catch (RuntimeException failed) {
+        // One disposed view must not stop other listeners. The message can quote what the agent
+        // said, so only where the failure happened is recorded.
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "An agent update listener failed: {0} at {1}",
+            failed.getClass().getName(),
+            failed.getStackTrace().length == 0 ? "unknown" : failed.getStackTrace()[0]);
       }
     }
   }
