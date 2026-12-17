@@ -12,7 +12,6 @@ import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -151,7 +150,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RememberedSelection rememberedSelection;
   private final LayoutStore layoutStore;
 
-  private final CommandForms commandForms;
+  private final Forms forms;
   // The engine every command of this window runs with. A demo site has none and looks for none.
   private final WorkspaceEngine engines;
   private final LocalCommandRuns localCommandRuns;
@@ -427,7 +426,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.site = site;
       recording = site.recording().orElse(null);
       layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
-      commandForms = new CommandForms(this, site, preferences, mutationRuns);
       this.files = new SiteFileMonitor(site);
       this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
       elementDiscovery = new ElementDiscovery(site.root());
@@ -484,6 +482,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       selections = createSelections();
       editing = createEditing();
       siteCommands = createSiteCommands();
+      forms = createForms();
       toolbar = createToolbar(mode());
       unsubscribeWorkspace = mountAndObserveWorkspace();
       extensions = createLocalExtensions();
@@ -708,6 +707,69 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             source::reveal,
             this);
     return new Selections(source, inPreview, addresses);
+  }
+
+  /// The owners of the command forms and of requests to make a plan, which opens its form through
+  /// them. Only the window holds them together.
+  private record Forms(CommandForms dialogs, PlanWorkflow planning) {
+    /// Ends the plan requests before the forms they open, then every form.
+    void close() {
+      planning.close();
+      dialogs.close();
+    }
+  }
+
+  /// Built after the plan and site command owners the forms use, and before the commands bind.
+  private Forms createForms() {
+    var dialogs =
+        new CommandForms(
+            site,
+            preferences,
+            mutationRuns,
+            localCommandRuns,
+            engines,
+            memory,
+            inputs,
+            localScene,
+            plans.standing(),
+            plans.display(),
+            plans.confirmed(),
+            plans.finished(),
+            savedArtifacts,
+            siteCommands.servers(),
+            runs.verification(),
+            runs.check(),
+            status,
+            problems,
+            this,
+            this,
+            new FormCommands(),
+            this::planStarted);
+    return new Forms(dialogs, new PlanWorkflow(this, dialogs, lsp));
+  }
+
+  /// A submitted Create plan run reaches the plan workflow, which opens its form through the forms.
+  private void planStarted(LocalCommandRuns.Entry run) {
+    forms.planning().started(run);
+  }
+
+  /// What the window answers the command forms about their targets and availability.
+  private final class FormCommands implements CommandForms.Commands {
+    @Override
+    public CommandTarget target(CommandForm form, String id) {
+      return commandTarget(form, id);
+    }
+
+    @Override
+    public String inspectedPlanReason(CommandForm form, String id, PlanInspection.Result result) {
+      var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
+      return planPane.inspectedReason(form, id, result, reason);
+    }
+
+    @Override
+    public void openResult(LocalCommandRuns.Entry run) {
+      commandResultAction(run);
+    }
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -1930,12 +1992,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     messages.refresh();
     fillStatus();
     // A fetch's status line says whether the site uses the snapshot it saved.
-    commandForms.refreshFetchSummary();
+    forms.dialogs().refreshFetchSummary();
     proposals.languageChanged();
     refreshCommandAvailability();
     revalidate();
     repaint();
-    commandForms.planning().languageChanged();
+    forms.planning().languageChanged();
     stateChanged.run();
   }
 
@@ -2311,7 +2373,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
   void offerPlanSolve(List<String> names) {
-    siteCommands.solve().offerForPlan(names, commandForms.planning()::solveForPlan);
+    siteCommands.solve().offerForPlan(names, forms.planning()::solveForPlan);
   }
 
   boolean trustedSite() {
@@ -2499,11 +2561,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return inputs.usesSnapshot(digest);
   }
 
-  /// Use the same date and source label in review as in the receipt list.
-  String receiptDate(String receipt, Instant modified) {
-    return savedArtifacts.date(receipt, modified);
-  }
-
   String planConfirmation(String plan) {
     return plans.standing().confirmation(plan);
   }
@@ -2521,18 +2578,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return plans.standing().applyNotice(target);
   }
 
-  /// The snapshot and block list the site uses, for an Apply review to hold and compare.
-  CommandFlow.Inputs siteUses() {
-    return inputs.used();
-  }
-
   /// Says in the plan summary which snapshot the plan was made from, and that the site uses another
   /// snapshot or block list now when it does. It is said again whenever what the site uses changes,
   /// since a fetch moves the site on while the plan stays on show.
   private void showPlanSnapshot() {
     // Every change of what the site uses comes through here, and an Apply review made before it
     // says what was so then.
-    if (commandForms.mutation() != null) commandForms.mutation().siteInputsMayHaveChanged();
+    if (forms.dialogs().mutation() != null) forms.dialogs().mutation().siteInputsMayHaveChanged();
     plans.notices().snapshot();
   }
 
@@ -2623,7 +2675,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void openCheck(String receipt) {
     var refusal = selectedReceiptCheckRefusal(receipt);
-    if (refusal == null) commandForms.open(CommandForm.CHECK, receipt);
+    if (refusal == null) forms.dialogs().open(CommandForm.CHECK, receipt);
     else status.message(refusal);
   }
 
@@ -2639,8 +2691,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
-    commandForms.artifactsChanged(paths);
-    var form = commandForms.mutation();
+    forms.dialogs().artifactsChanged(paths);
+    var form = forms.dialogs().mutation();
     if (form != null) form.siteFilesMayHaveChanged(paths);
     editor.followDisk();
     refreshArtifacts();
@@ -2653,7 +2705,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // A read in flight may have discovered a manifest the published catalog has not seen.
     if (plans.savedFiles().invalidate(paths.isEmpty() ? null : paths) || artifactReads.scanning())
       refreshArtifacts();
-    var form = commandForms.mutation();
+    var form = forms.dialogs().mutation();
     if (form == null) return;
     switch (change) {
       case SiteDiskChange.Written written ->
@@ -2664,7 +2716,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Stands in for opening Apply, which needs a window.
   void mutationFormForTest(MutationPanel form) {
-    commandForms.mutationForTest(form);
+    forms.dialogs().mutationForTest(form);
   }
 
   void refreshArtifacts() {
@@ -2701,7 +2753,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var comparing = activeComparison();
     if (comparing != null) comparing.catalogChanged();
     refreshCommandAvailability();
-    commandForms.refresh();
+    forms.dialogs().refresh();
   }
 
   void selectStoredPlan(String id) {
@@ -2771,7 +2823,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final class RunUpdates implements CommandRunFollowing.Updates {
     @Override
     public void planRuns(List<LocalCommandRuns.Entry> planRuns) {
-      for (var run : planRuns) commandForms.planning().started(run);
+      for (var run : planRuns) forms.planning().started(run);
     }
 
     @Override
@@ -2805,7 +2857,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void ownershipChanged(boolean worldCommandActive) {
       if (!worldCommandActive) status.clearProblem("close-world");
-      var form = commandForms.mutation();
+      var form = forms.dialogs().mutation();
       // The review's admission follows ownership even when no catalog refresh is due.
       if (form != null) form.siteFilesMayHaveChanged(List.of());
     }
@@ -3038,15 +3090,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void configureMutationReview(CommandForms.ReviewOpener opener) {
-    commandForms.reviewOpener(opener);
+    forms.dialogs().reviewOpener(opener);
   }
 
   void configureLocalCommand(BiConsumer<CommandForm, CommandDefaults> opener) {
-    commandForms.localOpener(opener);
+    forms.dialogs().localOpener(opener);
   }
 
   void configurePlanPanel(Function<Path, PlanGenerationPanel> factory) {
-    commandForms.planPanelForTest(factory);
+    forms.dialogs().planPanelForTest(factory);
   }
 
   CommandTarget commandTarget(CommandForm form, String id) {
@@ -3065,11 +3117,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private CommandTarget catalogPlanTarget(PlanFreshness freshness, String id) {
     return id == null ? null : new CommandTarget(site.root(), id, freshness.planVersion(id));
-  }
-
-  String inspectedPlanCommandReason(CommandForm form, String id, PlanInspection.Result result) {
-    var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
-    return planPane.inspectedReason(form, id, result, reason);
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
@@ -3765,20 +3812,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             plans.display().displayed() != null && planPane.renders().canStopRender()
                 ? null
                 : "No render can be stopped for the selected plan.");
-    var planning = commandForms.planning();
+    var planning = forms.planning();
     commands.bind("plan.again", planning::create, planning::unavailableReason);
-    commands.bind(CommandFlow.STAGING, commandForms::openStaging, this::stagingReason);
+    commands.bind(CommandFlow.STAGING, forms.dialogs()::openStaging, this::stagingReason);
     commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",
-        plan -> commandForms.open(CommandForm.RENDER, plan),
+        plan -> forms.dialogs().open(CommandForm.RENDER, plan),
         () ->
             site.isDemo()
                 ? "Studio shows saved renders in the demo. Open a local site to create new renders."
                 : savedPlanReason("render"));
     commands.bindPlan(
         "plan.note",
-        plan -> commandForms.open(CommandForm.NOTE, plan),
+        plan -> forms.dialogs().open(CommandForm.NOTE, plan),
         () ->
             site.isDemo()
                 ? "Adding a receipt note requires a local site."
@@ -3835,8 +3882,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openPlanCommand(CommandForm form, CommandTarget target) {
-    if (form == CommandForm.APPLY) commandForms.reviewTarget(MutationReview.Mode.APPLY, target);
-    else commandForms.openTarget(form, target);
+    if (form == CommandForm.APPLY) forms.dialogs().reviewTarget(MutationReview.Mode.APPLY, target);
+    else forms.dialogs().openTarget(form, target);
   }
 
   /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
@@ -3887,20 +3934,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindServerCommands() {
     commands.bindPlan(
         "server.apply",
-        plan -> commandForms.review(MutationReview.Mode.APPLY, plan),
+        plan -> forms.dialogs().review(MutationReview.Mode.APPLY, plan),
         () -> worldChangeReason(MutationReview.Mode.APPLY),
         (plan, reason) -> plans.standing().applyReason(plan, reason));
     commands.bindReceipt(
         "server.rollback",
-        receipt -> commandForms.review(MutationReview.Mode.ROLLBACK, receipt),
+        receipt -> forms.dialogs().review(MutationReview.Mode.ROLLBACK, receipt),
         () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
     commands.bindPlan(
         "server.apply-dry-run",
-        plan -> commandForms.open(CommandForm.DRY_RUN, plan),
+        plan -> forms.dialogs().open(CommandForm.DRY_RUN, plan),
         () -> site.isDemo() ? "Apply dry run requires a local site." : null);
     commands.bind(
         "server.fetch-world",
-        () -> commandForms.open(CommandForm.FETCH, null),
+        () -> forms.dialogs().open(CommandForm.FETCH, null),
         () -> site.isDemo() ? "Fetching a world requires a local site." : null);
     commands.bind(
         "server.recovery",
@@ -3932,7 +3979,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!entry.renderFindings().isEmpty()) findings.showEarlier(entry, status);
     else if (entry.operation.equals("renderAll"))
       plans.finished().renderFinished(entry.invocations);
-    else commandForms.planning().followUp(entry);
+    else forms.planning().followUp(entry);
   }
 
   /// Selects the plan a finished run made and says what came of it.
@@ -3942,40 +3989,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     plans.finished().planFinished(finished, observed, note);
   }
 
-  void openMatchingPlan(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay display) {
-    if (disposed) return;
-    plans.finished().reused(confirmation, display);
-  }
-
-  void observeStageOrigin(CommandForm.Selection selection) {
-    plans.confirmed().observeStage(selection);
-  }
-
-  /// Opens the Servers window on what a command form could not use.
-  void recoverServerInputs(ServerInputs.Recovery request) {
-    siteCommands.servers().recover(request);
-  }
-
   /// The site's remembered state, which a command form reads its server from and writes it to.
   SiteMemory siteMemory() {
     return memory;
-  }
-
-  void planUnavailable(CommandDefaults defaults) {
-    status.clearProblem("plan-unavailable");
-    String text = CommandForm.PLAN_MISSING;
-    // Use the fresh list rather than the older Plan pane list that led here.
-    if (defaults.plans().ids().isEmpty()) status.message(text);
-    else
-      status.problem(
-          "plan-unavailable",
-          text,
-          "status.retry",
-          "Select most recently modified plan",
-          () -> {
-            status.clearProblem("plan-unavailable");
-            selectStoredPlan(defaults.plans().ids().getFirst());
-          });
   }
 
   @Override
@@ -4061,7 +4077,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         running
             ? "A world command is still running, so this site can’t close yet."
             : "Studio can’t close this site until it can confirm the world command has stopped.";
-    var dialog = commandForms.busyReview();
+    var dialog = forms.dialogs().busyReview();
     if (running && dialog != null) {
       status.problem("close-world", text, "status.retry", "Show running command", dialog::toFront);
     } else {
@@ -4332,7 +4348,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void closeCommandDialogs() {
-    if (commandForms != null) commandForms.close();
+    if (forms != null) forms.close();
     commandWindows.close();
     if (plans != null) plans.comparison().close();
   }
