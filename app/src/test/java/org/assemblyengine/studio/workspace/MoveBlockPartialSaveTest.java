@@ -139,9 +139,9 @@ class MoveBlockPartialSaveTest {
     SwingUtilities.invokeAndWait(destinationSaved);
 
     assertEquals(
-        "platform.ae now has the block, but site.ae changed before Studio could take the block"
-            + " out of it, so Studio left site.ae as it is. Check site.ae: if it still has the"
-            + " block, move the block again to take it out.",
+        "platform.ae now has the block, but Studio couldn't take it out of site.ae and left that"
+            + " file as it is. Check site.ae: if it still has the block, move the block again to"
+            + " take it out.",
         partial(outcome));
     assertFiles(OUTSIDE, MOVED);
     assertTabs(OUTSIDE, MOVED);

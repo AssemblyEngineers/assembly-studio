@@ -116,14 +116,13 @@ final class BlockMove {
           + " as it was, so the block is still there.";
     }
 
-    String sourceChanged() {
+    /// The source refused the removal, whether it changed, could not be written or never started.
+    String sourceKept() {
       String source = SitePath.slashed(from);
       return SitePath.slashed(to)
-          + " now has the block, but "
+          + " now has the block, but Studio couldn't take it out of "
           + source
-          + " changed before Studio could take the block out of it, so Studio left "
-          + source
-          + " as it is. Check "
+          + " and left that file as it is. Check "
           + source
           + ": if it still has the block, move the block again to take it out.";
     }

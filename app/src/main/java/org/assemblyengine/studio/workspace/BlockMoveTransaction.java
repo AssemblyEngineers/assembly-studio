@@ -170,15 +170,18 @@ final class BlockMoveTransaction {
     editor.setFileOperationBusy(true);
     tabs.forEach(tab -> tab.editor.area().setEditable(false));
     if (plan.addition() == null) added(null);
-    else submit(this::addOnWorker, this::added);
+    else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
   }
 
-  private <T> void submit(Supplier<T> work, Consumer<T> next) {
+  private static final String NOT_STARTED = "The file operation couldn't start. Try again.";
+
+  /// @param notStarted the result to go on with when the queue refuses the work, so each half
+  ///   reports what the files hold at that point
+  private <T> void submit(Supplier<T> work, Consumer<T> next, T notStarted) {
     try {
       editor.fileQueue().submit(work, next);
-    } catch (RuntimeException notStarted) {
-      buffers.release();
-      decline("Studio couldn't start the file operation. Try again.");
+    } catch (RuntimeException refused) {
+      next.accept(notStarted);
     }
   }
 
@@ -250,7 +253,10 @@ final class BlockMoveTransaction {
   /// The second half. The source changes only while the destination on disk holds the block.
   private void remove() {
     editor.setFileOperationBusy(true);
-    submit(this::removeOnWorker, this::removed);
+    submit(
+        this::removeOnWorker,
+        this::removed,
+        new Removal(new WorkspaceEditApplier.Refused(NOT_STARTED), false));
   }
 
   /// What the worker found when it went to take the block out of the source.
@@ -294,7 +300,7 @@ final class BlockMoveTransaction {
     if (removal.destinationLost() || removal.edit() instanceof WorkspaceEditApplier.Refused) {
       editor.recheckSiteFiles();
       var partial = partial();
-      stop(true, removal.destinationLost() ? partial.destinationLost() : partial.sourceChanged());
+      stop(true, removal.destinationLost() ? partial.destinationLost() : partial.sourceKept());
       return;
     }
     var removed = (WorkspaceEditApplier.Applied) removal.edit();
