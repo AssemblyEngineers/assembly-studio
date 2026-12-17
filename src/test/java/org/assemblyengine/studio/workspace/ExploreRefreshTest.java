@@ -25,6 +25,7 @@ import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.api.Test;
 
@@ -76,7 +77,7 @@ class ExploreRefreshTest {
       var result =
           onEdt(() -> {
             var button = find(explore(view), JButton.class, EXTENSION_ACTION);
-            assertTrue(button.isEnabled());
+            assertTrue(Buttons.acts(button));
             view.siteActions().remove(EXTENSION_ACTION);
             view.siteActions()
                 .register(
@@ -88,7 +89,7 @@ class ExploreRefreshTest {
         var explore = explore(view);
         assertSame(result, find(explore, JButton.class, EXTENSION_ACTION));
         assertEquals("Inspect layers", result.getAccessibleContext().getAccessibleName());
-        assertFalse(result.isEnabled());
+        assertFalse(Buttons.acts(result));
         assertEquals(
             reason, find(explore, JTextArea.class, EXTENSION_ACTION + ".reason").getText());
         result.doClick(0);
@@ -99,7 +100,7 @@ class ExploreRefreshTest {
       });
       SwingUtilities.invokeAndWait(() -> {
         assertSame(result, find(explore(view), JButton.class, EXTENSION_ACTION));
-        assertTrue(result.isEnabled());
+        assertTrue(Buttons.acts(result));
         result.doClick(0);
         assertEquals(1, newCalls.get());
         assertEquals(0, oldCalls.get());

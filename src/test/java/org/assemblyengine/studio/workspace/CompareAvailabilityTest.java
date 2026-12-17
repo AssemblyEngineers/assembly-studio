@@ -232,7 +232,7 @@ class CompareAvailabilityTest {
 
       var button = compareButton(view);
       assertTrue(button.isVisible(), "a blocked Compare keeps its place");
-      assertFalse(button.isEnabled());
+      assertFalse(Buttons.acts(button));
       assertEquals(full, button.getAccessibleContext().getAccessibleDescription());
       var explanation = button.explanation();
       assertTrue(explanation.isVisible(), "History says what Compare needs");
@@ -259,7 +259,7 @@ class CompareAvailabilityTest {
     await(
         () -> {
           var shown = compareButton(view).getAccessibleContext().getAccessibleDescription();
-          return !compareButton(view).isEnabled() && shown != null && shown.startsWith(reason);
+          return !Buttons.acts(compareButton(view)) && shown != null && shown.startsWith(reason);
         },
         "Compare to say: " + reason);
     assertBlocked(view, reason);
@@ -267,7 +267,7 @@ class CompareAvailabilityTest {
 
   private static void awaitReady(WorkspaceView view) throws Exception {
     edt(() -> showHistory(view));
-    await(() -> compareButton(view).isEnabled(), "Compare to be ready");
+    await(() -> Buttons.acts(compareButton(view)), "Compare to be ready");
     edt(() -> {
       assertNull(view.unavailableReason(COMPARE));
       assertFalse(compareButton(view).explanation().isVisible());

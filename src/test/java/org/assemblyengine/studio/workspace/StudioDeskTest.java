@@ -85,6 +85,7 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.MarkdownPane;
@@ -948,7 +949,7 @@ class StudioDeskTest {
     assertInFrame(view, tools);
     var frame = find(tools, JButton.class, "view.show-selection");
     assertInFrame(view, frame);
-    assertFalse(frame.isEnabled());
+    assertFalse(Buttons.acts(frame));
     var reason = find(tools, JTextArea.class, "view.show-selection.reason");
     assertInFrame(view, reason);
     String alreadyVisible = "The selection is already in view.";
@@ -1339,14 +1340,14 @@ class StudioDeskTest {
       search.setText("fixture.test");
       var trust = find(explore, JButton.class, "language.trust");
       assertNotNull(trust, "An unavailable extension search should offer trust");
-      assertTrue(trust.isEnabled());
+      assertTrue(Buttons.acts(trust));
       assertNotNull(find(explore, JButton.class, "app.palette"));
       search.postActionEvent();
       assertEquals(1, questions.get(), "Enter on an empty search must wait for explicit action");
       captureExplore(owner, "trust", theme);
       search.setText("");
       assertNotNull(find(explore, JButton.class, "language.trust"), "While browsing");
-      assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+      assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
       search.setText("fixture.test");
       trust.doClick(0);
       assertEquals(2, questions.get());
@@ -1370,7 +1371,7 @@ class StudioDeskTest {
       assertTrue(owner.extensionSession().loadedModules().isEmpty());
       assertTrue(exploreHelp(explore).contains("Studio didn’t load fixture.test."));
       assertTrue(exploreHelp(explore).contains("Forget its saved permission in Manage extensions"));
-      assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+      assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
       assertNotNull(find(explore, JButton.class, "app.palette"));
       captureExplore(owner, "permission", theme);
       search.setText("");
@@ -1491,9 +1492,9 @@ class StudioDeskTest {
     assertNull(find(explore, JButton.class, greet));
     assertTrue(exploreHelp(explore).contains("Studio didn’t load earthworks."));
     assertTrue(exploreHelp(explore).contains("Forget its saved permission"));
-    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
     search.setText("greet");
-    assertTrue(find(explore, JButton.class, greet).isEnabled());
+    assertTrue(Buttons.acts(find(explore, JButton.class, greet)));
     assertNull(find(explore, JButton.class, "extensions.manage"));
     assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
     search.postActionEvent();
@@ -1688,14 +1689,14 @@ class StudioDeskTest {
   private static void verifyExploreWithoutRecovery(Explore explore) {
     var search = find(explore, JTextField.class, null);
     assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
-    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
-    assertTrue(find(explore, JButton.class, "app.palette").isEnabled());
+    assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
+    assertTrue(Buttons.acts(find(explore, JButton.class, "app.palette")));
     search.setText("no matching tool");
     assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
-    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
-    assertTrue(find(explore, JButton.class, "app.palette").isEnabled());
+    assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
+    assertTrue(Buttons.acts(find(explore, JButton.class, "app.palette")));
     search.setText("manage extensions");
-    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    assertTrue(Buttons.acts(find(explore, JButton.class, "extensions.manage")));
     search.setText("");
     assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
   }
@@ -1718,8 +1719,8 @@ class StudioDeskTest {
         "Earthworks tools ready",
         () -> {
           var explore = find(owner, Explore.class, null);
-          return find(explore, JButton.class, "extension.earthworks.action.solve").isEnabled()
-              && find(explore, JButton.class, "extension.earthworks.action.pad").isEnabled();
+          return Buttons.acts(find(explore, JButton.class, "extension.earthworks.action.solve"))
+              && Buttons.acts(find(explore, JButton.class, "extension.earthworks.action.pad"));
         });
     exerciseTerrain(owner, focus);
   }
@@ -1842,7 +1843,7 @@ class StudioDeskTest {
     if (explore == null) return false;
     var command = find(explore, JButton.class, area);
     var description = find(explore, JTextArea.class, area + ".description");
-    if (command == null || !command.isEnabled() || description == null) return false;
+    if (command == null || !Buttons.acts(command) || description == null) return false;
     paint(owner, "earthworks-tools", 1440, 900);
     // The Engine can invalidate the catalog while Swing is still showing the enabled row.
     if (owner.unavailableReason(area) != null) return false;

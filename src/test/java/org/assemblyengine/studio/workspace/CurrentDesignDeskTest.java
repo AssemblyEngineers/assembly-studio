@@ -28,6 +28,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
@@ -121,7 +122,7 @@ class CurrentDesignDeskTest {
           card(view).getText());
       var staging = find(view, JButton.class, CommandFlow.STAGING);
       assertNotNull(staging);
-      assertTrue(staging.isEnabled());
+      assertTrue(Buttons.acts(staging));
       assertNull(find(view, JButton.class, CommandFlow.PLAN));
     });
     screenshot(view, "current");
@@ -208,7 +209,7 @@ class CurrentDesignDeskTest {
       SwingUtilities.invokeAndWait(() -> {
         find(panel, JTextField.class, "planGenerationStage").setText(stage);
         var create = find(panel, JButton.class, "planGenerationRun");
-        assertTrue(create.isEnabled());
+        assertTrue(Buttons.acts(create));
         create.doClick(0);
       });
       await("Create plan to finish", () -> completed(view, site, previous));

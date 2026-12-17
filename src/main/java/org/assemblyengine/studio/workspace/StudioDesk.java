@@ -1144,10 +1144,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
           KeyBindings.install(
               window.getRootPane(), JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, owner);
       var button = command(owner, DockActions.DOCK, "Dock pane", "snap");
-      button.beforeDispatch(() -> {
-        dock();
-        return true;
-      });
+      button.runs(this::dock);
       window.add(bar(button), BorderLayout.SOUTH);
     }
 

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -40,6 +41,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -133,7 +135,7 @@ class ExploreGuidanceTest {
       });
       onEdt(() -> {
         var explore = explore(owner);
-        assertTrue(find(explore, JButton.class, BLOCKED).isEnabled());
+        assertTrue(Buttons.acts(find(explore, JButton.class, BLOCKED)));
         reason.set("Wait for the survey to load.");
         owner.siteActions().remove(BLOCKED);
         owner
@@ -144,7 +146,7 @@ class ExploreGuidanceTest {
       onEdt(() -> {
         var explore = explore(owner);
         var row = find(explore, JButton.class, BLOCKED);
-        assertFalse(row.isEnabled());
+        assertFalse(Buttons.acts(row));
         assertEquals("Wait for the survey to load.", text(explore, BLOCKED + ".reason"));
         return null;
       });
@@ -170,12 +172,17 @@ class ExploreGuidanceTest {
       onEdt(() -> {
         var explore = explore(owner);
         var row = find(explore, JButton.class, BLOCKED);
-        assertFalse(row.isEnabled());
+        assertFalse(Buttons.acts(row));
         assertEquals(
             "Create a design file to draw in. Press to create a design file.",
             text(explore, BLOCKED + ".reason"));
         press(row);
         assertEquals(1, asked.size(), "the press opens New design file");
+        for (int key : new int[] {KeyEvent.VK_ENTER, KeyEvent.VK_SPACE})
+          for (var listener : row.getKeyListeners())
+            listener.keyPressed(
+                new KeyEvent(row, KeyEvent.KEY_PRESSED, 0, 0, key, KeyEvent.CHAR_UNDEFINED));
+        assertEquals(3, asked.size(), "Enter and Space lead there too");
         assertTrue(
             texts(owner).contains("Create a design file to draw in. Opening New design file."),
             "the click explains itself in the status line");

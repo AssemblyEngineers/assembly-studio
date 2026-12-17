@@ -52,6 +52,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -637,7 +638,7 @@ class CellEditorWorkspaceTest {
     var action = recoveryAction(surface);
     assertNotNull(action);
     assertTrue(action.isVisible());
-    assertTrue(action.isEnabled());
+    assertTrue(Buttons.acts(action));
     assertTrue(action.isFocusable());
     assertEquals("engine.change-block-list", action.getClientProperty("studio.actionId"));
     assertNull(surface.view().commandLine("engine.change-block-list"));

@@ -40,6 +40,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -223,7 +224,7 @@ class SnowfieldTest {
         assertTrue(
             StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders")
                 .isSelectionEmpty());
-        assertFalse(run.isEnabled());
+        assertFalse(Buttons.acts(run));
         assertEquals(problem, panel.inputProblem());
       });
     } finally {
@@ -238,7 +239,7 @@ class SnowfieldTest {
     assertNotNull(available, "The render picker should be visible.");
     assertEquals(2, available.getModel().getSize());
     assertTrue(available.isSelectionEmpty());
-    assertFalse(run.isEnabled());
+    assertFalse(Buttons.acts(run));
     assertEquals("Select at least one render you inspected.", panel.inputProblem());
 
     var selected =
@@ -249,7 +250,7 @@ class SnowfieldTest {
     int index = renders.indexOf(selected);
     assertRenderRow(available, index, selected);
     available.setSelectedIndex(index);
-    assertTrue(run.isEnabled());
+    assertTrue(Buttons.acts(run));
     assertEquals(List.of(selected), available.getSelectedValuesList());
   }
 

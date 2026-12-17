@@ -97,6 +97,7 @@ final class StudioKit {
     private final ActionContext owner;
     private String hint;
     private BooleanSupplier handled = () -> false;
+    private boolean ownAction;
     private boolean offered = true;
     private Availability availability = Availability.READY;
     private Prose explanation;
@@ -140,6 +141,18 @@ final class StudioKit {
       handled = intercept;
     }
 
+    /// Makes this button run `own` instead of its command, so it stays ready wherever the focus is.
+    /// Use it when the button names its target itself and the command acts on the focused one.
+    void runs(Runnable own) {
+      ownAction = true;
+      handled =
+          () -> {
+            own.run();
+            return true;
+          };
+      refresh();
+    }
+
     Command(ActionContext owner, String id, String name, String icon, boolean vertical) {
       super(vertical);
       this.owner = owner;
@@ -162,7 +175,7 @@ final class StudioKit {
     ///
     /// @return why the action cannot run, or empty when it can
     String refresh() {
-      availability = Availability.of(owner, id);
+      availability = ownAction ? Availability.READY : Availability.of(owner, id);
       if (toggle) setSelected(owner.isActionSelected(id));
       if (words != null) {
         var now = words.get();
@@ -173,7 +186,9 @@ final class StudioKit {
       super.setVisible(
           offered && relevant.getAsBoolean() && !(availability instanceof Availability.Hidden));
       var reason = availability.reason();
-      setEnabled(reason == null);
+      // Blocked, not disabled: a command can be refused for a moment while its own change is
+      // written, and a disabled button would hand the keyboard focus to something else.
+      Buttons.block(this, reason);
       showHelp(reason == null ? hint : Html.literal(reason), reason == null ? hint : reason);
       if (explanation != null) explain();
       return reason == null ? "" : reason;

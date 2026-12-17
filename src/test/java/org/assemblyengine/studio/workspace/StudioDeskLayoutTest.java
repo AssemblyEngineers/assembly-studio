@@ -53,6 +53,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
@@ -309,7 +310,7 @@ class StudioDeskLayoutTest {
   private AbstractButton pinButton(String label, String help) {
     var button = find(owner, AbstractButton.class, "view.pin-inspector");
     assertTrue(button.isFocusable());
-    assertTrue(button.isEnabled());
+    assertTrue(Buttons.acts(button));
     assertEquals(label, button.getText());
     assertEquals(label, button.getAccessibleContext().getAccessibleName());
     assertEquals(help, button.getToolTipText());
@@ -421,7 +422,7 @@ class StudioDeskLayoutTest {
       owner.run("view.runs");
       resize(owner, 960, 640);
       var resizeDrawer = drawerResizeItem();
-      assertTrue(resizeDrawer.isEnabled());
+      assertTrue(Buttons.acts(resizeDrawer));
       resizeDrawer.doClick(0);
       assertTrue(desk.bottomExpanded());
       assertEquals("Expand or restore drawer", resizeDrawer.getText());
@@ -440,7 +441,7 @@ class StudioDeskLayoutTest {
         assertEquals("run", desk.selectedDrawerPane());
         assertFalse(desk.isOpen("editor"));
         var unavailable = drawerResizeItem();
-        assertFalse(unavailable.isEnabled());
+        assertFalse(Buttons.acts(unavailable));
         assertEquals("Make the window taller to split the drawer.", unavailable.getToolTipText());
         resize(owner, 960, minSplitHeight);
         assertFalse(desk.bottomExpanded());

@@ -45,6 +45,7 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -428,7 +429,7 @@ class RunPaneLayoutTest {
       assertControlsFit(workspace.root());
       var result = assertControlFits(workspace.root(), "runLocalResultAction");
       assertEquals("Show findings", result.getText());
-      assertTrue(result.isEnabled());
+      assertTrue(Buttons.acts(result));
     }
     workspace.screenshot("run-edit-review-result", theme);
     var resize = assertControlFits(workspace.root(), "studio.expand-drawer");
@@ -466,7 +467,7 @@ class RunPaneLayoutTest {
   }
 
   private static void assertActionLabel(JButton button, String text, String name) {
-    assertTrue(button.isEnabled());
+    assertTrue(Buttons.acts(button));
     assertEquals(text, button.getText());
     assertEquals(name, button.getAccessibleContext().getAccessibleName());
     assertEquals(name, button.getToolTipText());

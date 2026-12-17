@@ -9,6 +9,8 @@ import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -39,6 +41,7 @@ import org.assemblyengine.studio.extensions.ExtensionSession.Recovery;
 import org.assemblyengine.studio.extensions.ExtensionSession.UnavailableExtension;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
@@ -575,8 +578,8 @@ final class Explore extends StudioPanel {
       command = StudioKit.command(owner, entry.id(), entry.name(), entry.icon());
       command.beforeDispatch(() -> command.getParent() != column);
       command.setHorizontalAlignment(SwingConstants.LEADING);
-      command.putClientProperty("FlatLaf.style", "disabledText: $Label.foreground");
       command.addMouseListener(pressed());
+      command.addKeyListener(answersKeys());
       availability = Prose.small("", "text-muted");
       availability.setName(entry.id() + ".reason");
       availability.setBorder(
@@ -640,7 +643,7 @@ final class Explore extends StudioPanel {
     /// Every press answers. A ready tool starts. A blocked one moves to the step that unblocks it
     /// when there is one, and says why in the status line either way.
     void choose() {
-      if (command.isEnabled()) {
+      if (Buttons.acts(command)) {
         command.doClick(0);
         return;
       }
@@ -655,11 +658,25 @@ final class Explore extends StudioPanel {
       MenuBars.dispatch(owner, id);
     }
 
+    /// A blocked command ignores its own keys, so Enter and Space lead where a click does.
+    private KeyAdapter answersKeys() {
+      return new KeyAdapter() {
+        @Override
+        public void keyPressed(KeyEvent event) {
+          boolean press =
+              event.getKeyCode() == KeyEvent.VK_ENTER || event.getKeyCode() == KeyEvent.VK_SPACE;
+          if (!press || Buttons.acts(command)) return;
+          event.consume();
+          choose();
+        }
+      };
+    }
+
     private MouseAdapter pressed() {
       return new MouseAdapter() {
         @Override
         public void mouseClicked(MouseEvent event) {
-          if (!command.isEnabled() && SwingUtilities.isLeftMouseButton(event)) choose();
+          if (!Buttons.acts(command) && SwingUtilities.isLeftMouseButton(event)) choose();
         }
       };
     }
@@ -682,18 +699,13 @@ final class Explore extends StudioPanel {
   private static Prose description(Entry entry, StudioKit.Command button, Runnable choose) {
     var detail = StudioKit.copy(entry.purpose());
     detail.setName(entry.id() + ".description");
-    Runnable pointer =
-        () ->
-            detail.setCursor(
-                Cursor.getPredefinedCursor(
-                    button.isEnabled() ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
-    pointer.run();
-    button.addPropertyChangeListener("enabled", event -> pointer.run());
+    // Every press answers, so the text is always a place to press.
+    detail.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
     detail.addMouseListener(
         new MouseAdapter() {
           @Override
           public void mouseEntered(MouseEvent event) {
-            if (button.isEnabled()) button.getModel().setRollover(true);
+            if (Buttons.acts(button)) button.getModel().setRollover(true);
           }
 
           @Override
