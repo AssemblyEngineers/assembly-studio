@@ -1610,35 +1610,43 @@ final class MutationPanel extends DialogScaffold {
   private void submit() {
     var confirmed = admit(MutationAdmission::write);
     if (confirmed == null) return;
+    var reviewed = confirmed.command();
+    var reads = confirmed.followReads();
+    var choice =
+        reads.isEmpty()
+            ? ReadChoice.NONE
+            : followUp.isSelected() ? ReadChoice.AFTER_COMMAND : ReadChoice.LATER;
+    var rememberServer =
+        serverInputs.reserveChoice(
+            reviewed.config(), reviewed.server().name(), facts(reviewed), false);
+    var recipient = completed;
+    MutationRuns.Run run;
     try {
-      var reviewed = confirmed.command();
-      var reads = confirmed.followReads();
-      var choice =
-          reads.isEmpty()
-              ? ReadChoice.NONE
-              : followUp.isSelected() ? ReadChoice.AFTER_COMMAND : ReadChoice.LATER;
-      var rememberServer =
-          serverInputs.reserveChoice(
-              reviewed.config(), reviewed.server().name(), facts(reviewed), false);
-      var recipient = completed;
-      var run =
+      run =
           runs.submit(
               reviewed,
               choice,
               SwingUtilities::invokeLater,
               settled -> publishCompleted(settled, reads, recipient));
-      run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
-      shown = run;
-      followingRun = true;
-      lifetime.discard();
-      showRun(run);
-      lockInputs(true);
-      refreshHistory(run);
     } catch (IllegalStateException ex) {
       setDetails(
           "An Apply or Roll back command is already running for this site. Wait for it to finish.");
+      updateButtons();
+      return;
     }
-    updateButtons();
+    run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
+    shown = run;
+    followingRun = true;
+    lifetime.discard();
+    // The command is changing the world from here on. If presenting it fails, the history read
+    // still selects it, so the panel never goes back to a review that no longer exists.
+    try {
+      showRun(run);
+      lockInputs(true);
+    } finally {
+      refreshHistory(run);
+      updateButtons();
+    }
   }
 
   private static void publishCompleted(

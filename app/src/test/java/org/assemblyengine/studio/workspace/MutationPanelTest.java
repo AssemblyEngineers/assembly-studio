@@ -873,6 +873,71 @@ class MutationPanelTest {
         Duration.ofMinutes(1));
   }
 
+  /// Once the command has started, a failure while presenting it is not a refusal to start, and the
+  /// panel must keep showing the run that is changing the world.
+  @Test
+  void aFailureAfterTheCommandStartsKeepsShowingTheRun(@TempDir Path temporary) throws Exception {
+    var fixture = reviewFixture(temporary);
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var runs = detachedFailureRuns(started, release, new AtomicBoolean());
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              runs,
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      setReviewInputs(panel[0], fixture.config());
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var reviewed = new AtomicBoolean();
+    while (!reviewed.get() && System.nanoTime() < deadline) {
+      SwingUtilities.invokeAndWait(
+          () -> reviewed.set(((JButton) named(panel[0], "mutationEdit")).isEnabled()));
+      if (!reviewed.get()) Thread.sleep(10);
+    }
+    assertTrue(reviewed.get(), "The review did not finish");
+    var failOnce = new AtomicBoolean(true);
+    SwingUtilities.invokeAndWait(() -> {
+      // A screen reader listener that fails when the summary is first renamed stands for any
+      // failure while the started run is presented.
+      named(panel[0], "mutationSummary")
+          .getAccessibleContext()
+          .addPropertyChangeListener(e -> {
+            if (javax.accessibility.AccessibleContext.ACCESSIBLE_NAME_PROPERTY.equals(
+                    e.getPropertyName())
+                && failOnce.getAndSet(false)) throw new IllegalStateException("display failed");
+          });
+      ((JCheckBox) named(panel[0], "mutationAcknowledgement")).doClick();
+      try {
+        ((JButton) named(panel[0], "mutationSubmit")).doClick();
+      } catch (IllegalStateException expected) {
+        // The display failure reaches the event thread's handler, as any other would.
+      }
+      var details = ((javax.swing.JTextArea) named(panel[0], "mutationArguments")).getText();
+      assertFalse(details.contains("already running"), details);
+      assertFalse(failOnce.get(), "The display failure was not raised");
+    });
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    awaitHistory(panel[0], 1);
+    SwingUtilities.invokeAndWait(() -> {
+      var details = ((javax.swing.JTextArea) named(panel[0], "mutationArguments")).getText();
+      assertFalse(details.contains("already running"), details);
+      assertTrue(details.contains("Running"), details);
+      assertSame(
+          runs.history(fixture.site()).get(0),
+          ((javax.swing.JComboBox<?>) named(panel[0], "mutationHistory")).getSelectedItem());
+    });
+    release.countDown();
+    runs.history(fixture.site()).get(0).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(panel[0]::close);
+  }
+
   private void submitAndDetach(Path site, Path config, Path exe, MutationRuns runs)
       throws Exception {
     var captured = new CountDownLatch(1);
