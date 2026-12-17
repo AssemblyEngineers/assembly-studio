@@ -569,8 +569,8 @@ class ScreenshotTest {
                     list, list.getModel().getElementAt(0), 0, true, false);
     row.setSize(list.getCellBounds(0, 0).getSize());
     layout(row);
-    var tag = (javax.swing.JLabel) named(row, "settingOverride");
-    org.junit.jupiter.api.Assertions.assertEquals("Override site value", tag.getText());
+    var tag = (javax.swing.JLabel) named(row, "settingOutcomeTag");
+    org.junit.jupiter.api.Assertions.assertEquals("Override inherited value", tag.getText());
     assertTrue(tag.isVisible() && tag.getWidth() == tag.getPreferredSize().width);
   }
 

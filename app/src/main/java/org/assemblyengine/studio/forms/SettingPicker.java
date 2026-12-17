@@ -47,7 +47,7 @@ final class SettingPicker extends StudioPanel {
   private final PickerRow row = new PickerRow();
   private final Prose outcomeLine = Prose.small("", "text-secondary");
   private SettingChoice shown;
-  private Function<Member, SettingChoice> outcomeOf;
+  private final Function<Member, SettingChoice> outcomeOf;
   private int measuredWidth;
 
   record State(String query, String selectedMember) {}
@@ -255,7 +255,9 @@ final class SettingPicker extends StudioPanel {
       detail.setName("settingDescription");
       var heading = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
       heading.setOpaque(false);
-      edit.setName("settingOverride");
+      edit.setName("settingOutcomeTag");
+      // Only the tag keeps clear of the scroll bar. The description needs the full width to fit.
+      edit.setBorder(Ui.pad(0, 0, 0, StudioTheme.px("space-6")));
       heading.add(title, BorderLayout.CENTER);
       heading.add(edit, BorderLayout.EAST);
       add(heading, BorderLayout.NORTH);

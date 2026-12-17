@@ -1254,9 +1254,8 @@ final class ElementInspector extends ToolWindow {
     else if (previous != null) retiredForm = previous;
     if (previous != null) previous.dispose();
     clearMembers();
-    // The strip belongs to a loaded form. Showing a placeholder while the next form loads would
-    // push
-    // the settings down and back, so a recompile keeps the strip and a new subject clears it.
+    // The strip belongs to a loaded form. A placeholder here would push the settings down and back
+    // while the next form loads, so a recompile keeps the strip and a new subject clears it.
     if (!retain) mountSelectionStrip(null);
     replace(settingAction, null);
     settingHelp.setText(" ");
