@@ -125,13 +125,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   static BiFunction<PaneRegistry, WorkspaceView, DockHost> hostFactory = DockHost::create;
 
   Path blockListFile() {
-    var registry = usedInputs().registry();
-    if (registry == null || !registry.matches("[0-9a-f]{64}")) return null;
-    return site.root().resolve(".ae/registry").resolve(registry + ".json");
+    return inputs.blockListFile();
   }
 
   boolean hasPlanInputs() {
-    return usedInputs().complete() && lsp.designCurrent();
+    return inputs.used().complete() && lsp.designCurrent();
   }
 
   String newestPlanId() {
@@ -185,6 +183,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final LanguageServer lsp;
   // Null unless this is a local site with preferences to remember trust and context in.
   private final LanguageStartup startup;
+  private final SiteInputs inputs;
   private final EngineState engineStage;
   private final Consumer<Path> openSite;
   private final Consumer<Theme> changeTheme;
@@ -470,6 +469,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       initializeRememberedChoices();
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
+      inputs = new SiteInputs(lsp, startup, site.root());
       operationVerification = createOperationVerification();
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
@@ -489,7 +489,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       planPane = new PlanPane(site.root(), this::renderPlan);
       connectPlanActions();
       receiptSummary = createReceiptSummary();
-      connectRenderActions();
       annotations = new AnnotationsPanel(site, layers.annotations(), view3d, this);
       connectDesignAnnotations();
       marks = new SceneMarks(view3d, layers);
@@ -745,13 +744,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               view3d.frameCamera(frame.camera(), frame.extent().minY(), false, frame.extent()));
       loadRecordedPreview(worldScene);
     }
+    connectRenderActions();
   }
 
   private void connectPlanActions() {
     planPane.attachActions(this);
     planPane.planFindings(
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
-    planPane.world((id, version) -> savedArtifacts.planWorld(id, version, usedInputs()));
+    planPane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
     planPane.records.applicable(this::planApplicable);
     planPane.records.onSelection(
         id -> selectStoredPlan(id, PlanOpening.IN_PLACE, null), this::openReceipt);
@@ -1356,7 +1356,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String agentContext() {
     var eye = view3d.camera();
-    var used = usedInputs();
+    var used = inputs.used();
     var file = editor.currentFile();
     return new org.assemblyengine.studio.agent.AgentContext(
             selection.current() == null ? "" : selection.current(),
@@ -2078,7 +2078,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         editor.hasUnsavedDesignFiles()
             ? CommandFlow.Design.EDITED
             : noAuthoredElements() ? CommandFlow.Design.EMPTY : CommandFlow.Design.SAVED;
-    return new CommandFlow(savedArtifacts.facts(), usedInputs(), activity(designErrors), design);
+    return new CommandFlow(savedArtifacts.facts(), inputs.used(), activity(designErrors), design);
   }
 
   private CommandFlow.Activity activity(boolean designErrors) {
@@ -2419,43 +2419,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Whether the site uses the stored world snapshot of this digest, by the same account as the
-  /// plan summary and the toolbar give ([#usedSelectors]). A site nobody trusted uses none.
+  /// plan summary and the toolbar give.
   boolean usesSnapshot(String digest) {
-    return digest.equals(usedInputs().snapshot());
+    return inputs.usesSnapshot(digest);
   }
 
   private String acceptedSnapshotSelector() {
     return engineIssues.acceptedSnapshotSelector();
-  }
-
-  private static final StudioPreferences.SiteContext NO_INPUTS =
-      new StudioPreferences.SiteContext(null, null);
-
-  /// The world snapshot and block list the site uses, each null when Studio does not know it.
-  ///
-  /// With an engine connected they are the ones it accepted. A restarted engine that refused the
-  /// files the last one had uses none, and Studio does not know what it will be given instead, so
-  /// nothing is claimed: a plan made from the refused snapshot would otherwise read as current.
-  /// While no engine is connected they are the ones chosen for the site, which the next engine
-  /// selects, with the files of a fetch made meanwhile in place of any the user did not choose.
-  private StudioPreferences.SiteContext usedSelectors() {
-    var accepted = lsp.context().orElse(null);
-    if (accepted == null
-        && lsp instanceof LanguageServerSession session
-        && session.savedInputFailure().isPresent()) return NO_INPUTS;
-    var chosen =
-        accepted != null
-            ? selectors(accepted)
-            : lsp.chosenContext().map(WorkspaceView::selectors).orElse(NO_INPUTS);
-    // A restarted engine first takes the files the last one had, and only then the fetch that
-    // waited. Until it has answered for the fetch, the fetch still stands over what it accepted,
-    // or the plan of the earlier snapshot would read as current for that moment.
-    return startup == null ? chosen : startup.afterPendingFetch(chosen);
-  }
-
-  private static StudioPreferences.SiteContext selectors(LanguageContext context) {
-    return new StudioPreferences.SiteContext(
-        ServerStatus.selector(context.snapshot()), ServerStatus.selector(context.registry()));
   }
 
   /// Use the same date and source label in review as in the receipt list.
@@ -2508,7 +2478,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The snapshot and block list the site uses, for an Apply review to hold and compare.
   CommandFlow.Inputs siteUses() {
-    return usedInputs();
+    return inputs.used();
   }
 
   /// Says in the plan summary which snapshot the plan was made from, and that the site uses another
@@ -2556,25 +2526,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return next.isBlank() ? first : first + " " + next;
   }
 
-  /// The world snapshot and block list the site uses ([#usedSelectors]), as a plan names them. A
-  /// plan made from an older snapshot is as out of date with the engine stopped as with it running,
-  /// and Apply must not take the place of Create plan in the toolbar because the engine was
-  /// stopped. A site nobody trusted uses none that Studio knows of.
-  private CommandFlow.Inputs usedInputs() {
-    var used = usedSelectors();
-    return CommandFlow.Inputs.fromSelectors(used.snapshot(), used.registry());
-  }
-
   AgentPanel agentPanelForTest() {
     return agent;
   }
 
   CommandFlow.Inputs usedInputsForTest() {
-    return usedInputs();
+    return inputs.used();
   }
 
   PlanFreshness planFreshness() {
-    return savedArtifacts.freshness(usedInputs());
+    return savedArtifacts.freshness(inputs.used());
   }
 
   private PlanOutOfDate planOutOfDate(String id) {
@@ -2615,7 +2576,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var selector = acceptedSnapshotSelector();
     // A restarted engine that refused the chosen file uses none, and the chip still names the
     // choice beside the message that says so.
-    var used = usedSelectors().snapshot();
+    var used = inputs.selectors().snapshot();
     var shown =
         selector != null
             ? selector
@@ -2691,7 +2652,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private PlanPane.Metadata planMetadata(PlanProvenance displayed) {
     return savedArtifacts.metadata(
-        displayed, usedInputs(), editor.hasUnsavedDesignFiles(), this::planApplicable);
+        displayed, inputs.used(), editor.hasUnsavedDesignFiles(), this::planApplicable);
   }
 
   private void refreshSliceNotice() {
@@ -2890,7 +2851,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     artifactReads.refresh(
         confirmations.active(),
         memory == null ? SiteState.empty() : memory.state(),
-        usedInputs().snapshot(),
+        inputs.used().snapshot(),
         files.discovery(),
         state -> {
           publishArtifacts(state);
@@ -2954,7 +2915,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (savedDetail.refreshReceiptNow(artifactReads.readingReceipt())) loadReceipt(receipt);
       return;
     }
-    var preferred = savedArtifacts.summaryPlan(usedInputs(), editor.hasUnsavedDesignFiles());
+    var preferred = savedArtifacts.summaryPlan(inputs.used(), editor.hasUnsavedDesignFiles());
     var freshness = planFreshness();
     var plan =
         savedDetail.followPlanCatalog(
@@ -3051,7 +3012,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// pane uses for a plan made from it, or null while its tick is still being read.
   private PlanHistory.World siteSnapshotWorld() {
     if (siteSnapshotWorldForTest != null) return siteSnapshotWorldForTest.get();
-    return savedArtifacts.siteWorld(usedInputs());
+    return savedArtifacts.siteWorld(inputs.used());
   }
 
   private String configuredServer() {
@@ -3063,10 +3024,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void followUsedSnapshot() {
     if (site.isDemo()) return;
     artifactReads.snapshotTick(
-        savedArtifacts.unreadSnapshot(usedInputs().snapshot()),
+        savedArtifacts.unreadSnapshot(inputs.used().snapshot()),
         (selector, facts) -> {
           if (disposed) return;
-          if (selector.equals(usedInputs().snapshot())) {
+          if (selector.equals(inputs.used().snapshot())) {
             savedArtifacts.recordTick(selector, facts);
             messages.refresh();
             refreshCommandAvailability();
