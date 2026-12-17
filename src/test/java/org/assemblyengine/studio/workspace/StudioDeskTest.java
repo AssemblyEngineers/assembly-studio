@@ -1402,7 +1402,7 @@ class StudioDeskTest {
     var forget = new FutureTask<>(() -> session.forgetDecision(decision.fingerprint()));
     SwingUtilities.invokeAndWait(() -> {
       var dialog =
-          WorkspaceView.forgetExtensionDialog(decision.name(), decision.fingerprint(), forget);
+          ExtensionManagement.forgetDialog(decision.name(), decision.fingerprint(), forget);
       dialog.primaryButton().doClick(0);
     });
     forget.get(5, TimeUnit.SECONDS).get(5, TimeUnit.SECONDS);

@@ -36,8 +36,7 @@ class LateExtensionAnswerTest {
 
     // While the window is open the failure is reported, which shows the read does fail.
     SwingUtilities.invokeAndWait(() -> view.run("extensions.manage"));
-    awaitAnswers();
-    assertTrue(edt(() -> view.statusBar().message().contains(UNREADABLE)));
+    awaitReported();
     edt(() -> {
       view.statusBar().clearProblem("extensions.manage");
       return null;
@@ -58,6 +57,14 @@ class LateExtensionAnswerTest {
       for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
     }
     Files.writeString(decisions, "not a folder\n");
+  }
+
+  private void awaitReported() throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (!edt(() -> view.statusBar().message().contains(UNREADABLE))) {
+      assertTrue(System.nanoTime() < deadline, "The failed read was never reported");
+      Thread.sleep(20);
+    }
   }
 
   /// Waits for the read to finish and for its answer, posted to the event thread, to run.

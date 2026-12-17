@@ -38,7 +38,6 @@ import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
-import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JPanel;
@@ -99,7 +98,6 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
@@ -218,6 +216,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final Runnable unsubscribeWorkspace;
   private final StatusBar status = new StatusBar();
   private final WorkspaceProblems problems = new WorkspaceProblems(this, status, () -> disposed);
+  // The extension session exists only once the window has finished building, after commands bind.
+  private final ExtensionManagement extensionManagement =
+      new ExtensionManagement(this::extensionSession, status, problems, this);
   private final ServerStatus serverStatus = new ServerStatus(this);
   private final TasksPopover tasks;
   private final EditorPanel editor;
@@ -4331,20 +4332,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindSite() {
-    commands.bind(
-        "extensions.disable",
-        this::disableExtension,
-        () ->
-            extensions == null || extensions.session().loadedModules().isEmpty()
-                ? "No loaded Studio extensions in this site."
-                : null);
-    commands.bind(
-        "extensions.manage",
-        this::manageExtensions,
-        () ->
-            extensions == null
-                ? "Open a local site with Studio settings available to change extension permissions."
-                : null);
+    extensionManagement.bind(commands);
     bindDemoState("demo.ready", LanguageServer.State.READY);
     bindDemoState("demo.paused", LanguageServer.State.PAUSED);
     bindDemoState("demo.reloading", LanguageServer.State.RELOADING);
@@ -5031,6 +5019,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
             built(findingNavigation, () -> findingNavigation.close()),
+            extensionManagement::close,
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
@@ -5236,27 +5225,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return DocumentDialogs.saveConflictChoice(path, choose);
   }
 
-  /// One of several items, chosen from a list. [Messages] asks for text or a button, not an item.
-  ///
-  /// @return the selected index, or -1 when the builder cancelled
-  private int pick(
-      String title, String message, String label, List<String> items, String confirmLabel) {
-    var scaffold = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    var choices = new JComboBox<>(items.toArray(String[]::new));
-    choices.setName("workspaceChoice");
-    scaffold.heading(message).body(FormLayout.form().field(label, choices));
-    scaffold.closeLabel("Cancel");
-    var picked = new int[] {-1};
-    scaffold
-        .primary(confirmLabel)
-        .addActionListener(event -> {
-          picked[0] = choices.getSelectedIndex();
-          scaffold.dismiss();
-        });
-    scaffold.showModal(this, title);
-    return picked[0];
-  }
-
   private void chooseSite() {
     FilePickers.folder(this, "Open site", "Open site", site.root()).ifPresent(openSite);
   }
@@ -5351,149 +5319,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   ExtensionPresentation extensionPresentation() {
     return extensions == null ? null : extensions.presentation();
-  }
-
-  private void disableExtension() {
-    var modules = extensions.session().loadedModules();
-    if (modules.isEmpty()) return;
-    var names = modules.stream().map(ExtensionSession.LoadedModule::name).toList();
-    var labels =
-        modules.stream()
-            .map(module -> distinguishExtension(module.name(), module.fingerprint(), names))
-            .toList();
-    int index =
-        pick(
-            "Disable extension",
-            "Which extension should Studio disable for next time? It stays loaded until this site closes.",
-            "Extension",
-            labels,
-            "Disable extension");
-    if (index >= 0) disableExtension(modules.get(index));
-  }
-
-  private void disableExtension(ExtensionSession.LoadedModule module) {
-    extensions
-        .session()
-        .disable(module.fingerprint())
-        .whenCompleteAsync(
-            (unused, failure) -> {
-              if (disposed) return;
-              if (failure == null) {
-                status.clearProblem("extensions.disable");
-                status.message(
-                    "Studio won’t load this file for "
-                        + module.name()
-                        + " the next time you open the site.");
-              } else {
-                showWorkspaceProblem(
-                    "extensions.disable",
-                    "Disable extension",
-                    "Studio couldn’t disable " + module.name() + ".",
-                    failure,
-                    () -> disableExtension(module));
-              }
-            },
-            SwingUtilities::invokeLater);
-  }
-
-  private void manageExtensions() {
-    extensions
-        .session()
-        .rememberedDecisions()
-        .whenCompleteAsync(
-            (decisions, failure) -> {
-              if (disposed) return;
-              if (failure != null) {
-                showWorkspaceProblem(
-                    "extensions.manage",
-                    "Manage extensions",
-                    "Studio couldn’t load saved extension permissions.",
-                    failure,
-                    this::manageExtensions);
-                return;
-              }
-              status.clearProblem("extensions.manage");
-              if (decisions.isEmpty()) {
-                Messages.inform(this, "Manage extensions", "No remembered extension decisions.");
-                return;
-              }
-              var names =
-                  decisions.stream().map(ExtensionSession.RememberedDecision::name).toList();
-              var labels =
-                  decisions.stream()
-                      .map(decision ->
-                          distinguishExtension(decision.name(), decision.fingerprint(), names)
-                              + " · "
-                              + extensionState(decision))
-                      .toList();
-              int index =
-                  pick(
-                      "Manage extensions",
-                      "Which saved permission do you want to open? It applies to this exact file in every site.",
-                      "Saved permission",
-                      labels,
-                      "Continue");
-              if (index < 0) return;
-              var selected = decisions.get(index);
-              forgetExtensionDialog(
-                      selected.name(),
-                      selected.fingerprint(),
-                      () -> {
-                        if (!disposed) forgetExtensionDecision(selected);
-                      })
-                  .showModal(this, "Forget extension decision");
-            },
-            SwingUtilities::invokeLater);
-  }
-
-  static DialogScaffold forgetExtensionDialog(String name, String fingerprint, Runnable forget) {
-    return WorkspaceProblems.dialog(
-        DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
-        "Forget the saved permission for " + name + "?",
-        "Studio will ask before loading this file the next time you open a site that uses it. "
-            + "Open sites keep their current extensions.",
-        fingerprint,
-        "extensions.manage",
-        "Forget decision",
-        forget);
-  }
-
-  private static String distinguishExtension(String name, String fingerprint, List<String> names) {
-    return names.indexOf(name) == names.lastIndexOf(name)
-        ? name
-        : name + " · " + CommandDefaults.shortId(fingerprint);
-  }
-
-  private static String extensionState(ExtensionSession.RememberedDecision decision) {
-    if (decision.allowed()) {
-      return decision.loaded() ? "Loaded in this site" : "Allowed, not loaded in this site";
-    }
-    return decision.loaded() ? "Disabled for next time; still loaded in this site" : "Not allowed";
-  }
-
-  private void forgetExtensionDecision(ExtensionSession.RememberedDecision decision) {
-    extensions
-        .session()
-        .forgetDecision(decision.fingerprint())
-        .whenCompleteAsync(
-            (unused, failure) -> {
-              if (disposed) return;
-              if (failure == null) {
-                status.clearProblem("extensions.forget");
-                status.message(
-                    "Studio will ask before loading "
-                        + decision.name()
-                        + " the next time you open a site that uses it.");
-              } else {
-                showWorkspaceProblem(
-                    "extensions.forget",
-                    "Forget extension decision",
-                    "Studio couldn’t forget the saved permission for " + decision.name() + ".",
-                    failure,
-                    () -> forgetExtensionDecision(decision));
-              }
-            },
-            SwingUtilities::invokeLater);
   }
 
   PaneRegistry extensionPanes() {

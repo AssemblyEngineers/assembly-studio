@@ -2127,7 +2127,7 @@ class JobResultWorkspaceTest {
               "external save conflict",
                   WorkspaceView.saveConflictChoice(file, _ -> ran.incrementAndGet()),
               "forget extension decision",
-                  WorkspaceView.forgetExtensionDialog(
+                  ExtensionManagement.forgetDialog(
                       "Earthworks", "a".repeat(64), ran::incrementAndGet),
               "undo and discard later", undo);
       for (var entry : destructive.entrySet()) {
