@@ -12,7 +12,9 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.List;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -390,5 +392,18 @@ class StudioDocumentTest {
     assertEquals(StudioDocument.SaveResult.SAVED, document.save());
     assertEquals("my edit", Files.readString(file));
     assertFalse(document.dirty());
+  }
+
+  @Test
+  void aSaveForcesItsBytesBeforeTheRenameAndTheFolderAfter() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+
+    var order = DiskOrder.record(document::save);
+
+    assertEquals(List.of("forced after\n", "moved", "synced"), order.of(file));
+    assertEquals("after\n", Files.readString(file));
   }
 }

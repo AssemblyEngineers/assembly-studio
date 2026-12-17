@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
@@ -173,9 +174,9 @@ public final class SiteStateStore {
     var temporary = Files.createTempFile(folder, "state", ".tmp");
     try {
       Files.writeString(temporary, text(state), StandardCharsets.UTF_8);
+      DurableFiles.force(temporary);
       try {
-        Files.move(
-            temporary, file(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        DurableFiles.replace(temporary, file());
       } catch (AtomicMoveNotSupportedException exception) {
         throw new IOException("Atomic replacement is not supported for " + file(), exception);
       }

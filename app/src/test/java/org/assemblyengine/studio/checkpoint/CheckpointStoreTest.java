@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
 import org.junit.jupiter.api.BeforeEach;
@@ -1647,5 +1648,44 @@ class CheckpointStoreTest {
     reopened.recover(reopened.pendingRecovery(before));
     assertEquals("block floor {\n  material = \"glass\"\n}\n", read("floor.ae"));
     assertFalse(Files.exists(site.resolve("plots/new.ae")), "a file the copy lacked is removed");
+  }
+
+  @Test
+  void aRestoreForcesEachFileBeforeItsRenameAndEachFolderOnceAfter() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+    write(site.resolve("site.ae"), "edited\n");
+    var restored = new AtomicReference<CheckpointStore.Restoration>();
+
+    var order = DiskOrder.record(() -> restored.set(store.restore()));
+
+    assertEquals(List.of("floor.ae", "site.ae"), restored.get().written());
+    assertEquals(
+        List.of("forced " + read("floor.ae"), "moved", "synced"),
+        order.of(site.resolve("floor.ae")));
+    assertEquals(
+        List.of("forced " + read("site.ae"), "moved", "synced"), order.of(site.resolve("site.ae")));
+    var siteFolder = site.toRealPath();
+    assertEquals(
+        List.of("moved", "moved", "synced"),
+        order.steps().stream()
+            .filter(step ->
+                siteFolder.equals(step.path())
+                    || (step.to() != null && siteFolder.equals(step.to().getParent())))
+            .map(DiskOrder.Step::kind)
+            .toList());
+    assertEquals(List.of("forced", "moved", "synced"), kinds(order, store.directory()));
+  }
+
+  /// The steps that replaced the store's own record of its checkpoints.
+  private static List<String> kinds(DiskOrder order, Path directory) throws IOException {
+    var folder = directory.toRealPath();
+    var state =
+        order.steps().stream()
+            .filter(step -> "moved".equals(step.kind()) && step.to().getParent().equals(folder))
+            .findFirst()
+            .orElseThrow();
+    return order.of(state.to()).stream().map(step -> step.split(" ")[0]).toList();
   }
 }

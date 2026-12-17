@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Collection;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// How a restore changes the files of a site, one file at a time. Tests can interrupt a restore or
@@ -13,7 +15,8 @@ public interface FileWrites {
   String TEMPORARY_PREFIX = ".studio-restore-";
 
   /// Writes into a site with a temporary file in the target's folder and a move onto the target, so
-  /// a file is its old bytes or its new bytes and never half of each.
+  /// a file is its old bytes or its new bytes and never half of each. The contents are forced
+  /// before the move; the folder is left to [#forceFolders].
   FileWrites ATOMIC =
       new FileWrites() {
         @Override
@@ -29,12 +32,9 @@ public interface FileWrites {
           var temporary = Files.createTempFile(folder, TEMPORARY_PREFIX, ".tmp");
           try {
             source.read(input -> Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING));
+            DurableFiles.force(temporary);
             check.verify();
-            Files.move(
-                temporary,
-                target,
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
+            DurableFiles.rename(temporary, target);
           } catch (IOException | RuntimeException | Error failed) {
             try {
               Files.deleteIfExists(temporary);
@@ -62,6 +62,14 @@ public interface FileWrites {
       throws IOException {
     check.verify();
     put(source, target);
+  }
+
+  /// Forces the folders [#put] renamed files into, once a restore has put all of them, so each
+  /// folder is flushed once however many of its files were restored.
+  ///
+  /// @throws IOException if a folder cannot be forced
+  default void forceFolders(Collection<Path> folders) throws IOException {
+    for (var folder : folders) DurableFiles.forceFolder(folder);
   }
 
   /// Removes `target`; a file that is already gone is not an error, since a restore that is

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -429,5 +430,16 @@ class SiteStateStoreTest {
     assertEquals(
         temp.resolve("config").resolve("sites").toAbsolutePath().normalize(),
         preferences.siteStatesDirectory());
+  }
+
+  @Test
+  void aSavedStateIsForcedBeforeItReplacesTheFileAndTheFolderAfter() throws Exception {
+    var store = SiteStateStore.open(root(), site("one"));
+
+    var order = DiskOrder.record(() -> store.save(full()));
+
+    assertEquals(
+        List.of("forced", "moved", "synced"),
+        order.of(store.file()).stream().map(step -> step.split(" ")[0]).toList());
   }
 }

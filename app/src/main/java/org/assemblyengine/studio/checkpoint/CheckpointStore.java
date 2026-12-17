@@ -28,6 +28,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -1236,6 +1237,9 @@ public final class CheckpointStore {
         if (checkFolderTarget(path)) removeFolder(path);
         removed.add(path);
       }
+      // Before the journal that records this restore is cleared, so the restore is redone after
+      // a power cut that lost a rename.
+      writes.forceFolders(folders);
     } catch (IOException failure) {
       var completed = new Restoration(written, deleted, created, removed);
       if (failure instanceof TargetChanged conflict)
@@ -2009,8 +2013,8 @@ public final class CheckpointStore {
     var temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
     try {
       Files.writeString(temporary, text, StandardCharsets.UTF_8);
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      DurableFiles.force(temporary);
+      DurableFiles.replace(temporary, file);
     } finally {
       Files.deleteIfExists(temporary);
     }

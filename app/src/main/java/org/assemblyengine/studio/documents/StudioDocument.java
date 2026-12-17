@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,6 +16,7 @@ import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// A local document buffer and the disk version its next save expects. The owner must serialize
@@ -236,13 +236,13 @@ public final class StudioDocument {
     try {
       Files.write(temporary, bytes);
       DesignFiles.keepMode(temporary, path);
+      DurableFiles.force(temporary);
       checkSitePath();
       // Prepare the replacement first so slow writes do not widen the conflict-check window.
       // The final comparison and atomic move are separate filesystem operations.
       var current = readDiskVersion();
       if (!current.equals(expected)) return Optional.of(new SaveConflict(this, current));
-      Files.move(
-          temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      DurableFiles.replace(temporary, path);
     } finally {
       Files.deleteIfExists(temporary);
     }

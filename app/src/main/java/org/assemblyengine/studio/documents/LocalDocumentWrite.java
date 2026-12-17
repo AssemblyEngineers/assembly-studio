@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 
 /// One guarded local file change. A rollback checks the proposed bytes again and removes only empty
@@ -74,8 +75,9 @@ final class LocalDocumentWrite {
       var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
       try {
         Files.writeString(temporary, text, StandardCharsets.UTF_8);
+        DurableFiles.force(temporary);
         confined(root, file);
-        Files.move(temporary, target);
+        DurableFiles.create(temporary, target);
         diskWrites.changed(file);
       } finally {
         Files.deleteIfExists(temporary);

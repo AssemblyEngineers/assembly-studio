@@ -4,13 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.proposal.Proposal.Acceptance;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
@@ -201,8 +201,8 @@ record ProposalState(
     var temporary = Files.createTempFile(folder, state.getFileName().toString(), ".tmp");
     try {
       Files.writeString(temporary, text, StandardCharsets.UTF_8);
-      Files.move(
-          temporary, state, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      DurableFiles.force(temporary);
+      DurableFiles.replace(temporary, state);
     } finally {
       Files.deleteIfExists(temporary);
     }

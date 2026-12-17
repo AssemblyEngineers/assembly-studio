@@ -12,6 +12,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -516,5 +517,15 @@ class AnnotationTest {
     assertEquals(external.id(), newNote.id());
     assertThrows(Annotations.Conflict.class, () -> remove.replay(site, false));
     assertEquals(List.of(newNote), Annotations.read(site));
+  }
+
+  @Test
+  void aNoteIsForcedBeforeItReplacesTheFileAndTheFolderAfter() throws Exception {
+    var order = DiskOrder.record(() -> append(() -> {}));
+
+    var steps = order.of(Annotations.file(site));
+    assertEquals(3, steps.size());
+    assertTrue(steps.get(0).startsWith("forced ") && steps.get(0).contains("Studio comment"));
+    assertEquals(List.of("moved", "synced"), steps.subList(1, 3));
   }
 }
