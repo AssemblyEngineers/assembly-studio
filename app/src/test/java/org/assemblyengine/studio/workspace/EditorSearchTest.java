@@ -78,6 +78,28 @@ class EditorSearchTest {
   }
 
   @Test
+  void aSearchWithNoMatchSaysSoWithoutMovingTheEditor() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new RSyntaxTextArea("one two one");
+      var search = new EditorSearch(() -> area, () -> {});
+      for (Runnable show : new Runnable[] {search::showFind, search::showReplace}) {
+        show.run();
+        int height = search.getPreferredSize().height;
+        var query = find(search, JTextField.class);
+        search.setQuery("three");
+        assertFalse(search.find(true));
+        assertEquals("No matches", query.getAccessibleContext().getAccessibleDescription());
+        assertEquals(height, search.getPreferredSize().height, "the bar keeps its height");
+        search.setQuery("one");
+        assertTrue(search.find(true));
+        assertEquals(height, search.getPreferredSize().height);
+        assertEquals(null, query.getAccessibleContext().getAccessibleDescription());
+      }
+    });
+  }
+
+  @Test
   void bothFieldsFitWhenReplaceOpensInTheMinimumEditor() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       for (var theme : Theme.values()) {
