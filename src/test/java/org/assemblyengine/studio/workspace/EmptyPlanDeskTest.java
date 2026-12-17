@@ -407,6 +407,8 @@ class EmptyPlanDeskTest {
     WorkspaceView open() throws Exception {
       var preferences = new StudioPreferences(settings);
       var site = DeskSiteFixture.local(root, language());
+      // Answered before it opens, so a run on a real display is not left with the trust question.
+      preferences.setSiteTrust(site.root(), false);
       var view =
           edt(() -> {
             StudioTheme.install(Theme.LIGHT);

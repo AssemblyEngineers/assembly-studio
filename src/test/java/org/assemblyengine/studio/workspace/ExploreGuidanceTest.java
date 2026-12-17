@@ -245,7 +245,7 @@ class ExploreGuidanceTest {
   void relatedToolsSitBesideEachOtherInEarthworksAndTheTestExtension(Theme theme) throws Exception {
     assertTrue(
         Files.isDirectory(EARTHWORKS), "the Earthworks fixture is linked beside the worktrees");
-    var site = directory.resolve("site");
+    var site = siteFolder();
     copy(EARTHWORKS, site);
     addTestComponent(site);
     var owner = openSite(site, theme, "allowed", "allowed");
@@ -273,8 +273,14 @@ class ExploreGuidanceTest {
 
   // Helpers
 
+  /// Where a test puts its site. Trust answers are kept under the folder's real path, which is how
+  /// Studio opens it, and an answer that does not match leaves the question open on a real display.
+  private Path siteFolder() throws IOException {
+    return directory.toRealPath().resolve("site");
+  }
+
   private WorkspaceView openTestExtension(Theme theme, String decision) throws Exception {
-    var site = directory.resolve("site");
+    var site = siteFolder();
     copy(TEST_EXTENSION, site);
     return openSite(site, theme, null, decision);
   }
@@ -327,7 +333,7 @@ class ExploreGuidanceTest {
 
   /// A local site that can take a new design file. Untrusted, it starts no engine or extension.
   private WorkspaceView openUntrusted() throws Exception {
-    var site = directory.resolve("site");
+    var site = siteFolder();
     copy(TEST_EXTENSION, site);
     var preferences =
         new StudioPreferences(directory.resolve("state").resolve("preferences.properties"));
