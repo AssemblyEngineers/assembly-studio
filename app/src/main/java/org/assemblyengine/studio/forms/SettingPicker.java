@@ -10,6 +10,7 @@ import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
@@ -33,7 +34,6 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 final class SettingPicker extends StudioPanel {
-  private static final String OVERRIDE = "Override site value";
   final JTextField search = new JTextField(18);
   private final DefaultListModel<Member> model = new DefaultListModel<>();
   private final JList<Member> list =
@@ -57,14 +57,16 @@ final class SettingPicker extends StudioPanel {
   SettingPicker(
       List<Member> unset,
       MemberPresentation.Provider presentation,
+      Function<Member, SettingChoice> outcome,
       Consumer<Member> choose,
       Runnable close) {
-    this(unset, presentation, null, choose, close);
+    this(unset, presentation, outcome, null, choose, close);
   }
 
   SettingPicker(
       List<Member> unset,
       MemberPresentation.Provider presentation,
+      Function<Member, SettingChoice> outcome,
       State state,
       Consumer<Member> choose,
       Runnable close) {
@@ -84,7 +86,7 @@ final class SettingPicker extends StudioPanel {
     list.setCellRenderer((items, member, index, selected, focus) -> {
       var p = presentation.member(member);
       return row.show(
-          p.label(), description(member, p), overridesSite(p), selected, focus, measuredWidth);
+          p.label(), description(member, p), outcome.apply(member), selected, focus, measuredWidth);
     });
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -99,8 +101,7 @@ final class SettingPicker extends StudioPanel {
           model.clear();
           for (var m : unset) {
             var p = presentation.member(m);
-            var searchable =
-                p.label() + " " + description(m, p) + (overridesSite(p) ? " " + OVERRIDE : "");
+            var searchable = p.label() + " " + description(m, p) + " " + outcome.apply(m).label();
             if (searchable.toLowerCase(Locale.ROOT).contains(q)) model.addElement(m);
           }
           if (!model.isEmpty()) list.setSelectedIndex(0);
@@ -184,7 +185,7 @@ final class SettingPicker extends StudioPanel {
 
   private static final class PickerRow extends StudioPanel {
     private final JLabel title = Ui.label("", "text-primary");
-    private final JLabel edit = Ui.small(OVERRIDE, "accent-text");
+    private final JLabel edit = Ui.small("", "accent-text");
     private final Prose detail = Prose.small("", "text-secondary");
     private boolean selected;
     private boolean focused;
@@ -206,16 +207,22 @@ final class SettingPicker extends StudioPanel {
     }
 
     Component show(
-        String label, String text, boolean override, boolean selected, boolean focused, int width) {
+        String label,
+        String text,
+        SettingChoice outcome,
+        boolean selected,
+        boolean focused,
+        int width) {
       this.selected = selected;
       this.focused = focused;
       title.setText(Html.literal(label));
-      edit.setVisible(override);
+      edit.setText(outcome.label());
       detail.setText(text);
+      edit.setToolTipText(outcome.description());
       var insets = getInsets();
       detail.setWidthHint(Math.max(1, width - insets.left - insets.right));
-      getAccessibleContext()
-          .setAccessibleName(label + (override ? ", " + OVERRIDE : "") + ": " + text);
+      getAccessibleContext().setAccessibleName(label + ", " + outcome.label() + ": " + text);
+      getAccessibleContext().setAccessibleDescription(outcome.description());
       return this;
     }
 
@@ -223,10 +230,6 @@ final class SettingPicker extends StudioPanel {
     protected void paintComponent(Graphics g) {
       if (selected) ListRows.paintSelection(g, getWidth(), getHeight(), focused);
     }
-  }
-
-  private static boolean overridesSite(MemberPresentation presentation) {
-    return presentation.inherits().isPresent() && presentation.inheritedValue().isPresent();
   }
 
   private static String description(Member member, MemberPresentation p) {

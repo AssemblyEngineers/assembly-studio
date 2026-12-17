@@ -424,7 +424,13 @@ class MemberFormTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var fixture = new EarthworkFixture(false, true);
-      var picker = new SettingPicker(fixture.members, fixture, m -> fail(), () -> fail());
+      var picker =
+          new SettingPicker(
+              fixture.members,
+              fixture,
+              m -> new SettingChoice.OpenDraft(m),
+              m -> fail(),
+              () -> fail());
       int inset = org.assemblyengine.studio.ui.PaneContent.inset();
       picker.setSize(420 - 2 * inset, 180);
       layout(picker);

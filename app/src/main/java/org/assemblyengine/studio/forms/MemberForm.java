@@ -2761,6 +2761,7 @@ public final class MemberForm extends StudioPanel {
         new SettingPicker(
             unset,
             presentation,
+            this::settingChoice,
             disclosure,
             member -> {
               if (lifetime.isOpen() && picker != null) choose(member);
@@ -2773,35 +2774,57 @@ public final class MemberForm extends StudioPanel {
     body.add(Ui.column(0, picker), BorderLayout.NORTH);
   }
 
+  /// Decides, from the form's current state, what choosing `member` will do. The picker shows this
+  /// value before the choice and `choose` performs exactly it.
+  SettingChoice settingChoice(Member m) {
+    if (cellControls != null && inPlaceOnly(m) && canAddSetting(m))
+      return new SettingChoice.AdoptInPlace(m);
+    if (!siteSettings() && value(m) == null && inherited(p(m), null).isPresent())
+      return new SettingChoice.OverrideInherited(
+          m, p(m).inherits().orElseThrow(), p(m).inheritedValue().orElseThrow());
+    if (visible(m)) return new SettingChoice.RevealExisting(m);
+    if (drawing != null && draws(m) && p(m).defaultValue().isEmpty())
+      return new SettingChoice.StartDrawing(m);
+    var initial = siteSettings() && scalar(m.type()) ? null : p(m).initial(m.type(), m.words());
+    return initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty()
+        ? new SettingChoice.OpenDraft(m)
+        : new SettingChoice.WriteStarting(m, initial);
+  }
+
   private void choose(Member m) {
     if (!canChooseSetting(m)) return;
     var owner = focusOwner();
     selectAddress(new ShapeId(m.name(), -1, null));
-    if (cellControls != null && inPlaceOnly(m) && canAddSetting(m)) {
-      // Adoption has one possible value. Until the print is applied, its absence is authoritative.
-      requestedFocus = m.name();
-      change(m, new MemberValue.TextValue("in_place"), true);
-      return;
+    switch (settingChoice(m)) {
+      case SettingChoice.AdoptInPlace adopt -> {
+        // Adoption has one possible value. Until the print is applied, its absence is
+        // authoritative.
+        requestedFocus = m.name();
+        change(m, new MemberValue.TextValue("in_place"), true);
+      }
+      case SettingChoice.OverrideInherited override ->
+          writeInheritedSetting(m, override.value(), owner);
+      case SettingChoice.RevealExisting reveal -> {
+        render();
+        var target = focusTargets.get(m.name());
+        if (target != null) focusAfterLayout(target);
+      }
+      case SettingChoice.StartDrawing draw -> {
+        requestedFocus = m.name();
+        render();
+        String reason = drawing.addReason(m.name());
+        if (reason == null) drawing.add(m.name());
+        else guidance.show(reason);
+      }
+      case SettingChoice.OpenDraft open -> {
+        requestedFocus = m.name();
+        startDraft(m);
+      }
+      case SettingChoice.WriteStarting start -> {
+        requestedFocus = m.name();
+        startDraft(m);
+      }
     }
-    if (!siteSettings() && value(m) == null && inherited(p(m), null).isPresent()) {
-      writeInheritedSetting(m, p(m).inheritedValue().orElseThrow(), owner);
-      return;
-    }
-    if (visible(m)) {
-      render();
-      var target = focusTargets.get(m.name());
-      if (target != null) focusAfterLayout(target);
-      return;
-    }
-    requestedFocus = m.name();
-    if (drawing != null && draws(m) && p(m).defaultValue().isEmpty()) {
-      render();
-      String reason = drawing.addReason(m.name());
-      if (reason == null) drawing.add(m.name());
-      else guidance.show(reason);
-      return;
-    }
-    startDraft(m);
   }
 
   private void writeInheritedSetting(Member member, MemberValue value, Component owner) {
