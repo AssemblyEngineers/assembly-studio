@@ -85,7 +85,6 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
-import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.RollbackComparison.Compared;
@@ -781,14 +780,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void connectDesignAnnotations() {
     annotations.onChanged(() -> stateChanged.run());
-    annotations.selection(this::annotationTarget);
+    new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
+        .connect(annotations, shapes);
     planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
-    annotations.settledDesign(
-        () -> lsp.designCurrent() ? Optional.of(lsp.elements()) : Optional.empty());
-    annotations.addressedShape(this::annotationShape);
     annotations.onHistory((name, replay) ->
         editor.rememberHistory(
             name, List.of(Annotations.file(Path.of(""))), replay, () -> {}, null));
+  }
+
+  /// The Inspector is built after the annotations panel, so its reply is read when a note is
+  /// placed.
+  private ElementInspector.MemberSelection inspectorMembers() {
+    var selected = inspector.currentMembers();
+    return selected == null ? inspector.formMembers() : selected;
   }
 
   private void connectPreviewAndFindings() {
@@ -1345,49 +1349,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             used.snapshot(),
             used.registry())
         .text();
-  }
-
-  private Optional<Annotations.Target> annotationTarget() {
-    var element = selection.current();
-    if (element == null) return Optional.empty();
-    var file =
-        Optional.ofNullable(selection.file())
-            .map(path -> path.toString().replace(path.getFileSystem().getSeparator(), "/"))
-            .or(() ->
-                lsp.elements().stream()
-                    .filter(candidate -> candidate.name().equals(element))
-                    .findFirst()
-                    .map(LanguageServer.Element::path));
-    // The kind is evidence of which element this is, if a same-named one later takes its place.
-    var kind =
-        (lsp.designCurrent() ? lsp.elements() : List.<LanguageServer.Element>of())
-            .stream()
-                .filter(candidate ->
-                    candidate.name().equals(element)
-                        && file.map(candidate.path()::equals).orElse(true))
-                .findFirst()
-                .map(LanguageServer.Element::kind);
-    var selected = inspector.currentMembers();
-    if (selected == null) selected = inspector.formMembers();
-    // A retained reply can still identify the selected declaration while source is incomplete.
-    // A matching name alone cannot carry an address over to a different design file.
-    if (selected == null || !selected.members().element().name().equals(element))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
-    var retainedFile = selected.target().path();
-    if (file.isPresent() && !file.get().equals(retainedFile))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
-    var part = inspector.currentAddress();
-    var members = selected.members();
-    var address =
-        Optional.ofNullable(part)
-            .map(id -> new Annotation.MemberAddress(id, MemberNames.address(members, id)));
-    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address, kind));
-  }
-
-  private Optional<ElementShapes.Shape> annotationShape(ElementShapes.ShapeId part) {
-    return shapes.current().filter(part::equals).isPresent()
-        ? shapes.currentShape()
-        : Optional.empty();
   }
 
   Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
