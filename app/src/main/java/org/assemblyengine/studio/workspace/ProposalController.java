@@ -130,7 +130,7 @@ final class ProposalController implements AutoCloseable {
   static final String REDO_KEEP = "review.redo-keep";
   static final String CLOSE_UNCHANGED = "review.close-unchanged";
   static final String REVEAL_CHANGE = "review.reveal-change";
-  static final String RETURN_TO_CHAT = "review.return-to-chat";
+  static final String RETURN_TO_CHAT = EditorComparison.RETURN_TO_CHAT;
 
   static final String RECOVER = "checkpoint.recover";
   static final String CANCEL_ACCEPT = "proposal.cancel-accept";

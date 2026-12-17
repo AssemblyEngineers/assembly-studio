@@ -33,6 +33,12 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 /// Owns the editor's comparison card on the event thread. Review can take over from Finding or
 /// Disk. Finding and Disk can claim only the authoring card, and each close belongs to its owner.
 final class EditorComparison {
+  /// The action that leaves a proposal's review for the conversation that proposed it.
+  static final String RETURN_TO_CHAT = "review.return-to-chat";
+
+  /// The action that closes a finding's fix review and returns to its source.
+  static final String CLOSE_FINDING_FIX = "finding.close-fix-review";
+
   private final EditorPanel editor;
   private final CardLayout layout = new CardLayout();
   private final JPanel cards = new StudioPanel(layout);
@@ -72,7 +78,7 @@ final class EditorComparison {
     find.addActionListener(e -> showFind());
     openSource.setName("openComparisonSource");
     search.setName("comparisonSearch");
-    chat.putClientProperty("studio.actionId", ProposalController.RETURN_TO_CHAT);
+    chat.putClientProperty("studio.actionId", RETURN_TO_CHAT);
     chat.getAccessibleContext().setAccessibleName("Return to conversation");
     pause.setName("pauseComparison");
     back.addActionListener(e -> closeDisk(true));
@@ -96,7 +102,7 @@ final class EditorComparison {
       if (display instanceof Review) open.run();
     });
     chat.addActionListener(e -> {
-      if (display instanceof Review) actions.run(ProposalController.RETURN_TO_CHAT);
+      if (display instanceof Review) actions.run(RETURN_TO_CHAT);
     });
     pause.addActionListener(e -> {
       if (display instanceof Review) leave();
@@ -115,7 +121,7 @@ final class EditorComparison {
   }
 
   private void escape(ActionContext actions) {
-    if (display instanceof Finding) actions.run(FindingFixPresenter.CLOSE);
+    if (display instanceof Finding) actions.run(CLOSE_FINDING_FIX);
     else if (comparing() && search.isVisible()) closeSearch();
     else leave();
   }

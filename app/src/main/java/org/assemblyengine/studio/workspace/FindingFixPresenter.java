@@ -25,7 +25,7 @@ final class FindingFixPresenter implements AutoCloseable {
   static final String REVIEW = "finding.review-fixes";
   static final String APPLY = "finding.apply-reviewed-fix";
   static final String SOURCE = "finding.open-reviewed-source";
-  static final String CLOSE = "finding.close-fix-review";
+  static final String CLOSE = EditorComparison.CLOSE_FINDING_FIX;
   private static final int FOCUS_WAIT_MILLIS = 1000;
 
   private final AllFindings findings;
