@@ -373,6 +373,8 @@ public final class MenuBars {
             "file.save-all",
             "file.reload",
             CLOSE_TAB,
+            "file.move-tab-left",
+            "file.move-tab-right",
             CLOSE_WINDOW);
     if (!StudioAction.MAC) {
       file.addSeparator();

@@ -176,26 +176,70 @@ final class DocumentActions implements AutoCloseable {
         "file.reload", text, "status.retry", "Retry", () -> retryFileAction("file.reload", target));
   }
 
+  /// Closes the active file, or leaves a comparison.
   void closeTab() {
-    if (editor.closeCurrent() || editor.currentFile() == null || editor.isBusy()) return;
-    var target = editor.currentFile();
-    long generation = editor.selectionGeneration();
-    var prompted = editor.currentText();
+    if (editor.comparing()) {
+      editor.closeCurrent();
+      return;
+    }
+    closeTab(editor.current());
+  }
+
+  /// Closes `tab` whether or not it is active. A file with unsaved edits asks first, and Cancel
+  /// leaves the strip, the active file and its caret as they were. Closing another file never makes
+  /// it active, except while a disk conflict has to be shown to be resolved.
+  void closeTab(EditorPanel.Tab tab) {
+    if (disposed || tab == null || !editor.hasOpenTab(tab)) return;
+    if (editor.isBusy()) {
+      status.message("Wait for the current file operation.");
+      return;
+    }
+    if (!tab.buffer.dirty()) {
+      editor.removeTab(tab);
+      return;
+    }
+    var origin = editor.current();
+    var file = tab.editor.file();
+    var prompted = tab.editor.area().getText();
     var choice =
         DocumentDialogs.Unsaved.from(
-            dialogs.askUnsaved("Close tab", "Save changes to " + target + "?", "Save"));
-    if (!reloadTargetCurrent(target, generation) || !Objects.equals(prompted, editor.currentText()))
+            dialogs.askUnsaved("Close tab", "Save changes to " + file + "?", "Save"));
+    if (disposed
+        || !editor.hasOpenTab(tab)
+        || editor.isBusy()
+        || !Objects.equals(prompted, tab.editor.area().getText())) {
       return;
-    if (choice == DocumentDialogs.Unsaved.SAVE) {
-      editor.saveCurrent(outcome ->
-          saved(
-              outcome,
-              () -> {
-                if (editor.selectPath(target)) editor.closeCurrent();
-              }));
-    } else if (choice == DocumentDialogs.Unsaved.DISCARD) {
-      editor.discardCurrent();
     }
+    switch (choice) {
+      case SAVE ->
+          editor.saveTab(
+              tab,
+              outcome ->
+                  completeSave(
+                      outcome,
+                      new SaveRequest(
+                          () -> closeSaved(tab, origin),
+                          () -> reselect(origin, tab),
+                          Scope.ONE,
+                          null)));
+      case DISCARD -> {
+        editor.removeTab(tab);
+        reselect(origin, tab);
+      }
+      case CANCEL -> {}
+    }
+  }
+
+  private void closeSaved(EditorPanel.Tab tab, EditorPanel.Tab origin) {
+    if (editor.hasOpenTab(tab) && !tab.buffer.dirty()) editor.removeTab(tab);
+    reselect(origin, tab);
+  }
+
+  /// Returns to the file that was active before a conflict prompt showed another, if it is still
+  /// open and `closing` is not it.
+  private void reselect(EditorPanel.Tab origin, EditorPanel.Tab closing) {
+    if (origin == null || origin == closing || !editor.hasOpenTab(origin)) return;
+    if (editor.current() != origin) editor.selectPath(origin.editor.file());
   }
 
   void saveForAgent(Runnable ready, Consumer<String> refused) {

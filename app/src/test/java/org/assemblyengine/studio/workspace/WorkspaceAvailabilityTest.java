@@ -187,7 +187,7 @@ class WorkspaceAvailabilityTest {
   private static final Set<String> LOCAL_DISABLED =
       ids(
           """
-          file.next-tab file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
+          file.next-tab file.previous-tab file.move-tab-left file.move-tab-right file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
           app.reopen-sites go.source-change
@@ -248,7 +248,7 @@ class WorkspaceAvailabilityTest {
       ids(
           """
           app.settings app.palette app.quit engine.settings engine.details
-          file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab file.next-tab
+          file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab file.next-tab file.previous-tab file.move-tab-left
           file.open-design file.copy-relative-path file.choose-recent-site
           edit.find edit.replace edit.toggle-comment
           go.file go.line go.element go.next-finding go.prev-finding
@@ -280,7 +280,7 @@ class WorkspaceAvailabilityTest {
       ids(
           """
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
-          edit.rename-element file.new-design file.add-example-design
+          edit.rename-element file.new-design file.add-example-design file.move-tab-right
           file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.toggle-missing-sites file.remove-missing-site
           site.snapshots site.snapshot-details
