@@ -6,8 +6,9 @@ import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.ui.Buttons;
 
-/// Ties a Welcome button to an action in the registry: it runs the action, and it is enabled only
-/// while the action is available, with the reason in its tooltip and accessible description.
+/// Ties a Welcome button to an action in the registry: it runs the action, and while the action is
+/// unavailable it is blocked, not disabled, so it stays focusable and carries the reason in its
+/// tooltip and accessible description.
 final class WelcomeCommands {
   private WelcomeCommands() {}
 
