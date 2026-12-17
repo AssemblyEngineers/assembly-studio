@@ -1,0 +1,501 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.Insets;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// The message being written and everything that will travel with it.
+///
+/// A draft belongs to the pane, not to a connection or a turn, so it survives a disconnect and a
+/// switch to another pane. Its invariants:
+///
+/// - An attachment keeps the note and the file stamp it had when it was attached. Selecting another
+///   note, or the note or file changing, never alters it. [#stale] says when what it holds no
+///   longer matches the site, and only [#refresh] or [#remove] resolves that.
+/// - What the pane shows is what [#outgoing] returns, plus the site details every message carries.
+///
+/// Notes are the one thing a builder attaches by hand. What is selected, the open file and the
+/// findings already travel with every message as site details.
+final class AgentDraft {
+  /// What a note's file looked like when the note was attached, so a later change can be seen.
+  record FileStamp(long modified, long size) {
+    static final FileStamp ABSENT = new FileStamp(-1, -1);
+
+    static FileStamp of(Path file) {
+      try {
+        return new FileStamp(Files.getLastModifiedTime(file).toMillis(), Files.size(file));
+      } catch (IOException missing) {
+        return ABSENT;
+      }
+    }
+  }
+
+  /// A note as it was when the builder attached it, with the stamp of the file it is about.
+  record Attached(Annotation note, Optional<FileStamp> file) {}
+
+  /// How an attachment compares with the site now.
+  enum Freshness {
+    CURRENT(""),
+    NOTE_CHANGED("This note changed after you attached it."),
+    FILE_CHANGED("The file this note is about changed after you attached it."),
+    NOTE_REMOVED("This note was deleted after you attached it.");
+
+    private final String says;
+
+    Freshness(String says) {
+      this.says = says;
+    }
+
+    String says() {
+      return says;
+    }
+  }
+
+  /// What a stale attachment stops Send with.
+  static final String STALE_REASON = "Refresh or remove the attachment that changed first.";
+
+  private final Path site;
+  private final Supplier<List<Annotation>> notes;
+  private final Supplier<String> context;
+  private final Runnable changed;
+  private final DraftField field = new DraftField();
+  private final JScrollPane scroll = new JScrollPane(field);
+  private final JPanel box = new StudioPanel(new BorderLayout());
+  private final Map<String, Chip> chips = new LinkedHashMap<>();
+  private final JPanel attachments = Ui.stack(StudioTheme.px("space-4"));
+  private final Prose siteDetails = Prose.small("", "text-secondary");
+  private final JTextArea siteDetailsFull = AgentPanel.note("", "text-primary");
+  private final Disclosure siteDetailsDisclosure;
+  private final JPanel view;
+  private boolean locked;
+  // Notes and files change in other panes and outside Studio, and nothing tells this pane, so
+  // attachments are compared with the site while any are held.
+  private final javax.swing.Timer watch = new javax.swing.Timer(1_000, event -> check());
+
+  /// @param site the site's folder, where a note's file is looked for
+  /// @param notes the notes the site has now
+  /// @param context what a message carries about the site, read when it is sent
+  /// @param changed runs when the draft's text or attachments change
+  AgentDraft(
+      Path site, Supplier<List<Annotation>> notes, Supplier<String> context, Runnable changed) {
+    this.site = site;
+    this.notes = notes;
+    this.context = context;
+    this.changed = changed;
+    field.setName("agentComposer");
+    field.getAccessibleContext().setAccessibleName("Message to agent");
+    scroll.setBorder(null);
+    scroll.setOpaque(false);
+    scroll.getViewport().setOpaque(false);
+    scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    buildBox();
+    field
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              @Override
+              public void insertUpdate(DocumentEvent event) {
+                edited();
+              }
+
+              @Override
+              public void removeUpdate(DocumentEvent event) {
+                edited();
+              }
+
+              @Override
+              public void changedUpdate(DocumentEvent event) {
+                edited();
+              }
+            });
+    siteDetails.setName("agentSiteDetails");
+    siteDetailsFull.setName("agentSiteDetailsFull");
+    siteDetailsFull.setFont(StudioTheme.font("code-small"));
+    siteDetailsDisclosure =
+        new Disclosure("What Studio sends", "agentSiteDetailsToggle", siteDetailsFull);
+    attachments.setName("agentAttachments");
+    view = Ui.stack(StudioTheme.px("space-4"), attachments, siteDetails, siteDetailsDisclosure);
+    view.setName("agentDraftContext");
+  }
+
+  private void buildBox() {
+    int inset = StudioTheme.px("space-6");
+    int ring = StudioTheme.px("stroke-focus");
+    var bezel = Ui.outline("border-control", StudioTheme.px("stroke-hairline"), true);
+    var base = BorderFactory.createCompoundBorder(bezel, Ui.pad(inset, inset, inset, inset));
+    var normal = BorderFactory.createCompoundBorder(Ui.pad(ring, ring, ring, ring), base);
+    var focused = BorderFactory.createCompoundBorder(Ui.outline("focus-ring", ring, true), base);
+    box.setBorder(normal);
+    StudioTheme.bg(box, "surface-editor");
+    box.setOpaque(true);
+    box.add(scroll);
+    field.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            box.setBorder(focused);
+          }
+
+          @Override
+          public void focusLost(FocusEvent event) {
+            box.setBorder(normal);
+          }
+        });
+  }
+
+  /// The bordered box the message is typed in.
+  JComponent box() {
+    return box;
+  }
+
+  /// The attachments and the site details line, which sit above the box.
+  JComponent view() {
+    return view;
+  }
+
+  JTextArea field() {
+    return field;
+  }
+
+  String text() {
+    return field.getText();
+  }
+
+  void setText(String text) {
+    field.setText(text);
+  }
+
+  /// Makes Ctrl and Enter, or Cmd and Enter, run `send`, since Enter alone writes a new line.
+  void sendWith(Runnable send) {
+    var action =
+        new javax.swing.AbstractAction() {
+          @Override
+          public void actionPerformed(java.awt.event.ActionEvent event) {
+            send.run();
+          }
+        };
+    field.getActionMap().put("agent.send", action);
+    for (int modifier : new int[] {KeyEvent.CTRL_DOWN_MASK, KeyEvent.META_DOWN_MASK})
+      field.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, modifier), "agent.send");
+  }
+
+  /// Stops the attachments and the text changing while a message is being prepared.
+  void lock(boolean locked) {
+    this.locked = locked;
+    field.setEditable(!locked);
+    for (var chip : chips.values()) chip.allow(!locked);
+  }
+
+  private void check() {
+    for (var entry : chips.entrySet())
+      if (freshness(entry.getKey()) != entry.getValue().shown) {
+        refresh();
+        changed.run();
+        return;
+      }
+  }
+
+  /// Stops watching the site.
+  void close() {
+    watch.stop();
+  }
+
+  boolean hasAttachments() {
+    return !chips.isEmpty();
+  }
+
+  boolean isAttached(Annotation note) {
+    var held = chips.get(note.id());
+    return held != null && held.attached.note().equals(note);
+  }
+
+  /// Attaches `note`. A note that is already attached is brought up to date, never added twice.
+  void attach(Annotation note) {
+    var attached = new Attached(note, stampOf(note));
+    var existing = chips.get(note.id());
+    if (existing != null) {
+      existing.attached = attached;
+    } else {
+      var chip = new Chip(attached);
+      chips.put(note.id(), chip);
+      attachments.add(chip);
+      watch.start();
+    }
+    refresh();
+    changed.run();
+  }
+
+  /// Removes the attachment for the note with this id.
+  void remove(String id) {
+    var chip = chips.remove(id);
+    if (chip == null) return;
+    attachments.remove(chip);
+    attachments.revalidate();
+    attachments.repaint();
+    if (chips.isEmpty()) watch.stop();
+    refresh();
+    changed.run();
+  }
+
+  /// Removes the attachment added last.
+  void removeLast() {
+    chips.keySet().stream().reduce((first, second) -> second).ifPresent(this::remove);
+  }
+
+  /// Brings the attachment with this id up to what the site has now.
+  void refresh(String id) {
+    var chip = chips.get(id);
+    if (chip == null) return;
+    notes.get().stream()
+        .filter(note -> note.id().equals(id))
+        .findFirst()
+        .ifPresent(note -> chip.attached = new Attached(note, stampOf(note)));
+    refresh();
+    changed.run();
+  }
+
+  private Optional<FileStamp> stampOf(Annotation note) {
+    return note.file().map(name -> FileStamp.of(site.resolve(name).normalize()));
+  }
+
+  Freshness freshness(String id) {
+    var chip = chips.get(id);
+    if (chip == null) return Freshness.CURRENT;
+    var now = notes.get().stream().filter(note -> note.id().equals(id)).findFirst();
+    if (now.isEmpty()) return Freshness.NOTE_REMOVED;
+    if (!now.get().equals(chip.attached.note())) return Freshness.NOTE_CHANGED;
+    return stampOf(now.get()).equals(chip.attached.file())
+        ? Freshness.CURRENT
+        : Freshness.FILE_CHANGED;
+  }
+
+  /// Why Send must wait, or null: a held note that no longer matches the site is never sent as if
+  /// it did.
+  String stale() {
+    for (var id : chips.keySet()) if (freshness(id) != Freshness.CURRENT) return STALE_REASON;
+    return null;
+  }
+
+  /// What the message carries beside its text, in the order the agent reads it.
+  List<AgentTurnLifecycle.Attachment> outgoing() {
+    var out = new ArrayList<AgentTurnLifecycle.Attachment>();
+    for (var chip : chips.values())
+      out.add(
+          new AgentTurnLifecycle.Attachment(
+              chip.attached.note(), AnnotationsPanel.copyText(chip.attached.note())));
+    return out;
+  }
+
+  /// Drops what a sent message carried. Text typed after it was sent stays.
+  void sent(List<AgentTurnLifecycle.Attachment> sent) {
+    for (var attachment : sent) {
+      var chip = chips.get(attachment.annotation().id());
+      if (chip != null && chip.attached.note().equals(attachment.annotation())) {
+        chips.remove(attachment.annotation().id());
+        attachments.remove(chip);
+      }
+    }
+    attachments.revalidate();
+    attachments.repaint();
+    if (chips.isEmpty()) watch.stop();
+    refresh();
+  }
+
+  /// Brings what the pane shows up to date with the site. Only words that differ are set, since
+  /// setting the same words again would announce them again.
+  void refresh() {
+    for (var entry : chips.entrySet()) entry.getValue().show(freshness(entry.getKey()));
+    var line = summary();
+    if (!line.equals(siteDetails.getText())) siteDetails.setText(line);
+    if (siteDetailsFull.isShowing() || siteDetailsDisclosure.toggle().isSelected()) {
+      var full = context.get();
+      if (!full.equals(siteDetailsFull.getText())) siteDetailsFull.setText(full);
+    }
+  }
+
+  /// One line saying what of the site every message carries, read as it would be sent now.
+  private String summary() {
+    try {
+      var text = context.get();
+      int start = text.indexOf('\n');
+      var tree = Json.object(Json.parse(start < 0 ? text : text.substring(start + 1)));
+      var parts = new ArrayList<String>();
+      if (tree.get("selection") instanceof String selected && !selected.isBlank())
+        parts.add("selected " + selected);
+      if (tree.get("openFile") instanceof String open && !open.isBlank())
+        parts.add("open file " + open);
+      if (tree.get("findings") instanceof List<?> findings && !findings.isEmpty())
+        parts.add(findings.size() == 1 ? "1 finding" : findings.size() + " findings");
+      return "Sent with every message: site details"
+          + (parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")");
+    } catch (RuntimeException unreadable) {
+      return "Sent with every message: site details";
+    }
+  }
+
+  /// Offers the notes to attach.
+  void attachMenu(
+      JComponent invoker, Annotation selected, java.util.function.Consumer<Annotation> attach) {
+    var menu = new JPopupMenu();
+    menu.getAccessibleContext().setAccessibleName("Attach");
+    var all = notes.get();
+    if (all.isEmpty()) menu.add("No notes in this site yet").setEnabled(false);
+    for (var note : all) {
+      var item = menu.add(label(note) + (isAttached(note) ? " (attached)" : ""));
+      item.setEnabled(!isAttached(note));
+      if (selected != null && selected.id().equals(note.id())) item.setSelected(true);
+      item.addActionListener(event -> attach.accept(note));
+    }
+    menu.show(invoker, 0, invoker.getHeight());
+  }
+
+  /// A note's name in the draft, by where it is, and then by what it is about.
+  static String label(Annotation note) {
+    return note.at()
+        .map(at -> "Note at " + at.x() + ", " + at.y() + ", " + at.z())
+        .or(() -> note.element().map(name -> "Note on " + name))
+        .orElse("Note " + note.id());
+  }
+
+  /// One attachment: what it is, exactly what will be sent for it, and whether it still holds.
+  private final class Chip extends StudioPanel {
+    private Attached attached;
+    private final JLabel title = Ui.label("", "text-primary");
+    private final Prose words = Prose.small("", "text-secondary");
+    private final Prose problem = Prose.small("", "warning-text");
+    private final JButton refreshButton = Buttons.secondary("Refresh", Buttons.Height.COMPACT);
+    private final JButton removeButton;
+    private Freshness shown;
+
+    Chip(Attached attached) {
+      super(new BorderLayout(0, StudioTheme.px("space-2")));
+      this.attached = attached;
+      int pad = StudioTheme.px("space-6");
+      setName("agentAttachment:" + attached.note().id());
+      StudioTheme.bg(this, "surface-selected");
+      setOpaque(true);
+      setBorder(Ui.pad(pad, pad, pad, pad));
+      title.setIcon(Icons.get("annotation"));
+      title.setName("attachedAnnotation");
+      removeButton = Buttons.quiet(Icons.get("close"), "Remove " + label(attached.note()));
+      removeButton.setName("agentRemoveAttachment");
+      removeButton.setToolTipText("Remove from this message");
+      removeButton.addActionListener(event -> AgentDraft.this.remove(attached().note().id()));
+      refreshButton.setName("agentRefreshAttachment");
+      refreshButton.getAccessibleContext().setAccessibleName("Refresh " + label(attached.note()));
+      refreshButton.addActionListener(event -> AgentDraft.this.refresh(attached().note().id()));
+      refreshButton.setVisible(false);
+      problem.setName("agentAttachmentProblem");
+      problem.setVisible(false);
+      var top = new StudioPanel(new BorderLayout(pad, 0));
+      top.setOpaque(false);
+      top.add(title, BorderLayout.CENTER);
+      top.add(Ui.row(pad, refreshButton, removeButton), BorderLayout.EAST);
+      var below = Ui.stack(StudioTheme.px("space-2"), words, problem);
+      add(top, BorderLayout.NORTH);
+      add(below, BorderLayout.CENTER);
+      show(Freshness.CURRENT);
+    }
+
+    private Attached attached() {
+      return attached;
+    }
+
+    void allow(boolean on) {
+      removeButton.setEnabled(on);
+      refreshButton.setEnabled(on);
+    }
+
+    void show(Freshness now) {
+      var note = attached.note();
+      var said = AnnotationsPanel.copyText(note);
+      if (!said.equals(words.getText())) words.setText(said);
+      var name = label(note);
+      if (!name.equals(title.getText())) title.setText(name);
+      setToolTipText(said);
+      if (now == shown) return;
+      shown = now;
+      problem.setText(now.says());
+      problem.setVisible(now != Freshness.CURRENT);
+      refreshButton.setVisible(now != Freshness.CURRENT && now != Freshness.NOTE_REMOVED);
+      refreshButton.setEnabled(!locked);
+      revalidate();
+    }
+  }
+
+  /// The multi-line field. It grows with its text from two lines to eight, then scrolls.
+  private static final class DraftField extends JTextArea {
+    private static final int MIN_ROWS = 2;
+    private static final int MAX_ROWS = 8;
+
+    DraftField() {
+      super(MIN_ROWS, 0);
+      setBorder(null);
+      setMargin(new Insets(0, 0, 0, 0));
+      setLineWrap(true);
+      setWrapStyleWord(true);
+      setFont(StudioTheme.font("ui-body"));
+      StudioTheme.bg(this, "surface-editor");
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      int row = getRowHeight();
+      int wanted = getPreferredSize().height;
+      return new Dimension(
+          super.getPreferredScrollableViewportSize().width,
+          Math.max(MIN_ROWS * row, Math.min(MAX_ROWS * row, wanted)));
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    protected void paintComponent(java.awt.Graphics graphics) {
+      super.paintComponent(graphics);
+      if (getDocument().getLength() != 0) return;
+      graphics.setColor(StudioTheme.color("text-muted"));
+      graphics.setFont(getFont());
+      graphics.drawString("Ask about this site…", 0, graphics.getFontMetrics().getAscent());
+    }
+  }
+
+  private void edited() {
+    scroll.revalidate();
+    changed.run();
+  }
+}

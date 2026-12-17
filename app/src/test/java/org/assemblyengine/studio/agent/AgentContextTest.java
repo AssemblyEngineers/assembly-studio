@@ -46,34 +46,33 @@ class AgentContextTest {
   }
 
   @Test
-  void recordedSessionUsesLiveUpdateAndPermissionModels() {
+  void recordedSessionIsAboutThePavilionAndAttachesItsNote() {
     var messages = new ArrayList<String>();
+    var attachments = new ArrayList<String>();
     var updates = new ArrayList<AgentProtocol.Update>();
     var permissions = new ArrayList<AgentProtocol.PermissionRequest>();
     AgentRecording.replay(
         messages::add,
+        attachments::add,
         updates::add,
         (request, decision) -> {
           permissions.add(request);
-          assertEquals("reject", decision.optionId().orElseThrow());
-          assertEquals("touch probe.txt", request.tool().command().orElseThrow().code());
-          assertTrue(
-              request.options().stream()
-                  .anyMatch(option ->
-                      option.id().equals("reject") && option.kind().equals("reject_once")));
+          assertEquals("allow-once", decision.optionId().orElseThrow());
+          assertEquals(
+              "pavilion.ae",
+              request.tool().fields().tree().get("rawInput") instanceof java.util.Map<?, ?> input
+                  ? ((AgentSaid) input.get("file_path")).code()
+                  : "");
         });
     assertEquals(1, messages.size());
-    assertTrue(messages.getFirst().contains("Read the file site.ae"));
+    assertTrue(messages.getFirst().contains("northwest pillar"));
+    assertEquals(1, attachments.size());
+    assertTrue(attachments.getFirst().startsWith("Note at 4, 5, 5 ·"), attachments.getFirst());
     assertEquals(1, permissions.size());
     assertTrue(
         updates.stream()
             .anyMatch(update ->
-                update instanceof AgentProtocol.ToolUpdate tool
-                    && tool.tool().command().map(AgentSaid::code).orElse("").equals("ls")));
-    assertTrue(
-        updates.stream()
-            .anyMatch(update ->
                 update instanceof AgentProtocol.TextUpdate text
-                    && text.text().prose().contains("didn't run because you declined")));
+                    && text.text().prose().contains("I'll ask before I write it")));
   }
 }

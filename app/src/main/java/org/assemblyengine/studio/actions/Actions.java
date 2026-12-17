@@ -446,7 +446,7 @@ public final class Actions {
 
     addLocal("agent.start", "Connect agent");
     addLocal("agent.configure", "Set up agent…");
-    addLocal("agent.stop", "Stop agent");
+    addLocal("agent.stop", "Disconnect agent");
     // Messages and permission choices deliberately have only the palette's keyboard path.
     addLocal("agent.send", "Send agent message");
     addLocal("agent.retry-review-send", "Retry sending review comments");

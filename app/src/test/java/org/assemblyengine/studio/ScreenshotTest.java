@@ -1187,7 +1187,7 @@ class ScreenshotTest {
           transcript.getVisibleRect().height
               >= transcript.getFontMetrics(transcript.getFont()).getHeight(),
           "the authoring pane shows the recorded transcript before scrolling");
-      assertTrue(transcript.getText().contains("Rejected once"));
+      assertTrue(transcript.getText().contains("Allowed once"));
     }
   }
 

@@ -42,11 +42,19 @@ final class AgentTurnLifecycle implements AutoCloseable {
 
   record Attachment(Annotation annotation, String text) {}
 
-  record Outgoing(Conversation conversation, String text, Attachment attachment) {
+  /// What one message carries, in the order the agent reads it: the site details, each attachment
+  /// as it was when attached, then the builder's words.
+  record Outgoing(Conversation conversation, String text, List<Attachment> attachments) {
+    Outgoing {
+      attachments = List.copyOf(attachments);
+    }
+
     private List<String> blocks(String subject) {
-      return attachment == null
-          ? List.of(subject, text)
-          : List.of(subject, attachment.text(), text);
+      var blocks = new java.util.ArrayList<String>();
+      blocks.add(subject);
+      for (var attachment : attachments) blocks.add(attachment.text());
+      blocks.add(text);
+      return blocks;
     }
   }
 
@@ -223,8 +231,8 @@ final class AgentTurnLifecycle implements AutoCloseable {
     return origin.client.isOpen() ? origin.session : null;
   }
 
-  void send(String text, Attachment attachment) {
-    admit(text, attachment, null);
+  void send(String text, List<Attachment> attachments) {
+    admit(text, attachments, null);
   }
 
   boolean enqueueReview(Conversation origin, long checkpoint, List<Annotation> comments) {
@@ -251,12 +259,12 @@ final class AgentTurnLifecycle implements AutoCloseable {
   private void sendNextReview() {
     if (conversation == null || busy() || serversChanged()) return;
     var next = conversation.reviews.next();
-    if (next != null) admit(next.text(), null, next);
+    if (next != null) admit(next.text(), List.of(), next);
   }
 
-  private void admit(String text, Attachment attachment, AgentReviewQueue.Message review) {
+  private void admit(String text, List<Attachment> attachments, AgentReviewQueue.Message review) {
     if (conversation == null || busy() || serversChanged()) return;
-    var turn = new Turn(new Outgoing(conversation, text, attachment), review);
+    var turn = new Turn(new Outgoing(conversation, text, attachments), review);
     active = turn;
     // Read the selection at admission. Save and checkpoint callbacks can span later selections.
     try {
