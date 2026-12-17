@@ -210,7 +210,7 @@ class ReviewDecisionSubjectTest {
     assertNotNull(declined, "undoing the keep asks before it takes the later typing");
     SwingUtilities.invokeAndWait(declined::dismiss);
     awaitSettled();
-    assertTold("Undo canceled.");
+    assertTold("Undo cancelled.");
     assertFalse(onEdt(review::isOpen));
     assertSaved(PLATFORM, AFTER.get(PLATFORM));
     assertEditor(PLATFORM, AFTER.get(PLATFORM) + typing, true);

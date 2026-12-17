@@ -28,6 +28,7 @@ class DesignHistoryTest {
   private String firstSaved = "base";
   private List<Path> confirmedFiles = List.of();
   private int replays;
+  private Runnable onConfirm = () -> {};
 
   @BeforeEach
   void openEditors() throws Exception {
@@ -45,6 +46,7 @@ class DesignHistoryTest {
               file -> file.equals(first.file()) ? firstSaved : "base",
               (name, files, check, decision) -> {
                 confirmedFiles = files;
+                onConfirm.run();
                 decision.accept(null);
               },
               (name, discard, check, decision) -> fail("Unexpected saved text"));
@@ -172,6 +174,20 @@ class DesignHistoryTest {
       area.redoLastAction();
       assertEquals("baseAB", area.getText());
       assertFalse(area.canRedo());
+    });
+  }
+
+  @Test
+  void aDecisionRefusedAfterOneFileChangedNamesThatFile() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      typeGroup(first, "1");
+      typeGroup(second, "2");
+      onConfirm = () -> typeGroup(second, "3");
+
+      var told = history.replay(step, false).join().orElseThrow();
+
+      assertEquals("second.ae changed after Studio asked. Nothing was undone.", told);
+      assertEquals(0, replays);
     });
   }
 

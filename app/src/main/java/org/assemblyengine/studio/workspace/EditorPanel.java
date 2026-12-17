@@ -1458,7 +1458,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// What an undo says when the builder dismisses its confirmation: a choice, not a refusal.
-  static final String UNDO_CANCELED = "Undo canceled.";
+  static final String UNDO_CANCELED = "Undo cancelled.";
 
   private void showUndoDecision(DialogScaffold sheet, String confirm, Consumer<String> decision) {
     sheet.onDismiss(() -> decision.accept(UNDO_CANCELED));
