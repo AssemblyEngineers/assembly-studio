@@ -8,16 +8,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.event.FocusEvent;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.State;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,18 +75,67 @@ class FindingsDrawerStateTest {
   @Test
   void anEmptyListWithNoEngineDoesNotSayTheDesignIsClean(@TempDir Path directory) throws Exception {
     Files.writeString(directory.resolve("site.ae"), "site = {}\n");
-    var site = DemoSite.openLocal(directory);
+    var words = emptyListWords(DemoSite.openLocal(directory));
+    assertFalse(words.contains("nothing to report"), words);
+    assertTrue(words.contains("engine is not running"), words);
+  }
+
+  /// The edit that clears the last finding empties the list before the engine has checked it.
+  @Test
+  void anEmptyListDuringACheckSaysTheEngineIsStillChecking(@TempDir Path directory)
+      throws Exception {
+    for (var state : List.of(State.READY, State.PAUSED)) {
+      var words = emptyListWords(site(directory, state, true, Optional.empty()));
+      assertFalse(words.contains("nothing to report"), words);
+      assertTrue(words.contains("still checking"), words);
+    }
+  }
+
+  @Test
+  void anEmptyListAfterAStoppedCheckSaysWhyItStopped(@TempDir Path directory) throws Exception {
+    var stop = new LanguageServer.CheckStop("The design check was stopped.", "cancelled", true);
+    for (var state : List.of(State.READY, State.PAUSED)) {
+      var words = emptyListWords(site(directory, state, false, Optional.of(stop)));
+      assertFalse(words.contains("nothing to report"), words);
+      assertTrue(words.contains(stop.sentence()), words);
+    }
+  }
+
+  @Test
+  void anEmptyListAfterAFinishedCheckSaysTheDesignIsClean(@TempDir Path directory)
+      throws Exception {
+    var words = emptyListWords(site(directory, State.READY, false, Optional.empty()));
+    assertTrue(words.contains("nothing to report"), words);
+  }
+
+  private static DemoSite site(
+      Path directory, State state, boolean checking, Optional<LanguageServer.CheckStop> stop) {
+    var unavailable = new UnavailableLanguageServer();
+    var language =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> state;
+                      case "checkingDesign" -> checking;
+                      case "checkStop" -> stop;
+                      default -> method.invoke(unavailable, args);
+                    });
+    return DemoSiteFixture.localWithFakeLanguage(directory, language, List.of());
+  }
+
+  private static String emptyListWords(DemoSite site) throws Exception {
+    var words = new StringBuilder();
     SwingUtilities.invokeAndWait(() -> {
       var drawer = drawer(site);
       drawer.findings().refresh();
-      var pane = drawer.cards();
-      var empty = (java.awt.Container) ExtensionUiFixture.named(pane, "findingsEmpty");
-      var words = new StringBuilder();
+      var empty = (Container) ExtensionUiFixture.named(drawer.cards(), "findingsEmpty");
       for (var part : empty.getComponents())
-        if (part instanceof javax.swing.JLabel label) words.append(label.getText()).append('\n');
-      assertFalse(words.toString().contains("nothing to report"), words.toString());
-      assertTrue(words.toString().contains("engine is not running"), words.toString());
+        if (part instanceof JLabel label) words.append(label.getText()).append('\n');
     });
+    return words.toString();
   }
 
   @Test

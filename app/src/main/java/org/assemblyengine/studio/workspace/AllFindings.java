@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -40,8 +41,8 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
-import org.assemblyengine.studio.lsp.LanguageServer.State;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -498,13 +499,13 @@ final class AllFindings {
       cards.show(docBody, "rows");
       return;
     }
-    var engine = site.lsp().state();
-    if (!rows.isEmpty()) {
+    if (rows.isEmpty()) {
+      var pending = whyNotChecked(site.lsp());
+      emptyTitle.setText(pending.isEmpty() ? "No findings" : "No findings to show");
+      emptyMessage.setText(pending.orElse("The engine has nothing to report for this site."));
+    } else {
       emptyTitle.setText("No findings match");
       emptyMessage.setText(filterHint(scope));
-    } else {
-      emptyTitle.setText(engine == State.READY ? "No findings" : "No findings to show");
-      emptyMessage.setText(noFindingsReason(engine));
     }
     // Applying the last matching fix can hide the list while it still owns keyboard focus.
     boolean listHadFocus = list.isFocusOwner();
@@ -512,14 +513,22 @@ final class AllFindings {
     if (listHadFocus) focusList();
   }
 
-  /// An empty list is a clean result only when the engine has checked the current design.
-  private static String noFindingsReason(State engine) {
-    return switch (engine) {
-      case READY -> "The engine has nothing to report for this site.";
-      case PAUSED -> "The engine paused the check. Findings appear here when it checks again.";
+  /// Why the engine has not checked the design as it is now, or empty when it has. An empty list is
+  /// a clean result only then.
+  private static Optional<String> whyNotChecked(LanguageServer engine) {
+    var stop = engine.checkStop();
+    if (stop.isPresent()) return stop.map(LanguageServer.CheckStop::sentence);
+    return switch (engine.state()) {
+      case STOPPED, UNAVAILABLE ->
+          Optional.of("The engine is not running, so Studio can’t check the design.");
       case RELOADING ->
-          "The engine is still checking the design. Findings appear here when it finishes.";
-      case STOPPED, UNAVAILABLE -> "The engine is not running, so Studio can’t check the design.";
+          Optional.of(
+              "The engine is starting. Findings appear here when it has checked the design.");
+      case READY, PAUSED ->
+          engine.checkingDesign()
+              ? Optional.of(
+                  "The engine is still checking the design. Findings appear here when it finishes.")
+              : Optional.empty();
     };
   }
 
