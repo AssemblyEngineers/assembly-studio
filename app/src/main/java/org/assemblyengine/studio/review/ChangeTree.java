@@ -20,7 +20,6 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -39,6 +38,7 @@ import org.assemblyengine.studio.review.DesignChanges.Kind;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.AccessibleRowTree;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
@@ -76,7 +76,11 @@ public final class ChangeTree extends StudioPanel {
   private final DefaultMutableTreeNode root = new DefaultMutableTreeNode();
   private final DefaultTreeModel model = new DefaultTreeModel(root);
   private final JTree tree = new AccessibleRowTree(model);
-  private final JLabel summary = Ui.small("", "text-secondary");
+  // Wraps: the counts outrun the pane at its narrowest.
+  private final Prose summary = Prose.small("", "text-secondary");
+  // The padding is on a holder: a text area's own border goes back to its look's when the theme
+  // changes.
+  private final JPanel summaryRow = new StudioPanel(new BorderLayout());
   private final JTextArea message = new JTextArea();
   private final JPanel body = new StudioPanel(new CardLayout());
   private final List<Consumer<Target>> selectListeners = new ArrayList<>();
@@ -86,7 +90,9 @@ public final class ChangeTree extends StudioPanel {
     super(new BorderLayout());
     StudioTheme.bg(this, "surface-panel");
     int edge = StudioTheme.px("space-12");
-    summary.setBorder(Ui.pad(StudioTheme.px("space-8"), edge, StudioTheme.px("space-8"), edge));
+    summaryRow.setOpaque(false);
+    summaryRow.setBorder(Ui.pad(StudioTheme.px("space-8"), edge, StudioTheme.px("space-8"), edge));
+    summaryRow.add(summary);
     summary.setName("changeTreeSummary");
 
     tree.setName("changeTree");
@@ -152,7 +158,7 @@ public final class ChangeTree extends StudioPanel {
     messagePanel.add(message, BorderLayout.NORTH);
     body.add(scroll, TREE);
     body.add(messagePanel, MESSAGE);
-    add(summary, BorderLayout.NORTH);
+    add(summaryRow, BorderLayout.NORTH);
     add(body, BorderLayout.CENTER);
     setPreferredSize(new Dimension(360, 480));
     setChanges(null);
@@ -254,7 +260,7 @@ public final class ChangeTree extends StudioPanel {
           node.add(new DefaultMutableTreeNode(new CellsRow(element.name(), cells)));
         root.add(node);
       }
-      summary.setText(summaryText(changes));
+      setSummary(summaryText(changes));
       ((CardLayout) body.getLayout()).show(body, TREE);
     }
     model.reload();
@@ -273,8 +279,14 @@ public final class ChangeTree extends StudioPanel {
     model.reload();
   }
 
+  private void setSummary(String text) {
+    summary.setText(text);
+    // An empty line keeps no band of space above the list, as an empty label did not.
+    summaryRow.setVisible(!text.isEmpty());
+  }
+
   private void show(String summaryText, String text) {
-    summary.setText(summaryText);
+    setSummary(summaryText);
     message.setText(text);
     ((CardLayout) body.getLayout()).show(body, MESSAGE);
   }

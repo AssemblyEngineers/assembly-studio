@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.swing.JComponent;
-import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoChanges;
@@ -83,7 +82,7 @@ class ChangeTreeTest {
           list.rowTexts());
       assertEquals(
           "4 elements changed: 1 added, 1 removed, 2 changed, 1 unchanged",
-          ((JLabel) find(list, "changeTreeSummary")).getText());
+          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
     });
   }
 
@@ -217,13 +216,16 @@ class ChangeTreeTest {
       list.setChanges(same);
       assertTrue(text(list).contains("No cell has changed"), text(list));
       assertEquals(
-          "No elements with changed cells", ((JLabel) find(list, "changeTreeSummary")).getText());
+          "No elements with changed cells",
+          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
       var populated =
           DesignCellsFile.readAt(
               SITE.getParent().getParent().resolve("changes/neotrains-east/before.json"));
       list.setChanges(DesignChanges.compare(populated, populated));
       assertTrue(
-          ((JLabel) find(list, "changeTreeSummary")).getText().endsWith("with unchanged cells"));
+          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary"))
+              .getText()
+              .endsWith("with unchanged cells"));
     });
   }
 
@@ -267,7 +269,8 @@ class ChangeTreeTest {
       var list = new ChangeTree();
       list.setChanges(review.design().orElseThrow());
       assertEquals(
-          "No elements with changed cells", ((JLabel) find(list, "changeTreeSummary")).getText());
+          "No elements with changed cells",
+          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
       assertEquals("No cell has changed since the checkpoint.", text(list));
     });
   }

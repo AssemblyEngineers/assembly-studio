@@ -96,6 +96,22 @@ class AgentReviewReadingTest {
     ReviewScreenshotTest.shootEveryTheme("review-agent-blocked-300", pane, new Dimension(300, 760));
   }
 
+  @Test
+  void theCountOfChangedElementsCanBeReadWholeAtTheNarrowestWidth() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.LIGHT));
+    var pane = ReviewScreenshotTest.pane();
+    var review = ReviewPaneTest.demoReview();
+    SwingUtilities.invokeAndWait(() -> {
+      pane.showReview(review, ReviewPane.Source.CHECKPOINT);
+      pane.tabs().setSelectedIndex(0);
+      ReviewScreenshotTest.capture(pane, new Dimension(300, 560), () -> {});
+      var line = withText(pane, "4 elements changed");
+      assertNotNull(line, "the review counts the changed elements");
+      assertTrue(readable(line), "the count is cut off at 300: " + line.getText());
+    });
+    ReviewScreenshotTest.shootEveryTheme("review-checkpoint-300", pane, new Dimension(300, 560));
+  }
+
   private interface Text {
     String getText();
 
