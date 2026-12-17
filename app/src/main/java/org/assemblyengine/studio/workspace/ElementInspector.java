@@ -174,6 +174,10 @@ final class ElementInspector extends ToolWindow {
   MemberForm.CellControls cellControls;
   private final Prose settingHelp = Prose.small("", "text-secondary");
   private final JPanel settingAction = new StudioPanel(new BorderLayout());
+
+  /// The height the header keeps for Add setting between two forms, or zero while one is shown.
+  private int loadingActionHeight;
+
   private final EditNotice memberEditNotice = new EditNotice();
   private DesignMessage.Action memberLoadRecovery;
   private SiteSettingsPage siteSettings;
@@ -1257,6 +1261,7 @@ final class ElementInspector extends ToolWindow {
     // The strip belongs to a loaded form. A placeholder here would push the settings down and back
     // while the next form loads, so a recompile keeps the strip and a new subject clears it.
     if (!retain) mountSelectionStrip(null);
+    loadingActionHeight = Math.max(loadingActionHeight, settingAction.getPreferredSize().height);
     replace(settingAction, null);
     settingHelp.setText(" ");
     settingHelp.setToolTipText(null);
@@ -1446,6 +1451,7 @@ final class ElementInspector extends ToolWindow {
     if (elementForm != null) elementForm.dispose();
     elementForm = form;
     retiredForm = null;
+    loadingActionHeight = 0;
     replace(memberArea, formContent(form));
   }
 
@@ -2045,10 +2051,9 @@ final class ElementInspector extends ToolWindow {
           @Override
           public Dimension getPreferredSize() {
             int height = Math.max(name.getPreferredSize().height, what.getPreferredSize().height);
-            // The row keeps the height of the Add setting button even when no form offers one, so
-            // loading a different element never moves the settings below it.
-            int action =
-                Math.max(settingAction.getPreferredSize().height, Buttons.Height.COMPACT.pixels());
+            // The button leaves while the next element loads. Holding its height until then keeps
+            // the settings below from moving up and back.
+            int action = Math.max(settingAction.getPreferredSize().height, loadingActionHeight);
             return new Dimension(StudioTheme.px("space-8"), Math.max(height, action));
           }
 
