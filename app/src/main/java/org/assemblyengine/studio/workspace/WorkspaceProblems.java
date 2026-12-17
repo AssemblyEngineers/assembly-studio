@@ -33,6 +33,11 @@ final class WorkspaceProblems {
         () -> details(title, headline, failureText(failure), "status.retry", "Retry", retry));
   }
 
+  /// Retires the problem reported under `key`, once what failed has worked or been replaced.
+  void clear(String key) {
+    status.clearProblem(key);
+  }
+
   static String failureText(Throwable failure) {
     var output = new StringWriter();
     failure.printStackTrace(new PrintWriter(output));
