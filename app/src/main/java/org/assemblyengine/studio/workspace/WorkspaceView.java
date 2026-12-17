@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,8 +74,6 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
-import org.assemblyengine.studio.editor.AeEditor;
-import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
@@ -103,7 +100,6 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
-import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -232,10 +228,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteTree tree;
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
-  private Findings.Finding inlineFinding;
-  private FindingCard inlineCard;
-  private AeEditor inlineEditor;
-  private int inlineLine;
+  private final InlineFindings inline;
   private final PreviewData preview;
   private final PlanPane planPane;
   private final ReceiptSummary receiptSummary;
@@ -494,11 +487,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       rememberedSelection = createRememberedSelection();
       presentation = createPresentation(prepared);
       handles = createDesignHandles();
-      tools = createDrawingTools();
-      bindDrawingFiles();
+      tools = bindDrawingFiles(createDrawingTools());
       shapeDrawing = createShapeDrawing();
       connectDrawingAndInspector();
       messages = createDesignMessages();
+      inline = new InlineFindings(editor, lsp, findings, messages, this::run, this::openFinding);
       selectionReveal = connectInspectorMessagesAndSelection();
       proposals = createReview();
       agent = createAgent(mode);
@@ -968,11 +961,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                             : null)));
   }
 
-  private void bindDrawingFiles() {
+  private ToolPanel bindDrawingFiles(ToolPanel tools) {
     tools.watchDrawingEscape(this);
     tools.openDesignFile(editor::open);
     tools.openDesignFileForDrawing(editor::openForDrawing);
     tools.designFiles(site::designFiles);
+    return tools;
   }
 
   private void connectDrawingAndInspector() {
@@ -1071,7 +1065,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       tools.select(selected);
       syncSolveOwners(selected);
       messages.refresh();
-      syncInlineFinding();
+      inline.sync();
       // A newly loaded Inspector message may have selected its own setting after the rebuild.
       if (selected != null) shapeNavigation.restoreReviewAddress();
       if (selected != null && pendingAddressAction != null) {
@@ -1402,7 +1396,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.onSelectedFileChanged(file -> {
       if (file != null && DesignFiles.acceptsElements(file)) lastElementDesignFile = file;
       if (selection.current() == null) tree.selectFile(file);
-      syncInlineFinding();
+      inline.sync();
     });
     editor.onElementAtCaret(selection::navigationRevision, this::followCaret);
     selection.onChange(this::showSelectedElement);
@@ -1588,108 +1582,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           failure,
           this::toggleReopenSites);
     }
-  }
-
-  private void syncInlineFinding() {
-    var active = editor.selectedEditor();
-    var text = active == null ? null : inlineRepairText(active);
-    if (inlineEditor != null && (inlineEditor != active || !inlineFindingCurrent(text))) {
-      inlineEditor.hideCard();
-      inlineEditor = null;
-      inlineFinding = null;
-      inlineCard = null;
-    }
-    if (inlineCard != null && active != null && active.cardOpen())
-      inlineCard.refreshMove(messages.finding(inlineFinding).action());
-    if (active != null) syncFindingMarks(active, text);
-  }
-
-  private String inlineRepairText(AeEditor active) {
-    String path = active.file().toString();
-    int length = active.area().getDocument().getLength();
-    for (var finding : findings.live()) {
-      var diagnostic = finding.diagnostic();
-      var repair = diagnostic.repairLocation();
-      if (repair != null && repair.sourceLength() == length && path.equals(diagnostic.file()))
-        return active.area().getText();
-    }
-    return null;
-  }
-
-  private void syncFindingMarks(AeEditor active, String text) {
-    var byLine = new HashMap<Integer, Findings.Finding>();
-    String path = active.file().toString();
-    int lines = active.area().getLineCount();
-    for (var finding : findings.live()) {
-      var diagnostic = finding.diagnostic();
-      int line = diagnostic.displayRange(text).line();
-      if (!diagnostic.positioned() || !path.equals(diagnostic.file()) || line < 0 || line >= lines)
-        continue;
-      byLine.merge(
-          line, finding, (first, next) -> !first.isError() && next.isError() ? next : first);
-    }
-    var lineMarks = new HashMap<Integer, FindingMark>();
-    byLine.forEach((line, finding) -> {
-      var icon =
-          Icons.get(
-              SeverityStyle.iconName(finding),
-              StudioTheme.px("icon-sm"),
-              SeverityStyle.textToken(finding));
-      String title = messages.title(finding);
-      lineMarks.put(
-          line,
-          new FindingMark(
-              FindingCopy.inlineTitle(finding, title),
-              FindingCopy.plain(title),
-              icon,
-              () -> openFinding(finding)));
-    });
-    active.findingMarks(lineMarks);
-  }
-
-  private boolean inlineFindingCurrent(String text) {
-    var diagnostic = inlineFinding.diagnostic();
-    return diagnostic.displayRange(text).line() == inlineLine
-        && lsp.diagnostics().contains(diagnostic);
-  }
-
-  private FindingCard showInline(Findings.Finding f) {
-    var active = editor.selectedEditor();
-    var d = f.diagnostic();
-    if (active == null || !active.file().toString().equals(d.file())) return null;
-    if (inlineEditor != null && inlineEditor != active) inlineEditor.hideCard();
-    inlineFinding = f;
-    inlineEditor = active;
-    inlineLine = active.area().getCaretLineNumber();
-    var card = new FindingCard(inlineMessage(f), () -> run("finding.close"));
-    inlineCard = card;
-    card.bindFindingKeys(this::run);
-    active.showCard(inlineLine, card, false);
-    card.scrollRectToVisible(new Rectangle(card.getSize()));
-    return card;
-  }
-
-  private DesignMessage inlineMessage(Findings.Finding finding) {
-    var message = messages.finding(finding);
-    if (finding.diagnostic().fixTitle().isBlank()
-        || message.action() != null && !DesignMessages.GO_TO_SOURCE.equals(message.action().id()))
-      return message;
-    var fix =
-        new DesignMessage.Action(
-            "finding.fix",
-            "Apply fix",
-            () -> {
-              if (inlineFinding == finding) run("finding.fix");
-            },
-            "Apply the engine’s fix to the working file.");
-    return new DesignMessage(
-        message.kind(),
-        FindingCopy.unlistedBlock(finding.diagnostic())
-            ? FindingCopy.plain(finding.diagnostic().fixTitle())
-            : message.text(),
-        message.details(),
-        fix,
-        message.secondary());
   }
 
   private void openFinding(Findings.Finding f) {
@@ -1901,7 +1793,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.refresh(rememberedSelection.canFollowCaretOnRefresh());
     tree.refresh();
     findings.refresh();
-    syncInlineFinding();
+    inline.sync();
     preview.refresh();
     rememberedSelection.restoreElement();
     inspector.refreshFromLanguage();
@@ -3766,7 +3658,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         var card =
             presentation == FindingPresentation.INLINE
                     && lsp.diagnostics().contains(finding.diagnostic())
-                ? showInline(finding)
+                ? inline.show(finding)
                 : null;
         var focus = card == null ? editor.revealDiagnosticCaret() : card;
         // Opening a finding is a pick, so a held Inspector moves to the element it is in.
@@ -4252,25 +4144,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (editor.isBusy()) return "Wait for the current file operation.";
           return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
         });
-    commands.bind("finding.close", () -> inlineEditor.closeCard(), this::inlineFindingReason);
-    commands.bind(
-        "finding.fix",
-        () -> editor.applyFindingFix(inlineFinding.diagnostic()),
-        this::findingFixReason);
-  }
-
-  private String inlineFindingReason() {
-    return inlineEditor == null || inlineFinding == null || !inlineEditor.cardOpen()
-        ? "No finding is open."
-        : null;
-  }
-
-  private String findingFixReason() {
-    var reason = inlineFindingReason();
-    if (reason != null) return reason;
-    if (inlineFinding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
-    if (editor.comparing()) return "Open the working file to use its inline fix.";
-    return editor.isBusy() ? "Wait for the current file operation." : null;
+    commands.bind("finding.close", inline::close, inline::closeReason);
+    commands.bind("finding.fix", inline::fix, inline::fixReason);
   }
 
   private void bindSolve() {
@@ -4471,11 +4346,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : null);
     commands.bind(
         "go.next-finding",
-        () -> findingFixes.navigate(1, inlineFinding),
+        () -> findingFixes.navigate(1, inline.finding()),
         this::findingNavigationReason);
     commands.bind(
         "go.prev-finding",
-        () -> findingFixes.navigate(-1, inlineFinding),
+        () -> findingFixes.navigate(-1, inline.finding()),
         this::findingNavigationReason);
     commands.bind("go.file", () -> filePicker().show(this));
     commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
