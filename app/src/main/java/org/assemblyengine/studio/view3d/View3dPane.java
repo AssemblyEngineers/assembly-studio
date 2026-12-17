@@ -101,18 +101,6 @@ import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 /// on screen, so a workspace that never shows it never loads them. [#close] ends them with the
 /// workspace.
 public final class View3dPane extends StudioPanel implements CameraMouse.Target {
-  // One orbit key press turns the view by this much.
-  private static final double ORBIT_STEP = Math.toRadians(10);
-
-  // One pan key press slides the view by this fraction of its height.
-  private static final double PAN_STEP = 0.1;
-
-  // One zoom key press changes the distance by this factor.
-  private static final double ZOOM_STEP = 1.25;
-
-  private static final double GO_TO_MIN_DISTANCE = 24;
-  private static final double GO_TO_MIN_PITCH = Math.toRadians(30);
-
   // Terrain within this many blocks of the camera's target is drawn translucent when see-through
   // is on, which is wide enough to show a tunnel the camera is inside and narrow enough that the
   // terrain around it still reads as terrain.
@@ -288,19 +276,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var area = editBounds();
     if (area.isEmpty()) area = new Rectangle(0, 0, w, h);
     var fitted =
-        new SceneProjection(camera, w, h, area)
+        new SceneProjection(pose.camera(), w, h, area)
             .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
     if (fitted != null) moveTo(fitted);
   }
 
   private SceneProjection sceneProjection() {
-    return new SceneProjection(camera, getWidth(), getHeight(), editBounds());
+    return new SceneProjection(pose.camera(), getWidth(), getHeight(), editBounds());
   }
 
   private SceneFraming.View framingView() {
     return new SceneFraming.View(
         mode,
-        new SceneProjection(camera, getWidth(), getHeight(), sceneBounds()),
+        new SceneProjection(pose.camera(), getWidth(), getHeight(), sceneBounds()),
         StudioTheme.px("space-8"));
   }
 
@@ -524,7 +512,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private final SceneFraming framing;
   private final OpeningPreview openingPreview;
-  private Camera camera;
+  private final ViewPose pose;
   private String notice = "";
   // What the design layer says (stale, missing, hidden layers) and what the last pick found, each
   // on the readout after the notice.
@@ -535,10 +523,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   // What the slices say when a slice is cut short.
   private String sliceNote = "";
   private ViewMode mode = ViewMode.SCENE;
-  private boolean seeThrough;
-  private int cutLevel = RenderThread.NO_CUT;
-  private String lastGoToCoordinates = "";
-  private String lastCutHeight = "";
   private volatile RenderThread thread;
   private volatile boolean closed;
   private volatile String failure;
@@ -795,7 +779,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private ViewSelection.Situation selectionSituation() {
     return new ViewSelection.Situation(
-        mode, closed, comparison != null, hasToolSession(), slices.isPlanShowing(), cutLevel);
+        mode,
+        closed,
+        comparison != null,
+        hasToolSession(),
+        slices.isPlanShowing(),
+        pose.cutLevel());
   }
 
   private Sight sceneSight(SliceSource.Extent box) {
@@ -977,14 +966,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     groundPaths.trackSelection(
         updating || olderBinding || failure != null ? null : selection.terrainFootprint(situation));
     if (!situation.showsScene()) return null;
-    if (seeThrough) return TerrainNotice.SEE_THROUGH;
+    if (pose.seeThrough()) return TerrainNotice.SEE_THROUGH;
     if (siteOutOfView || openingShown()) return null;
     return groundPaths.selectionBelowTerrain(cutLevel()) ? TerrainNotice.BELOW_TERRAIN : null;
   }
 
   private void toggleBuriedCells(TerrainNotice expected) {
     if (terrainNotice() == expected)
-      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!seeThrough));
+      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!pose.seeThrough()));
     else refreshNoticeSlot();
   }
 
@@ -1165,7 +1154,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     super(new BorderLayout());
     this.source = source;
     this.status = status;
-    this.camera = home;
+    pose = new ViewPose(home);
     framing = new SceneFraming(home, homeReady, this::place);
     openingPreview = new OpeningPreview(framing, home);
     setFocusable(true);
@@ -1533,7 +1522,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     if (comparison == null) {
-      comparison = new ReviewComparison(source, camera);
+      comparison = new ReviewComparison(source, pose.camera());
       elementPicker.clearTarget();
       pointer.comparisonChanged(true);
       showReadout();
@@ -1555,7 +1544,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void frameReview(double[] low, double[] high) {
     var pair = comparison;
     if (pair != null) pair.frame(low, high);
-    else moveTo(Camera.framing(low, high, camera.yaw(), camera.pitch()));
+    else moveTo(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
   }
 
   public boolean comparisonDrawn() {
@@ -1697,12 +1686,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The camera now.
   public Camera camera() {
-    return camera;
+    return pose.camera();
   }
 
   /// The highest block level drawn, or null when nothing is cut.
   public Integer cutLevel() {
-    return cutLevel == RenderThread.NO_CUT ? null : cutLevel;
+    return pose.isCut() ? pose.cutLevel() : null;
   }
 
   /// Whether the user has moved the camera since the pane was made. Framing the scene with
@@ -1825,9 +1814,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void place(Camera next, PreviewPointer.ZoomAnchor anchor) {
-    boolean changed = !next.equals(camera);
+    boolean changed = !next.equals(pose.camera());
     if (mode == ViewMode.SCENE && changed) elementPicker.clearTarget();
-    camera = next;
+    pose.place(next);
     openingPreview.cameraPlaced(next);
     if (changed) pointer.cameraMoved(anchor);
     refreshOutOfView();
@@ -2106,19 +2095,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Turns around the target by steps of ten degrees. Positive yaw swings the camera toward
   /// positive x, and positive pitch raises it.
   public void orbitSteps(double yaw, double pitch) {
-    setCamera(camera.orbit(yaw * ORBIT_STEP, pitch * ORBIT_STEP));
+    setCamera(pose.orbitedBySteps(yaw, pitch));
     cameraControlUsed();
   }
 
   /// Slides the view by steps of a tenth of its height, right and up.
   public void panSteps(double right, double up) {
-    setCamera(camera.pan(right * PAN_STEP, up * PAN_STEP));
+    setCamera(pose.pannedBySteps(right, up));
   }
 
   /// Moves toward the target for a factor above 1 and away for one below.
   @Override
   public void zoom(double factor) {
-    setCamera(camera.zoom(factor));
+    setCamera(pose.zoomed(factor));
     cameraControlUsed();
   }
 
@@ -2133,23 +2122,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     var anchor = pointer.zoomAnchorAt(new PreviewPointer.Pixel(x, y));
     double depth = anchor == null ? Double.NaN : anchor.depth();
-    double ndcX = 2 * (x + 0.5) / getWidth() - 1;
-    double ndcY = 1 - 2 * (y + 0.5) / getHeight();
-    setCamera(
-        camera.zoomToward(factor, ndcX, ndcY, (double) getWidth() / getHeight(), depth), anchor);
+    setCamera(pose.zoomedToward(factor, x, y, getWidth(), getHeight(), depth), anchor);
     cameraControlUsed();
   }
 
   /// One step closer.
   public void zoomIn() {
     if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) slices.view().zoomIn();
-    else zoom(ZOOM_STEP);
+    else zoom(ViewPose.ZOOM_STEP);
   }
 
   /// One step farther.
   public void zoomOut() {
     if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) slices.view().zoomOut();
-    else zoom(1 / ZOOM_STEP);
+    else zoom(1 / ViewPose.ZOOM_STEP);
   }
 
   /// Fits the current CPU slice, or returns the 3D camera to the site's framed pose.
@@ -2186,24 +2172,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Flies by steps: along the view, across it and up the world's vertical axis.
   public void flySteps(double forward, double right, double up) {
-    double step = camera.flyStep();
-    setCamera(camera.fly(forward * step, right * step, up * step));
+    setCamera(pose.flownBySteps(forward, right, up));
   }
 
   /// Looks at a place, keeping the height for two numbers. Navigation backs out of a cell-scale
   /// view and looks down at the destination so the camera does not land inside its terrain.
   public void goTo(Coordinates place) {
-    setCamera(
-        new Camera(
-            place.x(),
-            place.y() == null ? camera.y() : place.y(),
-            place.z(),
-            camera.yaw(),
-            Math.max(GO_TO_MIN_PITCH, camera.pitch()),
-            Math.max(GO_TO_MIN_DISTANCE, camera.distance())));
+    setCamera(pose.lookingAt(place));
     status.accept(
         String.format(
-            Locale.ROOT, "Looking at X %.1f, Y %.1f, Z %.1f.", camera.x(), camera.y(), camera.z()));
+            Locale.ROOT,
+            "Looking at X %.1f, Y %.1f, Z %.1f.",
+            pose.camera().x(),
+            pose.camera().y(),
+            pose.camera().z()));
   }
 
   /// Returns to the site's framed pose, including a frame that is still loading.
@@ -2214,14 +2196,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Hides everything above a block level, or shows everything again for null.
   public void cutAbove(Integer level) {
     int next = level == null ? RenderThread.NO_CUT : level;
-    if (next != cutLevel) {
+    if (next != pose.cutLevel()) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
     }
-    cutLevel = next;
+    pose.cutAbove(next);
     outlines.cutAbove(next);
     framing.groundedExtentChanged(outlines::groundedFramingExtent);
-    if (level != null && level != RenderThread.NO_CUT) lastCutHeight = level.toString();
     refreshEmptyState();
     refreshOutOfView();
     showReadout();
@@ -2236,8 +2217,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Moves the cut up or down by blocks. With no cut yet it starts from the camera's height.
   public void stepCut(int blocks) {
-    int base = cutLevel == RenderThread.NO_CUT ? (int) Math.floor(camera.y()) : cutLevel;
-    cutAbove(base + blocks);
+    cutAbove(pose.cutSteppedBy(blocks));
   }
 
   /// Asks for a place to look at and lets the builder correct invalid input in the field.
@@ -2246,7 +2226,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         this,
         "Go to coordinates",
         "Coordinates",
-        lastGoToCoordinates,
+        pose.lastGoToCoordinates(),
         "Enter X, Z or X, Y, Z in blocks. For example: 12, 64, -20.",
         "Go to coordinates",
         text -> {
@@ -2257,7 +2237,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             return e.getMessage();
           }
           goTo(place);
-          lastGoToCoordinates = text.strip();
+          pose.rememberGoTo(text.strip());
           return null;
         });
   }
@@ -2273,7 +2253,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         this,
         "3D cutaway height",
         "Highest visible level",
-        lastCutHeight,
+        pose.lastCutHeight(),
         "Enter a whole block height, for example 64.",
         "Set cutaway height",
         text -> {
@@ -2706,7 +2686,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Whether terrain near the camera's target is drawn translucent.
   public boolean isSeeThrough() {
-    return seeThrough;
+    return pose.seeThrough();
   }
 
   /// Draws the terrain within [#SEE_THROUGH_RADIUS] blocks of the camera's target translucent, so
@@ -2714,11 +2694,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// mode, since it has no meaning in the others.
   public void setSeeThrough(boolean on) {
     if (on) setMode(ViewMode.SCENE);
-    if (seeThrough != on) {
+    if (pose.seeThrough() != on) {
       if (mode == ViewMode.SCENE) elementPicker.clearTarget();
       pointer.sceneInputsChanged();
     }
-    seeThrough = on;
+    pose.seeThrough(on);
     seeThroughButton.setSelected(on);
     showReadout();
     push();
@@ -3670,9 +3650,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       var scene = editBounds();
       g.clip(scene);
       clipAwayFrom(g, toolInset);
-      extensionOverlays.paint(g, camera, getWidth(), getHeight(), scene);
+      extensionOverlays.paint(g, pose.camera(), getWidth(), getHeight(), scene);
       if (failure == null && outlines.hasSceneGeometry())
-        outlines.paintScene(g, camera, getWidth(), getHeight(), scene);
+        outlines.paintScene(g, pose.camera(), getWidth(), getHeight(), scene);
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
       paintSceneMarkers(g);
@@ -3682,11 +3662,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void paintSceneMarkers(Graphics2D g) {
-    if (shownStop != null) outlines.paintStop(g, shownStop, camera, getWidth(), getHeight());
+    if (shownStop != null) outlines.paintStop(g, shownStop, pose.camera(), getWidth(), getHeight());
     var target = elementPicker.target();
     if (target != null && target.cell() != null) {
       clipAwayFrom(g, pickBanner);
-      outlines.paintHoverCell(g, target.cell(), camera, getWidth(), getHeight());
+      outlines.paintHoverCell(g, target.cell(), pose.camera(), getWidth(), getHeight());
     }
   }
 
@@ -3793,14 +3773,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   @Override
   public void pan(double dx, double dy) {
-    double height = Math.max(1, getHeight());
-    // The world follows the pointer, so the target slides the other way on x.
-    setCamera(camera.pan(-dx / height, dy / height));
+    setCamera(pose.pannedByPixels(dx, dy, getHeight()));
   }
 
   @Override
   public void orbit(double yaw, double pitch) {
-    setCamera(camera.orbit(yaw, pitch));
+    setCamera(pose.camera().orbit(yaw, pitch));
     cameraControlUsed();
   }
 
@@ -3870,7 +3848,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The existing camera-target command uses the same declaration geometry as a pointer click.
   public boolean pickDeclarationAtTarget() {
-    return pickSceneDeclaration(getWidth() / 2.0, getHeight() / 2.0, camera.targetRay());
+    return pickSceneDeclaration(getWidth() / 2.0, getHeight() / 2.0, pose.camera().targetRay());
   }
 
   private boolean pickSceneDeclaration(double x, double y, Ray ray) {
@@ -3878,7 +3856,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var lines = declaredGeometry.sourceLines();
     var identity =
         outlines.pickScene(
-            x, y, ray, camera, getWidth(), getHeight(), editBounds(), lines::containsKey);
+            x, y, ray, pose.camera(), getWidth(), getHeight(), editBounds(), lines::containsKey);
     // The existing scene picker owns real cells, including their ordering and conflict readout.
     return identity != null && pickDrawnElement(ray).isEmpty() && chooseDeclaration(identity);
   }
@@ -3920,12 +3898,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return getWidth() > 0
         && getHeight() > 0
         && displayed.answersInput(
-            camera,
-            seeThrough,
+            pose.camera(),
+            pose.seeThrough(),
             (int) Math.round(getWidth() * scale),
             (int) Math.round(getHeight() * scale),
             (float) scale,
-            cutLevel);
+            pose.cutLevel());
   }
 
   private boolean sceneAvailableForInput() {
@@ -3937,7 +3915,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   Ray rayAt(int x, int y) {
-    return SceneProjection.rayAt(camera, getWidth(), getHeight(), x, y);
+    return SceneProjection.rayAt(pose.camera(), getWidth(), getHeight(), x, y);
   }
 
   // ---- render thread hand-off ----
@@ -3951,15 +3929,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     double scale = renderScale();
     Color background = StudioTheme.color("surface-canvas");
     return new RenderThread.Params(
-        camera,
-        cutLevel,
+        pose.camera(),
+        pose.cutLevel(),
         (int) Math.round(getWidth() * scale),
         (int) Math.round(getHeight() * scale),
         (float) scale,
         background.getRed() / 255f,
         background.getGreen() / 255f,
         background.getBlue() / 255f,
-        seeThrough ? SEE_THROUGH_RADIUS : 0f,
+        pose.seeThrough() ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
         openingPreview.placement(),
         displayed.revision());
@@ -4021,7 +3999,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (width <= 0 || height <= 0) return false;
     double scale = renderScale();
     return drawn.matchesViewport(
-        (int) Math.round(width * scale), (int) Math.round(height * scale), (float) scale, cutLevel);
+        (int) Math.round(width * scale),
+        (int) Math.round(height * scale),
+        (float) scale,
+        pose.cutLevel());
   }
 
   private boolean hasShownMesh() {
@@ -4293,12 +4274,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       yValue.setText(Long.toString(pointed.cell().y()));
       zValue.setText(Long.toString(pointed.cell().z()));
       readoutCamera = null;
-    } else if (scene && camera != readoutCamera) {
-      readoutCamera = camera;
-      xValue.setText(String.format(Locale.ROOT, "%.1f", camera.x()));
-      yValue.setText(String.format(Locale.ROOT, "%.1f", camera.y()));
-      zValue.setText(String.format(Locale.ROOT, "%.1f", camera.z()));
-      distance.setText("Distance " + Math.round(camera.distance()));
+    } else if (scene && pose.camera() != readoutCamera) {
+      readoutCamera = pose.camera();
+      xValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().x()));
+      yValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().y()));
+      zValue.setText(String.format(Locale.ROOT, "%.1f", pose.camera().z()));
+      distance.setText("Distance " + Math.round(pose.camera().distance()));
     }
   }
 
@@ -4345,8 +4326,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       designNote,
       layerNote,
       notice,
-      cutLevel == RenderThread.NO_CUT ? "" : "3D cutaway: Y " + cutLevel,
-      seeThrough
+      pose.isCut() ? "3D cutaway: Y " + pose.cutLevel() : "",
+      pose.seeThrough()
           ? "Terrain within " + (int) SEE_THROUGH_RADIUS + " blocks is partly transparent."
           : ""
     };
