@@ -46,7 +46,7 @@ sealed interface SettingChoice {
       implements SettingChoice {
     @Override
     public String label() {
-      return "Override " + source + " value";
+      return "Override inherited value";
     }
 
     @Override

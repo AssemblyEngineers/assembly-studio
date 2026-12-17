@@ -183,7 +183,7 @@ class SettingChoiceTest {
               presentation(Optional.empty(), Optional.of("site"), Optional.of(inherited)),
               null);
       var row = row(created, member);
-      assertTrue(row.name().contains("Override site value"), row.name());
+      assertTrue(row.name().contains("Override inherited value"), row.name());
       assertEquals(
           "Copies the inherited value into this element now. Later changes to its source (site) no longer apply here.",
           row.line());

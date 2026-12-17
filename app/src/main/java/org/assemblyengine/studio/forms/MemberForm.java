@@ -1563,11 +1563,12 @@ public final class MemberForm extends StudioPanel {
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     line.label().putClientProperty("address", address);
     track(line.label(), m, index, shapeOf(m, index), hint);
-    var row = indented(inactive == null ? line : Ui.column(0, line, note(inactive)));
+    // A record's fields sit in the record's own column, like its box, so labels share one edge.
+    var row = inactive == null ? line : Ui.column(0, line, note(inactive));
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
     add.accept(row);
-    add.accept(refusalRow(address, true));
-    addLevelNote(add, control, binding, true);
+    add.accept(refusalRow(address, false));
+    addLevelNote(add, control, binding, false);
     if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp, address);
   }
 
