@@ -8,7 +8,6 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -22,6 +21,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 
@@ -654,12 +654,12 @@ public final class Annotations {
       var temporary = Files.createTempFile(folder, ".annotations-", ".tmp");
       try {
         Files.writeString(temporary, output, StandardCharsets.UTF_8);
+        DurableFiles.force(temporary);
         beforeMove.run();
         var latest = disk(file);
         if (!baseline.same(latest)) continue;
         // Like StudioDocument, the final read and atomic move are not a filesystem CAS.
-        Files.move(
-            temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        DurableFiles.replace(temporary, file);
         return change.result();
       } finally {
         Files.deleteIfExists(temporary);

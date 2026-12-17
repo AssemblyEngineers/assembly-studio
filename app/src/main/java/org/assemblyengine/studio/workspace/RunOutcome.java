@@ -84,6 +84,8 @@ sealed interface RunOutcome {
     NO_REPORT,
     OUTPUT_CUT_SHORT,
     INTERRUPTED,
+    /// Studio stopped the command because it started too many processes.
+    TOO_MANY_PROCESSES,
     STARTUP,
     /// The report says finished, but the saved receipts do not confirm it.
     RECORDS_DISAGREE,
@@ -114,6 +116,7 @@ sealed interface RunOutcome {
       case REPORTED_REFUSAL -> Cause.ENGINE_REFUSED;
       case REPORTED_FAULT -> Cause.ENGINE_FAILED;
       case INTERRUPTED -> Cause.INTERRUPTED;
+      case TOO_MANY_PROCESSES -> Cause.TOO_MANY_PROCESSES;
       case LIMITED, INVALID_UTF8, DRAIN_TIMEOUT, IO_FAILURE -> Cause.OUTPUT_CUT_SHORT;
       case STARTUP_FAILURE -> Cause.STARTUP;
       default -> Cause.NO_REPORT;
@@ -189,6 +192,9 @@ sealed interface RunOutcome {
           switch (u.cause()) {
             case STILL_RUNNING -> "Studio lost track of this command";
             case STOPPED_UNCONFIRMED -> "The command stopped. Its outcome is unknown.";
+            case TOO_MANY_PROCESSES ->
+                "Studio stopped the command because it started too many processes. Its outcome"
+                    + " is unknown.";
             case RECORDS_DISAGREE -> "The engine reported completion";
             default -> subject.command() + " stopped before it finished";
           };

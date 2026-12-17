@@ -112,7 +112,8 @@ public final class ProcessRunner {
           LimitExceeded,
           InvalidUtf8,
           Cancelled,
-          DrainTimeout {
+          DrainTimeout,
+          TooManyProcesses {
     Lifecycle lifecycle();
   }
 
@@ -169,6 +170,17 @@ public final class ProcessRunner {
     }
   }
 
+  /// Studio stopped the command because it started more than `limit` processes. Its exit code is
+  /// the signal Studio sent, so it is kept only as evidence; the lifecycle says whether anything
+  /// may still be running.
+  public record TooManyProcesses(int limit, Evidence evidence, Lifecycle lifecycle)
+      implements Result {
+    public TooManyProcesses {
+      Objects.requireNonNull(evidence);
+      Objects.requireNonNull(lifecycle);
+    }
+  }
+
   /** Bounded raw bytes retain even invalid UTF-8 for diagnosis. */
   public record Evidence(OptionalInt exitCode, byte[] stdout, byte[] stderr) {
     public Evidence {
@@ -204,6 +216,7 @@ public final class ProcessRunner {
   private boolean started;
   private volatile boolean directObservationFailed;
   private boolean readerStop;
+  private boolean tooManyProcesses;
   private final Launcher launcher;
   private final long cleanupNanos;
   private final ChildProcesses children;
@@ -245,7 +258,10 @@ public final class ProcessRunner {
   }
 
   private synchronized void observeDescendants() {
-    if (tracking != null && tracking.refreshDescendants()) readerStop = true;
+    if (tracking != null && tracking.refreshDescendants()) {
+      readerStop = true;
+      tooManyProcesses = true;
+    }
   }
 
   private void terminate() {
@@ -409,6 +425,8 @@ public final class ProcessRunner {
     // Interruption can leave either drain unobserved. Cancellation wins before using its result.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence, lifecycle);
+      // Studio's stop explains the exit code and any read failure it caused.
+      if (tooManyProcesses) return new TooManyProcesses(DESCENDANT_LIMIT, evidence, lifecycle);
     }
     if (failure != null) return new IoFailure(failure, evidence, lifecycle);
     if (drainTimeout) return new DrainTimeout(evidence, lifecycle);

@@ -120,6 +120,25 @@ class ConnectionLifetimeTest {
     assertEquals(ConnectionEnding.REPLACED, ending(asked));
   }
 
+  /// A replaced engine can write a lot while it shuts down. Studio keeps reading what it writes, so
+  /// a full pipe never holds it until the kill deadline.
+  @Test
+  void aReplacedEnginesShutdownOutputIsStillRead() throws Exception {
+    var old = ready();
+
+    server.restart();
+    var shutdown = old.next("shutdown");
+    old.stderr("saving tiles");
+    assertTrue(old.awaitErrorsRead(), "the first line was read");
+    old.stderr("still saving tiles");
+
+    assertTrue(old.awaitErrorsRead(), "Studio stopped reading the replaced engine's errors");
+    old.reply(shutdown, null);
+    old.next("exit");
+    old.exit(0);
+    assertFalse(old.killed().isDone());
+  }
+
   @Test
   void aCancelBeforeTheReplyTellsTheEngineAndTheReplyIsDropped() throws Exception {
     var serve = ready();

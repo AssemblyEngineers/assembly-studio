@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -28,6 +27,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -488,6 +488,11 @@ public final class CheckpointStore {
   /// The source that supplied the restored bytes. The site itself may already have changed again.
   public record AppliedRestore(Checkpoint source, Restoration plan) {}
 
+  /// A restore and the saved copy it made first of the files it replaced.
+  ///
+  /// @param backup the number of that saved copy, or 0 when the restore needed none
+  public record BackedUpRestore(Restoration restoration, long backup) {}
+
   /// Pins a proposed restore to a checkpoint and the exact site bytes it would replace. The same
   /// file names with different contents require a new decision.
   public record Recovery(Checkpoint source, Restoration plan, Map<String, String> found) {
@@ -508,7 +513,7 @@ public final class CheckpointStore {
 
   /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
   /// again before publishing the restore record. Never expand the scope after confirmation.
-  public synchronized Restoration reject(Recovery confirmed) throws IOException {
+  public synchronized BackedUpRestore reject(Recovery confirmed) throws IOException {
     requireNoUnfinishedRestore();
     requireCurrent(confirmed);
     var scope = confirmed.plan();
@@ -516,9 +521,11 @@ public final class CheckpointStore {
     var backup = saveBackup(current, scope);
     requireCurrent(confirmed);
     checkBackup(backup, confirmed.found());
-    return restoreRecorded(
-        current,
-        new RestoreJournal(confirmed.id(), false, null, backup.id(), scope, confirmed.found()));
+    var restored =
+        restoreRecorded(
+            current,
+            new RestoreJournal(confirmed.id(), false, null, backup.id(), scope, confirmed.found()));
+    return new BackedUpRestore(restored, backup.id());
   }
 
   private void requireCurrent(Recovery confirmed) throws IOException {
@@ -597,8 +604,14 @@ public final class CheckpointStore {
     advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
     try {
-      Files.createDirectories(destination.getParent());
-      Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+      // The restore replaces the site's files with forced bytes, so the only copy of what they
+      // held must be named on disk before the restore is recorded. Its contents already are.
+      var saved = destination.getParent();
+      if (!Files.isDirectory(saved, LinkOption.NOFOLLOW_LINKS)) {
+        Files.createDirectories(saved);
+        DurableFiles.forceFolder(saved.getParent());
+      }
+      DurableFiles.publishFolder(copy.directory(), destination);
     } catch (IOException failed) {
       // Only the private staging copy is disposable. The reserved number is never reused.
       var unpublished = new BackupFailed(failed);
@@ -610,6 +623,19 @@ public final class CheckpointStore {
       throw unpublished;
     }
     return readSaved(copy.id());
+  }
+
+  /// Forces every file under `directory`, then every folder from the deepest up, so a folder is
+  /// forced after the names in it.
+  private static void forceTree(Path directory) throws IOException {
+    List<Path> all;
+    try (Stream<Path> walk = Files.walk(directory)) {
+      all = walk.sorted(Comparator.reverseOrder()).toList();
+    }
+    for (var path : all)
+      if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
+    for (var path : all)
+      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
   }
 
   private static void checkBackup(Checkpoint backup, Map<String, String> approved)
@@ -1236,6 +1262,9 @@ public final class CheckpointStore {
         if (checkFolderTarget(path)) removeFolder(path);
         removed.add(path);
       }
+      // Before the journal that records this restore is cleared, so the restore is redone after
+      // a power cut that lost a rename.
+      writes.forceFolders(folders);
     } catch (IOException failure) {
       var completed = new Restoration(written, deleted, created, removed);
       if (failure instanceof TargetChanged conflict)
@@ -1400,6 +1429,10 @@ public final class CheckpointStore {
               cells,
               directory);
       replace(directory.resolve(MANIFEST), manifestText(taken));
+      // A checkpoint can become the only copy of the site's earlier files as soon as the site
+      // changes, so it is on disk before anything names it.
+      forceTree(directory);
+      DurableFiles.forceFolder(checkpoints);
       return taken;
     } catch (IOException | RuntimeException failed) {
       try {
@@ -2009,8 +2042,8 @@ public final class CheckpointStore {
     var temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
     try {
       Files.writeString(temporary, text, StandardCharsets.UTF_8);
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      DurableFiles.force(temporary);
+      DurableFiles.replace(temporary, file);
     } finally {
       Files.deleteIfExists(temporary);
     }

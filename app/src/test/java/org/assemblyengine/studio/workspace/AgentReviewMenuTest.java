@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -395,15 +394,29 @@ class AgentReviewMenuTest {
         "the agent’s three changed files in Review");
   }
 
+  /// Keep is pressed once Review shows the comparison it last published. A decision ends its work
+  /// before the window displays the publication that follows it, and until then Keep is blocked.
   private void keepFile(String path) throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      selectFile(path);
-      assertNull(view.unavailableReason("review.accept-change"));
-      view.run("review.accept-change");
-    });
     awaitState(
-        () -> !review.busy() && review.proposal().decidedFiles().get(path) == FileDecision.KEPT,
-        path + " to be kept");
+        () -> {
+          selectFile(path);
+          if (view.unavailableReason("review.accept-change") != null) return false;
+          view.run("review.accept-change");
+          return true;
+        },
+        "Keep to be available for " + path);
+    awaitState(
+        () ->
+            !review.busy()
+                && review.proposal().decidedFiles().get(path) == FileDecision.KEPT
+                && showingLatestComparison(),
+        path + " to be kept and shown");
+  }
+
+  /// Review blocks every decision with this reason until it displays its latest publication.
+  private boolean showingLatestComparison() {
+    return !"Wait for Review to finish refreshing the comparison."
+        .equals(view.unavailableReason("review.accept-change"));
   }
 
   private JMenuItem openMenuDuringRefresh() throws Exception {

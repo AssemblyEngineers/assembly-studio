@@ -50,6 +50,7 @@ class CheckpointReviewTest {
       assertEquals("before\n", Files.readString(design));
       assertFalse(Files.exists(added));
       assertFalse(proposal.isOpen());
+      assertEquals(proposal.savedCheckpoints().getFirst().id(), rejected.backup());
     }
   }
 }

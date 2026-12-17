@@ -84,4 +84,39 @@ class CommandSupportLifecycleTest {
         unsure.summary().contains("may still be running outside Studio’s tracking"),
         unsure.summary());
   }
+
+  /// Studio's own stop is told as Studio's, not as the command failing with a signal's exit code.
+  @Test
+  void aCommandStudioStoppedForTooManyProcessesSaysSoAndClaimsNoOutcome() {
+    var interpretedEvents = new AtomicBoolean();
+    var stdout = "{\"event\":\"finished\"}\n";
+    var result =
+        new ProcessRunner.TooManyProcesses(
+            ProcessRunner.DESCENDANT_LIMIT,
+            new ProcessRunner.Evidence(
+                java.util.OptionalInt.of(137),
+                stdout.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                new byte[0]),
+            ProcessLifecycleFixtures.exited());
+
+    var report =
+        CommandSupport.report(
+            result,
+            (out, exit) -> {
+              interpretedEvents.set(true);
+              return new CommandReport("reported success", out, "");
+            });
+
+    assertFalse(interpretedEvents.get());
+    assertEquals("Studio stopped the command: it started too many processes.", report.headline());
+    assertTrue(
+        report
+            .summary()
+            .startsWith(
+                "Studio stopped the command because it started more than 256 processes."
+                    + " Captured output may be incomplete."),
+        report.summary());
+    assertFalse(report.summary().contains("137"), report.summary());
+    assertEquals(stdout, report.stdout());
+  }
 }

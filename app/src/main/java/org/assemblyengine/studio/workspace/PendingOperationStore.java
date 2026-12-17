@@ -7,11 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 
@@ -116,8 +116,8 @@ final class PendingOperationStore implements SiteOperationVerification.Progress 
     var temporary = Files.createTempFile(file.getParent(), "pending-", ".tmp");
     try {
       Files.write(temporary, bytes);
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      DurableFiles.force(temporary);
+      DurableFiles.replace(temporary, file);
     } finally {
       Files.deleteIfExists(temporary);
     }

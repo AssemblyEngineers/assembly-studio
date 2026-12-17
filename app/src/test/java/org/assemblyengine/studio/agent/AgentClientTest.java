@@ -218,6 +218,128 @@ class AgentClientTest {
     }
   }
 
+  /// An agent can write its final reply and exit before Studio has read it. The reply still
+  /// arrives, and the session ends after it.
+  @Test
+  void aFinalReplyWrittenJustBeforeExitIsStillDelivered() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        mini(
+            expect(
+                3,
+                "session/prompt",
+                Map.of("sessionId", "s", "prompt", List.of(Map.of("type", "text", "text", "bye")))),
+            update("s", "last words"),
+            reply(3, Map.of("stopReason", "end_turn")),
+            Map.of("exit", 0));
+    try (var client =
+        AgentClient.start(
+                command(script),
+                policy(),
+                (argv, cwd, environment) ->
+                    new ReadAfterExit(AgentClient.SYSTEM.start(argv, cwd, environment)),
+                children,
+                request -> CompletableFuture.completedFuture(PermissionDecision.cancel()))
+            .get(5, TimeUnit.SECONDS)) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+
+      var reply = client.prompt(session, "bye").get(5, TimeUnit.SECONDS);
+
+      assertNotNull(reply);
+      assertEquals("last words", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+      assertEquals(0, client.exit().get(5, TimeUnit.SECONDS).code());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  /// A process whose last output reaches Studio only after the process has exited, as it can when
+  /// the reader is slower than the exit.
+  private static final class ReadAfterExit extends Process {
+    private final Process process;
+    private final java.io.InputStream output;
+
+    ReadAfterExit(Process process) {
+      this.process = process;
+      this.output =
+          new java.io.FilterInputStream(process.getInputStream()) {
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+              int read = super.read(buffer, offset, length);
+              if (read > 0
+                  && new String(buffer, offset, read, StandardCharsets.UTF_8)
+                      .contains("last words")) {
+                try {
+                  process.waitFor();
+                  Thread.sleep(300);
+                } catch (InterruptedException interrupted) {
+                  Thread.currentThread().interrupt();
+                }
+              }
+              return read;
+            }
+          };
+    }
+
+    @Override
+    public java.io.OutputStream getOutputStream() {
+      return process.getOutputStream();
+    }
+
+    @Override
+    public java.io.InputStream getInputStream() {
+      return output;
+    }
+
+    @Override
+    public java.io.InputStream getErrorStream() {
+      return process.getErrorStream();
+    }
+
+    @Override
+    public int waitFor() throws InterruptedException {
+      return process.waitFor();
+    }
+
+    @Override
+    public int exitValue() {
+      return process.exitValue();
+    }
+
+    @Override
+    public void destroy() {
+      process.destroy();
+    }
+
+    @Override
+    public Process destroyForcibly() {
+      return process.destroyForcibly();
+    }
+
+    @Override
+    public boolean isAlive() {
+      return process.isAlive();
+    }
+
+    @Override
+    public long pid() {
+      return process.pid();
+    }
+
+    @Override
+    public ProcessHandle toHandle() {
+      return process.toHandle();
+    }
+
+    @Override
+    public CompletableFuture<Process> onExit() {
+      return process.onExit().thenApply(exited -> this);
+    }
+  }
+
   /// An agent process chooses what it writes to its error stream. A line is cut where it is read,
   /// and only so much of all the lines is kept, the last of them.
   @Test

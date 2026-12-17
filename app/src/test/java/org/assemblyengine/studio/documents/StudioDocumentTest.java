@@ -12,7 +12,9 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.List;
 import java.util.Set;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -390,5 +392,54 @@ class StudioDocumentTest {
     assertEquals(StudioDocument.SaveResult.SAVED, document.save());
     assertEquals("my edit", Files.readString(file));
     assertFalse(document.dirty());
+  }
+
+  @Test
+  void aSaveForcesItsBytesBeforeTheRenameAndTheFolderAfter() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+
+    var order = DiskOrder.record(document::save);
+
+    assertEquals(List.of("forced after\n", "moved", "synced"), order.of(file));
+    assertEquals("after\n", Files.readString(file));
+  }
+
+  /// The contents are on disk and the file is in place, so a folder that cannot be forced after the
+  /// rename does not make the save a failure or the next save a conflict.
+  @Test
+  void aSaveWhoseFolderCannotBeForcedIsStillASave() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+    var result = new java.util.concurrent.atomic.AtomicReference<StudioDocument.SaveResult>();
+
+    DiskOrder.failingFolders(
+        new IOException("Invalid argument"), () -> result.set(document.save()));
+
+    assertEquals(StudioDocument.SaveResult.SAVED, result.get());
+    assertEquals("after\n", Files.readString(file));
+    assertFalse(document.dirty());
+    document.setText("again\n");
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+  }
+
+  /// Contents that cannot be forced fail the save before the file is replaced.
+  @Test
+  void aSaveWhoseContentsCannotBeForcedLeavesTheFileAsItWas() throws Exception {
+    Path file = directory.resolve("plot.ae");
+    Files.writeString(file, "before\n");
+    var document = StudioDocument.open(file);
+    document.setText("after\n");
+
+    DiskOrder.failingFiles(
+        new IOException("Input/output error"),
+        () -> assertThrows(IOException.class, document::save));
+
+    assertEquals("before\n", Files.readString(file));
+    assertTrue(document.dirty());
   }
 }

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +54,20 @@ class WorkspaceEditTransactionTest {
     assertEquals(Optional.empty(), applied.redo());
     assertEquals("level\n", Files.readString(root.resolve(nested)));
     assertEquals("literal\n", Files.readString(root.resolve(literal)));
+  }
+
+  @Test
+  void aNewFileIsForcedBeforeItIsNamedAndItsFolderAfter() throws Exception {
+    var created = Path.of("rows", "new.ae");
+    Files.createDirectory(root.resolve("rows"));
+    var applier = new WorkspaceEditApplier(root, file -> Optional.empty());
+    var edit =
+        new WorkspaceEdit(
+            List.of(new WorkspaceEdit.LocalFile(uri(created), null, null, null, "made\n")));
+
+    var order = DiskOrder.record(() -> applier.apply(edit));
+
+    assertEquals(List.of("forced made\n", "moved", "synced"), order.of(root.resolve(created)));
   }
 
   @Test

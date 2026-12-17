@@ -84,6 +84,9 @@ public final class EngineCheck {
             problem(version, "The program’s answer is not text.", null);
         case ProcessRunner.DrainTimeout ignored ->
             problem(version, "The program kept running after it answered.", null);
+        case ProcessRunner.TooManyProcesses ignored ->
+            problem(
+                version, "Studio stopped the program because it started too many processes.", null);
       };
     } finally {
       watchdog.interrupt();

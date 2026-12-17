@@ -465,4 +465,24 @@ class RunOutcomeTest {
     assertTrue(words.contains("not verified"), words);
     assertTrue(words.endsWith("Choose an engine first."), words);
   }
+
+  @Test
+  void aCommandStudioStoppedForTooManyProcessesLeavesTheWorldUnknown(@TempDir Path temporary)
+      throws Exception {
+    var run =
+        settled(
+            temporary,
+            plan ->
+                new ProcessRunner.TooManyProcesses(
+                    256, cutOff(finished(plan)), ProcessLifecycleFixtures.exited()),
+            AGREE);
+
+    var outcome = RunOutcome.of(run, null);
+
+    var unknown = assertInstanceOf(RunOutcome.WorldUnknown.class, outcome);
+    assertEquals(Cause.TOO_MANY_PROCESSES, unknown.cause());
+    assertEquals(
+        "Studio stopped the command because it started too many processes. Its outcome is unknown.",
+        outcome.headline(RunOutcome.Subject.of(run)));
+  }
 }

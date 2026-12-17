@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
 import org.junit.jupiter.api.BeforeEach;
@@ -1608,7 +1609,7 @@ class CheckpointStoreTest {
 
     long retry = store.nextNumber();
     assertTrue(retry > number);
-    store.reject(approved);
+    assertEquals(retry, store.reject(approved).backup());
 
     assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
     assertEquals("# gold", Files.readString(store.savedVersions(retry).resolve("floor.ae")));
@@ -1647,5 +1648,174 @@ class CheckpointStoreTest {
     reopened.recover(reopened.pendingRecovery(before));
     assertEquals("block floor {\n  material = \"glass\"\n}\n", read("floor.ae"));
     assertFalse(Files.exists(site.resolve("plots/new.ae")), "a file the copy lacked is removed");
+  }
+
+  @Test
+  void aRestoreForcesEachFileBeforeItsRenameAndEachFolderOnceAfter() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+    write(site.resolve("site.ae"), "edited\n");
+    var restored = new AtomicReference<CheckpointStore.Restoration>();
+
+    var order = DiskOrder.record(() -> restored.set(store.restore()));
+
+    assertEquals(List.of("floor.ae", "site.ae"), restored.get().written());
+    assertEquals(
+        List.of("forced " + read("floor.ae"), "moved", "synced"),
+        order.of(site.resolve("floor.ae")));
+    assertEquals(
+        List.of("forced " + read("site.ae"), "moved", "synced"), order.of(site.resolve("site.ae")));
+    var siteFolder = site.toRealPath();
+    assertEquals(
+        List.of("moved", "moved", "synced"),
+        order.steps().stream()
+            .filter(step ->
+                siteFolder.equals(step.path())
+                    || (step.to() != null && siteFolder.equals(step.to().getParent())))
+            .map(DiskOrder.Step::kind)
+            .toList());
+    assertEquals(List.of("forced", "moved", "synced"), kinds(order, store.directory()));
+  }
+
+  /// The steps that replaced the store's own record of its checkpoints.
+  private static List<String> kinds(DiskOrder order, Path directory) throws IOException {
+    var folder = directory.toRealPath();
+    var state =
+        order.steps().stream()
+            .filter(step -> "moved".equals(step.kind()) && step.to().getParent().equals(folder))
+            .findFirst()
+            .orElseThrow();
+    return order.of(state.to()).stream().map(step -> step.split(" ")[0]).toList();
+  }
+
+  /// The copy of the person's files that a restore saves first is on disk, with its folders and its
+  /// name, before the restore is recorded and before any site file is replaced.
+  @Test
+  void theCopySavedBeforeARestoreIsForcedBeforeTheRestoreIsRecorded() throws Exception {
+    var store = open();
+    store.createTentative(Optional.empty());
+    write(site.resolve("floor.ae"), "# gold");
+    write(site.resolve("plots/east.ae"), "# silver");
+    var approved = store.pendingRestore();
+    var rejected = new AtomicReference<CheckpointStore.BackedUpRestore>();
+
+    var order = DiskOrder.record(() -> rejected.set(store.reject(approved)));
+
+    var steps = order.steps();
+    var saved = store.savedVersions(rejected.get().backup()).getParent().toRealPath();
+    int published = indexOf(steps, step -> "moved".equals(step.kind()) && saved.equals(step.to()));
+    var staged = steps.get(published).path();
+    var forcedFiles = new java.util.TreeSet<String>();
+    var forcedFolders = new java.util.TreeSet<String>();
+    for (var step : steps.subList(0, published)) {
+      if (!step.path().startsWith(staged)) continue;
+      var relative = staged.relativize(step.path()).toString();
+      if ("forced".equals(step.kind())) forcedFiles.add(relative);
+      if ("synced".equals(step.kind())) forcedFolders.add(relative);
+    }
+    var files = new java.util.TreeSet<String>();
+    var folders = new java.util.TreeSet<String>();
+    try (Stream<Path> walk = Files.walk(saved)) {
+      for (var path : walk.toList()) {
+        var relative = saved.relativize(path).toString();
+        if (Files.isDirectory(path)) folders.add(relative);
+        else if (!relative.equals("manifest.json")) files.add(relative);
+      }
+    }
+    files.removeAll(forcedFiles);
+    assertEquals(new java.util.TreeSet<String>(), files, "copies not forced before publishing");
+    assertEquals(folders, forcedFolders, "folders forced before publishing");
+    int named =
+        indexOf(
+            steps,
+            step -> "synced".equals(step.kind()) && saved.getParent().equals(step.path()),
+            published);
+    var record = store.directory().toRealPath().resolve("restore.json");
+    int recorded = indexOf(steps, step -> "moved".equals(step.kind()) && record.equals(step.to()));
+    var siteFolder = site.toRealPath();
+    int replaced =
+        indexOf(steps, step -> "moved".equals(step.kind()) && step.to().startsWith(siteFolder), 0);
+    assertTrue(named < recorded, "the saved copy is named on disk before the restore record");
+    assertTrue(recorded < replaced, "the restore record precedes the first site replacement");
+  }
+
+  private static int indexOf(
+      List<DiskOrder.Step> steps, java.util.function.Predicate<DiskOrder.Step> match) {
+    return indexOf(steps, match, 0);
+  }
+
+  private static int indexOf(
+      List<DiskOrder.Step> steps, java.util.function.Predicate<DiskOrder.Step> match, int from) {
+    for (int i = from; i < steps.size(); i++) if (match.test(steps.get(i))) return i;
+    throw new AssertionError("No such step in " + steps);
+  }
+
+  /// A folder that cannot be forced after its renames does not leave a restore unfinished.
+  @Test
+  void aRestoreWhoseFoldersCannotBeForcedFinishesAndClearsItsRecord() throws Exception {
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+    var restored = new AtomicReference<CheckpointStore.Restoration>();
+
+    DiskOrder.failingFolders(
+        new IOException("Invalid argument"), () -> restored.set(store.restore()));
+
+    assertEquals(List.of("floor.ae"), restored.get().written());
+    assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  /// Contents that cannot be forced stop the restore before the file is replaced.
+  @Test
+  void aRestoreWhoseContentsCannotBeForcedReplacesNothing() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "edited\n");
+
+    DiskOrder.failingFiles(
+        new IOException("Input/output error"),
+        () -> assertThrows(IOException.class, store::restore));
+
+    assertEquals("edited\n", read("floor.ae"));
+  }
+
+  /// Once the agent edits the site, a turn checkpoint holds the only copy of the earlier files, so
+  /// its copies and folders are on disk before the store names it.
+  @Test
+  void aTurnCheckpointIsForcedBeforeTheStoreNamesIt() throws Exception {
+    var store = open();
+    var taken = new AtomicReference<Checkpoint>();
+
+    var order = DiskOrder.record(() -> taken.set(store.createTentative(Optional.empty())));
+
+    var steps = order.steps();
+    var checkpoint = taken.get().directory().toRealPath();
+    var state = store.directory().toRealPath().resolve("state.json");
+    int named = indexOf(steps, step -> "moved".equals(step.kind()) && state.equals(step.to()));
+    var forcedFiles = new java.util.TreeSet<String>();
+    var forcedFolders = new java.util.TreeSet<String>();
+    for (var step : steps.subList(0, named)) {
+      if (!step.path().startsWith(checkpoint)) continue;
+      var relative = checkpoint.relativize(step.path()).toString();
+      if ("forced".equals(step.kind())) forcedFiles.add(relative);
+      if ("synced".equals(step.kind())) forcedFolders.add(relative);
+    }
+    var files = new java.util.TreeSet<String>();
+    var folders = new java.util.TreeSet<String>();
+    try (Stream<Path> walk = Files.walk(checkpoint)) {
+      for (var path : walk.toList()) {
+        var relative = checkpoint.relativize(path).toString();
+        if (Files.isDirectory(path)) folders.add(relative);
+        else files.add(relative);
+      }
+    }
+    files.removeAll(forcedFiles);
+    assertEquals(new java.util.TreeSet<String>(), files, "copies not forced before naming");
+    assertEquals(folders, forcedFolders, "folders forced before naming");
+    indexOf(
+        steps.subList(0, named),
+        step -> "synced".equals(step.kind()) && checkpoint.getParent().equals(step.path()));
   }
 }

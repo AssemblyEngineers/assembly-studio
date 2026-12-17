@@ -6,7 +6,6 @@ import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -24,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 
 /// Stores local Studio preferences without coupling callers to a platform-specific location.
@@ -513,9 +513,9 @@ public final class StudioPreferences {
       try (OutputStream output = Files.newOutputStream(temporary)) {
         properties.store(output, "Assembly Studio preferences");
       }
+      DurableFiles.force(temporary);
       try {
-        Files.move(
-            temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        DurableFiles.replace(temporary, file);
       } catch (AtomicMoveNotSupportedException exception) {
         throw new IOException(
             "Atomic preference replacement is not supported for " + file, exception);

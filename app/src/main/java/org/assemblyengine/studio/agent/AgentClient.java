@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,11 +28,13 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.json.Json;
@@ -45,6 +48,9 @@ public final class AgentClient implements AutoCloseable {
   private static final System.Logger LOG = System.getLogger(AgentClient.class.getName());
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
+
+  /// How long an exited agent's output may still be read before its session closes.
+  private static final Duration READER_DRAIN = Duration.ofSeconds(2);
 
   @FunctionalInterface
   public interface PermissionHandler {
@@ -149,7 +155,7 @@ public final class AgentClient implements AutoCloseable {
           invalidate(new IOException("Agent is stopping"));
           process.getOutputStream().close();
         });
-    Thread.ofVirtual().name("agent-reader").start(this::read);
+    var reader = Thread.ofVirtual().name("agent-reader").start(this::read);
     var logs = Thread.ofVirtual().name("agent-stderr").start(this::readStderr);
     Thread.ofVirtual()
         .name("agent-exit")
@@ -157,6 +163,9 @@ public final class AgentClient implements AutoCloseable {
           try {
             int code = process.waitFor();
             logs.join();
+            // The agent can write its last reply and exit before the reader has taken it from
+            // the pipe. A child that kept the pipe open must not hold the session open for long.
+            reader.join(READER_DRAIN);
             invalidate(new IOException("Agent exited with status " + code));
             synchronized (stderr) {
               exit.complete(new Exit(code, new ArrayList<>(stderr)));
@@ -306,9 +315,22 @@ public final class AgentClient implements AutoCloseable {
         if (line.isBlank()) continue;
         route(object(Json.parse(line)));
       }
+      settleEvents();
       invalidate(new EOFException("Agent closed standard output"));
     } catch (IOException | RuntimeException failure) {
       fail(failure);
+    }
+  }
+
+  /// Updates already read are the agent's last words. They reach listeners before the session
+  /// closes, unless a listener holds the queue for longer than an exited agent is waited for.
+  private void settleEvents() {
+    try {
+      events.submit(() -> {}).get(READER_DRAIN.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    } catch (ExecutionException | RejectedExecutionException | TimeoutException gone) {
+      // The queue was closed or is held; the session closes without the rest.
     }
   }
 
@@ -368,7 +390,7 @@ public final class AgentClient implements AutoCloseable {
     return new Refusal(code, string(error, "message"), error.get("data"));
   }
 
-  // Called under the connection lock, both on the reader and at asynchronous completion.
+  // Called under the connection lock on the reader.
   private boolean superseded(Pending<?> call) {
     return closed || call.sessionGeneration() != 0 && call.sessionGeneration() != generation;
   }
@@ -387,11 +409,13 @@ public final class AgentClient implements AutoCloseable {
     }
     final T result = value;
     final Throwable refusal = failure;
+    // Answered now, so a connection that closes before the completion runs cannot fail it. A new
+    // session started meanwhile still supersedes it.
+    pending.remove(id);
     completions.execute(() -> {
       boolean stale;
       synchronized (this) {
-        if (pending.remove(id) != call) return;
-        stale = superseded(call);
+        stale = call.sessionGeneration() != 0 && call.sessionGeneration() != generation;
       }
       if (stale) call.result().completeExceptionally(new IOException("Agent request superseded"));
       else if (refusal != null) call.result().completeExceptionally(refusal);

@@ -195,12 +195,20 @@ final class CommandSupport {
     } else if (result instanceof ProcessRunner.DrainTimeout) {
       summary = "Output drain timed out; captured output may be incomplete.";
       headline = "Studio stopped waiting for the command output.";
+    } else if (result instanceof ProcessRunner.TooManyProcesses stopped) {
+      summary =
+          "Studio stopped the command because it started more than "
+              + stopped.limit()
+              + " processes. Captured output may be incomplete.";
+      headline = "Studio stopped the command: it started too many processes.";
     } else {
       summary = "Invalid: unsupported process result.";
       headline = "Studio couldn’t read the command result.";
     }
+    // The exit code of a command Studio stopped is the signal Studio sent, not the command's own.
+    boolean studioStopped = result instanceof ProcessRunner.TooManyProcesses;
     return new CommandReport(
-        summary + exitSuffix(evidence.exitCode()),
+        studioStopped ? summary : summary + exitSuffix(evidence.exitCode()),
         stdout,
         stderr,
         result.lifecycle(),
@@ -214,6 +222,7 @@ final class CommandSupport {
     if (result instanceof ProcessRunner.InvalidUtf8 failure) return failure.evidence();
     if (result instanceof ProcessRunner.Cancelled failure) return failure.evidence();
     if (result instanceof ProcessRunner.DrainTimeout failure) return failure.evidence();
+    if (result instanceof ProcessRunner.TooManyProcesses stopped) return stopped.evidence();
     return new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
   }
 

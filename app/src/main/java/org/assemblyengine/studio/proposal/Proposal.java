@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.BackedUpRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Discard;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.PendingReplay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
@@ -784,25 +785,25 @@ public final class Proposal {
       keepReviewedFiles(currentId(), Map.of(), expected, all);
       return new Restoration(List.of(), List.of());
     }
-    return undoFiles(requireOpen(), expected, all);
+    return undoFiles(requireOpen(), expected, all).restoration();
   }
 
   /// Restores the selected files only while the checkpoint and their saved bytes still match the
   /// comparison approved by the reviewer.
-  public synchronized Restoration undoReviewedFiles(
+  public synchronized BackedUpRestore undoReviewedFiles(
       Review reviewed, List<Review.FileDiff> selected, boolean all) throws IOException {
     requireReviewedFiles(reviewed, selected);
     return undoFiles(requireReviewCheckpoint(reviewed.checkpoint()), selected, all);
   }
 
-  private Restoration undoFiles(Checkpoint checkpoint, List<Review.FileDiff> expected, boolean all)
-      throws IOException {
+  private BackedUpRestore undoFiles(
+      Checkpoint checkpoint, List<Review.FileDiff> expected, boolean all) throws IOException {
     boolean last = checkReviewSelection(expected, all);
     var scope = Review.restorationFor(expected);
     try {
-      restoreFileDecisions(expected, scope, last);
+      long backup = restoreFileDecisions(expected, scope, last);
       if (last) closeAfterFileDecisions(checkpoint);
-      return scope;
+      return new BackedUpRestore(scope, backup);
     } finally {
       publishView();
     }
@@ -1003,7 +1004,8 @@ public final class Proposal {
     decisions.putAll(recorded);
   }
 
-  private void restoreFileDecisions(List<Review.FileDiff> expected, Restoration scope, boolean last)
+  /// @return the number of the saved copy of the files before they were restored
+  private long restoreFileDecisions(List<Review.FileDiff> expected, Restoration scope, boolean last)
       throws IOException {
     long saved = archiveReviewedFiles(expected, scope);
     var digests = new LinkedHashMap<String, String>();
@@ -1015,6 +1017,7 @@ public final class Proposal {
     rememberFileDecisions(expected, false, saved);
     try {
       store.restoreReviewed(scope, last, digests, saved);
+      return saved;
     } catch (RestoreConflict conflict) {
       try {
         reconcileFileDecisions(conflict);
@@ -1313,12 +1316,13 @@ public final class Proposal {
   ///
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be written or deleted
-  public synchronized Restoration reject() throws IOException {
+  public synchronized BackedUpRestore reject() throws IOException {
     return reject(pendingReject());
   }
 
   /// Rejects only the bytes and checkpoint shown in the confirmation.
-  public synchronized Restoration reject(CheckpointStore.Recovery confirmed) throws IOException {
+  public synchronized BackedUpRestore reject(CheckpointStore.Recovery confirmed)
+      throws IOException {
     var checkpoint = requireOpen();
     if (reopenedAcceptance != null) {
       store.dropHeldReview();
@@ -1326,7 +1330,8 @@ public final class Proposal {
       open = false;
       namedSource = null;
       saveState();
-      return new Restoration(List.of(), List.of());
+      // Dropping a held review changes no file, so nothing was saved first.
+      return new BackedUpRestore(new Restoration(List.of(), List.of()), 0);
     }
     try {
       var done = store.reject(confirmed);
