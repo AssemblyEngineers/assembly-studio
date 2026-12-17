@@ -162,14 +162,15 @@ class CompileStopTest {
               "Design checks stopped because they took too long. They run again once the design,"
                   + " world snapshot or block list changes.";
           case "resource" ->
-              "Design checks stopped because the engine couldn’t store their results. They run"
-                  + " again once the design changes.";
+              "Design checks stopped because the engine couldn’t store their results. They start"
+                  + " again when you edit the design or choose Retry design checks.";
           default ->
               "Design checks stopped because the engine’s checker ended. They start again when"
                   + " you edit the design or choose Retry design checks.";
         },
         stop.sentence());
-    assertEquals(reason.equals("exited"), stop.retry());
+    // The engine refuses the same inputs again only after a time limit.
+    assertEquals(!reason.equals("time_limit"), stop.retry());
   }
 
   @Test

@@ -125,38 +125,19 @@ class ReviewCellsReasonTest {
 
   private static org.assemblyengine.studio.lsp.LanguageServer.CheckStop stop(String reason) {
     return new org.assemblyengine.studio.lsp.LanguageServer.CheckStop(
-        "It stopped.", reason, "exited".equals(reason));
+        "It stopped.", reason, "exited".equals(reason) || "resource".equals(reason));
   }
 
-  private static final String UNCHECKED =
-      "It stopped. The proposed files are not checked with the world snapshot and block list"
-          + " chosen now. ";
-
-  /// The check of newly chosen inputs stopped. Nothing is checking, so Review says the check
-  /// stopped and what gets the files checked, which differs by why the engine stopped.
+  /// The check of newly chosen inputs stopped. Nothing is checking, so Review says the files are
+  /// unchecked and gives the stop's own sentence, which already names what checks them again.
   @Test
-  void aCheckThatStoppedAfterTheInputsChangedSaysWhatChecksTheFilesAgain() {
-    assertEquals(
-        UNCHECKED + "Choose Retry design checks.",
-        check(false, false, false, 2, stop("exited")).message());
-    assertEquals(
-        UNCHECKED
-            + "The engine checks them again once the design, the world snapshot or the block"
-            + " list changes. Restarting the engine checks the same files again, and may stop"
-            + " the same way.",
-        check(false, false, true, 0, stop("time_limit")).message());
-    assertEquals(
-        UNCHECKED
-            + "The engine checks them again by itself. Restart the engine if no check follows.",
-        check(false, false, true, 0, stop("overflow")).message());
-    assertEquals(
-        UNCHECKED
-            + "Restart the engine to check them. It may stop the same way while it is short of"
-            + " resources.",
-        check(false, false, true, 0, stop("resource")).message());
-    assertEquals(
-        UNCHECKED + "Restart the engine to check them.",
-        check(false, false, true, 0, stop(null)).message());
+  void aCheckThatStoppedAfterTheInputsChangedSaysTheFilesAreUncheckedAndWhy() {
+    for (var reason : java.util.Arrays.asList("exited", "time_limit", "overflow", "resource", null))
+      assertEquals(
+          "The proposed files are not checked with the world snapshot and block list chosen now."
+              + " It stopped.",
+          check(false, false, true, 0, stop(reason)).message(),
+          reason);
     assertEquals(
         "Checking the proposed files…",
         check(true, false, true, 0, stop("time_limit")).message(),
@@ -170,9 +151,10 @@ class ReviewCellsReasonTest {
   /// The line names a step only where its button is shown, and the button is the step it names.
   @Test
   void theStepBesideAStoppedCheckIsTheOneItsLineNames() {
-    assertEquals(
-        "language.retry-design-checks", check(false, false, true, 0, stop("exited")).action());
-    for (var reason : java.util.Arrays.asList("time_limit", "overflow", "resource", null))
+    for (var reason : java.util.List.of("exited", "resource"))
+      assertEquals(
+          "language.retry-design-checks", check(false, false, true, 0, stop(reason)).action());
+    for (var reason : java.util.Arrays.asList("time_limit", "overflow", null))
       assertEquals("language.restart", check(false, false, true, 0, stop(reason)).action(), reason);
     assertNull(check(true, false, true, 0, stop("exited")).action(), "a check is running");
     assertNull(check(false, true, true, 0, stop("exited")).action(), "the check is current");

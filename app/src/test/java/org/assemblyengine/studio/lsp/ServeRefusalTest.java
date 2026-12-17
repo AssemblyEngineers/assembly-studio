@@ -28,9 +28,9 @@ class ServeRefusalTest {
   }
 
   /// Each reason `ae serve` gives, with what the engine does next: it checks again by itself after
-  /// an overflow, waits for changed inputs after a time limit or a result it couldn't store, and
-  /// starts a new checker at Studio's next request after one ended. A stopped worker starts again
-  /// at the next task.
+  /// an overflow, waits for changed inputs after a time limit, and starts a new checker at Studio's
+  /// next request after one ended or couldn't store a result. A stopped worker starts again at the
+  /// next task.
   @Test
   void eachStopReasonSaysWhatHappensNext() {
     assertEquals(
@@ -45,8 +45,8 @@ class ServeRefusalTest {
             "Design checks stopped because the engine’s checker ended. They start again when you"
                 + " edit the design or choose Retry design checks.",
             "resource",
-            "Design checks stopped because the engine couldn’t store their results. They run again"
-                + " once the design changes.",
+            "Design checks stopped because the engine couldn’t store their results. They start again"
+                + " when you edit the design or choose Retry design checks.",
             "surprise",
             "Design checks stopped. Restart the engine to check the design again."),
         Map.of(

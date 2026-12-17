@@ -24,9 +24,9 @@ enum CompileStop {
           + " the design or choose Retry design checks."),
   RESOURCE(
       "resource",
-      Next.CHANGED_INPUTS,
-      "Design checks stopped because the engine couldn’t store their results. They run again once"
-          + " the design changes."),
+      Next.NEXT_REQUEST,
+      "Design checks stopped because the engine couldn’t store their results. They start again when"
+          + " you edit the design or choose Retry design checks."),
   /// A reason this Studio does not know. Only a new process is certain to check again.
   UNKNOWN(
       null, Next.RESTART, "Design checks stopped. Restart the engine to check the design again.");

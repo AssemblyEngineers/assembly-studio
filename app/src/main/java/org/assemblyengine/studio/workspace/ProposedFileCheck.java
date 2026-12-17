@@ -220,9 +220,8 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
         return stale("The proposed files have not been checked with the selected inputs.");
       return new ProposedFileCheck(
           Standing.STALE,
-          stop.sentence()
-              + " The proposed files are not checked with the world snapshot and block list chosen now. "
-              + nextCheck(stop),
+          "The proposed files are not checked with the world snapshot and block list chosen now. "
+              + stop.sentence(),
           stop.retry() ? "language.retry-design-checks" : "language.restart",
           false);
     }
@@ -243,24 +242,6 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     if (review.after().isEmpty() || standing == Standing.CURRENT) return review;
     var caution = standing == Standing.HELD ? "" : message;
     return review.withDesign(review.design(), caution, review.after());
-  }
-
-  private static String nextCheck(LanguageServer.CheckStop stopped) {
-    if (stopped.retry()) return "Choose Retry design checks.";
-    return switch (String.valueOf(stopped.reason())) {
-      // A restart gives the same inputs the same time limit.
-      case "time_limit" ->
-          "The engine checks them again once the design, the world snapshot or the block list"
-              + " changes. Restarting the engine checks the same files again, and may stop the"
-              + " same way.";
-      // An overflow normally triggers a new check automatically.
-      case "overflow" ->
-          "The engine checks them again by itself. Restart the engine if no check follows.";
-      case "resource" ->
-          "Restart the engine to check them. It may stop the same way while it is short of"
-              + " resources.";
-      default -> "Restart the engine to check them.";
-    };
   }
 
   /// How many findings that stop a plan are not in the files the review lists: in design files the
