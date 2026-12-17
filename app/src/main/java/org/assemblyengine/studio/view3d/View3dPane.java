@@ -39,11 +39,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.accessibility.Accessible;
-import javax.accessibility.AccessibleAction;
 import javax.accessibility.AccessibleContext;
-import javax.accessibility.AccessibleRole;
-import javax.accessibility.AccessibleState;
-import javax.accessibility.AccessibleStateSet;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
@@ -4261,216 +4257,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         && !slices.isPlanShowing();
   }
 
-  private int shapeHandleCount() {
-    return handles == null ? 0 : handles.accessibleHandleCount();
-  }
-
-  private int accessibleGripCount() {
-    return shapeHandleCount() + (toolLayer == null ? 0 : toolLayer.accessibleHandleCount());
-  }
-
-  private boolean toolGripOrdinal(int ordinal) {
-    return ordinal >= shapeHandleCount();
-  }
-
-  private int accessibleGripIndex(int ordinal) {
-    if (ordinal < 0) return -1;
-    int shapes = shapeHandleCount();
-    return ordinal < shapes
-        ? handles.accessibleHandleIndex(ordinal)
-        : toolLayer == null ? -1 : toolLayer.accessibleHandleIndex(ordinal - shapes);
-  }
-
-  private String accessibleGripName(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleName(index)
-        : handles.accessibleHandleName(index);
-  }
-
-  private String accessibleGripValue(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleValue(index)
-        : handles.accessibleHandleValue(index);
-  }
-
-  private String accessibleGripDescription(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleDescription(index)
-        : handles.accessibleHandleDescription(index);
-  }
-
-  private String accessibleGripUnavailableReason(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return "This handle is not visible in the current view.";
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleUnavailableReason(index)
-        : handles.accessibleHandleUnavailableReason(index);
-  }
-
-  private boolean accessibleGripFocused(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return false;
-    return toolGripOrdinal(ordinal)
-        ? toolLayer.accessibleHandleFocused(index)
-        : handles.accessibleHandleFocused(index);
-  }
-
-  private void focusAccessibleGrip(int ordinal) {
-    int index = accessibleGripIndex(ordinal);
-    if (index < 0) return;
-    if (toolGripOrdinal(ordinal)) toolLayer.focusAccessibleHandle(index);
-    else handles.focusAccessibleHandle(index);
-  }
-
+  /// The pane's components, then the grips of [AccessibleGrips] after them.
   protected class AccessibleView3dPane extends AccessibleJPanel {
-    private final List<AccessibleGrip> grips = new ArrayList<>();
-    private int previousHandleCount = handleCount();
-
-    private int handleCount() {
-      return View3dPane.this.accessibleGripCount();
-    }
+    private final AccessibleGrips grips =
+        new AccessibleGrips(View3dPane.this, () -> handles, () -> toolLayer);
 
     void gripsChanged() {
-      int next = handleCount();
-      if (next != previousHandleCount) {
-        firePropertyChange(AccessibleContext.ACCESSIBLE_CHILD_PROPERTY, previousHandleCount, next);
-        previousHandleCount = next;
-      }
-      for (int index = 0; index < Math.min(next, grips.size()); index++)
-        grips.get(index).context.changed();
+      grips.changed(this);
     }
 
     @Override
     public int getAccessibleChildrenCount() {
-      return super.getAccessibleChildrenCount() + handleCount();
+      return super.getAccessibleChildrenCount() + grips.count();
     }
 
     @Override
     public Accessible getAccessibleChild(int index) {
-      int ordinaryChildren = super.getAccessibleChildrenCount();
-      if (index < ordinaryChildren) return super.getAccessibleChild(index);
-      int ordinal = index - ordinaryChildren;
-      if (ordinal < 0 || ordinal >= handleCount()) return null;
-      while (grips.size() <= ordinal) grips.add(new AccessibleGrip(grips.size()));
-      return grips.get(ordinal);
-    }
-  }
-
-  private final class AccessibleGrip implements Accessible {
-    private final GripContext context;
-
-    AccessibleGrip(int ordinal) {
-      context = new GripContext(ordinal);
-      context.setAccessibleParent(View3dPane.this);
-    }
-
-    @Override
-    public AccessibleContext getAccessibleContext() {
-      return context;
-    }
-  }
-
-  private final class GripContext extends AccessibleContext {
-    private final int ordinal;
-
-    GripContext(int ordinal) {
-      this.ordinal = ordinal;
-    }
-
-    private int handleIndex() {
-      return View3dPane.this.accessibleGripIndex(ordinal);
-    }
-
-    @Override
-    public String getAccessibleName() {
-      int index = handleIndex();
-      return index < 0
-          ? "Handle"
-          : View3dPane.this.accessibleGripName(ordinal)
-              + ": "
-              + View3dPane.this.accessibleGripValue(ordinal);
-    }
-
-    @Override
-    public String getAccessibleDescription() {
-      return View3dPane.this.accessibleGripDescription(ordinal);
-    }
-
-    @Override
-    public AccessibleRole getAccessibleRole() {
-      return AccessibleRole.PUSH_BUTTON;
-    }
-
-    @Override
-    public AccessibleStateSet getAccessibleStateSet() {
-      var states = new AccessibleStateSet();
-      states.add(AccessibleState.FOCUSABLE);
-      int index = handleIndex();
-      if (index >= 0) {
-        states.add(AccessibleState.VISIBLE);
-        if (View3dPane.this.accessibleGripUnavailableReason(ordinal) == null)
-          states.add(AccessibleState.ENABLED);
-        if (View3dPane.this.accessibleGripFocused(ordinal)) states.add(AccessibleState.FOCUSED);
-      }
-      return states;
-    }
-
-    @Override
-    public int getAccessibleIndexInParent() {
-      return View3dPane.this.getAccessibleContext().getAccessibleChildrenCount()
-          - View3dPane.this.accessibleGripCount()
-          + ordinal;
-    }
-
-    @Override
-    public int getAccessibleChildrenCount() {
-      return 0;
-    }
-
-    @Override
-    public Accessible getAccessibleChild(int index) {
-      return null;
-    }
-
-    @Override
-    public java.util.Locale getLocale() {
-      return View3dPane.this.getLocale();
-    }
-
-    @Override
-    public AccessibleAction getAccessibleAction() {
-      return new AccessibleAction() {
-        @Override
-        public int getAccessibleActionCount() {
-          return handleIndex() < 0 ? 0 : 1;
-        }
-
-        @Override
-        public String getAccessibleActionDescription(int index) {
-          return index == 0 && handleIndex() >= 0 ? "Focus handle" : null;
-        }
-
-        @Override
-        public boolean doAccessibleAction(int index) {
-          if (index != 0 || handleIndex() < 0) return false;
-          View3dPane.this.focusAccessibleGrip(ordinal);
-          return true;
-        }
-      };
-    }
-
-    void changed() {
-      firePropertyChange(AccessibleContext.ACCESSIBLE_NAME_PROPERTY, null, getAccessibleName());
-      firePropertyChange(
-          AccessibleContext.ACCESSIBLE_DESCRIPTION_PROPERTY, null, getAccessibleDescription());
-      firePropertyChange(
-          AccessibleContext.ACCESSIBLE_STATE_PROPERTY, null, getAccessibleStateSet());
+      int components = super.getAccessibleChildrenCount();
+      return index < components ? super.getAccessibleChild(index) : grips.node(index - components);
     }
   }
 
