@@ -45,6 +45,9 @@ final class SettingPicker extends StudioPanel {
       };
   private final JScrollPane scroll = new JScrollPane(list);
   private final PickerRow row = new PickerRow();
+  private final Prose outcomeLine = Prose.small("", "text-secondary");
+  private SettingChoice shown;
+  private Function<Member, SettingChoice> outcomeOf;
   private int measuredWidth;
 
   record State(String query, String selectedMember) {}
@@ -58,7 +61,7 @@ final class SettingPicker extends StudioPanel {
       List<Member> unset,
       MemberPresentation.Provider presentation,
       Function<Member, SettingChoice> outcome,
-      Consumer<Member> choose,
+      Consumer<SettingChoice> choose,
       Runnable close) {
     this(unset, presentation, outcome, null, choose, close);
   }
@@ -68,10 +71,11 @@ final class SettingPicker extends StudioPanel {
       MemberPresentation.Provider presentation,
       Function<Member, SettingChoice> outcome,
       State state,
-      Consumer<Member> choose,
+      Consumer<SettingChoice> choose,
       Runnable close) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     setOpaque(false);
+    outcomeOf = outcome;
     search.setName("settingSearch");
     search.getAccessibleContext().setAccessibleName("Find a setting");
     search.putClientProperty("JTextField.placeholderText", "Find a setting");
@@ -94,7 +98,11 @@ final class SettingPicker extends StudioPanel {
     var noMatch = Ui.small("No settings match.", "text-secondary");
     noMatch.setVisible(false);
     add(scroll, BorderLayout.CENTER);
-    add(noMatch, BorderLayout.SOUTH);
+    outcomeLine.setName("settingOutcome");
+    outcomeLine.setFocusable(false);
+    var foot = new OutcomeFoot(outcomeLine, noMatch);
+    add(foot, BorderLayout.SOUTH);
+    list.addListSelectionListener(e -> showOutcome());
     Runnable filter =
         () -> {
           var q = search.getText().strip().toLowerCase(Locale.ROOT);
@@ -128,10 +136,7 @@ final class SettingPicker extends StudioPanel {
                 filter.run();
               }
             });
-    Runnable accept =
-        () -> {
-          if (list.getSelectedValue() != null) choose.accept(list.getSelectedValue());
-        };
+    Runnable accept = () -> acceptSelected(choose);
     for (var component : List.<JComponent>of(search, list)) {
       bind(component, "ENTER", accept);
       bind(component, "ESCAPE", close);
@@ -139,16 +144,46 @@ final class SettingPicker extends StudioPanel {
     bind(search, "DOWN", () -> move(1));
     bind(search, "UP", () -> move(-1));
     bind(dismiss, "ESCAPE", close);
-    list.addMouseListener(
-        new MouseAdapter() {
-          @Override
-          public void mouseClicked(MouseEvent e) {
-            int i = list.locationToIndex(e.getPoint());
-            if (javax.swing.SwingUtilities.isLeftMouseButton(e)
-                && i >= 0
-                && list.getCellBounds(i, i).contains(e.getPoint())) choose.accept(model.get(i));
-          }
-        });
+    list.addMouseListener(clickToChoose(accept));
+  }
+
+  private MouseAdapter clickToChoose(Runnable accept) {
+    return new MouseAdapter() {
+      @Override
+      public void mouseClicked(MouseEvent e) {
+        int i = list.locationToIndex(e.getPoint());
+        if (javax.swing.SwingUtilities.isLeftMouseButton(e)
+            && i >= 0
+            && list.getCellBounds(i, i).contains(e.getPoint())) {
+          list.setSelectedIndex(i);
+          accept.run();
+        }
+      }
+    };
+  }
+
+  private void acceptSelected(Consumer<SettingChoice> choose) {
+    var member = list.getSelectedValue();
+    if (member == null) return;
+    var now = outcomeOf.apply(member);
+    // The line below the list is what the person read. Refuse a choice whose kind of outcome
+    // changed since, so Enter never does something other than what was announced.
+    if (shown == null || shown.getClass() != now.getClass()) {
+      outcomeLine.setText(
+          "This setting changed while the list was open. "
+              + now.description()
+              + " Press Enter again to choose it.");
+      shown = now;
+      return;
+    }
+    choose.accept(now);
+  }
+
+  /// Announces, in reserved space, what the selected row will do.
+  private void showOutcome() {
+    var member = list.getSelectedValue();
+    shown = member == null ? null : outcomeOf.apply(member);
+    outcomeLine.setText(shown == null ? "" : shown.description());
   }
 
   private void select(String member) {
@@ -181,6 +216,27 @@ final class SettingPicker extends StudioPanel {
     if (width == measuredWidth) return;
     measuredWidth = width;
     list.setFixedCellWidth(width);
+  }
+
+  /// Holds the selected row's sentence at two lines high, so a longer sentence never moves the list
+  /// or the controls below it.
+  private static final class OutcomeFoot extends StudioPanel {
+    private final Prose line;
+
+    OutcomeFoot(Prose line, Component noMatch) {
+      super(new BorderLayout(0, StudioTheme.px("space-4")));
+      this.line = line;
+      setOpaque(false);
+      add(line, BorderLayout.CENTER);
+      add(noMatch, BorderLayout.NORTH);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var size = super.getPreferredSize();
+      int reserved = 2 * line.getFontMetrics(line.getFont()).getHeight();
+      return new Dimension(size.width, Math.max(size.height, reserved));
+    }
   }
 
   private static final class PickerRow extends StudioPanel {
@@ -218,7 +274,7 @@ final class SettingPicker extends StudioPanel {
       title.setText(Html.literal(label));
       edit.setText(outcome.label());
       detail.setText(text);
-      edit.setToolTipText(outcome.description());
+      setToolTipText(outcome.description());
       var insets = getInsets();
       detail.setWidthHint(Math.max(1, width - insets.left - insets.right));
       getAccessibleContext().setAccessibleName(label + ", " + outcome.label() + ": " + text);

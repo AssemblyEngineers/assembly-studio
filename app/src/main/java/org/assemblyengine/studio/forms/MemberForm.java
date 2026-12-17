@@ -2763,8 +2763,8 @@ public final class MemberForm extends StudioPanel {
             presentation,
             this::settingChoice,
             disclosure,
-            member -> {
-              if (lifetime.isOpen() && picker != null) choose(member);
+            shown -> {
+              if (lifetime.isOpen() && picker != null) choose(shown.member());
             },
             () -> {
               if (!lifetime.isOpen() || picker == null) return;
@@ -2822,11 +2822,11 @@ public final class MemberForm extends StudioPanel {
       }
       case SettingChoice.OpenDraft open -> {
         requestedFocus = m.name();
-        startDraft(m);
+        startDraft(m, null);
       }
       case SettingChoice.WriteStarting start -> {
         requestedFocus = m.name();
-        startDraft(m);
+        startDraft(m, start.initial());
       }
     }
   }
@@ -2845,15 +2845,11 @@ public final class MemberForm extends StudioPanel {
     return !disposed && !pending && setUnavailable(member) == null && applies(member);
   }
 
-  private void startDraft(Member member) {
-    var initial =
-        siteSettings() && scalar(member.type())
-            ? null
-            : p(member).initial(member.type(), member.words());
+  /// Opens the setting. A null `initial` opens an empty field and writes nothing.
+  private void startDraft(Member member, MemberValue initial) {
     draft = new Draft(member, initial);
     render();
-    if (initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty())
-      focusAfterLayout(focusTargets.get(member.name()));
+    if (initial == null) focusAfterLayout(focusTargets.get(member.name()));
     else change(member, initial, true);
   }
 

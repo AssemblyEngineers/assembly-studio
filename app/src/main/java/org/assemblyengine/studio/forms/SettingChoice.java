@@ -28,7 +28,7 @@ sealed interface SettingChoice {
     };
   }
 
-  /// Writes the single adoption value `in_place`.
+  /// Adopts the blocks already in the world, leaving them where they are.
   record AdoptInPlace(Member member) implements SettingChoice {
     @Override
     public String label() {
@@ -37,7 +37,7 @@ sealed interface SettingChoice {
 
     @Override
     public String description() {
-      return "Writes in_place to this element now.";
+      return "Keeps matching blocks where they are and lets this element take ownership of them.";
     }
   }
 
@@ -51,11 +51,9 @@ sealed interface SettingChoice {
 
     @Override
     public String description() {
-      return "Writes the "
+      return "Copies the inherited value into this element now. Later changes to its source ("
           + source
-          + " value to this element now. It stops following the "
-          + source
-          + ".";
+          + ") no longer apply here.";
     }
   }
 
