@@ -56,6 +56,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

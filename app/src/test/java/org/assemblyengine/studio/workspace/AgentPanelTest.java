@@ -92,6 +92,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

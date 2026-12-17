@@ -28,6 +28,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorBuffer.DiskConflict;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadGuard;
 import org.assemblyengine.studio.workspace.EditorPanel.SourceRevision;
+import org.assemblyengine.studio.workspace.dock.DockHost;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
 /// Owns the editor's comparison card on the event thread. Review can take over from Finding or

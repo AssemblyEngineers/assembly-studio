@@ -17,6 +17,7 @@ import javax.swing.JLabel;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

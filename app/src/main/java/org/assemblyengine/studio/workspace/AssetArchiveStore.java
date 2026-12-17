@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
 
 /// Where one site's chosen asset archive is remembered.
 ///

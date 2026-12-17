@@ -14,6 +14,7 @@ import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
 
 /// Keeps pending verification in Studio's preferences so it can be shown when the site reopens.
 final class PendingOperationStore implements SiteOperationVerification.Progress {

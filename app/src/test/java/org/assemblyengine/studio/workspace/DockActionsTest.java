@@ -36,6 +36,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

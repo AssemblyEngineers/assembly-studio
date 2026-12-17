@@ -20,6 +20,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AppIcon;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 
 /// The window around a workspace: its menu bar and title.
 public final class WorkspaceFrame extends JFrame {

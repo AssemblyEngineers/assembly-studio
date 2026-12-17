@@ -47,13 +47,23 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.view3d.ReviewMarks;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.dock.DockArea;
+import org.assemblyengine.studio.workspace.dock.DockOverlay;
+import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.dock.PaneResize;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
+import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-class DockAreaTest {
+public class DockAreaTest {
   @BeforeEach
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
@@ -320,11 +330,11 @@ class DockAreaTest {
     });
   }
 
-  static Rectangle boundsIn(Component component, Container host) {
+  public static Rectangle boundsIn(Component component, Container host) {
     return SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), host);
   }
 
-  static void assertCompactTabs(JTabbedPane tabs) {
+  public static void assertCompactTabs(JTabbedPane tabs) {
     assertTrue(tabs.getTabCount() > 0);
     assertTabNames(tabs);
     for (int i = 0; i < tabs.getTabCount(); i++) {
@@ -421,7 +431,7 @@ class DockAreaTest {
     return IntStream.range(0, tabs.getTabCount()).mapToObj(tabs::getTitleAt).toList();
   }
 
-  static void assertTabNames(JTabbedPane tabs) {
+  public static void assertTabNames(JTabbedPane tabs) {
     assertEquals("Workspace panes", tabs.getAccessibleContext().getAccessibleName());
     for (int i = 0; i < tabs.getTabCount(); i++) {
       assertEquals(
@@ -656,7 +666,7 @@ class DockAreaTest {
     return null;
   }
 
-  static Component findNamed(Container root, String name) {
+  public static Component findNamed(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;
       if (child instanceof Container nested) {
@@ -820,7 +830,7 @@ class DockAreaTest {
   }
 
   /// Fails when `target` is hidden, clipped by an ancestor, or under a sibling painted after it.
-  static void assertUncovered(Component target, Component root) {
+  public static void assertUncovered(Component target, Component root) {
     assertTrue(target.isVisible(), target + " is hidden");
     var area = new Rectangle(target.getSize());
     for (Component child = target; child != root; child = child.getParent()) {
@@ -930,7 +940,7 @@ class DockAreaTest {
   }
 
   /// The default workspace panes, as bare tool windows.
-  static PaneRegistry registry(ToolWindow site) {
+  public static PaneRegistry registry(ToolWindow site) {
     var registry = new PaneRegistry();
     registry.register(
         new PaneSpec("site", "Site", "folder", PaneRegion.LEFT, 0, true, true, "view.site", site));
@@ -1061,7 +1071,7 @@ class DockAreaTest {
     return null;
   }
 
-  static final class FakeContext implements ActionContext {
+  public static final class FakeContext implements ActionContext {
     private final SiteActions actions = new SiteActions();
 
     @Override

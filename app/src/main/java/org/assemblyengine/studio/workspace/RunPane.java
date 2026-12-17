@@ -48,6 +48,9 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.dock.DrawerFocus;
+import org.assemblyengine.studio.workspace.dock.FocusMemory;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
 
 /// Shows the selected command with its reviewed invocation, live events or retained result.
 ///

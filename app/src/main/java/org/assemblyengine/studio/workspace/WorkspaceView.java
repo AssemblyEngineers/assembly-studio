@@ -115,6 +115,13 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.SavedArtifactSelection.PlanPresentation;
+import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
+import org.assemblyengine.studio.workspace.dock.WorkspaceLayout;
+import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///

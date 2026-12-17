@@ -26,6 +26,8 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.PaneLayout;
 
 /// Owns the desktop arrangement, including its divider sizes. Shares the classic workspace's
 /// per-site key and write queue.

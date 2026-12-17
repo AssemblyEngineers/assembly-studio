@@ -62,6 +62,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.assemblyengine.studio.workspace.dock.DrawerFocus;
+import org.assemblyengine.studio.workspace.dock.FocusMemory;
 
 /** The source picker changes the list, never what counts as a current diagnostic. */
 final class AllFindings {

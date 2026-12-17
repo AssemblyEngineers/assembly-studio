@@ -72,6 +72,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
 
 /// The Site tool window: site files, elements and components.
 final class SiteTree extends ToolWindow {

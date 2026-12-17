@@ -63,6 +63,8 @@ import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockingHost;
+import org.assemblyengine.studio.workspace.dock.WorkspaceFit;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

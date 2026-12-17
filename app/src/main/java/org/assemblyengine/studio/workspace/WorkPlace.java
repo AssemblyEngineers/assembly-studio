@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Window;
 import java.nio.file.Path;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.workspace.dock.DockHost;
 
 /// Where the builder is working at one moment: the selected element, the finding selected in the
 /// list, the source caret, how many design edits have been made, the window in front and the state

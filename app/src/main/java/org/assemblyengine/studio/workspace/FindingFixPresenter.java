@@ -18,6 +18,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.workspace.dock.DockHost;
 
 /// Findings owns selection and filtering. This presenter holds the editor comparison and the
 /// published row objects for one invocation. FindingFixReview owns every request and decision.

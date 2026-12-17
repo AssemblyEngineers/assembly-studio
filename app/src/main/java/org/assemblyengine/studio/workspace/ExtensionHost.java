@@ -13,6 +13,8 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 
 /// What a window offers the extension modules it hosts. The extensions reach the window only
 /// through this: the places their contributions appear, the review and editor their work goes

@@ -96,6 +96,7 @@ import org.assemblyengine.studio.workspace.ElementFormState.FormChange;
 import org.assemblyengine.studio.workspace.ElementFormState.Read;
 import org.assemblyengine.studio.workspace.InspectorEdits.Failure;
 import org.assemblyengine.studio.workspace.InspectorEdits.Request;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
 
 /// The selected element's facts, findings and editable members.
 ///
