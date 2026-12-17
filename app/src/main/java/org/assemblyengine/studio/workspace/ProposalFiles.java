@@ -64,8 +64,9 @@ final class ProposalFiles extends StudioPanel {
   private final JPanel conflictCard;
   private Path conflict;
   private final Prose cellResult = Prose.small("Cells pending a solve.", "text-primary");
-  private final JLabel when = Ui.small("", "text-secondary"),
-      files = Ui.title("Files changed"),
+  // Wraps: at the pane's narrowest the date and the file count do not fit on one line.
+  private final Prose when = Prose.small("", "text-secondary");
+  private final JLabel files = Ui.title("Files changed"),
       changesTitle = Ui.title("What changed"),
       remaining = Ui.small("", "text-secondary");
   private final Prose checked = Prose.small("", "text-primary");
