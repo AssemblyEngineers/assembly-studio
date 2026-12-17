@@ -290,7 +290,9 @@ final class ViewSelection {
       case CHECKING ->
           "Where " + elementName + " is isn't known yet. The engine is still checking the design.";
       case READY ->
-          "Studio knows no cells or outline for " + elementName + ", so there is nothing to show.";
+          "The engine reports no cells or outline for "
+              + elementName
+              + ", so there is nothing to show.";
     };
   }
 

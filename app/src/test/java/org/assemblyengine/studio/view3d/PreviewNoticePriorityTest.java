@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 /// The notices that can stand together in the one footer slot, and which of them wins.
 class PreviewNoticePriorityTest {
   private static final String NO_PLACE =
-      "Studio knows no cells or outline for ghost, so there is nothing to show.";
+      "The engine reports no cells or outline for ghost, so there is nothing to show.";
 
   @BeforeEach
   void theme() throws Exception {

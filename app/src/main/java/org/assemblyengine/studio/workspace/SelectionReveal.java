@@ -241,7 +241,9 @@ final class SelectionReveal implements AutoCloseable {
   }
 
   private InlineAction inlineAction(Target target, State state) {
-    if (state instanceof Restore restore) {
+    // A slice restore stays in the status bar and the View menu. The footer keeps its legend, which
+    // says what Top or Side is showing.
+    if (state instanceof Restore restore && restore.after().slice() == null) {
       var current = currentView();
       if (!restore.restore(current).equals(current)) return restore;
     }
@@ -268,7 +270,10 @@ final class SelectionReveal implements AutoCloseable {
   /// that move is the one to put back.
   private State movedSlice(Changing change, View before, State previous) {
     var after = currentView();
-    if (!isCurrent(change) || Objects.equals(before.slice(), after.slice())) return previous;
+    if (!isCurrent(change)
+        || before.slice() == null
+        || after.slice() == null
+        || before.slice().slice().at() == after.slice().slice().at()) return previous;
     return new Restore(change.target(), before, after);
   }
 
@@ -453,12 +458,9 @@ final class SelectionReveal implements AutoCloseable {
   }
 
   private static String revealedMessage(View before, View after) {
-    if (after.slice() != null && before.slice() != null) {
-      var moved = before.slice().slice().at() != after.slice().slice().at();
-      return moved
-          ? sliceName(after.slice()) + " moved to " + sliceCut(after.slice()) + "."
-          : sliceName(after.slice()) + " framed on the selection.";
-    }
+    // Only a moved cut is offered back, so the slice's framing alone never gets here.
+    if (after.slice() != null && before.slice() != null)
+      return sliceName(after.slice()) + " moved to " + sliceCut(after.slice()) + ".";
     boolean raised = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return raised

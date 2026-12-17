@@ -180,7 +180,7 @@ class PlaceCarryTest {
             pane.selectionFramingUnavailable());
         pane.designFacts(org.assemblyengine.studio.lsp.DesignState.Facts.empty());
         assertEquals(
-            "Studio knows no cells or outline for ghost, so there is nothing to show.",
+            "The engine reports no cells or outline for ghost, so there is nothing to show.",
             pane.selectionFramingUnavailable());
       });
     } finally {

@@ -140,6 +140,11 @@ final class SlicePane extends StudioPanel {
   // when the builder asks (Fit, Show in view); nothing after that, not a selection, a layer, a
   // pick, a solve or an overlay, moves it.
   private final java.util.EnumSet<Mode> framedModes = java.util.EnumSet.noneOf(Mode.class);
+
+  /// A place to show, waiting for the view to have a size.
+  private record PendingPlace(PlaceHandoff.Place place, int half) {}
+
+  private PendingPlace pendingPlace;
   // The views the builder has switched to. The pane reads its slice before it is ever shown, so a
   // frame made then is not one the builder has seen; the first switch frames the view again.
   private final java.util.EnumSet<Mode> arrived = java.util.EnumSet.noneOf(Mode.class);
@@ -800,7 +805,18 @@ final class SlicePane extends StudioPanel {
   @Override
   public void doLayout() {
     super.doLayout();
+    if (pendingPlace != null && !sized()) layoutDownToView();
     arrivePlace();
+  }
+
+  /// The view sits below containers that this pass has sized but not yet laid out, so its own size
+  /// is still the old one. Lay them out from the top so the place can be fitted in this pass.
+  private void layoutDownToView() {
+    var chain = new java.util.ArrayDeque<java.awt.Container>();
+    for (var parent = view.getParent();
+        parent != null && parent != this;
+        parent = parent.getParent()) chain.push(parent);
+    for (var container : chain) container.doLayout();
   }
 
   void cancelPendingPlace() {
@@ -818,10 +834,6 @@ final class SlicePane extends StudioPanel {
     pendingPlace = null;
     showPlace(pending.place(), pending.half());
   }
-
-  private record PendingPlace(PlaceHandoff.Place place, int half) {}
-
-  private PendingPlace pendingPlace;
 
   /// Shows `place` at its cut with `half` blocks on each side, as a switch from 3D asks.
   void showPlace(PlaceHandoff.Place place, int half) {

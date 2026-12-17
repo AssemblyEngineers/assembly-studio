@@ -190,7 +190,7 @@ class ViewSelectionTest {
         "Where post is isn't known yet. The engine is still checking the design.",
         selection.absence(scene, DesignState.Engine.CHECKING));
     assertEquals(
-        "Studio knows no cells or outline for post, so there is nothing to show.",
+        "The engine reports no cells or outline for post, so there is nothing to show.",
         selection.absence(scene, DesignState.Engine.READY));
 
     selection.unseen().add("post", POST);
