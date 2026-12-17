@@ -115,10 +115,7 @@ public final class ToolSession implements AutoCloseable {
   private HostDrawing hostDrawing;
   private boolean heightFixed;
   private boolean refusedHeight;
-  private MemberValue pickedLevel;
-  private Point levelPick;
-  private MemberValue footprintGround;
-  private java.util.function.BiFunction<Point, Point, Point> footprintGroundAt = (a, b) -> null;
+  private final LevelChoice levelChoice = new LevelChoice();
   private String drawingError;
   private Reopen reopen;
   private Runnable retryStart;
@@ -355,39 +352,32 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void footprintGroundAt(java.util.function.BiFunction<Point, Point, Point> sample) {
-    footprintGroundAt = sample;
+    levelChoice.groundAt(sample);
   }
 
   public void refreshFootprintGround() {
-    if (!footprintLevelStep() || footprintLevel().initial() != null || pickedLevel != null) return;
-    var ground = sampleFootprintGround();
-    if (Objects.equals(footprintGround, ground)) return;
-    footprintGround = ground;
-    changed();
+    if (footprintLevelStep()
+        && levelChoice.resample(footprintLevel(), drawing.getFirst(), drawing.getLast())) changed();
   }
 
-  private MemberValue sampleFootprintGround() {
-    var ground = footprintGroundAt.apply(drawing.getFirst(), drawing.getLast());
-    return ground == null ? null : footprintLevel().at(ground.y());
+  private void sampleFootprintGround() {
+    levelChoice.sample(footprintLevel(), drawing.getFirst(), drawing.getLast());
   }
 
   private MemberValue levelValue() {
-    if (pickedLevel != null) return pickedLevel;
-    var level = footprintLevel();
-    if (level.initial() != null) return level.initial();
-    return footprintGround;
+    return levelChoice.value(footprintLevel());
   }
 
   public Point levelPick() {
-    return levelPick;
+    return levelChoice.pickedAt();
   }
 
   boolean needsFootprintLevelPick() {
-    return pickedLevel == null;
+    return !levelChoice.picked();
   }
 
   boolean usesGroundFootprintLevel() {
-    return pickedLevel == null && footprintLevel().initial() == null && footprintGround != null;
+    return levelChoice.fromGround(footprintLevel());
   }
 
   public String footprintLevelText() {
@@ -395,7 +385,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   boolean usesDefaultFootprintLevel() {
-    return pickedLevel == null && footprintLevel().initial() != null;
+    return levelChoice.fromDefault(footprintLevel());
   }
 
   public static String levelText(MemberValue level) {
@@ -680,8 +670,7 @@ public final class ToolSession implements AutoCloseable {
       drawingError(reason);
       return;
     }
-    pickedLevel = footprintLevel().at(point.y());
-    levelPick = point;
+    levelChoice.pick(footprintLevel(), point);
     drawingError = null;
     changed();
   }
@@ -795,8 +784,7 @@ public final class ToolSession implements AutoCloseable {
     var last = new Point(point.x(), top, point.z());
     if (drawingFootprint()) {
       drawing.add(last);
-      if (footprintLevelStep() && footprintLevel().initial() == null)
-        footprintGround = sampleFootprintGround();
+      if (footprintLevelStep()) sampleFootprintGround();
       checkFootprintLevel();
       drawingError = null;
       changed();
@@ -844,9 +832,8 @@ public final class ToolSession implements AutoCloseable {
     drawingError = null;
     refusedHeight = false;
     if (footprintLevelStep()) {
-      pickedLevel = null;
-      levelPick = null;
-      if (footprintLevel().initial() == null) footprintGround = sampleFootprintGround();
+      levelChoice.unpick();
+      sampleFootprintGround();
       checkFootprintLevel();
     }
     changed();
@@ -864,9 +851,7 @@ public final class ToolSession implements AutoCloseable {
     if (drawing.size() == 2 && groundCorner != null && !redrawingBox())
       drawing.set(0, groundCorner);
     heightFixed = false;
-    pickedLevel = null;
-    levelPick = null;
-    footprintGround = null;
+    levelChoice.clear();
     levelCheck.clear();
     drawing.removeLast();
     say("Last point removed.");
@@ -1873,9 +1858,7 @@ public final class ToolSession implements AutoCloseable {
     hostDrawing = null;
     refusedHeight = false;
     groundCorner = null;
-    pickedLevel = null;
-    levelPick = null;
-    footprintGround = null;
+    levelChoice.clear();
     drawingError = null;
     reopen = null;
     retryStart = null;
