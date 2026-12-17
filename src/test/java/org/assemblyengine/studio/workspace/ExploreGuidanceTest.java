@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,6 +37,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,6 +53,17 @@ class ExploreGuidanceTest {
   private static final String BLOCKED = "extension.fixture.action.blocked";
 
   @TempDir Path directory;
+
+  /// JUnit deletes the site and Studio's state folder once this returns. A disposed workspace saves
+  /// its layout and site state from background writers, so wait for every accepted write, as Quit
+  /// does, or the deletion can race a file being created.
+  @AfterEach
+  void settleWrites() throws Exception {
+    CompletableFuture.runAsync(() -> {}, EventQueue::invokeLater)
+        .thenCompose(ignored ->
+            WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites()).completion())
+        .get(8, TimeUnit.SECONDS);
+  }
 
   @Test
   void aSearchWithNoMatchesSaysSoWithoutBlamingAnExtension() throws Exception {
@@ -151,6 +164,39 @@ class ExploreGuidanceTest {
 
   @Test
   void pressingABlockedToolExplainsItAndNamesTheStepThatUnblocksIt() throws Exception {
+    var owner = openUntrusted();
+    var asked = new ArrayList<String>();
+    try {
+      onEdt(() -> {
+        owner.newDesignFileAskForTest((suggested, blocked, io, created) -> asked.add(suggested));
+        owner
+            .siteActions()
+            .register(
+                SiteAction.of(BLOCKED, "Fixture pad", () -> {})
+                    .availableWhen(ToolBlocker.NO_DESIGN_FILE::text));
+        return null;
+      });
+      onEdt(() -> {
+        var explore = explore(owner);
+        var row = find(explore, JButton.class, BLOCKED);
+        assertFalse(row.isEnabled());
+        assertEquals(
+            "Create a design file to draw in. Press to create a design file.",
+            text(explore, BLOCKED + ".reason"));
+        press(row);
+        assertEquals(1, asked.size(), "the press opens New design file");
+        assertTrue(
+            texts(owner).contains("Create a design file to draw in. Opening New design file."),
+            "the click explains itself in the status line");
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  @Test
+  void aBlockedToolThatNeedsASelectionNamesFindingAnElement() throws Exception {
     var owner = openDemo(Theme.DARK);
     try {
       onEdt(() -> {
@@ -162,20 +208,9 @@ class ExploreGuidanceTest {
         return null;
       });
       onEdt(() -> {
-        var explore = explore(owner);
-        var row = find(explore, JButton.class, BLOCKED);
-        assertFalse(row.isEnabled());
         assertEquals(
             "Select an element first. Press to find an element.",
-            text(explore, BLOCKED + ".reason"));
-        try {
-          press(row);
-        } catch (java.awt.HeadlessException noWindow) {
-          // The finder opens a dialog, which this display cannot show. Reaching it is the point.
-        }
-        assertTrue(
-            texts(owner).contains("Select an element first. Opening Find an element."),
-            "the click explains itself in the status line");
+            text(explore(owner), BLOCKED + ".reason"));
         return null;
       });
     } finally {
@@ -290,6 +325,28 @@ class ExploreGuidanceTest {
         });
     SwingUtilities.invokeAndWait(create);
     return create.get();
+  }
+
+  /// A local site that can take a new design file. Untrusted, it starts no engine or extension.
+  private WorkspaceView openUntrusted() throws Exception {
+    var site = directory.resolve("site");
+    copy(TEST_EXTENSION, site);
+    var preferences =
+        new StudioPreferences(directory.resolve("state").resolve("preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var previous = WorkspaceView.hostFactory;
+      StudioDesk.install();
+      try {
+        var view =
+            new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+        view.run("studio.explore");
+        return view;
+      } finally {
+        WorkspaceView.hostFactory = previous;
+      }
+    });
   }
 
   private WorkspaceView openDemo(Theme theme) throws Exception {
