@@ -1609,7 +1609,7 @@ class CheckpointStoreTest {
 
     long retry = store.nextNumber();
     assertTrue(retry > number);
-    store.reject(approved);
+    assertEquals(retry, store.reject(approved).backup());
 
     assertEquals(checkpoint.text("floor.ae"), read("floor.ae"));
     assertEquals("# gold", Files.readString(store.savedVersions(retry).resolve("floor.ae")));

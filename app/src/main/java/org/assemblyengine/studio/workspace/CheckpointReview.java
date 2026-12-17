@@ -278,18 +278,18 @@ final class CheckpointReview {
   }
 
   private Restored rejectFiles(Proposal proposal, Decision decision) throws IOException {
-    var backup = proposal.nextNumber();
     var restored =
         proposal.undoReviewedFiles(
             decision.comparison(), decision.files(), !decision.command().singleFile());
-    var applied = new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored);
-    return new Restored(applied, listFilesAfterRestore(), backup);
+    var applied =
+        new AppliedRestore(decision.view().checkpoint().orElseThrow(), restored.restoration());
+    return new Restored(applied, listFilesAfterRestore(), restored.backup());
   }
 
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
-    var backup = proposal.nextNumber();
-    var applied = new AppliedRestore(confirmed.source(), proposal.reject(confirmed));
-    return new Restored(applied, listFilesAfterRestore(), backup);
+    var rejected = proposal.reject(confirmed);
+    var applied = new AppliedRestore(confirmed.source(), rejected.restoration());
+    return new Restored(applied, listFilesAfterRestore(), rejected.backup());
   }
 
   Restored recover(Proposal proposal, Recovery confirmed) throws IOException {

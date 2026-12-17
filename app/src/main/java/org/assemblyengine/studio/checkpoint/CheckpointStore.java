@@ -489,6 +489,11 @@ public final class CheckpointStore {
   /// The source that supplied the restored bytes. The site itself may already have changed again.
   public record AppliedRestore(Checkpoint source, Restoration plan) {}
 
+  /// A restore and the saved copy it made first of the files it replaced.
+  ///
+  /// @param backup the number of that saved copy, or 0 when the restore needed none
+  public record BackedUpRestore(Restoration restoration, long backup) {}
+
   /// Pins a proposed restore to a checkpoint and the exact site bytes it would replace. The same
   /// file names with different contents require a new decision.
   public record Recovery(Checkpoint source, Restoration plan, Map<String, String> found) {
@@ -509,7 +514,7 @@ public final class CheckpointStore {
 
   /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
   /// again before publishing the restore record. Never expand the scope after confirmation.
-  public synchronized Restoration reject(Recovery confirmed) throws IOException {
+  public synchronized BackedUpRestore reject(Recovery confirmed) throws IOException {
     requireNoUnfinishedRestore();
     requireCurrent(confirmed);
     var scope = confirmed.plan();
@@ -517,9 +522,11 @@ public final class CheckpointStore {
     var backup = saveBackup(current, scope);
     requireCurrent(confirmed);
     checkBackup(backup, confirmed.found());
-    return restoreRecorded(
-        current,
-        new RestoreJournal(confirmed.id(), false, null, backup.id(), scope, confirmed.found()));
+    var restored =
+        restoreRecorded(
+            current,
+            new RestoreJournal(confirmed.id(), false, null, backup.id(), scope, confirmed.found()));
+    return new BackedUpRestore(restored, backup.id());
   }
 
   private void requireCurrent(Recovery confirmed) throws IOException {
