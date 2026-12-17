@@ -74,9 +74,6 @@ public final class ToolSession implements AutoCloseable {
 
   private record LocalApply(List<Point> points, long connectionLifetime) {}
 
-  /// A host draft handed to its print. Only the host can report the outcome.
-  private record HostSave(long connectionLifetime) {}
-
   private static final Set<String> STOP_REASONS =
       Set.of("overflow", "exited", "unresponsive", "cancel_timeout", "tool_failure");
   private static final String EDIT_NOT_APPLIED =
@@ -114,9 +111,8 @@ public final class ToolSession implements AutoCloseable {
   private final List<Point> drawingView = java.util.Collections.unmodifiableList(drawing);
   private SiteLimits limits = SiteLimits.UNKNOWN;
   private Point groundCorner;
-  private HostDraft hostDraft;
-  private CompletedRedraw completedRedraw;
-  private List<Point> originalHeight;
+  // A drawing the host writes, or null for a worker tool or none.
+  private HostDrawing hostDrawing;
   private boolean heightFixed;
   private boolean refusedHeight;
   private MemberValue pickedLevel;
@@ -189,8 +185,6 @@ public final class ToolSession implements AutoCloseable {
   public interface DraftPrint {
     void write(List<Point> points, MemberValue level, Consumer<String> done);
   }
-
-  private record CompletedRedraw(HostDraft draft, List<Point> footprint) {}
 
   public record HostDraft(
       String title,
@@ -288,7 +282,8 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public HostDraft hostDraft() {
-    return hostDraft;
+    var open = openHostDrawing();
+    return open == null ? null : open.draft();
   }
 
   /// What the extension found for the level being picked now, if it says.
@@ -340,19 +335,19 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean redrawingBox() {
-    return hostDraft != null
-        && hostDraft.placement() instanceof ToolClient.Box
-        && !hostDraft.ghost().isEmpty();
+    return hostDraft() != null
+        && hostDraft().placement() instanceof ToolClient.Box
+        && !hostDraft().ghost().isEmpty();
   }
 
   public boolean drawingFootprint() {
-    return hostDraft != null
-        && hostDraft.placement() instanceof ToolClient.Box
-        && hostDraft.footprint() != null;
+    return hostDraft() != null
+        && hostDraft().placement() instanceof ToolClient.Box
+        && hostDraft().footprint() != null;
   }
 
   public FootprintLevel footprintLevel() {
-    return drawingFootprint() ? hostDraft.footprint().level() : null;
+    return drawingFootprint() ? hostDraft().footprint().level() : null;
   }
 
   public boolean footprintLevelStep() {
@@ -414,13 +409,13 @@ public final class ToolSession implements AutoCloseable {
   /// The Y extent of the box a footprint writes: the one the design's boxes of this kind already
   /// have, else the whole height of the site; null when neither is known.
   private Heights footprintHeights() {
-    var heights = hostDraft.footprint().heights();
+    var heights = hostDraft().footprint().heights();
     if (heights != null) return heights;
     return limits.wholeHeight();
   }
 
   public long footprintY() {
-    var redrawY = hostDraft.footprint().redrawY();
+    var redrawY = hostDraft().footprint().redrawY();
     if (redrawY != null) return redrawY;
     if (footprintLevel() != null) {
       var value = levelValue();
@@ -442,31 +437,36 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean heightOnly() {
-    return originalHeight != null;
+    var open = openHostDrawing();
+    return open != null && open.heightOnly();
+  }
+
+  private HostDrawing.Open openHostDrawing() {
+    return hostDrawing == null ? null : hostDrawing.open();
   }
 
   public String backReason() {
-    if (drawing.isEmpty() || heightOnly() && completedRedraw == null)
+    if (drawing.isEmpty() || heightOnly() && openHostDrawing().returnTo() == null)
       return "There is no earlier drawing step.";
     return unavailableReason("place");
   }
 
   public boolean writesDesign() {
-    return hostDraft != null || host.editsDesign();
+    return hostDraft() != null || host.editsDesign();
   }
 
   public boolean hasRedrawHeightOffer() {
-    return phase == Phase.IDLE && completedRedraw != null;
+    return phase == Phase.IDLE && hostDrawing instanceof HostDrawing.HeightOffer;
   }
 
   public String redrawHeightFacts() {
-    var points = completedRedraw.footprint();
+    var points = ((HostDrawing.HeightOffer) hostDrawing).footprint();
     return "Box bottom Y " + points.getFirst().y() + " · Box top Y " + points.getLast().y();
   }
 
   public void changeHeight() {
     if (!hasRedrawHeightOffer() || !available("begin")) return;
-    var redraw = completedRedraw;
+    var redraw = (HostDrawing.HeightOffer) hostDrawing;
     startHeight(
         new HostDraft(
             "Change height (" + redraw.draft().finishLabel().replaceFirst("^Update ", "") + ")",
@@ -477,19 +477,18 @@ public final class ToolSession implements AutoCloseable {
             (points, done) -> redraw.draft().heightPrint().print(redraw.footprint(), points, done),
             null,
             redraw.draft().finishLabel()),
-        redraw.footprint());
+        redraw.footprint(),
+        redraw);
   }
 
   public void beginHeight(HostDraft draft, List<Point> box) {
     if (!available("begin")) return;
-    completedRedraw = null;
-    startHeight(draft, box);
+    startHeight(draft, box, null);
   }
 
-  private void startHeight(HostDraft draft, List<Point> box) {
+  private void startHeight(HostDraft draft, List<Point> box, HostDrawing.HeightOffer returnTo) {
     ownership++;
-    hostDraft = draft;
-    originalHeight = List.copyOf(box);
+    hostDrawing = new HostDrawing.Open(draft, box, returnTo);
     phase = Phase.ACTIVE;
     drawingError = null;
     drawing.addAll(box);
@@ -497,17 +496,16 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void returnToRedrawnFootprint() {
-    var redraw = completedRedraw;
+    var redraw = openHostDrawing().returnTo();
     endTool();
-    completedRedraw = redraw;
+    hostDrawing = redraw;
     say("Height change cancelled. The redrawn footprint is kept.");
   }
 
   public void beginDrawing(HostDraft draft) {
     if (!available("begin")) return;
     ownership++;
-    completedRedraw = null;
-    hostDraft = draft;
+    hostDrawing = HostDrawing.Open.of(draft);
     phase = Phase.ACTIVE;
     drawingError = null;
     notice = null;
@@ -538,12 +536,12 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public String typedPointError(Point point) {
-    return limits.typedPointError(point, hostDraft == null || hostDraft.footprint() == null);
+    return limits.typedPointError(point, hostDraft() == null || hostDraft().footprint() == null);
   }
 
   public String typedHeightError(long y) {
     String reason = limits.typedHeightError(y);
-    boolean level = footprintLevelStep() || hostDraft != null && hostDraft.pickLevel();
+    boolean level = footprintLevelStep() || hostDraft() != null && hostDraft().pickLevel();
     return reason == null && level ? levelError(y) : reason;
   }
 
@@ -606,7 +604,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public ToolClient.Placement placement() {
-    if (hostDraft != null) return hostDraft.placement();
+    if (hostDraft() != null) return hostDraft().placement();
     return tool == null ? null : tool.gesture().orElse(null);
   }
 
@@ -623,7 +621,7 @@ public final class ToolSession implements AutoCloseable {
 
   public void addCell(Point point) {
     if (!available("place") || placement() == null) return;
-    if (hostDraft != null && hostDraft.pickLevel()) {
+    if (hostDraft() != null && hostDraft().pickLevel()) {
       pickDraftLevel(point);
       return;
     }
@@ -660,7 +658,7 @@ public final class ToolSession implements AutoCloseable {
         return;
       }
       if (drawing.isEmpty()) groundCorner = point;
-    } else if (hostDraft != null && hostDraft.footprint() != null) {
+    } else if (hostDraft() != null && hostDraft().footprint() != null) {
       String reason = typedPointError(point);
       if (reason != null) {
         drawingError(reason);
@@ -748,7 +746,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void redrawCorner(Point point) {
-    var old = hostDraft.ghost();
+    var old = hostDraft().ghost();
     if (drawing.isEmpty()) {
       groundCorner = point;
       drawingError = null;
@@ -995,7 +993,6 @@ public final class ToolSession implements AutoCloseable {
   private long ownership;
   // The editor owns the result and the drawing stays reserved until the callback claims it.
   private LocalApply localApply;
-  private HostSave hostSave;
   private final List<Runnable> listeners = new ArrayList<>();
   private volatile long notificationLifetime;
 
@@ -1273,7 +1270,7 @@ public final class ToolSession implements AutoCloseable {
   private long start(ToolClient.ToolInfo info, String file, String text) {
     long owner = ++ownership;
     link.rebind(channel.generation());
-    completedRedraw = null;
+    hostDrawing = null;
     tool = info;
     path = file;
     baseline = text;
@@ -1517,7 +1514,7 @@ public final class ToolSession implements AutoCloseable {
       drawingError(reason);
       return;
     }
-    if (hostDraft != null) {
+    if (hostDraft() != null) {
       commitHostDraft();
       return;
     }
@@ -1537,7 +1534,8 @@ public final class ToolSession implements AutoCloseable {
   private void commitHostDraft() {
     var level = footprintLevelStep() ? levelValue() : null;
     var points = gesturePoints();
-    if (heightOnly() && points.equals(originalHeight)) {
+    var open = (HostDrawing.Open) hostDrawing;
+    if (open.heightOnly() && points.equals(open.heightOf())) {
       endTool();
       say("Drawing finished.");
       return;
@@ -1545,8 +1543,8 @@ public final class ToolSession implements AutoCloseable {
     phase = Phase.APPLYING;
     drawingError = null;
     long owner = ownership;
-    var draft = hostDraft;
-    hostSave = new HostSave(link.lifetime());
+    var draft = open.draft();
+    hostDrawing = new HostDrawing.Saving(open, link.lifetime());
     changed();
     draft
         .print()
@@ -1559,11 +1557,11 @@ public final class ToolSession implements AutoCloseable {
                   if (reason == null) {
                     endTool();
                     if (draft.heightPrint() != null)
-                      completedRedraw = new CompletedRedraw(draft, points);
+                      hostDrawing = new HostDrawing.HeightOffer(draft, points);
                     say("");
                   } else {
                     phase = Phase.ACTIVE;
-                    hostSave = null;
+                    hostDrawing = open;
                     drawingError(reason);
                   }
                 }));
@@ -1689,7 +1687,7 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     if (phase == Phase.IDLE && hasRedrawHeightOffer()) {
-      completedRedraw = null;
+      hostDrawing = null;
       changed();
       return;
     }
@@ -1746,7 +1744,7 @@ public final class ToolSession implements AutoCloseable {
 
   public void runJob(JobClient.Solver solver, Target target) {
     if (!available("job")) return;
-    completedRedraw = null;
+    hostDrawing = null;
     solverJob.start(solver, target);
   }
 
@@ -1798,7 +1796,7 @@ public final class ToolSession implements AutoCloseable {
 
   private boolean workerToolStopped(long arrived, List<?> sessions) {
     return arrived == link.generation()
-        && ((phase == Phase.STARTING && hostDraft == null)
+        && ((phase == Phase.STARTING && hostDraft() == null)
             || phase == Phase.CANCELLING
             || (live() != null && sessions.contains(live().id())));
   }
@@ -1858,15 +1856,13 @@ public final class ToolSession implements AutoCloseable {
   /// Whether a host save outlived the connection it began on. Its print may never answer, so the
   /// person can stop waiting for it.
   private boolean hostSaveOrphaned() {
-    return phase == Phase.APPLYING
-        && hostSave != null
-        && hostSave.connectionLifetime() != link.lifetime();
+    return hostDrawing instanceof HostDrawing.Saving saving
+        && saving.connection() != link.lifetime();
   }
 
   private void endTool() {
     ownership++;
     localApply = null;
-    hostSave = null;
     retireWorker();
     levelCheck.clear();
     pendingLevelPick = null;
@@ -1874,9 +1870,7 @@ public final class ToolSession implements AutoCloseable {
     drawing.clear();
     tool = null;
     heightFixed = false;
-    hostDraft = null;
-    completedRedraw = null;
-    originalHeight = null;
+    hostDrawing = null;
     refusedHeight = false;
     groundCorner = null;
     pickedLevel = null;
@@ -1979,15 +1973,18 @@ public final class ToolSession implements AutoCloseable {
   /// A drawing written by the host, and the offer to change a redrawn height, hold no worker id.
   /// Only a level check in flight asked the old connection, so it asks again.
   private boolean hasHostDrawing() {
-    return hostDraft != null || completedRedraw != null;
+    return hostDrawing != null;
   }
 
   private void keepHostDrawing() {
     link.rebind(channel.generation());
     levelCheck.refresh();
     // A finished drawing with only its height offer left was saved already, so nothing changed.
-    if (hostDraft == null) return;
-    say(phase == Phase.APPLYING ? HOST_SAVE_UNCONFIRMED : HOST_DRAWING_KEPT);
+    switch (hostDrawing) {
+      case HostDrawing.Open open -> say(HOST_DRAWING_KEPT);
+      case HostDrawing.Saving saving -> say(HOST_SAVE_UNCONFIRMED);
+      case HostDrawing.HeightOffer offer -> {}
+    }
   }
 
   private void keepDisconnectedDraft(String refusal) {
@@ -2001,7 +1998,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private boolean hasWorkerDraft() {
-    return hostDraft == null && placement() != null && !drawing.isEmpty();
+    return hostDraft() == null && placement() != null && !drawing.isEmpty();
   }
 
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.
