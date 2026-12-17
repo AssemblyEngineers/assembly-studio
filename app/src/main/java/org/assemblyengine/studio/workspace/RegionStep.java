@@ -20,6 +20,7 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Choose the part of the world to fetch: a box of chunks, by its corner and its size, or a name
 /// the person saved earlier.

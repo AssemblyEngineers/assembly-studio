@@ -40,6 +40,9 @@ import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ToolLayer;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -474,7 +477,7 @@ class SolveAndCheckpointReviewLiveTest {
     var deliver = new CompletableFuture<Runnable>();
     long edited =
         edt(() -> {
-          view.editorPanel().saveDeliveryForTest(deliver::complete);
+          EditorTestHooks.saveDelivery(view.editorPanel(), deliver::complete);
           long previous = engine.designCheckRevision();
           ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Saved\n", 0);
           long requested = engine.designCheckRevision();

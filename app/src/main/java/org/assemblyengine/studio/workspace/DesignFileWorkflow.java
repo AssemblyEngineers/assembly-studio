@@ -15,6 +15,10 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
+import org.assemblyengine.studio.workspace.editor.BlockMove;
+import org.assemblyengine.studio.workspace.editor.DesignFileEditing;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 
 /// Creates and publishes a site's design files, including those made when moving a block. All
 /// prompts and publication are owned by one workspace on the event thread.

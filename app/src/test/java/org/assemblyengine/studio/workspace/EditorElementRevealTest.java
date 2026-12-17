@@ -20,6 +20,7 @@ import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.ElementSourceView;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

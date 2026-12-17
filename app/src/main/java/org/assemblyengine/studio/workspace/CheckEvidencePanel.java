@@ -10,6 +10,7 @@ import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 final class CheckEvidencePanel extends LocalCommandPanel {
   interface Run extends LocalCommandPanel.Run {}

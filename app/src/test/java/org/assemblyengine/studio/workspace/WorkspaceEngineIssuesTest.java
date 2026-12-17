@@ -18,6 +18,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceEngineIssuesTest {

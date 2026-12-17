@@ -17,6 +17,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

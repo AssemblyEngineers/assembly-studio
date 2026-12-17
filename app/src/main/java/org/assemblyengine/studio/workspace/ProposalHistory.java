@@ -12,7 +12,8 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
-import org.assemblyengine.studio.proposal.Proposal.AcceptanceKind;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// A durable acceptance occupies one shared editor history step across all affected files. The step
 /// owns its checkpoint lease and the review evidence that Undo may reopen.
@@ -66,24 +67,11 @@ final class ProposalHistory {
     return standings.get(reopened);
   }
 
-  static String title(Proposal.Acceptance decision) {
-    return title(decision.kind());
-  }
-
-  private static String title(AcceptanceKind kind) {
-    return switch (kind) {
-      case CHECKPOINT -> "Keep changes";
-      case AGENT -> "Keep agent changes";
-      case EXTENSION -> "Accept proposal";
-      case SOLVE -> "Accept solve";
-    };
-  }
-
   String undoableTitle(Proposal owner) {
     if (last != null) return lastApplied ? last.name : null;
     return owner == null
         ? null
-        : owner.view().undoableAcceptanceKind().map(ProposalHistory::title).orElse(null);
+        : owner.view().undoableAcceptanceKind().map(DesignHistory::acceptanceTitle).orElse(null);
   }
 
   static String reopenedReviewMessage(Proposal.Acceptance decision) {
@@ -165,7 +153,12 @@ final class ProposalHistory {
       // Editor history creates the step before it can replay or release this acceptance.
       step =
           new DesignHistory.Step(
-              title(decision), files, this::replay, this::release, false, this::checkDiscard);
+              DesignHistory.acceptanceTitle(decision),
+              files,
+              this::replay,
+              this::release,
+              false,
+              this::checkDiscard);
       // Preview history reports its own outcome after the Review callback has run.
       if (!decision.solve() && !decision.agent() && decision.source() == null)
         step.outcomes(CHECKPOINT_UNDONE, null);

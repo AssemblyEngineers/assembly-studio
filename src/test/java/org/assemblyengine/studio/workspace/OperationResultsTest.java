@@ -242,7 +242,7 @@ class OperationResultsTest {
   }
 
   private static void show(WorkspaceView view, State state) {
-    view.dockHost().operationChanged(state);
+    ((DeskHooks) view.dockHost()).operationChanged(state);
   }
 
   private static OperationResults results(WorkspaceView view) {

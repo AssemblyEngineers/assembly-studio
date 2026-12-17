@@ -27,6 +27,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -71,6 +71,7 @@ import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

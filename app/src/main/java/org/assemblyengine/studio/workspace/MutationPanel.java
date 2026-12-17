@@ -73,6 +73,7 @@ import org.assemblyengine.studio.workspace.MutationAdmission.ReviewInputs;
 import org.assemblyengine.studio.workspace.MutationReviewLifetime.Check;
 import org.assemblyengine.studio.workspace.MutationReviewLifetime.Preparation;
 import org.assemblyengine.studio.workspace.MutationReviewLifetime.Reviewed;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// A review window; submitted operations belong to the application, not this panel.
 ///

@@ -76,7 +76,6 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.DecisionSubject.Outcome;
-import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.ProposalWork.EditorApproval;
 import org.assemblyengine.studio.workspace.ProposalWork.EditorCommit;
 import org.assemblyengine.studio.workspace.ProposalWork.PreparedKeep;
@@ -92,6 +91,17 @@ import org.assemblyengine.studio.workspace.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Target;
 import org.assemblyengine.studio.workspace.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorComparison;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorPanel.SolveAdmission;
+import org.assemblyengine.studio.workspace.editor.RestoreApproval;
+import org.assemblyengine.studio.workspace.editor.RestoreSummary;
+import org.assemblyengine.studio.workspace.editor.RestoredFiles;
+import org.assemblyengine.studio.workspace.editor.TabRevisions;
+import org.assemblyengine.studio.workspace.site.ElementLocation;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
 /// review by accepting, sending back or rejecting.
@@ -130,7 +140,7 @@ final class ProposalController implements AutoCloseable {
   static final String REDO_KEEP = "review.redo-keep";
   static final String CLOSE_UNCHANGED = "review.close-unchanged";
   static final String REVEAL_CHANGE = "review.reveal-change";
-  static final String RETURN_TO_CHAT = "review.return-to-chat";
+  static final String RETURN_TO_CHAT = EditorComparison.RETURN_TO_CHAT;
 
   static final String RECOVER = "checkpoint.recover";
   static final String CANCEL_ACCEPT = "proposal.cancel-accept";

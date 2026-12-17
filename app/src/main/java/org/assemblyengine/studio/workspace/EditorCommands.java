@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Text editing and navigation use the active buffer. Cross-file history and kit saves are resolved
 /// separately because they follow the workspace's keyboard focus.

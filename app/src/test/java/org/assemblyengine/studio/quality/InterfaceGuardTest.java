@@ -64,8 +64,9 @@ class InterfaceGuardTest {
           Map.entry(
               "workspace/PlanPane.java", List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
           Map.entry("workspace/ReceiptSummary.java", List.of("PaneContent", "Buttons")),
-          Map.entry("workspace/EditorPanel.java", List.of("PaneContent", "EmptyState", "Tabs")),
-          Map.entry("workspace/FileTabs.java", List.of("Tabs")),
+          Map.entry(
+              "workspace/editor/EditorPanel.java", List.of("PaneContent", "EmptyState", "Tabs")),
+          Map.entry("workspace/editor/FileTabs.java", List.of("Tabs")),
           Map.entry("shell/WelcomePanel.java", List.of("PaneContent")),
           Map.entry("shell/RecentSiteList.java", List.of("EmptyState", "Buttons")),
           Map.entry("shell/StartRoutes.java", List.of("Buttons")),
@@ -101,7 +102,9 @@ class InterfaceGuardTest {
     assertEquals(
         List.of(),
         violations(
-            TAB_SUBCLASS, UI + "Tabs.java", "org/assemblyengine/studio/workspace/FileTabs.java"));
+            TAB_SUBCLASS,
+            UI + "Tabs.java",
+            "org/assemblyengine/studio/workspace/editor/FileTabs.java"));
   }
 
   @Test

@@ -20,6 +20,7 @@ import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.workspace.site.SecondEngine;
 
 /// The design cells of a checkpoint that kept none, read again from the checkpoint's own files.
 ///

@@ -12,11 +12,13 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
 /// An editor with a real file worker and a caller-controlled language service.
-record StandaloneEditorFixture(EditorPanel panel, RSyntaxTextArea source) {
-  static StandaloneEditorFixture open(
+public record StandaloneEditorFixture(EditorPanel panel, RSyntaxTextArea source) {
+  public static StandaloneEditorFixture open(
       Path root, Path file, SessionOperations operations, LanguageServer server) throws Exception {
     var site = DemoSite.openLocal(root);
     var opened = new CountDownLatch(1);
@@ -43,7 +45,7 @@ record StandaloneEditorFixture(EditorPanel panel, RSyntaxTextArea source) {
     }
   }
 
-  void close() throws Exception {
+  public void close() throws Exception {
     SwingUtilities.invokeAndWait(panel::dispose);
   }
 }

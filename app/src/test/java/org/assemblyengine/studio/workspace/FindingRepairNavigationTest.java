@@ -51,6 +51,7 @@ import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.WorldCellPick;
+import org.assemblyengine.studio.workspace.editor.FindingFix;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

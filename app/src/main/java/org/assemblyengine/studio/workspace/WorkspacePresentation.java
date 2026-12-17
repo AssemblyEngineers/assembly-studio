@@ -6,6 +6,10 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Owns the view portion of one site's remembered state on the event thread. SiteMemory merges it
 /// with server and command choices and queues the resulting snapshots in order.

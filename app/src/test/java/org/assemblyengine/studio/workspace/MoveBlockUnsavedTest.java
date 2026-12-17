@@ -34,6 +34,10 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.editor.BlockMove;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -543,7 +547,7 @@ class MoveBlockUnsavedTest {
 
   private LinkedBlockingQueue<Runnable> holdSaveDelivery() throws Exception {
     var deliveries = new LinkedBlockingQueue<Runnable>();
-    SwingUtilities.invokeAndWait(() -> panel.saveDeliveryForTest(deliveries::add));
+    SwingUtilities.invokeAndWait(() -> EditorTestHooks.saveDelivery(panel, deliveries::add));
     return deliveries;
   }
 

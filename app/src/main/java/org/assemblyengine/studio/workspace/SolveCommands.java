@@ -7,6 +7,8 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The commands that start or stop a solve: the last solve again, the solve a plan waits for, every
 /// element that is out of date, and Cancel.

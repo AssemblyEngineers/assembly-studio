@@ -24,6 +24,10 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.BlockMove;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -187,7 +191,7 @@ class MoveBlockPartialSaveTest {
     assertFiles(ORIGINAL, TARGET);
     assertEquals(MOVED, openText(DESTINATION));
 
-    SwingUtilities.invokeAndWait(() -> panel.saveWriteForTest(null));
+    SwingUtilities.invokeAndWait(() -> EditorTestHooks.saveWrite(panel, null));
     assertInstanceOf(BlockMove.Outcome.Saved.class, completed(move()));
     assertFiles(SITE, MOVED);
   }
@@ -213,7 +217,7 @@ class MoveBlockPartialSaveTest {
     failWriting(SOURCE);
     partial(move());
     SwingUtilities.invokeAndWait(() -> {
-      panel.saveWriteForTest(null);
+      EditorTestHooks.saveWrite(panel, null);
       assertTrue(panel.selectPath(SOURCE));
       panel.discardCurrent();
     });
@@ -232,7 +236,7 @@ class MoveBlockPartialSaveTest {
     var said = partial(move());
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(Optional.of(said), panel.moveNotice());
-      panel.saveWriteForTest(null);
+      EditorTestHooks.saveWrite(panel, null);
       assertTrue(panel.selectPath(SOURCE));
       panel.discardCurrent();
       assertEquals(Optional.of(said), panel.moveNotice(), "closing a tab keeps the message");
@@ -257,7 +261,7 @@ class MoveBlockPartialSaveTest {
   void savingTheCopyThenMovingAgainTakesTheBlockOutOfTheSource() throws Exception {
     failWriting(DESTINATION);
     partial(move());
-    SwingUtilities.invokeAndWait(() -> panel.saveWriteForTest(null));
+    SwingUtilities.invokeAndWait(() -> EditorTestHooks.saveWrite(panel, null));
     SwingUtilities.invokeAndWait(() -> assertTrue(panel.selectPath(DESTINATION)));
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> panel.saveCurrent(saved::complete));
@@ -320,23 +324,27 @@ class MoveBlockPartialSaveTest {
   /// Changes a file on disk as another program would, just before Studio writes it.
   private void beforeWriting(Path file, DiskChange change) throws Exception {
     SwingUtilities.invokeAndWait(() ->
-        panel.saveWriteForTest((saving, snapshot, approved) -> {
-          if (saving.equals(file)) change.run();
-          return snapshot.write(approved);
-        }));
+        EditorTestHooks.saveWrite(
+            panel,
+            (saving, snapshot, approved) -> {
+              if (saving.equals(file)) change.run();
+              return snapshot.write(approved);
+            }));
   }
 
   private void failWriting(Path file) throws Exception {
     SwingUtilities.invokeAndWait(() ->
-        panel.saveWriteForTest((saving, snapshot, approved) -> {
-          if (saving.equals(file)) throw new IOException("Disk full");
-          return snapshot.write(approved);
-        }));
+        EditorTestHooks.saveWrite(
+            panel,
+            (saving, snapshot, approved) -> {
+              if (saving.equals(file)) throw new IOException("Disk full");
+              return snapshot.write(approved);
+            }));
   }
 
   private LinkedBlockingQueue<Runnable> holdSaveDelivery() throws Exception {
     var deliveries = new LinkedBlockingQueue<Runnable>();
-    SwingUtilities.invokeAndWait(() -> panel.saveDeliveryForTest(deliveries::add));
+    SwingUtilities.invokeAndWait(() -> EditorTestHooks.saveDelivery(panel, deliveries::add));
     return deliveries;
   }
 

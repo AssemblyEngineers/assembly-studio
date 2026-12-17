@@ -13,6 +13,7 @@ import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.ToolClient.ToolInfo;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// Owns discovery on the workspace event thread. A previous result can name disabled palette
 /// actions while a new check or request is in flight. Only a result for the live input can start a

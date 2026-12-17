@@ -4,6 +4,7 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The conflict the preview draws, and what the status bar says when one cannot be drawn.
 ///

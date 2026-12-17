@@ -20,6 +20,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// File decisions are modal. Callers must recheck the active document after the answer.
 final class DocumentDialogs {
@@ -141,9 +142,11 @@ final class DocumentDialogs {
     return discard[0];
   }
 
+  /// @param pending whether the verification has unfinished work to keep for the next time the site
+  ///   opens
   VerificationClose askVerificationClose(
-      String title, String closeLabel, Path root, OperationFollowThrough.State state) {
-    String message = verificationCloseQuestion(root, OperationFollowThrough.pending(state));
+      String title, String closeLabel, Path root, boolean pending) {
+    String message = verificationCloseQuestion(root, pending);
     if (verificationClose != null) return verificationClose.apply(message);
     var answer = new VerificationClose[] {VerificationClose.CANCEL};
     verificationCloseChoice(message, closeLabel, decision -> answer[0] = decision)

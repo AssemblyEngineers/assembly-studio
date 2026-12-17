@@ -25,6 +25,10 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -132,10 +136,12 @@ class SessionOperationsTest {
         var panel = view.editorPanel();
         find(panel, RSyntaxTextArea.class).setText("approved edit");
         standIns.closeSite.set(() -> 0);
-        panel.saveDeliveryForTest(callback -> {
-          delivery.complete(callback);
-          release.join();
-        });
+        EditorTestHooks.saveDelivery(
+            panel,
+            callback -> {
+              delivery.complete(callback);
+              release.join();
+            });
         view.requestClose(() -> closed.complete(true), () -> closed.complete(false));
       });
       SwingUtilities.invokeAndWait(delivery.get(5, TimeUnit.SECONDS));
@@ -213,15 +219,17 @@ class SessionOperationsTest {
     awaitIdle(registry);
     SwingUtilities.invokeAndWait(() -> {
       find(panel[0], RSyntaxTextArea.class).setText("edited");
-      panel[0].saveDeliveryForTest(callback -> {
-        delivery.set(callback);
-        dispatchEntered.countDown();
-        try {
-          releaseWorker.await();
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      });
+      EditorTestHooks.saveDelivery(
+          panel[0],
+          callback -> {
+            delivery.set(callback);
+            dispatchEntered.countDown();
+            try {
+              releaseWorker.await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          });
       panel[0].saveCurrent(ignored -> fail("Disposed save must not publish"));
     });
     assertTrue(dispatchEntered.await(5, TimeUnit.SECONDS));
@@ -255,16 +263,18 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, registry);
-      panel[0].diagnosticDeliveryForTest(callback -> {
-        int number = count.incrementAndGet();
-        callbacks.add(callback);
-        (number == 1 ? first : second).countDown();
-        try {
-          (number == 1 ? releaseFirst : releaseSecond).await();
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      });
+      EditorTestHooks.diagnosticDelivery(
+          panel[0],
+          callback -> {
+            int number = count.incrementAndGet();
+            callbacks.add(callback);
+            (number == 1 ? first : second).countDown();
+            try {
+              (number == 1 ? releaseFirst : releaseSecond).await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          });
       panel[0].openDiagnostic(
           new DiagnosticLocation(Path.of("site.ae"), 1, 1, 0), ignored -> fail("disposed"));
       panel[0].openDiagnostic(
@@ -324,15 +334,17 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       find(editor[0], RSyntaxTextArea.class).setText("new contents");
       standIns.closeSite.set(() -> 0);
-      editor[0].saveDeliveryForTest(delivery -> {
-        callback.set(delivery);
-        entered.countDown();
-        try {
-          release.await();
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-      });
+      EditorTestHooks.saveDelivery(
+          editor[0],
+          delivery -> {
+            callback.set(delivery);
+            entered.countDown();
+            try {
+              release.await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          });
       var opening = registry.begin();
       opening.workerExited();
       view[0].requestClose(

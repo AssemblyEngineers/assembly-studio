@@ -115,6 +115,28 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.SavedArtifactSelection.PlanPresentation;
+import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.dock.WindowPlacement;
+import org.assemblyengine.studio.workspace.dock.WorkspaceLayout;
+import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.FileNavigator;
+import org.assemblyengine.studio.workspace.editor.FormatSession;
+import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.editor.WorkPlace;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.CommandWindows;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///
@@ -1559,9 +1581,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void assembleWorkspaceChrome() {
     StudioTheme.bg(this, "surface-base");
-    dock.configureToolbar(toolbar);
+    if (dock instanceof DeskHooks desk) desk.configureToolbar(toolbar);
     toolbar.onDrawingToolsChanged(this::syncDesignState);
-    view3d.previewTools(dock.previewTools(toolbar));
+    view3d.previewTools(
+        dock instanceof DeskHooks desk ? desk.previewTools(toolbar) : toolbar.previewTools());
     var header = new StudioPanel(new BorderLayout());
     header.add(toolbar, BorderLayout.NORTH);
     extensionNotices.setLayout(new BoxLayout(extensionNotices, BoxLayout.Y_AXIS));
@@ -2929,7 +2952,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void operationChanged(OperationFollowThrough.State state) {
-    dock.operationChanged(state);
+    if (dock instanceof DeskHooks desk) desk.operationChanged(state);
     if (!runs.verification().isCurrent(state)) return;
     runs.notices().changed(state);
     refreshCommandAvailability();
@@ -4001,7 +4024,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> decideClose(title),
         state ->
             dialogs.askVerificationClose(
-                title, "Close without saving progress", site.root(), state),
+                title,
+                "Close without saving progress",
+                site.root(),
+                OperationFollowThrough.pending(state)),
         close,
         cancelled);
   }
@@ -4086,7 +4112,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         title,
         () -> decideClose(title),
         state ->
-            dialogs.askVerificationClose(title, "Quit without saving progress", site.root(), state),
+            dialogs.askVerificationClose(
+                title,
+                "Quit without saving progress",
+                site.root(),
+                OperationFollowThrough.pending(state)),
         done,
         commit);
   }

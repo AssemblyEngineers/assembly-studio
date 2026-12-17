@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// "Use this server" for one open site: the servers file and server its command forms start with.
 ///

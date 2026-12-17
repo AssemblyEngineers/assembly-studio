@@ -43,6 +43,7 @@ import org.assemblyengine.studio.workspace.AgentPermissions.Pending;
 import org.assemblyengine.studio.workspace.AgentPermissions.Reading;
 import org.assemblyengine.studio.workspace.AgentPermissions.Review;
 import org.assemblyengine.studio.workspace.AgentThread.CallRow;
+import org.assemblyengine.studio.workspace.dock.PinnedFoot;
 
 /// Owns the permission interaction on the event dispatch thread. The panel supplies turn admission
 /// and lifecycle events. Only the installed card may answer the head of the queue.

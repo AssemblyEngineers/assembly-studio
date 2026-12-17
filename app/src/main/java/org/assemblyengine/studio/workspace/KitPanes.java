@@ -37,6 +37,10 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.dock.PaneSpec;
+import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.editor.FileNavigator;
 
 /// Opens kit files in Studio's grid editor, through the kit format an extension's Studio module
 /// registers. Each open kit is a bottom pane. Saving writes the kit file as a local document; no

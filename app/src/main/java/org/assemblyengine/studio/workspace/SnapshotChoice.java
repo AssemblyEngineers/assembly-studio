@@ -10,6 +10,8 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// The world snapshot chip in the toolbar: which snapshot the site uses, choosing another, and its
 /// details.

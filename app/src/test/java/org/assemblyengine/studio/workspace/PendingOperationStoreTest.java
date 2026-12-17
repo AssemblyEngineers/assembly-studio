@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

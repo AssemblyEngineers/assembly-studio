@@ -40,6 +40,8 @@ import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.dock.DockArea;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

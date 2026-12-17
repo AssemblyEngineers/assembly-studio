@@ -24,6 +24,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 final class ReceiptNotePanel extends LocalCommandPanel {
   interface Run extends LocalCommandPanel.Run {}

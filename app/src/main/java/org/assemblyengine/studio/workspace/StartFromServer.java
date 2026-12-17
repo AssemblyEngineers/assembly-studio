@@ -22,6 +22,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The way from a server to a site on screen: a dialog of six steps that takes a person who has a
 /// server and no site to their world in the 3D view.

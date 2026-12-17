@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.util.function.BiConsumer;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The site's Render, Note, Check, Dry run and Fetch forms. Each kind has one window, and several
 /// kinds may stay open together.

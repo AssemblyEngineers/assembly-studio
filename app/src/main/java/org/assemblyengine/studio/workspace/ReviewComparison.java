@@ -8,6 +8,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// Where the open review's comparison is shown: in the editor and the 3D view while Review is the
 /// selected pane, or paused while the builder works in a file's source.

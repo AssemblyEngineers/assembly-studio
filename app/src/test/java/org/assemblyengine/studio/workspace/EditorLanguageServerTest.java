@@ -40,6 +40,10 @@ import org.assemblyengine.studio.lsp.SiteWatchTestSupport;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.LanguageLocationPicker;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -276,7 +280,7 @@ class EditorLanguageServerTest {
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(panel.selectPath(SITE));
-      panel.saveDeliveryForTest(delivery::complete);
+      EditorTestHooks.saveDelivery(panel, delivery::complete);
       source.append(edit);
       panel.saveCurrent(saved::complete);
     });
@@ -359,7 +363,7 @@ class EditorLanguageServerTest {
     void showCompletionOnReply() throws Exception {
       var shown = new AtomicReference<LanguageServer.Completions>();
       SwingUtilities.invokeAndWait(() -> {
-        panel.completionDisplayForTest((editor, result) -> shown.set(result));
+        EditorTestHooks.completionDisplay(panel, (editor, result) -> shown.set(result));
         panel.complete();
         assertNull(shown.get(), "completion waits for the server");
       });
@@ -382,7 +386,7 @@ class EditorLanguageServerTest {
       var invalid = requestDefinitionLoad(location(other, range(0, 0, 0, 99)));
       SwingUtilities.invokeAndWait(() -> {
         invalid.run();
-        panel.diagnosticDeliveryForTest(SwingUtilities::invokeLater);
+        EditorTestHooks.diagnosticDelivery(panel, SwingUtilities::invokeLater);
         assertEquals(SITE, panel.currentFile(), "a range outside the target buffer is refused");
       });
 
@@ -393,7 +397,7 @@ class EditorLanguageServerTest {
     private Runnable requestDefinitionLoad(Map<String, Object> location) throws Exception {
       var delivery = new CompletableFuture<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
-        panel.diagnosticDeliveryForTest(delivery::complete);
+        EditorTestHooks.diagnosticDelivery(panel, delivery::complete);
         panel.definition();
       });
       reply("textDocument/definition", location);
@@ -409,10 +413,12 @@ class EditorLanguageServerTest {
     void chooseReferencesOnTheOriginalConnection(Path other) throws Exception {
       var place = location(other, range(0, 0, 0, 1));
       SwingUtilities.invokeAndWait(() -> {
-        panel.languageLocationChoiceForTest(choices -> {
-          server.restartConnection();
-          return choices.getFirst();
-        });
+        EditorTestHooks.languageLocationChoice(
+            panel,
+            choices -> {
+              server.restartConnection();
+              return choices.getFirst();
+            });
         panel.references();
       });
       reply("textDocument/references", List.of(place, place));
@@ -421,18 +427,20 @@ class EditorLanguageServerTest {
 
       var shown = new AtomicReference<Object>();
       SwingUtilities.invokeAndWait(() -> {
-        panel.languageLocationChoiceForTest(choices -> {
-          assertEquals(1, choices.size());
-          var rendered = LanguageLocationPicker.locationsList(choices);
-          var row =
-              rendered
-                  .getCellRenderer()
-                  .getListCellRendererComponent(rendered, choices.getFirst(), 0, false, false);
-          assertEquals(
-              "other.ae:1:1", ((JComponent) row).getAccessibleContext().getAccessibleName());
-          shown.set(choices.getFirst());
-          return null;
-        });
+        EditorTestHooks.languageLocationChoice(
+            panel,
+            choices -> {
+              assertEquals(1, choices.size());
+              var rendered = LanguageLocationPicker.locationsList(choices);
+              var row =
+                  rendered
+                      .getCellRenderer()
+                      .getListCellRendererComponent(rendered, choices.getFirst(), 0, false, false);
+              assertEquals(
+                  "other.ae:1:1", ((JComponent) row).getAccessibleContext().getAccessibleName());
+              shown.set(choices.getFirst());
+              return null;
+            });
         panel.references();
       });
       reply("textDocument/references", List.of(place));

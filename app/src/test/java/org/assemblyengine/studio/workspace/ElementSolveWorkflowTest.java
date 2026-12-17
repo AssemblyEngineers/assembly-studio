@@ -21,6 +21,8 @@ import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.contracts.FindingCells;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;

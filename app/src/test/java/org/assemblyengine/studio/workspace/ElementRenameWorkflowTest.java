@@ -29,6 +29,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -253,7 +254,7 @@ class ElementRenameWorkflowTest {
     var delivery = new CompletableFuture<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(view.editorPanel().openDesignText(DESIGN).isEmpty());
-      view.editorPanel().diagnosticDeliveryForTest(delivery::complete);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), delivery::complete);
       draftRename();
       prompt.primaryButton().doClick();
       assertFalse(draft().isEditable());

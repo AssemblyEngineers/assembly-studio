@@ -33,6 +33,8 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
+import org.assemblyengine.studio.workspace.editor.RestoreSummary;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// Builds review evidence from a proposal's checkpoint and the current site. Disk work and the live
 /// cells cache belong to the proposal worker. A checkpoint's second engine can be retired from the

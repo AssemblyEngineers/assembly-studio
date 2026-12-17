@@ -10,6 +10,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.junit.jupiter.api.Test;
 
 /// Tab labels distinguish files that share a name. Close and save prompts identify the site by path

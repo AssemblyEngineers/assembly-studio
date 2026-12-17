@@ -13,7 +13,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
-import org.assemblyengine.studio.workspace.SessionOperations;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 
 /// Holds admission through publication, but abandons a read without waiting for native I/O.
 final class SiteOpenTask<T> {

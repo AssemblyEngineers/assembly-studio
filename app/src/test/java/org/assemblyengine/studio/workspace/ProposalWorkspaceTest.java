@@ -81,6 +81,10 @@ import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorSearch;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -707,7 +711,7 @@ class ProposalWorkspaceTest {
     var delivery = new CompletableFuture<Runnable>();
     var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
     SwingUtilities.invokeAndWait(() -> {
-      view.editorPanel().saveDeliveryForTest(delivery::complete);
+      EditorTestHooks.saveDelivery(view.editorPanel(), delivery::complete);
       view.editorPanel().toggleCommentCurrent();
       view.editorPanel().saveAll(saved::complete);
     });

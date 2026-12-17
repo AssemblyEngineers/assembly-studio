@@ -47,6 +47,10 @@ import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.DesignDocuments;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -590,7 +594,7 @@ class ExtensionJobsTest {
                       default -> throw new AssertionError(method);
                     });
     ui(() -> {
-      editor.saveDeliveryForTest(saveDeliveries::add);
+      EditorTestHooks.saveDelivery(editor, saveDeliveries::add);
       jobs =
           new ExtensionJobs(
               COMPONENT,

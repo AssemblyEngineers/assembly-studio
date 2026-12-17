@@ -12,6 +12,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.View3dPane.ProposalSlices;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// The event thread's presentation of a solve. A comparison belongs to both the admitted review and
 /// the exact proposed data the extension prepared it from. Either lifetime can end first.

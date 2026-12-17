@@ -25,6 +25,7 @@ import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.site.TrustDialog;
 import org.junit.jupiter.api.Test;
 
 /// What every dialog has in common, checked on each of them in each theme: one of the two widths, a

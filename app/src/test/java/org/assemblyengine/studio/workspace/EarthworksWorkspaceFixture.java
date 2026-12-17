@@ -19,6 +19,7 @@ import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 
 /// Gives each scenario its own site and consent while using the pinned engine with local inputs.
 record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences preferences) {

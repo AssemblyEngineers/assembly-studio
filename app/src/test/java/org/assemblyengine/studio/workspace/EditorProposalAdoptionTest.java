@@ -19,6 +19,8 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -176,7 +178,7 @@ class EditorProposalAdoptionTest {
   private StagedAdoption stageDeletion() throws Exception {
     var publication = new CompletableFuture<Runnable>();
     edt(() -> {
-      editor.reloadDeliveryForTest(publication::complete);
+      EditorTestHooks.reloadDelivery(editor, publication::complete);
       return null;
     });
     var done = adoptDeletion();

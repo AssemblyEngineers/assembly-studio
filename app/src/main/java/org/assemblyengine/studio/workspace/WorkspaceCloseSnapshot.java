@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.List;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.workspace.editor.DesignHistory;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// Records what a window approved for closing while other windows can still be edited.
 record WorkspaceCloseSnapshot(

@@ -39,6 +39,8 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// A connection belongs to the workspace, so dismissing its settings keeps the server running.
 ///
@@ -551,14 +553,6 @@ final class LanguageConnectionPanel extends DialogScaffold {
     return SavedInputFailure.describe(failure);
   }
 
-  static Throwable unwrap(Throwable failure) {
-    return SavedInputFailure.unwrap(failure);
-  }
-
-  static String failureDetails(Throwable failure) {
-    return SavedInputFailure.details(failure);
-  }
-
   static String failedInput(Throwable failure) {
     return SavedInputFailure.failedInput(failure);
   }
@@ -692,7 +686,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     showDetails(
         storedDetails,
         "savedWorldListDetails",
-        storedFailure == null ? null : SavedInputFailure.details(storedFailure));
+        storedFailure == null ? null : WorkspaceEngine.failureDetails(storedFailure));
   }
 
   private boolean hasInputChange() {

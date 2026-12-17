@@ -5,6 +5,8 @@ import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.SelectionOrigin;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Coordinates explicit shape navigation and Review reveals on the event thread. A reveal follows
 /// the selected element through member reloads until navigation supersedes it.

@@ -3,6 +3,9 @@ package org.assemblyengine.studio.workspace;
 import java.awt.GraphicsEnvironment;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Show in view: brings the selected element, or the selected plan when no element is selected,
 /// into the preview, and says why it cannot.

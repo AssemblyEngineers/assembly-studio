@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// Source-check precedence shared by the toolbar and Create plan dispatch. Saved-input failures
 /// supply the recovery choice, and this rule decides when the design check needs it.

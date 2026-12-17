@@ -73,6 +73,9 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -304,7 +307,7 @@ class PlanStagingWorkspaceTest {
       site.awaitCurrent(view, LIMIT);
       editFloor(view);
       SwingUtilities.invokeAndWait(() -> {
-        view.editorPanel().saveDeliveryForTest(saves::add);
+        EditorTestHooks.saveDelivery(view.editorPanel(), saves::add);
         view.configurePlanPanel(path -> {
           var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
           forms.add(panel);
@@ -387,7 +390,7 @@ class PlanStagingWorkspaceTest {
       if (handoff != RepeatHandoff.SAVE) saveFloor(view);
 
       SwingUtilities.invokeAndWait(() -> {
-        view.editorPanel().saveDeliveryForTest(saves::add);
+        EditorTestHooks.saveDelivery(view.editorPanel(), saves::add);
         view.configurePlanPanel(path -> {
           var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
           forms.add(panel);

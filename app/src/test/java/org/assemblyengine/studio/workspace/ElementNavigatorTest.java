@@ -20,6 +20,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Popover;
+import org.assemblyengine.studio.workspace.site.ElementLocation;
 import org.junit.jupiter.api.Test;
 
 class ElementNavigatorTest {

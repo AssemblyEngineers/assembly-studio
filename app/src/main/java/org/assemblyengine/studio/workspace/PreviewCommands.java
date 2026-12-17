@@ -3,6 +3,9 @@ package org.assemblyengine.studio.workspace;
 import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Moving the camera brings the preview forward, even when it is behind another pane. Switching to
 /// saved renders reveals the preview without moving keyboard focus to the scene.

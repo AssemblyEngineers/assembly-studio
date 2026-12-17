@@ -92,6 +92,11 @@ import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.kit.SegmentedChoice;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockActions;
+import org.assemblyengine.studio.workspace.dock.LayoutStore;
+import org.assemblyengine.studio.workspace.dock.PaneLayout;
+import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -650,8 +655,7 @@ class StudioDeskTest {
       var op =
           new OperationFollowThrough.Operation(
               true, "example", List.of(), List.of("r-000000000001"), Path.of("/bin/ae"), site);
-      owner
-          .dockHost()
+      ((DeskHooks) owner.dockHost())
           .operationChanged(
               new OperationFollowThrough.State(
                   op,

@@ -55,6 +55,13 @@ import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.dock.DockArea;
+import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.dock.PaneRegistry;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.editor.FindingFix;
+import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -503,7 +510,7 @@ class FindingFixPresenterTest {
     var delivery = new LinkedBlockingQueue<Runnable>();
     var filterBounds =
         onEdt(() -> {
-          view.editorPanel().diagnosticDeliveryForTest(delivery::add);
+          EditorTestHooks.diagnosticDelivery(view.editorPanel(), delivery::add);
           return compactFindings();
         });
     SwingUtilities.invokeAndWait(() -> beginHandoff(FindingFixPresenter.APPLY));
@@ -517,7 +524,7 @@ class FindingFixPresenterTest {
     });
     ReviewScreenshotTest.shoot("fix-review-applying-960x640", Theme.DARK, view, COMPACT);
     SwingUtilities.invokeAndWait(() -> {
-      view.editorPanel().diagnosticDeliveryForTest(SwingUtilities::invokeLater);
+      EditorTestHooks.diagnosticDelivery(view.editorPanel(), SwingUtilities::invokeLater);
       mount.run();
     });
     awaitState(

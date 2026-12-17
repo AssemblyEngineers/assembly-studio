@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.time.Duration;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.workspace.site.SaveClock;
 
 /// Save feedback time that moves only when the test moves it.
 final class ManualSaveClock implements SaveClock {

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
 
 /// What one review decision acts on, fixed when the builder presses Keep or Undo: the comparison on
 /// screen, the saved bytes of the files it shows and the editor's revision of those files.

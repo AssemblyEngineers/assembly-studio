@@ -18,6 +18,7 @@ import org.assemblyengine.studio.serve.ColumnProbeClient;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Query;
 import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// Reads the ground of a newly created, trusted site using its already selected engine.
 @FunctionalInterface

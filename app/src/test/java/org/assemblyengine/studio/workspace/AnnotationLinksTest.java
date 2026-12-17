@@ -22,6 +22,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.workspace.ElementInspector.MemberSelection;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 
 /// A new note is placed on the selected element, with the part the Inspector shows only when the

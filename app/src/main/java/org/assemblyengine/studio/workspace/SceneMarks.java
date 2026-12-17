@@ -19,6 +19,7 @@ import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 
 /// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
 /// in Plans, the findings the list shows, a click on a finding's marker and the camera.

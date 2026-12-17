@@ -29,6 +29,9 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.TrustDialog;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Owns the workspace's site trust decision and starts its language service.
 ///
@@ -319,7 +322,7 @@ final class LanguageStartup {
                   : new WorkspaceEngine.Problem(
                       "Studio couldn’t save the trust choice for " + site.getFileName() + ".",
                       "Your choice still applies in this window.",
-                      LanguageConnectionPanel.failureDetails(failure),
+                      WorkspaceEngine.failureDetails(failure),
                       "language.retry-preferences",
                       "Retry");
           changed();
@@ -375,7 +378,7 @@ final class LanguageStartup {
     return new WorkspaceEngine.Problem(
         problem.headline(),
         problem.reason(),
-        LanguageConnectionPanel.failureDetails(failure),
+        WorkspaceEngine.failureDetails(failure),
         problem.actionId(),
         problem.actionLabel());
   }
@@ -630,7 +633,7 @@ final class LanguageStartup {
     return new WorkspaceEngine.Problem(
         "Studio couldn’t remember the selected world snapshot or block list.",
         "Your selection still applies in this window.",
-        LanguageConnectionPanel.failureDetails(failure),
+        WorkspaceEngine.failureDetails(failure),
         retryable ? "language.retry-preferences" : null,
         retryable ? "Retry" : null);
   }
@@ -808,7 +811,7 @@ final class LanguageStartup {
                 ? "Studio couldn’t show the fetched world snapshot."
                 : LanguageConnectionPanel.describe(failure),
             "The fetched files are saved. Choose one to use it.",
-            LanguageConnectionPanel.failureDetails(failure),
+            WorkspaceEngine.failureDetails(failure),
             action,
             Actions.get(action).name());
     changed();
@@ -883,7 +886,7 @@ final class LanguageStartup {
         new WorkspaceEngine.Problem(
             "Studio couldn’t look for saved world files in " + site.getFileName() + ".",
             null,
-            LanguageConnectionPanel.failureDetails(failure),
+            WorkspaceEngine.failureDetails(failure),
             "language.retry-saved-files",
             "Retry");
     changed();
@@ -925,7 +928,7 @@ final class LanguageStartup {
                       ? "Studio couldn’t choose saved files for design checks."
                       : LanguageConnectionPanel.describe(failure),
                   null,
-                  LanguageConnectionPanel.failureDetails(failure),
+                  WorkspaceEngine.failureDetails(failure),
                   switch (input) {
                     case "snapshot" -> "engine.change-snapshot";
                     case "registry" -> "engine.change-block-list";

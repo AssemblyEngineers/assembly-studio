@@ -15,6 +15,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.dock.DockArea;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceNavigationTest {
