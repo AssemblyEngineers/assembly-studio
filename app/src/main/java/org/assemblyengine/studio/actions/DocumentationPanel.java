@@ -134,7 +134,7 @@ final class DocumentationPanel {
         revealLinks();
         path.selectAll();
         path.requestFocusInWindow();
-        status.setText("Could not copy the link. The exact link is selected below.");
+        status.setText("Studio couldn’t copy the link. The exact link is selected below.");
         showDetails(error);
       }
     }
@@ -171,7 +171,7 @@ final class DocumentationPanel {
 
     private void showBrowserFailure(JButton copy, Throwable problem) {
       revealLinks();
-      status.setText("Could not open the browser.");
+      status.setText("Studio couldn’t open the browser.");
       copy.requestFocusInWindow();
       showDetails(problem);
     }

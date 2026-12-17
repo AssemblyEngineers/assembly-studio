@@ -32,6 +32,33 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ButtonsTest {
+  @Test
+  void aBlockedButtonStaysFocusableDoesNothingAndSaysWhy() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.primary("Fetch");
+      var actions = new AtomicInteger();
+      button.addActionListener(event -> actions.incrementAndGet());
+
+      Buttons.block(button, "Choose a server first.");
+      button.doClick();
+
+      assertEquals(0, actions.get());
+      assertTrue(button.isEnabled() && button.isFocusable());
+      assertTrue(Buttons.isBlocked(button));
+      assertEquals(
+          "Choose a server first.", button.getAccessibleContext().getAccessibleDescription());
+      assertEquals("Choose a server first.", button.getToolTipText());
+
+      Buttons.block(button, null);
+      button.doClick();
+
+      assertEquals(1, actions.get());
+      assertFalse(Buttons.isBlocked(button));
+      assertEquals(null, button.getAccessibleContext().getAccessibleDescription());
+    });
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void losingFocusDisarmsBeforeTheUiReleasesAndAllowsAFreshGesture(boolean toggle)

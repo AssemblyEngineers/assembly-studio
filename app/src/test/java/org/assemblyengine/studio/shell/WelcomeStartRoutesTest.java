@@ -281,6 +281,25 @@ final class WelcomeStartRoutesTest {
   }
 
   @Test
+  void theSampleKeepsItsPlaceWhenTheServerReasonAppearsBesideRecentSites() throws Exception {
+    var actions = new WelcomePanelTest.Recording().withSample();
+    var panel = panel(List.of(new RecentSite(site("only"), OPENED, false)), actions, Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.setSize(960, 640);
+      layout(panel);
+      layout(panel);
+      var before = bounds(button(panel, SAMPLE), panel);
+
+      actions.serverReason = "Choose an engine before fetching a region from a server.";
+      panel.refreshActions(true);
+      layout(panel);
+      layout(panel);
+
+      assertEquals(before, bounds(button(panel, SAMPLE), panel));
+    });
+  }
+
+  @Test
   void captureTheStartRoutesAtTheMinimumWindowInEveryTheme() throws Exception {
     var images = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(images);

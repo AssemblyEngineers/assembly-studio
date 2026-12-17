@@ -133,7 +133,9 @@ class StartFromServerActionsTest {
       actions.startUnavailable = "Choose an engine before fetching a region from a server.";
       panel.refreshActions(true);
       var without = find(panel, "startFromServer");
-      assertTrue(!without.isEnabled(), "a window without an engine has no live server button");
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked((javax.swing.AbstractButton) without),
+          "a window without an engine has no live server button");
       assertEquals(actions.startUnavailable, without.getToolTipText());
     });
   }

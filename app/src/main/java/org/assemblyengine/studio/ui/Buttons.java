@@ -4,12 +4,14 @@ import static org.assemblyengine.studio.theme.StudioTheme.px;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
+import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -62,6 +64,8 @@ public final class Buttons {
   }
 
   private static final String ROLE = "studio.button.role";
+  private static final String BLOCKED = "studio.button.blocked";
+  private static final float BLOCKED_ALPHA = 0.5f;
 
   private Buttons() {}
 
@@ -278,6 +282,25 @@ public final class Buttons {
     ButtonGesture.disarm(button);
   }
 
+  /// Blocks a button for a reason, or unblocks it when `reason` is null or blank.
+  ///
+  /// A blocked button stays focusable, so a keyboard user reaches it and hears why. It does not act
+  /// on a click, Space or Enter, it looks blocked, and it carries the reason as its tooltip and
+  /// accessible description. Use it in place of `setEnabled(false)` wherever a reason exists; a
+  /// button with no reason to give can still be disabled. Only for a button made by this class.
+  public static void block(JButton button, String reason) {
+    boolean blocked = reason != null && !reason.isBlank();
+    button.putClientProperty(BLOCKED, blocked ? reason : null);
+    button.setToolTipText(blocked ? reason : null);
+    button.getAccessibleContext().setAccessibleDescription(blocked ? reason : null);
+    button.repaint();
+  }
+
+  /// Whether a button is blocked by [#block].
+  public static boolean isBlocked(AbstractButton button) {
+    return button.getClientProperty(BLOCKED) != null;
+  }
+
   /// The role a button was built with.
   ///
   /// A button from outside this class, such as a dock's own tab buttons, is quiet when styled as a
@@ -340,6 +363,42 @@ public final class Buttons {
     protected void processFocusEvent(FocusEvent event) {
       gesture.beforeFocusEvent(this, event);
       super.processFocusEvent(event);
+    }
+
+    /// A blocked button does nothing, whatever way it was pressed.
+    @Override
+    protected void fireActionPerformed(ActionEvent event) {
+      if (!isBlocked(this)) super.fireActionPerformed(event);
+    }
+
+    /// A blocked button is drawn faded, with its focus ring at full strength.
+    @Override
+    public void paint(Graphics graphics) {
+      if (!isBlocked(this)) {
+        super.paint(graphics);
+        return;
+      }
+      var faded = (Graphics2D) graphics.create();
+      try {
+        faded.setComposite(AlphaComposite.SrcOver.derive(BLOCKED_ALPHA));
+        super.paint(faded);
+      } finally {
+        faded.dispose();
+      }
+      if (isFocusOwner()) {
+        var ring = (Graphics2D) graphics.create();
+        try {
+          ring.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+          int stroke = px("stroke-focus");
+          int arc = px("radius-lg") * 2;
+          ring.setStroke(new BasicStroke(stroke));
+          ring.setColor(StudioTheme.color("focus-ring"));
+          ring.drawRoundRect(
+              stroke, stroke, getWidth() - 2 * stroke, getHeight() - 2 * stroke, arc, arc);
+        } finally {
+          ring.dispose();
+        }
+      }
     }
   }
 

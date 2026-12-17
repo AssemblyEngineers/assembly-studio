@@ -237,7 +237,9 @@ final class WelcomeActionsTest {
           new Screens(ROOT, preferences)
           .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
       panel.set(actions.createPanel());
-      assertFalse(button(panel.get(), "startFromServer").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "startFromServer")));
       assertEquals("Looking for the engine…", actions.unavailableReason(SERVER));
       actions.onAvailabilityChanged(() -> {
         if (actions.unavailableReason(SERVER) == null) found.complete(null);

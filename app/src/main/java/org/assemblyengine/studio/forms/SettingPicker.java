@@ -136,7 +136,7 @@ final class SettingPicker extends StudioPanel {
                 filter.run();
               }
             });
-    Runnable accept = () -> acceptSelected(choose);
+    Runnable accept = () -> acceptSelected(choose, false);
     for (var component : List.<JComponent>of(search, list)) {
       bind(component, "ENTER", accept);
       bind(component, "ESCAPE", close);
@@ -144,7 +144,7 @@ final class SettingPicker extends StudioPanel {
     bind(search, "DOWN", () -> move(1));
     bind(search, "UP", () -> move(-1));
     bind(dismiss, "ESCAPE", close);
-    list.addMouseListener(clickToChoose(accept));
+    list.addMouseListener(clickToChoose(() -> acceptSelected(choose, true)));
   }
 
   private MouseAdapter clickToChoose(Runnable accept) {
@@ -162,7 +162,8 @@ final class SettingPicker extends StudioPanel {
     };
   }
 
-  private void acceptSelected(Consumer<SettingChoice> choose) {
+  /// `clicked` words the confirmation for how the person chose: they press the same way again.
+  private void acceptSelected(Consumer<SettingChoice> choose, boolean clicked) {
     var member = list.getSelectedValue();
     if (member == null) return;
     var now = outcomeOf.apply(member);
@@ -172,7 +173,7 @@ final class SettingPicker extends StudioPanel {
       outcomeLine.setText(
           "This setting changed while the list was open. "
               + now.description()
-              + " Press Enter again to choose it.");
+              + (clicked ? " Click it again to choose it." : " Press Enter again to choose it."));
       shown = now;
       return;
     }

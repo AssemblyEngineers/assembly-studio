@@ -199,6 +199,10 @@ public final class SettingsDialog {
     var availability = Availability.of(context, id);
     button.setVisible(offered && !(availability instanceof Availability.Hidden));
     String reason = availability.reason();
+    if (button instanceof javax.swing.JButton push) {
+      Buttons.block(push, reason);
+      return;
+    }
     button.setEnabled(reason == null);
     button.setToolTipText(reason);
     button.getAccessibleContext().setAccessibleDescription(reason);

@@ -60,7 +60,7 @@ class AvailabilityTest {
 
     SettingsDialog.setAvailability(new Window(false, BLOCKED), agent, button);
     assertTrue(button.isVisible(), "a local window offers it again");
-    assertFalse(button.isEnabled());
+    assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked((javax.swing.AbstractButton) button));
     assertEquals(BLOCKED, button.getAccessibleContext().getAccessibleDescription());
   }
 

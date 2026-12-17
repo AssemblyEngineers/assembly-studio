@@ -282,7 +282,7 @@ final class HelpDialogsTest {
     assertTrue(browserStarted.await(2, TimeUnit.SECONDS));
     assertTrue(pendingState.get(), "the initiating button stays disabled while opening");
     finishBrowser.countDown();
-    awaitStatus(status, "Could not open the browser");
+    awaitStatus(status, "Studio couldn’t open the browser");
     assertTrue(open.isEnabled());
   }
 

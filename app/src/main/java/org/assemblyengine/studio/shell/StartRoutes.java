@@ -152,8 +152,11 @@ final class StartRoutes extends StudioPanel {
   private void arrangeBesideRecents(RouteLine sampleLine) {
     server.setIcon(null);
     append(Ui.row(SPACE_8, openSite, server, plan));
-    append(reasonBesideButtons);
-    if (sampleLine == null) return;
+    // The reason goes last: text that comes and goes above the sample card would move it.
+    if (sampleLine == null) {
+      append(reasonBesideButtons);
+      return;
+    }
     var card = card(SPACE_12);
     card.setBorder(
         BorderFactory.createCompoundBorder(
@@ -162,6 +165,7 @@ final class StartRoutes extends StudioPanel {
     card.add(sampleLine);
     append(Box.createVerticalStrut(SPACE_12));
     append(card);
+    append(reasonBesideButtons);
   }
 
   private static JPanel card(int padding) {
