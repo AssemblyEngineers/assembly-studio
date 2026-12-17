@@ -193,6 +193,27 @@ class StudioDeskLayoutTest {
     });
   }
 
+  /// A narrow window keeps the Inspector in the task slot. The button must still show the choice
+  /// and take it back, or a held Inspector would offer no way out beside it.
+  @Test
+  void aPinWaitingForAWiderWindowCanBeTakenBackFromItsButton() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
+    SwingUtilities.invokeAndWait(() -> {
+      resize(owner, 960, 640);
+      owner.run("view.inspector");
+      pressEnter(pinButton("Pin", "Pin Inspector on the right"));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(owner.inspectorPinned(), "there is no room on the right");
+      assertTrue(owner.isActionSelected("view.pin-inspector"));
+      pressEnter(pinButton("Unpin", "Unpin Inspector"));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(owner.isActionSelected("view.pin-inspector"));
+      pinButton("Pin", "Pin Inspector on the right");
+    });
+  }
+
   @Test
   void theFollowToggleShowsOnlyWhilePinnedAndShowsTheStateTheMenuChecks() throws Exception {
     SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));

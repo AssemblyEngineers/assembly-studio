@@ -118,6 +118,13 @@ final class WorkspaceLayout {
     return inspectorPin;
   }
 
+  /// Whether the pin control reads as on: the builder's choice, or where the width put the pane when
+  /// they made none. The control follows the choice so that a pin waiting for a wider window can
+  /// still be taken back.
+  boolean pinOn() {
+    return inspectorPin != null ? inspectorPin : inspectorPinned();
+  }
+
   /// Hears each pin choice the builder makes, and one restored for this site.
   void onPinChoice(java.util.function.Consumer<Boolean> listener) {
     pinChosen = listener;

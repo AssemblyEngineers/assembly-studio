@@ -8,6 +8,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleRole;
 import javax.swing.JPanel;
@@ -76,6 +77,9 @@ final class StudioKit {
     }
   }
 
+  /// What a button says when its next press depends on a choice.
+  record Words(String label, String help) {}
+
   /// A button for one action, kept current by the desk that holds it.
   ///
   /// The desk asks every button under it again whenever the site reports a change and whenever its
@@ -87,6 +91,8 @@ final class StudioKit {
   /// action is [Availability.Hidden] here. The button shows only when both agree, so a surface
   /// cannot show an action that has no use in this site.
   static final class Command extends Buttons.WorkspaceButton {
+    private Supplier<Words> words;
+
     private final String id;
     private final ActionContext owner;
     private String hint;
@@ -95,12 +101,18 @@ final class StudioKit {
     private Availability availability = Availability.READY;
     private Prose explanation;
     private boolean toggle;
-    private java.util.function.BooleanSupplier relevant = () -> true;
+    private BooleanSupplier relevant = () -> true;
 
     /// Shows this button only while `relevant` holds, asked each time the commands refresh. The
     /// action itself stays in the menu and palette, which say why it cannot run.
-    void shownWhen(java.util.function.BooleanSupplier relevant) {
+    void shownWhen(BooleanSupplier relevant) {
       this.relevant = relevant;
+      refresh();
+    }
+
+    /// Names this button for what its next press does, asked each time the commands refresh.
+    void words(Supplier<Words> words) {
+      this.words = words;
       refresh();
     }
 
@@ -152,6 +164,12 @@ final class StudioKit {
     String refresh() {
       availability = Availability.of(owner, id);
       if (toggle) setSelected(owner.isActionSelected(id));
+      if (words != null) {
+        var now = words.get();
+        setText(now.label());
+        getAccessibleContext().setAccessibleName(now.label());
+        hint = now.help();
+      }
       super.setVisible(
           offered && relevant.getAsBoolean() && !(availability instanceof Availability.Hidden));
       var reason = availability.reason();

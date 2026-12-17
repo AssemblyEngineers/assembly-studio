@@ -467,7 +467,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         case "site" -> actions.add(command(owner, "file.new-design", "New file", "design-file"));
         case "inspector" -> {
           actions.add(inspectorFollowButton());
-          addDockedControl(actions, dockedControls, inspectorPinButton(pane));
+          addDockedControl(actions, dockedControls, inspectorPinButton());
         }
         case "annotations" ->
             actions.add(command(owner, "annotations.add-by-click", "Pin note", "annotation"));
@@ -545,10 +545,12 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     return control;
   }
 
-  private Command inspectorPinButton(PaneSpec pane) {
-    boolean pinned = pane.region() == PaneRegion.RIGHT;
-    var control = command(owner, "view.pin-inspector", pinned ? "Unpin" : "Pin", "snap");
-    control.describe(pinned ? "Unpin Inspector" : "Pin Inspector on the right");
+  private Command inspectorPinButton() {
+    var control = command(owner, "view.pin-inspector", "Pin", "snap");
+    control.words(() ->
+        owner.inspectorPinOn()
+            ? new StudioKit.Words("Unpin", "Unpin Inspector")
+            : new StudioKit.Words("Pin", "Pin Inspector on the right"));
     return control;
   }
 

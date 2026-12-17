@@ -1542,7 +1542,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           dock != null && dock.sidebarSelected(id);
       case "app.reopen-sites" -> preferences == null || preferences.reopenSitesAtStartup();
       case "view.soft-wrap-source" -> editor.softWrap();
-      case "view.pin-inspector" -> inspectorPinned();
+      case "view.pin-inspector" -> inspectorPinOn();
       case "view.inspector-follow" -> inspector.following();
       case "scene.toggle-world" ->
           localScene != null && localScene.hasScene() && localScene.worldShown();
@@ -1647,6 +1647,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.reveal(element);
   }
 
+  /// Choosing a row browses the design, so the preview keeps its view. Go to asks to see the place,
+  /// and leaves a view that cannot show it.
   private void selectTreeElement(LanguageServer.Element element) {
     var location = ElementLocation.from(element, site.designFiles()).orElse(null);
     if (location == null) {
@@ -1655,8 +1657,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     rememberedSelection.supersede();
     if (preview.isPlanShowing()) clearInspectedPlan();
-    if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
-      view3d.setMode(ViewMode.SCENE);
     // This choice owns the source read, so publish it before the editor captures its origin.
     selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
     editor.reveal(element, location);
@@ -4343,7 +4343,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             savedDetail.displayedPlan() != null
                 ? null
                 : "Select a plan in the Plan tab to view its material counts.");
-    commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinned()));
+    commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinOn()));
     commands.bind(
         EditorPanel.DISMISS_MOVE_NOTICE,
         editor::dismissMoveNotice,
@@ -5052,6 +5052,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   boolean inspectorPinned() {
     return workspaceLayout != null && workspaceLayout.inspectorPinned();
+  }
+
+  /// Whether the pin control, its menu check mark and its command read as on.
+  boolean inspectorPinOn() {
+    return workspaceLayout != null && workspaceLayout.pinOn();
   }
 
   void pinInspector(boolean pinned) {
