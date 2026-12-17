@@ -58,7 +58,6 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -562,6 +561,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SolveAvailability solveAvailability,
       SolveCommands solve,
       SolveOptions solveOptions,
+      SnapshotChoice snapshots,
       ServerCommands servers) {}
 
   /// Built before the toolbar, which asks about these commands as it is made.
@@ -593,6 +593,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             siteActions,
             id -> MenuBars.dispatch(this, id),
             findingFixes::commandStarted);
+    var snapshots =
+        new SnapshotChoice(
+            lsp,
+            startup,
+            engineIssues,
+            savedArtifacts,
+            inputs,
+            new ToolbarSnapshotChip(),
+            problems,
+            this,
+            this::snapshotSettled);
     var serverChoice =
         new SiteServerChoice(
             memory,
@@ -609,7 +620,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
-    return new SiteCommands(solveAvailability, solve, solveOptions, servers);
+    return new SiteCommands(solveAvailability, solve, solveOptions, snapshots, servers);
+  }
+
+  /// The toolbar's world snapshot chip. The toolbar is built after the commands are bound.
+  private final class ToolbarSnapshotChip implements SnapshotChoice.Chip {
+    @Override
+    public void show(String selector, StoredInputs.Stored file, boolean hasSaved, boolean loading) {
+      toolbar.snapshot(selector, file, hasSaved, loading);
+    }
+
+    @Override
+    public void offer(
+        List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+      toolbar.showSnapshots(files, selector, use);
+    }
   }
 
   /// What the window updates as a solve chooses its target.
@@ -2549,10 +2574,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return inputs.usesSnapshot(digest);
   }
 
-  private String acceptedSnapshotSelector() {
-    return engineIssues.acceptedSnapshotSelector();
-  }
-
   /// Use the same date and source label in review as in the receipt list.
   String receiptDate(String receipt, Instant modified) {
     return savedArtifacts.date(receipt, modified);
@@ -2609,59 +2630,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : unavailableReason("server.apply");
   }
 
-  private StoredInputs.Stored toolbarSnapshot(String selector) {
-    return CommandFlowFacts.acceptedSnapshot(savedArtifacts.facts().snapshots(), selector);
-  }
-
-  /// While the engine starts the chip keeps the snapshot chosen for this site, which the engine
-  /// selects again once it is ready, so the choice never reads as lost.
   private void updateToolbarSnapshot() {
-    var selector = acceptedSnapshotSelector();
-    // A restarted engine that refused the chosen file uses none, and the chip still names the
-    // choice beside the message that says so.
-    var used = inputs.selectors().snapshot();
-    var shown =
-        selector != null
-            ? selector
-            : used != null
-                ? used
-                : lsp.chosenContext()
-                    .map(value -> ServerStatus.selector(value.snapshot()))
-                    .orElse(null);
-    boolean loading =
-        shown == null
-            && (lsp.state() == LanguageServer.State.RELOADING
-                || startup != null && startup.choosingSnapshot());
-    toolbar.snapshot(
-        shown, toolbarSnapshot(shown), !savedArtifacts.facts().snapshots().isEmpty(), loading);
+    siteCommands.snapshots().show();
     showPlanSnapshot();
   }
 
   /// Uses a snapshot the user picked from the toolbar.
   void chooseSnapshot(StoredInputs.Stored file) {
-    if (!(lsp instanceof LanguageServerSession session)) return;
-    var request = engineIssues.beginSnapshot(file);
-    if (request == null) return;
-    var snapshot = LanguageContext.Change.select(request.file().digest());
-    var registry = LanguageContext.Change.KEEP;
-    // Through the startup, which remembers the choice for the site, also when the file is the one
-    // already in use.
-    CompletableFuture<LanguageContext> answer;
-    try {
-      answer =
-          startup == null
-              ? session.setContext(snapshot, registry)
-              : startup.choose(snapshot, registry);
-    } catch (RuntimeException failure) {
-      answer = CompletableFuture.failedFuture(failure);
-    }
-    answer.whenComplete((accepted, failure) ->
-        SwingUtilities.invokeLater(() -> finishSnapshotSelection(request, failure)));
+    siteCommands.snapshots().choose(file);
   }
 
-  private void finishSnapshotSelection(
-      WorkspaceEngineIssues.SnapshotRequest request, Throwable failure) {
-    if (disposed || !engineIssues.finishSnapshot(request, failure)) return;
+  /// The engine has answered a snapshot chosen in the toolbar.
+  private void snapshotSettled() {
     fillStatus();
     refreshCommandAvailability();
   }
@@ -4018,17 +3998,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     bindDemoState("demo.paused", LanguageServer.State.PAUSED);
     bindDemoState("demo.reloading", LanguageServer.State.RELOADING);
     bindDemoState("demo.stopped", LanguageServer.State.STOPPED);
-    commands.bind(
-        "site.snapshots",
-        this::showSnapshots,
-        () ->
-            savedArtifacts.facts().snapshots().isEmpty() && acceptedSnapshotSelector() == null
-                ? "Fetch a world snapshot first."
-                : null);
-    commands.bind(
-        "site.snapshot-details",
-        this::showSnapshotDetails,
-        () -> acceptedSnapshotSelector() == null ? "No world snapshot selected." : null);
+    siteCommands.snapshots().bind(commands);
   }
 
   private void bindDemoState(String id, LanguageServer.State state) {
@@ -4039,35 +4009,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             recording != null && recording.diagnostic()
                 ? null
                 : "Recorded engine states are available in the diagnostic demo.");
-  }
-
-  private void showSnapshots() {
-    var selector = acceptedSnapshotSelector();
-    toolbar.showSnapshots(
-        StoredInputs.choices(
-            savedArtifacts.facts().snapshots(),
-            SiteArtifacts.digest(selector),
-            startup == null ? null : startup.rememberedSnapshot()),
-        selector,
-        this::chooseSnapshot);
-  }
-
-  private void showSnapshotDetails() {
-    var selector = acceptedSnapshotSelector();
-    if (selector == null) return;
-    var file = toolbarSnapshot(selector);
-    boolean canChange = file == null && unavailableReason("engine.change-snapshot") == null;
-    problems.details(
-        "World snapshot details",
-        file == null
-            ? "The selected world snapshot’s file is unavailable."
-            : ArtifactDate.fileTime(file.modified())
-                + " · "
-                + (file.kind().equals("manifest") ? "Whole site" : "Tile"),
-        selector,
-        "engine.change-snapshot",
-        Actions.get("engine.change-snapshot").name(),
-        canChange ? () -> run("engine.change-snapshot") : null);
   }
 
   private void bindPlans() {
@@ -4571,6 +4512,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
+            built(siteCommands, () -> siteCommands.snapshots().close()),
             () -> {
               if (startup != null) startup.close();
             },
