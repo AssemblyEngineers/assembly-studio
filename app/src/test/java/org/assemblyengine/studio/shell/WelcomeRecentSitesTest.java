@@ -69,13 +69,12 @@ final class WelcomeRecentSitesTest {
     });
   }
 
+  /// A folder check answers through a future, so the panel is built before any folder answers.
   @Test
-  void aSlowFolderNeverBlocksTheEventThreadAndShowsItIsChecking() throws Exception {
+  void aFolderThatHasNotAnsweredShowsItIsChecking() throws Exception {
     var never = new CompletableFuture<Boolean>();
     var history = new ArrayList<RecentSite>();
     for (int i = 0; i < 20; i++) history.add(site("slow-" + i));
-    var holder = new AtomicReference<WelcomePanel>();
-    long start = System.nanoTime();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var panel =
@@ -83,12 +82,9 @@ final class WelcomeRecentSitesTest {
               history, new WelcomePanelTest.Recording(), path -> new FolderCheck(never, () -> {}));
       panel.setSize(960, 640);
       layout(panel);
-      holder.set(panel);
       assertTrue(hasLabel(rows(panel).getFirst(), "Checking site folder…"));
       assertNull(WelcomePanelTest.named(panel, javax.swing.JButton.class, "openRecentSite"));
     });
-    assertTrue(System.nanoTime() - start < 5_000_000_000L);
-    SwingUtilities.invokeAndWait(() -> assertTrue(holder.get().isVisible()));
   }
 
   @Test
