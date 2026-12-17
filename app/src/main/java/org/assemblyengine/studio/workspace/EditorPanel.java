@@ -3766,9 +3766,19 @@ final class EditorPanel extends ToolWindow {
   }
 
   boolean nextTab() {
+    return stepTab(1);
+  }
+
+  boolean previousTab() {
+    return stepTab(-1);
+  }
+
+  /// Selects the neighbouring file, wrapping at the ends. A step out of a comparison that covers
+  /// the files only leaves it.
+  private boolean stepTab(int step) {
     if (!canNextTab()) return false;
     if (comparison.leaveBeforeNextTab(tabs.getTabCount())) return true;
-    tabs.setSelectedIndex((tabs.getSelectedIndex() + 1) % tabs.getTabCount());
+    tabs.setSelectedIndex(Math.floorMod(tabs.getSelectedIndex() + step, tabs.getTabCount()));
     return true;
   }
 

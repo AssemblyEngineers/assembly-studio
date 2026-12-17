@@ -55,6 +55,7 @@ public final class Actions {
     addLocal("file.keep-my-version", "Keep my version");
     addKeyedLocal("file.close-tab", "Close tab", "meta W", "ctrl W");
     addKeyedLocal("file.next-tab", "Next tab", "ctrl TAB", "ctrl TAB");
+    addKeyedLocal("file.previous-tab", "Previous tab", "ctrl shift TAB", "ctrl shift TAB");
     addKeyedLocal(
         "file.move-tab-left", "Move tab left", "ctrl shift PAGE_UP", "ctrl shift PAGE_UP");
     addKeyedLocal(

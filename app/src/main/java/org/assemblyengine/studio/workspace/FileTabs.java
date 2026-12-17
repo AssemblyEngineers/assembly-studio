@@ -44,17 +44,20 @@ final class FileTabs extends JTabbedPane {
   }
 
   /// Where a press that began on this strip stands.
+  ///
+  /// A press remembers the tab, not its index. Files can open and close while a button is down, as
+  /// when an agent deletes one, and the press must still act on the file it began on.
   private sealed interface Gesture {
     record Idle() implements Gesture {}
 
-    record PressingClose(TabTitle title, int index) implements Gesture {}
+    record PressingClose(TabTitle title) implements Gesture {}
 
-    record PressingMiddle(int index) implements Gesture {}
+    record PressingMiddle(Component title) implements Gesture {}
 
     /// A press on a tab that has not moved far enough to be a drag.
-    record PressingBody(int index, Point origin) implements Gesture {}
+    record PressingBody(Component title, Point origin) implements Gesture {}
 
-    record Dragging(TabDrag drag, int index) implements Gesture {}
+    record Dragging(TabDrag drag) implements Gesture {}
 
     /// A drag that Escape ended. The rest of the press does nothing.
     record Cancelled() implements Gesture {}
@@ -219,21 +222,25 @@ final class FileTabs extends JTabbedPane {
   /// Returns whether the strip consumed the press. A press on a close mark or a middle press must
   /// not reach the selection logic, or closing another file would first make it the active one.
   private boolean press(MouseEvent event) {
-    gesture = new Gesture.Idle();
+    // A second button can go down during a drag. The drag holds Escape, so it must end first.
+    abandonDrag();
     var hit = hit(event.getPoint());
     if (SwingUtilities.isMiddleMouseButton(event) && indexOf(hit) >= 0) {
-      gesture = new Gesture.PressingMiddle(indexOf(hit));
+      gesture = new Gesture.PressingMiddle(getTabComponentAt(indexOf(hit)));
       return true;
     }
     if (!SwingUtilities.isLeftMouseButton(event) || event.isPopupTrigger()) return false;
     switch (hit) {
       case Hit.Close close -> {
         var title = (TabTitle) getTabComponentAt(close.index());
-        gesture = new Gesture.PressingClose(title, close.index());
+        gesture = new Gesture.PressingClose(title);
         light(title, CloseState.PRESSED);
         return true;
       }
-      case Hit.Body body -> gesture = new Gesture.PressingBody(body.index(), event.getPoint());
+      case Hit.Body body -> {
+        unlightClose();
+        gesture = new Gesture.PressingBody(getTabComponentAt(body.index()), event.getPoint());
+      }
       case Hit.Gap gap -> {}
     }
     return false;
@@ -245,21 +252,20 @@ final class FileTabs extends JTabbedPane {
     switch (ended) {
       case Gesture.PressingClose pressing -> {
         unlightClose();
-        if (hit(event.getPoint()) instanceof Hit.Close close && close.index() == pressing.index()) {
-          owner.closeRequested(pressing.index());
+        if (overClose(pressing.title(), event.getPoint())) {
+          owner.closeRequested(indexOfTabComponent(pressing.title()));
         }
         hover(event.getPoint());
         return true;
       }
       case Gesture.PressingMiddle pressing -> {
-        if (indexOf(hit(event.getPoint())) == pressing.index()) {
-          owner.closeRequested(pressing.index());
-        }
+        int index = indexOfTabComponent(pressing.title());
+        if (index >= 0 && indexOf(hit(event.getPoint())) == index) owner.closeRequested(index);
         return true;
       }
       case Gesture.Dragging dragging -> {
         dragging.drag().end();
-        dragging.drag().target().ifPresent(to -> owner.moveRequested(dragging.index(), to));
+        dragging.drag().move().ifPresent(move -> owner.moveRequested(move.from(), move.to()));
         return false;
       }
       default -> {
@@ -273,8 +279,8 @@ final class FileTabs extends JTabbedPane {
       case Gesture.PressingBody pressing -> {
         double moved = pressing.origin().distance(event.getPoint());
         if (moved < UIScale.scale(DRAG_THRESHOLD) || getTabCount() < 2) return false;
-        var started = new TabDrag(this, pressing.index(), event.getPoint(), this::escapeDrag);
-        gesture = new Gesture.Dragging(started, pressing.index());
+        var started = new TabDrag(this, pressing.title(), event.getPoint(), this::escapeDrag);
+        gesture = new Gesture.Dragging(started);
         return true;
       }
       case Gesture.Dragging dragging -> {
@@ -282,8 +288,7 @@ final class FileTabs extends JTabbedPane {
         return true;
       }
       case Gesture.PressingClose pressing -> {
-        boolean over =
-            hit(event.getPoint()) instanceof Hit.Close close && close.index() == pressing.index();
+        boolean over = overClose(pressing.title(), event.getPoint());
         light(pressing.title(), over ? CloseState.PRESSED : CloseState.HOT);
         return true;
       }
@@ -297,6 +302,10 @@ final class FileTabs extends JTabbedPane {
         return false;
       }
     }
+  }
+
+  private boolean overClose(TabTitle title, Point point) {
+    return hit(point) instanceof Hit.Close close && getTabComponentAt(close.index()) == title;
   }
 
   private void escapeDrag() {

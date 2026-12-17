@@ -24,6 +24,10 @@ record EditorCommands(EditorPanel editor, LanguageServer lsp, boolean demo) {
         editor::nextTab,
         () -> editor.canNextTab() ? null : "Open another file first.");
     commands.bind(
+        "file.previous-tab",
+        editor::previousTab,
+        () -> editor.canNextTab() ? null : "Open another file first.");
+    commands.bind(
         "edit.undo",
         editor::undoCurrent,
         () -> editor.canUndoCurrent() ? null : "No edit is available to undo.");

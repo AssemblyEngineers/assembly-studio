@@ -15,6 +15,7 @@ import java.awt.Point;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
@@ -35,6 +37,8 @@ import org.assemblyengine.studio.workspace.FileTabs.Hit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// The file strip as a person uses it: pressing, dragging and releasing on the tabs, and the close
 /// prompt that follows. Events go to the strip itself, as AWT delivers them, and each test checks
@@ -47,6 +51,7 @@ class FileTabsTest {
 
   @TempDir Path root;
 
+  private Theme theme = Theme.DARK;
   private boolean shown;
   private EditorPanel panel;
   private FileTabs tabs;
@@ -397,6 +402,78 @@ class FileTabsTest {
     });
   }
 
+  // ---- tabs that change under the pointer
+
+  @Test
+  void aFileClosedElsewhereDuringAPressDoesNotPassTheCloseToItsNeighbour() throws Exception {
+    open(A, B, C);
+    onEdt(() -> {
+      layout();
+      var mark = closeMark(1);
+      send(MouseEvent.MOUSE_PRESSED, mark, MouseEvent.BUTTON1);
+      panel.removeTab(tab(A));
+      layout();
+      send(MouseEvent.MOUSE_RELEASED, closeMark(1), MouseEvent.BUTTON1);
+      assertEquals(List.of(B, C), files(), "the press was on b, the release was on c");
+      return null;
+    });
+  }
+
+  @Test
+  void aFileClosedElsewhereDuringADragStillMovesTheFileThatWasPickedUp() throws Exception {
+    open(A, B, C);
+    onEdt(() -> {
+      layout();
+      var from = center(named(tabs.getTabComponentAt(1), "tabTitleName"));
+      send(MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_DRAGGED, rightHalf(2), MouseEvent.BUTTON1);
+      panel.removeTab(tab(A));
+      layout();
+      var end = rightHalf(1);
+      send(MouseEvent.MOUSE_DRAGGED, end, MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1);
+      assertEquals(List.of(C, B), files());
+      return null;
+    });
+  }
+
+  @Test
+  void closingTheDraggedFileElsewhereEndsItsDrag() throws Exception {
+    open(A, B, C);
+    onEdt(() -> {
+      layout();
+      var from = center(named(tabs.getTabComponentAt(0), "tabTitleName"));
+      var end = rightHalf(2);
+      send(MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_DRAGGED, end, MouseEvent.BUTTON1);
+      panel.removeTab(tab(A));
+      assertTrue(tabs.dropIndicator().isEmpty());
+      send(MouseEvent.MOUSE_RELEASED, end, MouseEvent.BUTTON1);
+      assertEquals(List.of(B, C), files());
+      return null;
+    });
+  }
+
+  @Test
+  void anotherButtonDuringADragEndsItAndGivesEscapeBack() throws Exception {
+    open(A, B, C);
+    onEdt(() -> {
+      layout();
+      var from = center(named(tabs.getTabComponentAt(0), "tabTitleName"));
+      var end = rightHalf(2);
+      send(MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_DRAGGED, end, MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_PRESSED, end, MouseEvent.BUTTON2);
+      assertTrue(tabs.dropIndicator().isEmpty());
+      var escape =
+          new KeyEvent(
+              tabs, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED);
+      KeyboardFocusManager.getCurrentKeyboardFocusManager().dispatchEvent(escape);
+      assertFalse(escape.isConsumed(), "Escape belongs to the rest of the window again");
+      return null;
+    });
+  }
+
   // ---- keyboard
 
   @Test
@@ -510,6 +587,56 @@ class FileTabsTest {
     }
   }
 
+  @Test
+  void previousAndNextWrapAroundTheShownOrder() throws Exception {
+    open(A, B, C);
+    onEdt(() -> {
+      select(A);
+      assertTrue(panel.previousTab());
+      assertEquals(C, panel.currentFile());
+      assertTrue(panel.nextTab());
+      assertEquals(A, panel.currentFile());
+      return null;
+    });
+  }
+
+  // ---- appearance
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void screenshotsShowTheCloseMarksBadgesAndDropBar(Theme shownTheme) throws Exception {
+    theme = shownTheme;
+    open(Path.of("site.ae"), Path.of("east-bank.ae"), Path.of("grade.ae"));
+    onEdt(() -> {
+      type("\n# draft\n");
+      panel.setSize(640, 200);
+      layout();
+      capture("file-tabs-" + theme.id());
+      var mark = closeMark(1);
+      tabs.dispatchEvent(moveEvent(mark));
+      capture("file-tabs-close-hover-" + theme.id());
+      send(
+          MouseEvent.MOUSE_PRESSED,
+          center(named(tabs.getTabComponentAt(0), "tabTitleName")),
+          MouseEvent.BUTTON1);
+      send(MouseEvent.MOUSE_DRAGGED, rightHalf(1), MouseEvent.BUTTON1);
+      assertTrue(tabs.dropIndicator().isPresent());
+      capture("file-tabs-drag-" + theme.id());
+      return null;
+    });
+  }
+
+  private void capture(String name) throws Exception {
+    var image = new BufferedImage(1280, 400, BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    graphics.scale(2, 2);
+    panel.printAll(graphics);
+    graphics.dispose();
+    var folder = Path.of("build", "screenshots");
+    Files.createDirectories(folder);
+    ImageIO.write(image, "png", folder.resolve(name + ".png").toFile());
+  }
+
   // ---- harness
 
   private void open(Path... files) throws Exception {
@@ -520,7 +647,7 @@ class FileTabsTest {
       Files.writeString(path, SOURCE);
     }
     onEdt(() -> {
-      StudioTheme.install(Theme.DARK);
+      StudioTheme.install(theme);
       var site = DemoSite.openLocal(root);
       panel =
           new EditorPanel(
