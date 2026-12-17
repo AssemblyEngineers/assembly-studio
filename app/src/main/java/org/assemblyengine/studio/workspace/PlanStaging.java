@@ -1,0 +1,105 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.settings.SiteState;
+
+/// Changing the stage limit of the plan on stage: reading that plan, saying why it can't change,
+/// and opening the plan form on its stage options.
+///
+/// The plan is read as the catalog lists it when the request is made. A plan the person then
+/// chooses to reuse, whose files arrive after the window closed, is dropped.
+final class PlanStaging implements AutoCloseable {
+  private final PlanForm form;
+  private final PlanStanding standing;
+  private final ConfirmedPlan confirmed;
+  private final FinishedPlans finished;
+  private final LocalCommandRuns runs;
+  private final Path root;
+  private final ActionContext actions;
+  private final PlanForm.Submitted submitted;
+  private boolean closed;
+
+  /// @param standing the catalog's plans, whose plan on stage this changes
+  /// @param confirmed learns the stage limit the form chose its plan with
+  /// @param finished opens a saved plan the person chose to reuse
+  /// @param runs says whether a command still holds the site
+  /// @param actions says why Change stage limit can't run, and shows what happened
+  /// @param submitted where a run the form starts is reported
+  PlanStaging(
+      PlanForm form,
+      PlanStanding standing,
+      ConfirmedPlan confirmed,
+      FinishedPlans finished,
+      LocalCommandRuns runs,
+      Path root,
+      ActionContext actions,
+      PlanForm.Submitted submitted) {
+    this.form = form;
+    this.standing = standing;
+    this.confirmed = confirmed;
+    this.finished = finished;
+    this.runs = runs;
+    this.root = root;
+    this.actions = actions;
+    this.submitted = submitted;
+  }
+
+  void open() {
+    if (form.raise()) return;
+    var freshness = standing.freshness();
+    var id = freshness.stagingPlan();
+    if (id == null) return;
+    // Staging takes its plan from the catalog, never from an inspection on display.
+    var target = new CommandTarget(root, id, freshness.planVersion(id));
+    if (target.version() == null)
+      target = target.inspected(freshness.plan(id).designInputs().manifestFingerprint());
+    form.readStaged(target, this::show);
+  }
+
+  private void show(CommandForm.Selection selection) {
+    confirmed.observeStage(selection);
+    var options = PlanOptions.from(standing.freshness(), selection);
+    var refusal = refusal(options);
+    if (refusal != null) {
+      actions.status(refusal);
+      return;
+    }
+    var choices = selection.choices();
+    var inputs = options.defaults().inputs();
+    if (!choices.snapshots().ids().contains(inputs.snapshot())
+        || !choices.registries().ids().contains(inputs.registry())) {
+      actions.status("Choose a saved world snapshot and block list before changing staging.");
+      return;
+    }
+    if (form.raise()) return;
+    form.showStaged(
+        choices,
+        panel ->
+            panel.changeStaging(
+                options,
+                settings -> options.match(standing.freshness(), settings),
+                () -> refusal(options),
+                this::openMatchingPlan),
+        submitted);
+  }
+
+  private String refusal(PlanOptions options) {
+    var refusal = actions.unavailableReason(CommandFlow.STAGING);
+    if (refusal != null) return refusal;
+    if (!options.stillAvailable(standing.freshness())) return PlanOptions.CHANGED;
+    return runs.blocked(root)
+        ? "A command is still using this site. Check its result before trying again."
+        : null;
+  }
+
+  private void openMatchingPlan(
+      SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay read) {
+    if (!closed) finished.reused(confirmation, read);
+  }
+
+  @Override
+  public void close() {
+    closed = true;
+  }
+}

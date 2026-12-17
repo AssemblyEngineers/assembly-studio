@@ -25,7 +25,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 ///   changed since the run began.
 /// - After [#close], every late callback is dropped.
 ///
-/// CommandForms owns the defaults read and the lifetime of each dialog.
+/// PlanForm owns the defaults read and the form's window, and FormSlots their lifetimes.
 final class PlanWorkflow {
   sealed interface PlanDecision {
     enum Next implements PlanDecision {
@@ -97,13 +97,16 @@ final class PlanWorkflow {
   private final PlanStanding standing;
   private final SolveCommands solves;
   private final FinishedPlans finishedPlans;
-  private final CommandForms forms;
+  private final PlanForm form;
   private final StatusBar status;
   private final Preparation preparation;
   // Runs are identities. A run this window never saw start has no subject, and says nothing.
   private final Map<LocalCommandRuns.Entry, Subject> started = new WeakHashMap<>();
   private Repeat pending;
   private AfterSolve afterSolve;
+  // The settings of the last run submitted from the form, which Repeat reuses once it succeeded.
+  private PlanGenerationPanel.Settings lastSettings;
+  private LocalCommandRuns.Entry lastPlan;
   private boolean closed;
 
   /// Each part is one thing a request reads or changes on its way to a plan.
@@ -113,7 +116,7 @@ final class PlanWorkflow {
   /// @param standing the saved plans, which a new plan is weighed against
   /// @param solves starts the solve a plan waits for
   /// @param finishedPlans opens the plan a finished run made
-  /// @param forms opens the plan form and reads its defaults
+  /// @param form the plan form, which this opens and whose defaults it reads
   PlanWorkflow(
       LanguageServer language,
       PendingSolves pendingSolves,
@@ -122,7 +125,7 @@ final class PlanWorkflow {
       PlanStanding standing,
       SolveCommands solves,
       FinishedPlans finishedPlans,
-      CommandForms forms,
+      PlanForm form,
       StatusBar status,
       Preparation preparation) {
     this.language = language;
@@ -132,7 +135,7 @@ final class PlanWorkflow {
     this.standing = standing;
     this.solves = solves;
     this.finishedPlans = finishedPlans;
-    this.forms = forms;
+    this.form = form;
     this.status = status;
     this.preparation = preparation;
   }
@@ -155,7 +158,7 @@ final class PlanWorkflow {
 
   void create() {
     pending = null;
-    if (proceed(Request.CREATE, () -> true)) forms.open(CommandForm.PLAN, null);
+    if (proceed(Request.CREATE, () -> true)) form.open(this::submitted);
   }
 
   void repeat() {
@@ -165,11 +168,11 @@ final class PlanWorkflow {
     if (pending != null && pending.subject.equals(subject) && pending.step != Step.READING_DEFAULTS)
       return;
     pending = null;
-    if (!proceed(Request.REPEAT, () -> true) || forms.showOpenPlan()) return;
+    if (!proceed(Request.REPEAT, () -> true) || form.raise()) return;
 
-    var settings = forms.previousPlan();
+    var settings = previousSettings();
     if (settings == null) {
-      forms.open(CommandForm.PLAN, null);
+      form.open(this::submitted);
       status.message("Make a plan here once. Later plans can reuse its settings.");
       return;
     }
@@ -224,7 +227,7 @@ final class PlanWorkflow {
 
   private void readDefaults(Repeat repeat, String reviewReason) {
     repeat.step = Step.READING_DEFAULTS;
-    forms.readRepeatDefaults(defaults -> openRepeat(repeat, defaults, reviewReason));
+    form.readDefaults(defaults -> openRepeat(repeat, defaults, reviewReason));
   }
 
   /// Runs after the engine reports anything: a Repeat waiting for its check goes on, and a request
@@ -264,6 +267,17 @@ final class PlanWorkflow {
     solves.solveForPlan(elements);
   }
 
+  /// Notes a run submitted from the plan form, whichever request opened it.
+  void submitted(PlanGenerationPanel.Settings settings, LocalCommandRuns.Entry run) {
+    lastSettings = settings;
+    lastPlan = run;
+    started(run);
+  }
+
+  private PlanGenerationPanel.Settings previousSettings() {
+    return lastPlan != null && lastPlan.succeeded() ? lastSettings : null;
+  }
+
   /// Notes what a Create plan run started from, the first time this window sees it.
   void started(LocalCommandRuns.Entry run) {
     if (!closed && run.running()) started.putIfAbsent(run, subject());
@@ -290,19 +304,19 @@ final class PlanWorkflow {
 
   private void openRepeat(Repeat repeat, CommandDefaults defaults, String reviewReason) {
     try {
-      if (!(reviewReason == null ? admit(repeat) : proceed(repeat)) || forms.showOpenPlan()) return;
+      if (!(reviewReason == null ? admit(repeat) : proceed(repeat)) || form.raise()) return;
       repeat.step = Step.OPENING_FORM;
-      var form = forms.openPlan(defaults, null);
+      var shown = form.show(defaults, this::submitted);
       if (reviewReason != null) {
         if (proceed(repeat)) status.message(reviewReason);
-        else form.dismiss();
+        else shown.dismiss();
       } else if (!repeat.settings.matches(defaults)) {
         reviewRepeat(
             repeat,
-            form,
+            shown,
             "The world data changed since the last plan, so check it before planning.");
-      } else if (!form.repeat(repeat.settings, () -> admit(repeat))) {
-        reviewRepeat(repeat, form, "Check the plan settings in the form.");
+      } else if (!shown.repeat(repeat.settings, () -> admit(repeat))) {
+        reviewRepeat(repeat, shown, "Check the plan settings in the form.");
       }
     } finally {
       if (pending == repeat) pending = null;

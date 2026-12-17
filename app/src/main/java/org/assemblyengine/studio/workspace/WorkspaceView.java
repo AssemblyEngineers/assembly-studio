@@ -712,12 +712,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The owners of the command forms and of requests to make a plan, which opens its form through
   /// them. Only the window holds them together.
   private record Forms(
-      FormSlots slots, WorldChangeReview review, CommandForms dialogs, PlanWorkflow planning) {
+      FormSlots slots,
+      WorldChangeReview review,
+      CommandForms dialogs,
+      PlanForm plan,
+      PlanWorkflow planning,
+      PlanStaging staging) {
     /// Ends the plan requests before the forms they open, then the reads still to arrive, then the
     /// review, then every form in [CommandForm] order.
     void close() {
       planning.close();
-      dialogs.close();
+      staging.close();
       slots.closeReads();
       review.close();
       slots.close();
@@ -744,16 +749,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             memory,
             inputs,
             localScene,
-            plans.standing(),
-            plans.confirmed(),
-            plans.finished(),
             siteCommands.servers(),
             status,
             slots,
             this,
             this,
-            new FormCommands(),
-            this::planStarted);
+            new FormCommands());
+    var plan =
+        new PlanForm(
+            slots, site.root(), localCommandRuns, engines, this, this, this::commandResultAction);
     var planning =
         new PlanWorkflow(
             lsp,
@@ -763,10 +767,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             plans.standing(),
             siteCommands.solve(),
             plans.finished(),
-            dialogs,
+            plan,
             status,
             new PlanCommandAnswers());
-    return new Forms(slots, review, dialogs, planning);
+    var staging =
+        new PlanStaging(
+            plan,
+            plans.standing(),
+            plans.confirmed(),
+            plans.finished(),
+            localCommandRuns,
+            site.root(),
+            this,
+            planning::submitted);
+    return new Forms(slots, review, dialogs, plan, planning, staging);
   }
 
   /// What an Apply or Roll back review reads from the site and where it reports.
@@ -782,11 +796,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     panel.siteUses(inputs::used);
     panel.onCompleted(runs.verification()::completed);
     panel.attachActions(this, runs.check());
-  }
-
-  /// A submitted Create plan run reaches the plan workflow, which opens its form through the forms.
-  private void planStarted(LocalCommandRuns.Entry run) {
-    forms.planning().started(run);
   }
 
   /// What the window answers the command forms about their targets and availability.
@@ -3148,10 +3157,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void configureLocalCommand(BiConsumer<CommandForm, CommandDefaults> opener) {
     forms.dialogs().localOpener(opener);
+    forms.plan().openerForTest(opener);
   }
 
   void configurePlanPanel(Function<Path, PlanGenerationPanel> factory) {
-    forms.dialogs().planPanelForTest(factory);
+    forms.plan().panelForTest(factory);
   }
 
   CommandTarget commandTarget(CommandForm form, String id) {
@@ -3867,7 +3877,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : "No render can be stopped for the selected plan.");
     var planning = forms.planning();
     commands.bind("plan.again", planning::create, planning::unavailableReason);
-    commands.bind(CommandFlow.STAGING, forms.dialogs()::openStaging, this::stagingReason);
+    commands.bind(CommandFlow.STAGING, forms.staging()::open, this::stagingReason);
     commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",

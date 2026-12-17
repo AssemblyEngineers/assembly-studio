@@ -1,13 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
-import java.nio.file.Path;
 import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.StatusBar;
 
@@ -16,7 +12,7 @@ import org.assemblyengine.studio.ui.StatusBar;
 ///
 /// A form's target is captured when it opens: a later catalog, selection or snapshot refreshes the
 /// form's choices, but never changes what an open Apply, Roll back or Render acts on.
-final class CommandForms implements AutoCloseable {
+final class CommandForms {
   /// What the window answers about its commands, since their targets and availability are its job.
   interface Commands {
     /// The target `id` names for `form` now, or null for no id.
@@ -26,12 +22,6 @@ final class CommandForms implements AutoCloseable {
     void openResult(LocalCommandRuns.Entry run);
   }
 
-  /// Where a submitted Create plan run is reported as it starts. The plan workflow opens its form
-  /// through this class, so it is reached through the window rather than held.
-  interface PlanStarts {
-    void started(LocalCommandRuns.Entry run);
-  }
-
   private final DemoSite site;
   private final StudioPreferences preferences;
   private final LocalCommandRuns runs;
@@ -39,21 +29,13 @@ final class CommandForms implements AutoCloseable {
   private final SiteMemory memory;
   private final SiteInputs inputs;
   private final LocalScene scene;
-  private final PlanStanding standing;
-  private final ConfirmedPlan confirmed;
-  private final FinishedPlans finished;
   private final ServerCommands servers;
   private final StatusBar status;
   private final Component parent;
   private final ActionContext actions;
   private final Commands commands;
-  private final PlanStarts planStarts;
   private final FormSlots slots;
   private BiConsumer<CommandForm, CommandDefaults> localOpener;
-  private Function<Path, PlanGenerationPanel> planPanelForTest;
-  private PlanGenerationPanel.Settings lastSettings;
-  private LocalCommandRuns.Entry lastPlan;
-  private boolean closed;
 
   /// Seven kinds of form read and report to the parts below, and each part is one of them. They
   /// were reached through the window before, so the list is the honest size of what forms touch.
@@ -70,16 +52,12 @@ final class CommandForms implements AutoCloseable {
       SiteMemory memory,
       SiteInputs inputs,
       LocalScene scene,
-      PlanStanding standing,
-      ConfirmedPlan confirmed,
-      FinishedPlans finished,
       ServerCommands servers,
       StatusBar status,
       FormSlots slots,
       Component parent,
       ActionContext actions,
-      Commands commands,
-      PlanStarts planStarts) {
+      Commands commands) {
     this.site = site;
     this.preferences = preferences;
     this.runs = runs;
@@ -87,16 +65,12 @@ final class CommandForms implements AutoCloseable {
     this.memory = memory;
     this.inputs = inputs;
     this.scene = scene;
-    this.standing = standing;
-    this.confirmed = confirmed;
-    this.finished = finished;
     this.servers = servers;
     this.status = status;
     this.slots = slots;
     this.parent = parent;
     this.actions = actions;
     this.commands = commands;
-    this.planStarts = planStarts;
   }
 
   void open(CommandForm form, String id) {
@@ -133,7 +107,6 @@ final class CommandForms implements AutoCloseable {
   }
 
   private LocalCommandPanel openLocal(CommandForm form, CommandForm.Selection selection) {
-    if (form == CommandForm.PLAN) return openPlan(selection.choices(), null);
     var root = site.root();
     var defaults = selection.choices();
     var dialog =
@@ -165,97 +138,6 @@ final class CommandForms implements AutoCloseable {
     return panel;
   }
 
-  PlanGenerationPanel openPlan(CommandDefaults defaults, PlanOptions options) {
-    var root = site.root();
-    var panel =
-        planPanelForTest == null
-            ? new PlanGenerationPanel(root, () -> {})
-            : planPanelForTest.apply(root);
-    LocalCommandPanel.withOwner(panel, runs);
-    LocalCommandPanel.withEngine(panel, engines);
-    if (options != null)
-      panel.changeStaging(
-          options,
-          settings -> options.match(standing.freshness(), settings),
-          () -> stagingRefusal(options),
-          this::openMatchingPlan);
-    LocalCommandPanel.withDefaults(panel, defaults);
-    panel.attachActions(actions);
-    panel.onSubmitted((settings, run) -> {
-      lastSettings = settings;
-      lastPlan = run;
-      planStarts.started(run);
-    });
-    panel.bindResultAction(commands::openResult);
-    if (planPanelForTest == null)
-      slots.track(
-          CommandForm.PLAN,
-          FormSlots.Shown.of(
-              LocalCommandPanel.showDialog(
-                  parent, options == null ? "Create plan" : "Change stage limit", panel)),
-          () -> {});
-    return panel;
-  }
-
-  /// A plan the person chose to reuse for the same inputs. One its files arrive for after the
-  /// window closed is dropped.
-  private void openMatchingPlan(
-      SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay read) {
-    if (!closed) finished.reused(confirmation, read);
-  }
-
-  void openStaging() {
-    if (showOpenPlan()) return;
-    var freshness = standing.freshness();
-    var id = freshness.stagingPlan();
-    if (id == null) return;
-    var target = commands.target(CommandForm.PLAN, id);
-    if (target.version() == null)
-      target = target.inspected(freshness.plan(id).designInputs().manifestFingerprint());
-    slots.request(CommandForm.PLAN, target, this::showStaging);
-  }
-
-  private void showStaging(CommandForm.Selection selection) {
-    confirmed.observeStage(selection);
-    var options = PlanOptions.from(standing.freshness(), selection);
-    var refusal = stagingRefusal(options);
-    if (refusal != null) {
-      actions.status(refusal);
-      return;
-    }
-    var choices = selection.choices();
-    var inputs = options.defaults().inputs();
-    if (!choices.snapshots().ids().contains(inputs.snapshot())
-        || !choices.registries().ids().contains(inputs.registry())) {
-      actions.status("Choose a saved world snapshot and block list before changing staging.");
-      return;
-    }
-    if (!showOpenPlan()) openPlan(choices, options);
-  }
-
-  private String stagingRefusal(PlanOptions options) {
-    var refusal = actions.unavailableReason(CommandFlow.STAGING);
-    if (refusal != null) return refusal;
-    if (!options.stillAvailable(standing.freshness())) return PlanOptions.CHANGED;
-    return runs.blocked(site.root())
-        ? "A command is still using this site. Check its result before trying again."
-        : null;
-  }
-
-  PlanGenerationPanel.Settings previousPlan() {
-    return lastPlan != null && lastPlan.succeeded() ? lastSettings : null;
-  }
-
-  boolean showOpenPlan() {
-    return slots.raise(CommandForm.PLAN);
-  }
-
-  void readRepeatDefaults(Consumer<CommandDefaults> use) {
-    // A closing form's queued window event must not cancel this new read.
-    slots.forgetClosed(CommandForm.PLAN);
-    slots.request(CommandForm.PLAN, null, selection -> use.accept(selection.choices()));
-  }
-
   void refreshFetchSummary() {
     var shown = slots.shown(CommandForm.FETCH);
     if (shown != null) ((LocalCommandPanel) shown.content()).refreshSummary();
@@ -263,15 +145,5 @@ final class CommandForms implements AutoCloseable {
 
   void localOpener(BiConsumer<CommandForm, CommandDefaults> opener) {
     localOpener = opener;
-  }
-
-  void planPanelForTest(Function<Path, PlanGenerationPanel> factory) {
-    planPanelForTest = factory;
-  }
-
-  /// Drops a staged plan's files that arrive from now on. The window closes the slots.
-  @Override
-  public void close() {
-    closed = true;
   }
 }
