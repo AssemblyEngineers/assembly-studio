@@ -6,9 +6,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
@@ -21,7 +19,6 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Area;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -38,14 +35,12 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
-import javax.swing.JRadioButtonMenuItem;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -74,7 +69,6 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.RenderPanel;
 import org.assemblyengine.studio.ui.StudioLayers;
 import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PreviewNotices.TerrainNotice;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
@@ -366,7 +360,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private String readoutText;
   private String footprintStatus;
   private String[] readoutParts = {};
-  private Consumer<JPopupMenu> dockOptions;
   private final Runnable unsubscribeTheme;
   private final JPanel center = new StudioPanel(new CardLayout());
   private org.assemblyengine.studio.tools.DrawingPrompt toolPrompt;
@@ -453,21 +446,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private org.assemblyengine.studio.serve.Point drawingPointer;
   private boolean drawingActive;
   private final ModeBar header;
-  private JComponent extraControls;
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
-  private final Tabs.Strip modeTabs =
-      Tabs.strip(
-          ViewMode.PREVIEW_MODES.stream().map(ViewMode::label).toList(),
-          0,
-          index -> chooseMode(ViewMode.PREVIEW_MODES.get(index)));
-  private final JCheckBoxMenuItem seeThroughButton =
-      new JCheckBoxMenuItem("See through nearby terrain");
-  private final JCheckBoxMenuItem renderDetails = new JCheckBoxMenuItem("Render details");
   private final List<Consumer<String>> elementPickListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> modeListeners = new CopyOnWriteArrayList<>();
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
@@ -1099,7 +1083,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.setOpaque(false);
     center.add(sceneCard, SCENE_CARD);
     mountPreviewCards();
-    header = modeBar();
+    header = new ModeBar(this::chooseMode, this::setSeeThrough, on -> renders.showDetails(on));
+    syncProfileTab();
     add(header, BorderLayout.NORTH);
     bindSliceInteractions();
     mountReadout();
@@ -2244,11 +2229,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     elementPicker.clearTarget();
     outlines.clearHits();
     syncProfileTab();
-    int selected = ViewMode.PREVIEW_MODES.indexOf(mode);
-    if (selected >= 0 && showsTab(mode)) modeTabs.select(selected);
-    else modeTabs.tab(0).getModel().getGroup().clearSelection();
-    modeTabs.revalidate();
-    seeThroughButton.setVisible(mode == ViewMode.SCENE);
+    header.show(mode);
     framing.frameDesignIfPending(outlines::authoredFramingExtent, framingView());
     refreshOutOfView();
     syncTerrain();
@@ -2327,188 +2308,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     ((CardLayout) center.getLayout()).show(center, card);
   }
 
-  private ModeBar modeBar() {
-    modeTabs.getAccessibleContext().setAccessibleName("Preview modes");
-    for (int index = 0; index < ViewMode.PREVIEW_MODES.size(); index++) {
-      var previewMode = ViewMode.PREVIEW_MODES.get(index);
-      var tab = modeTabs.tab(index);
-      if (previewMode == ViewMode.RENDER) tab.setRequestFocusEnabled(false);
-      tab.getAccessibleContext().setAccessibleName(previewMode.label());
-      tab.setIcon(Icons.get(previewMode.icon(), StudioTheme.px("icon-sm"), "text-secondary"));
-      tab.setIconTextGap(StudioTheme.px("space-4"));
-      var action = org.assemblyengine.studio.actions.Actions.get(previewMode.actionId());
-      String keys = action.keyText();
-      tab.setToolTipText(previewMode.description() + (keys.isEmpty() ? "" : " (" + keys + ")"));
-    }
-    seeThroughButton.addActionListener(e -> setSeeThrough(seeThroughButton.isSelected()));
-    seeThroughButton
-        .getAccessibleContext()
-        .setAccessibleDescription("Makes terrain near the camera target partly transparent.");
-    renderDetails.addActionListener(event -> renders.showDetails(renderDetails.isSelected()));
-    var options = new JPopupMenu();
-    var modeItems = new EnumMap<ViewMode, JRadioButtonMenuItem>(ViewMode.class);
-    var menuGroup = new ButtonGroup();
-    for (var each : ViewMode.PREVIEW_MODES) {
-      var item = new JRadioButtonMenuItem(each.label());
-      item.addActionListener(event -> chooseMode(each));
-      menuGroup.add(item);
-      modeItems.put(each, item);
-    }
-    var divider = new JPopupMenu.Separator();
-    var more = Buttons.quiet(Icons.get("more"), "View options", Buttons.Height.COMPACT);
-    more.setName("previewOptions");
-    more.setFocusable(true);
-    more.addActionListener(event -> {
-      menuGroup.clearSelection();
-      options.removeAll();
-      modeItems.forEach((choice, item) -> {
-        if (showsTab(choice)) options.add(item);
-      });
-      options.add(divider);
-      options.add(seeThroughButton);
-      var selected = modeItems.get(mode);
-      if (selected != null) selected.setSelected(true);
-      divider.setVisible(seeThroughButton.isVisible());
-      if (mode == ViewMode.RENDER) {
-        options.addSeparator();
-        options.add(renderDetails);
-      }
-      if (extraControls != null && header.overflowFrom() < header.controlParts()) {
-        options.addSeparator();
-        if (extraControls.getComponentCount() == 0) addOverflowControls(options, extraControls);
-        for (int i = header.overflowFrom(); i < extraControls.getComponentCount(); i++)
-          addOverflowControls(options, extraControls.getComponent(i));
-      }
-      if (dockOptions != null) {
-        options.addSeparator();
-        dockOptions.accept(options);
-      }
-      options.show(more, 0, more.getHeight());
-    });
-    syncProfileTab();
-    return new ModeBar(more);
-  }
-
-  private static final int PROFILE_TAB = ViewMode.PREVIEW_MODES.indexOf(ViewMode.PROFILE);
-
-  private boolean showsTab(ViewMode candidate) {
-    return candidate != ViewMode.PROFILE || modeTabs.tab(PROFILE_TAB).getParent() == modeTabs;
-  }
-
+  /// An initial snapshot can be opened by command without adding a fifth mode at startup.
   private void syncProfileTab() {
-    var tab = modeTabs.tab(PROFILE_TAB);
-    boolean mounted = tab.getParent() == modeTabs;
-    // An initial snapshot can be opened by command without adding a fifth mode at startup.
-    boolean show = !profile.showsEmpty() && mode == ViewMode.PROFILE;
-    show |= profileFeeds.hasPublishedExtensionLines();
-    if (show && !mounted) {
-      modeTabs.add(tab);
-      if (mode == ViewMode.PROFILE) modeTabs.select(PROFILE_TAB);
-    } else if (!show && mounted) {
-      if (tab.isSelected()) tab.getModel().getGroup().clearSelection();
-      modeTabs.remove(tab);
-    }
-  }
-
-  private final class ModeBar extends StudioPanel {
-    private final JButton more;
-    private final int gap = StudioTheme.px("space-4");
-    // Tool controls from this index on do not fit and are offered in the options menu instead.
-    private int overflowFrom = Integer.MAX_VALUE;
-
-    ModeBar(JButton more) {
-      super(null);
-      this.more = more;
-      StudioTheme.bg(this, "surface-header");
-      int inset = PaneContent.inset();
-      setBorder(Ui.pad(0, inset, 0, inset));
-      modeTabs.setLayout(null);
-      add(modeTabs);
-      add(more);
-    }
-
-    @Override
-    protected void paintChildren(Graphics graphics) {
-      super.paintChildren(graphics);
-      Tabs.paintFocusUnderline(this, graphics);
-    }
-
-    int overflowFrom() {
-      return overflowFrom;
-    }
-
-    /// The controls move to the options menu one child at a time; a single control moves whole.
-    int controlParts() {
-      return Math.max(1, extraControls.getComponentCount());
-    }
-
-    // The width the controls' flow layout gives its first `count` children, which keeps the tool
-    // menu in the header after later controls no longer fit.
-    private int controlsWidth(int count) {
-      if (extraControls.getComponentCount() == 0) return extraControls.getPreferredSize().width;
-      int hgap = extraControls.getLayout() instanceof FlowLayout flow ? flow.getHgap() : 0;
-      var insets = extraControls.getInsets();
-      int width = insets.left + insets.right + 2 * hgap;
-      for (int i = 0; i < count; i++)
-        width += extraControls.getComponent(i).getPreferredSize().width + (i > 0 ? hgap : 0);
-      return width;
-    }
-
-    @Override
-    public Dimension getPreferredSize() {
-      return new Dimension(0, StudioTheme.px("header-height"));
-    }
-
-    @Override
-    public void doLayout() {
-      int count = ViewMode.PREVIEW_MODES.size();
-      int tabsWidth = 0;
-      for (int i = 0; i < count; i++)
-        if (showsTab(ViewMode.PREVIEW_MODES.get(i)))
-          tabsWidth += modeTabs.tab(i).getPreferredSize().width;
-
-      var optionsSize = more.getPreferredSize();
-      var insets = getInsets();
-      int left = Math.min(insets.left, getWidth());
-      int right = Math.max(left, getWidth() - insets.right);
-      int optionsX = Math.max(left, right - optionsSize.width);
-      more.setBounds(
-          optionsX, (getHeight() - optionsSize.height) / 2, right - optionsX, optionsSize.height);
-      int tabsSpace = Math.max(0, optionsX - left - gap);
-
-      // Decide from the full row before assigning any bounds, even after a compact layout or
-      // when a tool changes size without resizing the dock.
-      if (extraControls != null) {
-        int shown = controlParts();
-        while (shown > 0 && tabsWidth + controlsWidth(shown) > tabsSpace) shown--;
-        overflowFrom = shown;
-        for (int i = 0; i < extraControls.getComponentCount(); i++)
-          extraControls.getComponent(i).setVisible(i < shown);
-        extraControls.setVisible(shown > 0);
-        if (shown > 0) {
-          int width = controlsWidth(shown);
-          int height = extraControls.getPreferredSize().height;
-          extraControls.setBounds(optionsX - width, (getHeight() - height) / 2, width, height);
-          tabsSpace -= width;
-        }
-      }
-
-      modeTabs.setBounds(left, 0, tabsSpace, getHeight());
-      boolean showAll = tabsWidth <= tabsSpace;
-      int x = 0;
-      for (int i = 0; i < count; i++) {
-        var tab = modeTabs.tab(i);
-        var size = tab.getPreferredSize();
-        var candidate = ViewMode.PREVIEW_MODES.get(i);
-        boolean fits =
-            showsTab(candidate) && (showAll || candidate == mode && size.width <= tabsSpace);
-        tab.setVisible(fits);
-        if (fits) {
-          tab.setBounds(x, (getHeight() - size.height) / 2, size.width, size.height);
-          x += size.width;
-        }
-      }
-    }
+    header.profileTab(
+        !profile.showsEmpty() && mode == ViewMode.PROFILE
+            || profileFeeds.hasPublishedExtensionLines());
   }
 
   private void chooseMode(ViewMode next) {
@@ -2518,7 +2322,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Leaves a single shared options menu when the mode tabs are the only dock header.
   public void dockOptions(Consumer<JPopupMenu> populate) {
-    dockOptions = populate;
+    header.dockOptions(populate);
   }
 
   private JPanel sceneControls() {
@@ -2575,7 +2379,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Native docking can recognize drags from the space next to the mode tabs.
   public JComponent headerDragArea() {
-    return modeTabs;
+    return header.tabs();
   }
 
   /// The mode row is also the pane header when the preview is docked alone.
@@ -2600,7 +2404,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       pointer.sceneInputsChanged();
     }
     pose.seeThrough(on);
-    seeThroughButton.setSelected(on);
+    header.seeThrough(on);
     showReadout();
     push();
     publishSelectionVisibility();
@@ -3224,24 +3028,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Adds built-in authoring tool controls at the right of the single-row mode bar.
   public void toolControls(JComponent controls) {
-    if (extraControls != null) header.remove(extraControls);
-    extraControls = controls;
-    header.add(controls);
-    header.revalidate();
-    header.repaint();
-  }
-
-  private static void addOverflowControls(JPopupMenu menu, java.awt.Component component) {
-    if (component instanceof javax.swing.AbstractButton button) {
-      var item = new javax.swing.JMenuItem(button.getText(), button.getIcon());
-      item.setEnabled(button.isEnabled());
-      item.setToolTipText(button.getToolTipText());
-      item.addActionListener(event -> button.doClick());
-      menu.add(item);
-    } else if (component instanceof Container container) {
-      for (var child : container.getComponents())
-        if (child.isVisible()) addOverflowControls(menu, child);
-    }
+    header.controls(controls);
   }
 
   void drawing(boolean active) {
