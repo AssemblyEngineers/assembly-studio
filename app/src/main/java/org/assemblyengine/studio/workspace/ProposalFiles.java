@@ -577,11 +577,13 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private void showProgress(int decided, int total, boolean deciding) {
-    var said = decided + " of " + files(total) + " decided";
     progress.setMaximum(total);
     progress.setValue(decided);
-    progress.getAccessibleContext().setAccessibleDescription(said);
-    decidedCount.setText(said);
+    progress
+        .getAccessibleContext()
+        .setAccessibleDescription(decided + " of " + files(total) + " decided");
+    // The heading row already says how many files are left, so the bar's own line stays short.
+    decidedCount.setText(decided + " of " + total + " decided");
     // One file has nothing to measure progress against. Its own Keep and Undo say enough.
     progressRow.setVisible(deciding && total > 1);
   }

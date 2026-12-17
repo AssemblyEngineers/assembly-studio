@@ -85,7 +85,14 @@ class ReviewDecisionSubjectTest {
 
   @AfterEach
   void closeWorkspace() throws Exception {
-    if (view != null) SwingUtilities.invokeAndWait(view::dispose);
+    if (view == null) return;
+    // A replayed decision can still be writing its checkpoint state when the test ends.
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().writes().whenIdle(() -> idle.complete(null));
+      view.dispose();
+    });
+    idle.get(10, TimeUnit.SECONDS);
     view = null;
   }
 
@@ -317,7 +324,7 @@ class ReviewDecisionSubjectTest {
       var bar =
           assertInstanceOf(javax.swing.JProgressBar.class, named(review.pane(), "agentProgress"));
       var said = decided + " of " + files + " files decided";
-      assertEquals(said, count.getText());
+      assertEquals(decided + " of " + files + " decided", count.getText());
       assertTrue(count.isVisible() && bar.isVisible());
       assertEquals(decided, bar.getValue());
       assertEquals(files, bar.getMaximum());
