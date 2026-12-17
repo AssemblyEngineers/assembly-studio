@@ -386,6 +386,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel footer = new StudioPanel(new BorderLayout());
   private volatile ReviewComparison comparison;
   private final SlicePane slices;
+  private final PlaceHandoff placeHandoff = new PlaceHandoff();
   private final ProfileView profile = new ProfileView();
   private final ProfileFeeds profileFeeds = new ProfileFeeds(this::refreshProfile);
   private final RenderPanel renders = new RenderPanel();
@@ -2041,17 +2042,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
         org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
     if (mode == ViewMode.SCENE && getWidth() > 0) framing.leftMeasurableScene();
+    var from = mode;
     mode = next;
     pointer.modeChanged(next);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     boolean focusInView =
         owner == this || (owner != null && SwingUtilities.isDescendingFrom(owner, center));
     switch (next) {
-      case SCENE -> show(SCENE_CARD);
+      case SCENE -> {
+        carryPlaceOutOfSlice(from);
+        show(SCENE_CARD);
+      }
       case PLAN, ELEVATION -> {
         var shape = next == ViewMode.PLAN ? SchematicView.Mode.PLAN : SchematicView.Mode.ELEVATION;
         slices.enter(shape);
         show(SLICES_CARD);
+        carryPlaceIntoSlice(from);
         if (focusInView)
           SwingUtilities.invokeLater(() -> {
             if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) slices.focusView();
@@ -2068,6 +2074,29 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
     }
     modeChanged();
+  }
+
+  /// Top or Side opens on the place the camera looks at, but only when the camera has moved since
+  /// the last switch, so a slice the builder left is not replaced by an unchanged camera.
+  private void carryPlaceIntoSlice(ViewMode from) {
+    if (from == ViewMode.SCENE && !slices.isPlanShowing()) {
+      layoutSlices();
+      var place = placeHandoff.toSlice(pose.camera(), framing.readyToDraw());
+      if (place != null) slices.showPlace(place, PlaceHandoff.halfExtent(pose.camera()));
+    }
+    placeHandoff.sliceShows(from == ViewMode.SCENE ? slices.place() : null);
+  }
+
+  /// The camera follows a slice that the builder moved since it opened.
+  private void carryPlaceOutOfSlice(ViewMode from) {
+    if (from != ViewMode.PLAN && from != ViewMode.ELEVATION) return;
+    var camera = placeHandoff.fromSlice(slices.place(), pose.camera());
+    if (camera != null) setCamera(camera);
+  }
+
+  private void layoutSlices() {
+    center.doLayout();
+    slices.doLayout();
   }
 
   // The schematic view switches between Top and Side on its own key.

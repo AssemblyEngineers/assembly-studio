@@ -34,6 +34,11 @@ public record Camera(double x, double y, double z, double yaw, double pitch, dou
     distance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, distance));
   }
 
+  /// How far from the target the view reaches at the target's depth, in blocks.
+  double visibleRadius() {
+    return distance * Math.tan(FIELD_OF_VIEW / 2);
+  }
+
   /// How many pixels a block is across at `distance` blocks from a camera, in a picture `height`
   /// pixels high.
   public static double blockPixels(double height, double distance) {
