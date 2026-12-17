@@ -51,6 +51,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
@@ -741,7 +743,7 @@ class LiveSelectionTest {
       assertEquals(new Point(9, -61, 9), session.levelPick());
       if (WAIT_FOR_LEVEL_CHECK.equals(view.unavailableReason("tools.commit"))) {
         var finish = (JButton) named(view.view3dPane(), "drawingFinish");
-        assertFalse(finish.isEnabled());
+        BlockedButtons.assertInert(finish);
         assertEquals("Add pad", finish.getText());
       }
     });
@@ -763,7 +765,7 @@ class LiveSelectionTest {
       assertTrue(range.lowest() <= -61 && range.highest() >= -61, range.toString());
       assertNull(view.unavailableReason("tools.commit"));
       var finish = (JButton) named(view.view3dPane(), "drawingFinish");
-      assertTrue(finish.isEnabled());
+      assertTrue(Buttons.acts(finish));
       assertEquals("Add pad at level -61", finish.getText());
       assertFalse(view.view3dPane().readoutText().contains("Only loaded ground can be picked"));
     });

@@ -46,6 +46,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
@@ -170,7 +172,7 @@ class ToolPanelTest {
             padDraft(padLevel(-61, ignored -> Optional.of(new LevelRange(-61, -58))), written);
         var prompt = openPad(ui, draft);
         var finish = finishButton(prompt);
-        assertTrue(finish.isEnabled());
+        assertTrue(Buttons.acts(finish));
         assertTrue(finish.getToolTipText().contains("at level -61 (default)"));
 
         var input = prompt.measurementField().input();
@@ -200,7 +202,7 @@ class ToolPanelTest {
         assertTrue(written.isEmpty());
 
         coordinates.setText("");
-        assertTrue(finish.isEnabled());
+        assertTrue(Buttons.acts(finish));
         assertTrue(finish.getToolTipText().contains("at level -59"));
         finish.doClick(0);
         assertEquals(List.of(new MemberValue.IntegerValue(-59)), written);
@@ -344,7 +346,7 @@ class ToolPanelTest {
   }
 
   private static void assertFinishRefused(ToolPanelHarness ui, JButton finish, String reason) {
-    assertFalse(finish.isEnabled());
+    BlockedButtons.assertInert(finish);
     assertTrue(finish.getAccessibleContext().getAccessibleDescription().contains(reason));
     assertEquals(reason, ui.unavailableReason("tools.commit"));
   }

@@ -2152,8 +2152,8 @@ public final class MemberForm extends StudioPanel {
   }
 
   private static void gate(JButton button, String reason, String label) {
-    button.setEnabled(reason == null);
-    button.setToolTipText(reason == null ? label : reason);
+    Buttons.block(button, reason);
+    if (reason == null) button.setToolTipText(label);
   }
 
   private void touch() {

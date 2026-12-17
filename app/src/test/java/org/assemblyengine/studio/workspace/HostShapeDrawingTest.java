@@ -58,6 +58,8 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.Bounds;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.CellRun;
@@ -717,7 +719,8 @@ class HostShapeDrawingTest {
       var button = findAfterLayout(preview, JButton.class, label);
       assertNotNull(button);
       assertEquals(label, button.getText());
-      assertEquals(reason == null, button.isEnabled());
+      assertEquals(reason == null, Buttons.acts(button));
+      if (reason != null) BlockedButtons.assertInert(button);
       assertEquals(reason, panel.unavailableReason("tools.commit"));
       if (reason != null) assertTrue(button.getToolTipText().contains(reason));
     }
@@ -758,7 +761,7 @@ class HostShapeDrawingTest {
       pick(preview, 0, 2, 2);
       if (scenario.choice.explicit()) {
         assertFalse(
-            find(preview, JButton.class, "Add pad").isEnabled(), "Back clears the picked level");
+            Buttons.acts(find(preview, JButton.class, "Add pad")), "Back clears the picked level");
       }
       press(canvas(preview), KeyEvent.VK_ESCAPE);
       assertTrue(prints.isEmpty());
@@ -789,7 +792,7 @@ class HostShapeDrawingTest {
     private void completePadLevel(String opposite) {
       if (!scenario.hasPadLevelField()) {
         assertEquals(opposite, promptName());
-        assertTrue(find(preview, JButton.class, "Add pad").isEnabled());
+        assertTrue(Buttons.acts(find(preview, JButton.class, "Add pad")));
         return;
       }
       boolean defaultLevel = scenario.choice == LevelChoice.DEFAULT;
@@ -811,12 +814,12 @@ class HostShapeDrawingTest {
       }
       String finish =
           "Add pad at level " + scenario.choice.printedLevel() + (defaultLevel ? " (default)" : "");
-      assertTrue(find(preview, JButton.class, finish).isEnabled());
+      assertTrue(Buttons.acts(find(preview, JButton.class, finish)));
     }
 
     private void assertPadNeedsLevel() {
       var finish = find(preview, JButton.class, "Add pad");
-      assertFalse(finish.isEnabled(), "Second corner does not also pick a level");
+      BlockedButtons.assertInert(finish);
       assertTrue(finish.getToolTipText().contains("No ground is loaded"));
       press(canvas(preview), KeyEvent.VK_ENTER);
       assertTrue(prints.isEmpty());
