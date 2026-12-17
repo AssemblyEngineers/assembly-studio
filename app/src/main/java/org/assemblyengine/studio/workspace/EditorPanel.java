@@ -134,7 +134,8 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 /// Each tab has a breadcrumb of the element under the caret, taken from the language server's
 /// elements, and a slot for the banner the server's state calls for. A file opens at most once:
 /// opening it again selects its tab.
-final class EditorPanel extends ToolWindow implements DesignDocuments, DesignFileEditing {
+final class EditorPanel extends ToolWindow
+    implements DesignDocuments, DesignFileEditing, PaneChrome {
   private static final List<EditorPanel> OPEN_EDITORS = new CopyOnWriteArrayList<>();
 
   static List<ExtensionRecovery.Copy> allRecoverySnapshots() {
@@ -267,12 +268,14 @@ final class EditorPanel extends ToolWindow implements DesignDocuments, DesignFil
     return comparison.hasFocus(focus);
   }
 
-  void paneOptions(javax.swing.JComponent options) {
+  @Override
+  public void paneOptions(JComponent options) {
     tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, options);
     Tabs.focusUnderline(tabs, false);
   }
 
-  JComponent paneHeader() {
+  @Override
+  public JComponent paneHeader() {
     return tabs;
   }
 

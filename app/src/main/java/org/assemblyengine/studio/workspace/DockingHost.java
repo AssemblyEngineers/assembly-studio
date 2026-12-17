@@ -216,12 +216,12 @@ final class DockingHost extends StudioPanel implements DockHost {
                   preview.headerDragArea(),
                   DnDConstants.ACTION_MOVE,
                   wrapper.getFloatListener()::startDrag);
-    } else if (spec.component() instanceof EditorPanel editor) {
+    } else if (spec.component() instanceof PaneChrome chrome) {
       var options = Buttons.quiet(Icons.get("more"), "Pane options", Buttons.Height.COMPACT);
       options.setFocusable(true);
       styleHeaderButton(options, "Pane options");
       options.addActionListener(event -> header.displaySettingsMenu(options));
-      editor.paneOptions(options);
+      chrome.paneOptions(options);
     }
   }
 
@@ -488,8 +488,7 @@ final class DockingHost extends StudioPanel implements DockHost {
   private void updateTabStrip(JTabbedPane tabs, PaneSpec first) {
     boolean ownHeader =
         tabs.getTabCount() == 1
-            && (first.component() instanceof EditorPanel
-                || first.component() instanceof View3dPane);
+            && (first.component() instanceof PaneChrome || first.component() instanceof View3dPane);
     // FlatLaf cannot hide a one-tab strip while its trailing component is present.
     tabs.putClientProperty(
         FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT,
@@ -687,7 +686,7 @@ final class DockingHost extends StudioPanel implements DockHost {
             tabs.getClientProperty(FlatClientProperties.TABBED_PANE_HIDE_TAB_AREA_WITH_ONE_TAB)))
       return tabs;
     if (pane.spec.component() instanceof View3dPane preview) return preview.paneHeader();
-    if (pane.spec.component() instanceof EditorPanel editor) return editor.paneHeader();
+    if (pane.spec.component() instanceof PaneChrome chrome) return chrome.paneHeader();
     var wrapper = DockingInternal.get(Docking.getSingleInstance()).getWrapper(pane);
     return wrapper != null && wrapper.getHeaderUI() instanceof PaneHeader header ? header : null;
   }
@@ -1793,7 +1792,7 @@ final class DockingHost extends StudioPanel implements DockHost {
         headerDrag = null;
       }
       if (spec.component() instanceof View3dPane preview) preview.dockOptions(null);
-      if (spec.component() instanceof EditorPanel editor) editor.paneOptions(null);
+      if (spec.component() instanceof PaneChrome chrome) chrome.paneOptions(null);
     }
 
     @Override
