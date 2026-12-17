@@ -1,0 +1,96 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.FindingArrival.Presentation;
+
+/// Jumps from a finding or a diagnostic to its place in a design file.
+///
+/// The file may have to be read first. A jump lands only if, once it has been read, the builder is
+/// still at the [WorkPlace] they asked from, the engine still reports the finding when it reported
+/// it at the time of asking, and [#close] has not been called. Otherwise the jump is dropped and
+/// nothing changes: no caret, open file, message or focus. A finding the engine no longer reported
+/// when asked is opened at its primary place, since its exact range may no longer fit the file.
+final class FindingNavigation {
+  private final EditorPanel editor;
+  private final LanguageServer lsp;
+  private final AllFindings findings;
+  private final Supplier<WorkPlace> place;
+  private final FindingArrival arrival;
+  private boolean closed;
+
+  /// @param findings the listed findings, which [#jumpTo] looks a diagnostic up in
+  /// @param place where the builder is working now
+  /// @param arrival what a jump shows once the editor has answered it
+  FindingNavigation(
+      EditorPanel editor,
+      LanguageServer lsp,
+      AllFindings findings,
+      Supplier<WorkPlace> place,
+      FindingArrival arrival) {
+    this.editor = editor;
+    this.lsp = lsp;
+    this.findings = findings;
+    this.place = place;
+    this.arrival = arrival;
+  }
+
+  /// Opens a finding on its card beside the source, or at its source when it has no diagnostic.
+  void open(Findings.Finding finding) {
+    navigate(
+        DiagnosticLocation.fromFinding(finding),
+        finding.diagnostic(),
+        finding,
+        finding.diagnostic() == null ? Presentation.SOURCE : Presentation.INLINE);
+  }
+
+  /// Opens a finding at its source line, with no card.
+  void openSource(Findings.Finding finding) {
+    navigate(
+        DiagnosticLocation.fromFinding(finding),
+        finding.diagnostic(),
+        finding,
+        Presentation.SOURCE);
+  }
+
+  /// Opens the diagnostic's file with the caret on the start of its range.
+  void goTo(LanguageServer.Diagnostic diagnostic) {
+    navigate(DiagnosticLocation.from(diagnostic), diagnostic, null, Presentation.SOURCE);
+  }
+
+  /// Opens the listed finding of this diagnostic as [#open] does, or its source when none is
+  /// listed.
+  void jumpTo(LanguageServer.Diagnostic diagnostic) {
+    for (var finding : findings.live()) {
+      if (finding.diagnostic().equals(diagnostic)) {
+        open(finding);
+        return;
+      }
+    }
+    goTo(diagnostic);
+  }
+
+  /// Drops every jump still waiting for its file, and ignores later ones.
+  void close() {
+    closed = true;
+  }
+
+  private void navigate(
+      Optional<DiagnosticLocation> location,
+      LanguageServer.Diagnostic diagnostic,
+      Findings.Finding finding,
+      Presentation presentation) {
+    if (closed) return;
+    var asked = place.get();
+    boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
+    editor.openFindingLocation(
+        diagnostic != null && !live ? location.map(DiagnosticLocation::primary) : location,
+        () ->
+            !closed
+                && asked.equals(place.get())
+                && (!live || lsp.diagnostics().contains(diagnostic)),
+        result -> arrival.arrived(result, finding, presentation));
+  }
+}

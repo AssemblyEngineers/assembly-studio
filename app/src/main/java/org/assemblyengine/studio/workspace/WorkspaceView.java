@@ -6,7 +6,6 @@ import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
-import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -229,6 +228,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private final FindingFixPresenter findingFixes;
   private final InlineFindings inline;
+  private final FindingNavigation findingNavigation;
   private final ConflictPreview conflicts;
   private final PreviewData preview;
   private final PlanPane planPane;
@@ -488,8 +488,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       layers = new LayeredScene(worldScene);
       view3d = createSceneView();
       configureSceneView(worldScene);
-      planPane = new PlanPane(site.root(), this::renderPlan);
-      connectPlanActions();
+      planPane = createPlanPane();
       receiptSummary = createReceiptSummary();
       annotations = createAnnotations();
       marks = new SceneMarks(view3d, layers);
@@ -509,6 +508,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       proposals = createReview();
       agent = createAgent(mode());
       dock = createDock();
+      findingNavigation = createFindingNavigation();
       findingFixes = createFindingFixes();
       workspaceLayout = createWorkspaceLayout();
       previewCommands = new PreviewCommands(view3d, dock, memory);
@@ -534,6 +534,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     } catch (RuntimeException closing) {
       failure.addSuppressed(closing);
     }
+  }
+
+  private FindingNavigation createFindingNavigation() {
+    var arrival =
+        new FindingArrival(editor, lsp, status, marks, dock, inline, selection, this::actionWindow);
+    return new FindingNavigation(editor, lsp, findings, this::workPlace, arrival);
   }
 
   private WorkspaceLayout createWorkspaceLayout() {
@@ -748,29 +754,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     connectRenderActions();
   }
 
-  private void connectPlanActions() {
-    planPane.attachActions(this);
-    planPane.planFindings(
+  private PlanPane createPlanPane() {
+    var pane = new PlanPane(site.root(), this::renderPlan);
+    pane.attachActions(this);
+    pane.planFindings(
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
-    planPane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
-    planPane.records.applicable(this::planApplicable);
-    planPane.records.onSelection(
+    pane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
+    pane.records.applicable(this::planApplicable);
+    pane.records.onSelection(
         id -> selectStoredPlan(id, PlanOpening.IN_PLACE, null), this::openReceipt);
-    planPane
-        .renders()
+    pane.renders()
         .onOpen((view, image) ->
             previewCommands.move(() -> {
               view3d.setMode(ViewMode.RENDER);
               view3d.renders().selectRender(view, image);
             }));
-    planPane.onApply(id -> run("server.apply", id));
-    planPane.applied(savedArtifacts::applyReceipt);
-    planPane.stoppedPartway(savedArtifacts::stoppedPartway);
-    planPane.onRollBack(id -> {
+    pane.onApply(id -> run("server.apply", id));
+    pane.applied(savedArtifacts::applyReceipt);
+    pane.stoppedPartway(savedArtifacts::stoppedPartway);
+    pane.onRollBack(id -> {
       var receipt = savedArtifacts.applyReceipt(id);
       if (receipt != null) receiptCommand(receipt, "server.rollback");
     });
-    planPane.material().onStateChanged(() -> stateChanged.run());
+    pane.material().onStateChanged(() -> stateChanged.run());
+    return pane;
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -1611,20 +1618,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private void openFinding(Findings.Finding f) {
-    navigateFinding(
-        DiagnosticLocation.fromFinding(f),
-        f.diagnostic(),
-        f,
-        f.diagnostic() == null ? FindingPresentation.SOURCE : FindingPresentation.INLINE);
+  // The parts built before the finding navigator take these, so they reach it once it exists.
+  private void openFinding(Findings.Finding finding) {
+    findingNavigation.open(finding);
   }
 
   private void goToFindingSource(Findings.Finding finding) {
-    navigateFinding(
-        DiagnosticLocation.fromFinding(finding),
-        finding.diagnostic(),
-        finding,
-        FindingPresentation.SOURCE);
+    findingNavigation.openSource(finding);
   }
 
   private void showFindingRun(LocalCommandRuns.Entry entry) {
@@ -3515,31 +3515,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Opens the diagnostic's file with the caret on the start of its range.
   void goTo(LanguageServer.Diagnostic diagnostic) {
-    navigateFinding(
-        DiagnosticLocation.from(diagnostic), diagnostic, null, FindingPresentation.SOURCE);
+    findingNavigation.goTo(diagnostic);
   }
 
-  private enum FindingPresentation {
-    SOURCE,
-    INLINE
-  }
-
-  /// The editor guards its navigation order. Also remember where the builder was working, since
-  /// changing the preview subject or docked pane can leave the editor's navigation unchanged.
-  private record FindingOrigin(
-      String element,
-      Path file,
-      Findings.Finding selectedFinding,
-      EditorNavigation.Location source,
-      long designRevision,
-      Window window,
-      DockHost.SourceJumpState dock) {}
-
-  private FindingOrigin findingOrigin() {
+  /// Where the builder is working. The window captures it, since it reads the selection, the
+  /// findings list, the editor and the dock, which the navigator does not otherwise need.
+  private WorkPlace workPlace() {
     var window = KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow();
     // A command palette or floating tool dialog may close before its source read completes.
     while (window != null && window.getOwner() != null) window = window.getOwner();
-    return new FindingOrigin(
+    return new WorkPlace(
         selection.current(),
         selection.file(),
         findings.selectedFinding(),
@@ -3549,67 +3534,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         dock.sourceJumpState());
   }
 
-  private void navigateFinding(
-      Optional<DiagnosticLocation> location,
-      LanguageServer.Diagnostic diagnostic,
-      Findings.Finding finding,
-      FindingPresentation presentation) {
-    if (disposed) return;
-    var origin = findingOrigin();
-    boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
-    editor.openFindingLocation(
-        diagnostic != null && !live ? location.map(DiagnosticLocation::primary) : location,
-        () ->
-            !disposed
-                && origin.equals(findingOrigin())
-                && (!live || lsp.diagnostics().contains(diagnostic)),
-        result -> finishFindingNavigation(result, finding, presentation));
-  }
-
-  private void finishFindingNavigation(
-      EditorPanel.DiagnosticNavigation result,
-      Findings.Finding finding,
-      FindingPresentation presentation) {
-    switch (result) {
-      case INVALID -> status.message("This finding has no usable location in a design file.");
-      case UNAVAILABLE ->
-          status.message(
-              "Studio couldn’t go to the finding because its design file is unavailable.");
-      case OPENED -> {
-        status.message(null);
-        if (finding != null) marks.sourceOpened(finding);
-        dock.revealEditor();
-        var window = actionWindow();
-        if (window != null) window.validate();
-        var card =
-            presentation == FindingPresentation.INLINE
-                    && lsp.diagnostics().contains(finding.diagnostic())
-                ? inline.show(finding)
-                : null;
-        var focus = card == null ? editor.revealDiagnosticCaret() : card;
-        // Opening a finding is a pick, so a held Inspector moves to the element it is in.
-        editor
-            .editorElementAtAction()
-            .ifPresent(element ->
-                selection.select(
-                    element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED));
-        if (window != null && !window.isFocused()) {
-          // A source link in a floating pane must return keyboard focus across windows.
-          window.toFront();
-          focus.requestFocus();
-        } else FocusReturn.request(focus);
-      }
-    }
-  }
-
   void jumpTo(LanguageServer.Diagnostic diagnostic) {
-    for (var finding : findings.live()) {
-      if (finding.diagnostic().equals(diagnostic)) {
-        openFinding(finding);
-        return;
-      }
-    }
-    goTo(diagnostic);
+    findingNavigation.jumpTo(diagnostic);
   }
 
   void showConflict(String element) {
@@ -5104,6 +5030,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(selectionReveal, () -> selectionReveal.close()),
             // A solver answer still on its way would otherwise reach a closed preview.
             solveOwners::close,
+            built(findingNavigation, () -> findingNavigation.close()),
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
