@@ -2331,7 +2331,10 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         layoutAll(pane[0]);
         var notice =
-            find(pane[0], javax.swing.JTextArea.class, "Studio couldn’t show the world snapshot in Top.");
+            find(
+                pane[0],
+                javax.swing.JTextArea.class,
+                "Studio couldn’t show the world snapshot in Top.");
         assertNotNull(notice, "The graphics diagnostic is not in the headline");
         assertTrue(notice.getWidth() > 0);
         assertNull(pane[0].previewProgressUnavailable("scene.loading-details"));
@@ -2390,7 +2393,8 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         pane[0].showEmpty("No world", "An unrelated empty state.", "Fetch world…", () -> {});
         layoutAll(pane[0]);
-        assertNotNull(find(pane[0], javax.swing.JTextArea.class, "Studio couldn’t start 3D graphics."));
+        assertNotNull(
+            find(pane[0], javax.swing.JTextArea.class, "Studio couldn’t start 3D graphics."));
         assertNotNull(find(pane[0], JLabel.class, "3D view unavailable"));
         var showTop = find(pane[0], JButton.class, "Show Top");
         assertNotNull(showTop);
