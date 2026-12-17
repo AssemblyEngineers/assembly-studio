@@ -31,9 +31,12 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.extensions.ExtensionSession.Recovery;
 import org.assemblyengine.studio.extensions.ExtensionSession.UnavailableExtension;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Html;
@@ -43,9 +46,27 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 final class Explore extends StudioPanel {
-  private record Entry(String group, String id, String name, String icon, String purpose) {
+  private static final String STUDIO = "Studio";
+
+  /// One tool. `group` says what it is for, `contributor` who provides it, and `purpose` stays the
+  /// same whether or not the tool can run now. Readiness is asked of the registry on every refresh.
+  private record Entry(
+      String group, String contributor, String id, String name, String icon, String purpose) {
+    Entry(String group, String id, String name, String icon, String purpose) {
+      this(group, STUDIO, id, name, icon, purpose);
+    }
+
+    /// Entries of one section are contiguous. A contributor's tools never mix into another's.
+    String section() {
+      return group + "\0" + contributor;
+    }
+
+    boolean fromExtension() {
+      return !contributor.equals(STUDIO);
+    }
+
     boolean matches(String query) {
-      return (group + " " + name + " " + purpose + " " + id)
+      return (group + " " + contributor + " " + name + " " + purpose + " " + id)
           .toLowerCase(Locale.ROOT)
           .contains(query);
     }
@@ -152,7 +173,8 @@ final class Explore extends StudioPanel {
   private final JLabel activeTool = Ui.title("Drawing in preview");
   private final JPanel drawing;
   private final StudioKit.Command cancel;
-  private final JLabel noMatches = Ui.title("No matching tools");
+  private final JLabel noMatches = Ui.title("");
+  private final JLabel extensionStatus = Ui.title("");
   private final Prose extensionHelp = StudioKit.copy("");
   private final StudioKit.Command trust;
   private final StudioKit.Command manage;
@@ -196,12 +218,8 @@ final class Explore extends StudioPanel {
     StudioTheme.bg(results, "surface-panel");
     search.putClientProperty("JTextField.placeholderText", "Search tools and extensions");
     search.getAccessibleContext().setAccessibleName("Search tools and extensions");
-    search.addActionListener(event ->
-        visibleResults.values().stream()
-            .findFirst()
-            .map(result -> result.command)
-            .filter(Component::isEnabled)
-            .ifPresent(button -> button.doClick(0)));
+    search.addActionListener(
+        event -> visibleResults.values().stream().findFirst().ifPresent(Result::choose));
     search
         .getDocument()
         .addDocumentListener(
@@ -248,10 +266,13 @@ final class Explore extends StudioPanel {
 
   private void mountResults() {
     int inset = px("space-8");
+    noMatches.setName("exploreNoMatches");
     noMatches.setBorder(Ui.pad(0, inset, 0, inset));
+    extensionStatus.setName("exploreExtensionStatus");
+    extensionStatus.setBorder(Ui.pad(px("space-8"), inset, 0, inset));
     extensionHelp.setName("exploreExtensionHelp");
     extensionHelp.setBorder(Ui.pad(0, inset, 0, inset));
-    for (var item : List.of(noMatches, extensionHelp, trust, manage, findAction)) {
+    for (var item : List.of(noMatches, extensionStatus, extensionHelp, trust, manage, findAction)) {
       item.setVisible(false);
       guidance.add(item);
     }
@@ -286,32 +307,92 @@ final class Explore extends StudioPanel {
   }
 
   private List<Entry> collectEntries() {
-    var entries = new LinkedHashMap<String, Entry>();
+    var contributed = new ArrayList<Entry>();
+    var seen = new java.util.HashSet<String>();
+    var groups = new LinkedHashMap<String, String>();
     var toolbar = owner.workspaceToolbar();
     if (toolbar != null)
       for (var group : toolbar.extensionGroups())
         for (var tool : group.commands()) {
-          if (owner.siteActions().has(tool.id()))
-            entries.putIfAbsent(
-                tool.id(),
-                new Entry(group.title(), tool.id(), tool.title(), tool.icon(), tool.description()));
+          if (!owner.siteActions().has(tool.id()) || !seen.add(tool.id())) continue;
+          String who = contributorOf(tool.id());
+          groups.putIfAbsent(who, group.title());
+          contributed.add(
+              new Entry(
+                  group.title(), who, tool.id(), tool.title(), tool.icon(), tool.description()));
         }
+    var declared = declaredDescriptions();
     for (var action : owner.siteActions().actions()) {
-      if (!action.id().startsWith("extension.") || entries.containsKey(action.id())) continue;
+      if (!action.id().startsWith("extension.") || !seen.add(action.id())) continue;
       var tool = owner.toolCommand(action.id());
-      entries.put(
-          action.id(),
+      String who = contributorOf(action.id());
+      String description =
+          tool != null ? tool.description() : declared.getOrDefault(action.id(), "");
+      placeBeside(
+          contributed,
           new Entry(
-              "More extension tools",
+              groups.getOrDefault(who, who),
+              who,
               action.id(),
               action.name(),
               tool == null ? "extension" : tool.icon(),
-              tool == null ? "" : tool.description()));
+              description));
     }
+    var entries = new LinkedHashMap<String, Entry>();
+    for (var entry : contributed) entries.put(entry.id(), entry);
     for (var entry : BUILTINS) entries.put(entry.id(), entry);
     if (session != null) entries.put(MANAGE.id(), MANAGE);
     entries.put(FIND_ACTION.id(), FIND_ACTION);
     return List.copyOf(entries.values());
+  }
+
+  /// A tool the contributor left off its toolbar still belongs with the tools it extends: "Landform
+  /// line" goes after "Landform", where a builder looking for one finds the other. A tool with no
+  /// relative joins the end of its contributor's section.
+  private static void placeBeside(List<Entry> entries, Entry extra) {
+    int at = -1;
+    int base = 0;
+    int end = -1;
+    for (int index = 0; index < entries.size(); index++) {
+      var other = entries.get(index);
+      if (!other.section().equals(extra.section())) continue;
+      end = index;
+      String name = other.name().toLowerCase(Locale.ROOT);
+      if (extra.name().toLowerCase(Locale.ROOT).startsWith(name + " ") && name.length() > base) {
+        at = index;
+        base = name.length();
+      }
+    }
+    if (at >= 0) {
+      String prefix = entries.get(at).name().toLowerCase(Locale.ROOT) + " ";
+      end = at;
+      while (end + 1 < entries.size()
+          && entries.get(end + 1).section().equals(extra.section())
+          && entries.get(end + 1).name().toLowerCase(Locale.ROOT).startsWith(prefix)) end++;
+    }
+    if (end < 0) entries.add(extra);
+    else entries.add(end + 1, extra);
+  }
+
+  /// Descriptions the contributor declared for actions that no registered tool describes.
+  private Map<String, String> declaredDescriptions() {
+    var found = new LinkedHashMap<String, String>();
+    if (session == null) return found;
+    for (var module : session.loadedModules())
+      for (var action : module.context().actions())
+        found.put(ModuleContext.actionId(module.name(), action.id()), action.description());
+    return found;
+  }
+
+  /// Who provides an extension action, read from its id: `extension.<component>.action.<id>`.
+  private static String contributorOf(String id) {
+    if (!id.startsWith("extension.")) return STUDIO;
+    String rest = id.substring("extension.".length());
+    int cut = rest.length();
+    for (var marker : List.of(".action.", ".tool.", ".pane."))
+      if (rest.contains(marker)) cut = Math.min(cut, rest.indexOf(marker));
+    String name = rest.substring(0, cut).replace('.', ' ').replace('-', ' ').replace('_', ' ');
+    return name.isEmpty() ? "Extension" : Character.toUpperCase(name.charAt(0)) + name.substring(1);
   }
 
   private void updateDrawing() {
@@ -356,8 +437,8 @@ final class Explore extends StudioPanel {
       else result.present(entry);
       result.refresh();
       next.put(entry.id(), result);
-      result.appendRows(rows, !entry.group().equals(group));
-      group = entry.group();
+      result.appendRows(rows, !entry.section().equals(group));
+      group = entry.section();
       if (entry.id().startsWith("extension.")) extensionRows = rows.size();
     }
     visibleResults = next;
@@ -397,7 +478,10 @@ final class Explore extends StudioPanel {
     var extension = extensionGuidance(browsing, emptySearch);
     String help = extension.text();
     updateCopy(extensionHelp, help);
+    noMatches.setText(Html.literal("No tools match “" + search.getText().strip() + "”."));
     noMatches.setVisible(emptySearch);
+    extensionStatus.setText(Html.literal(extension.heading()));
+    extensionStatus.setVisible(!help.isEmpty());
     showRecovery(extensionHelp, !help.isEmpty());
     showRecovery(trust, extension.trust());
     showRecovery(manage, extension.manage());
@@ -407,21 +491,30 @@ final class Explore extends StudioPanel {
     return emptySearch ? 0 : help.isEmpty() ? resultRows : extensionRows;
   }
 
-  private record ExtensionGuidance(String text, boolean trust, boolean manage) {}
+  /// `heading` names what is wrong, apart from a search that found nothing.
+  private record ExtensionGuidance(String heading, String text, boolean trust, boolean manage) {}
 
   private ExtensionGuidance extensionGuidance(boolean browsing, boolean emptySearch) {
     if (session == null || !browsing && !emptySearch)
-      return new ExtensionGuidance("", false, false);
+      return new ExtensionGuidance("", "", false, false);
     var availability = session.availability();
     boolean offerTrust = trust.refresh().isEmpty();
     boolean checking = availability.checking();
     boolean offerManage = (browsing || !offerTrust && !checking) && manage.refresh().isEmpty();
     if (offerTrust)
       return new ExtensionGuidance(
-          "Studio checks for extension tools after you trust this site.", true, offerManage);
+          "Extensions are waiting for trust",
+          "Studio checks for extension tools after you trust this site.",
+          true,
+          offerManage);
     if (checking)
-      return new ExtensionGuidance("Studio is checking for extension tools.", false, offerManage);
-    return new ExtensionGuidance(extensionHelp(availability.unavailable()), false, offerManage);
+      return new ExtensionGuidance(
+          "Checking extensions", "Studio is checking for extension tools.", false, offerManage);
+    return new ExtensionGuidance(
+        "Extensions that didn’t load",
+        extensionHelp(availability.unavailable()),
+        false,
+        offerManage);
   }
 
   private static String extensionHelp(List<UnavailableExtension> unavailable) {
@@ -470,7 +563,9 @@ final class Explore extends StudioPanel {
     private final Prose availability;
     private Entry entry;
     private JLabel heading;
+    private JLabel contributor;
     private Prose purpose;
+    private String reason = "";
 
     Result(Entry entry) {
       this.entry = entry;
@@ -479,6 +574,7 @@ final class Explore extends StudioPanel {
       command.beforeDispatch(() -> command.getParent() != column);
       command.setHorizontalAlignment(SwingConstants.LEADING);
       command.putClientProperty("FlatLaf.style", "disabledText: $Label.foreground");
+      command.addMouseListener(pressed());
       availability = Prose.small("", "text-muted");
       availability.setName(entry.id() + ".reason");
       availability.setBorder(
@@ -498,6 +594,7 @@ final class Explore extends StudioPanel {
         command.setIcon(Icons.get(next.icon(), px("icon-md"), "text-primary"));
       if (heading != null && !entry.group().equals(next.group()))
         heading.setText(Html.literal(next.group()));
+      if (contributor != null) contributor.setText(Html.literal(contributorLine(next)));
       if (purpose != null) updateCopy(purpose, next.purpose());
       entry = next;
     }
@@ -509,20 +606,69 @@ final class Explore extends StudioPanel {
           heading.setBorder(Ui.pad(px("space-12"), px("space-8"), 0, 0));
         }
         rows.add(heading);
+        if (showsContributor(entry)) {
+          if (contributor == null) {
+            contributor = Ui.small(Html.literal(contributorLine(entry)), "text-muted");
+            contributor.setName("exploreContributor");
+            contributor.setBorder(Ui.pad(0, px("space-8"), 0, 0));
+          }
+          rows.add(contributor);
+        }
       }
       rows.add(command);
       if (!entry.purpose().isBlank()) {
-        if (purpose == null) purpose = description(entry, command);
+        if (purpose == null) purpose = description(entry, command, this::choose);
         rows.add(purpose);
       }
       rows.add(availability);
     }
 
     void refresh() {
-      String reason = command.refresh();
-      updateCopy(availability, reason);
+      reason = command.refresh();
+      var step = nextStep();
+      updateCopy(availability, step.isEmpty() ? reason : reason + " Press to " + step.get() + ".");
       availability.setVisible(!reason.isEmpty());
     }
+
+    /// Where a blocked tool leads, when Studio knows the step that unblocks it.
+    private Optional<String> nextStep() {
+      return ToolBlocker.of(reason).map(ToolBlocker::step);
+    }
+
+    /// Every press answers. A ready tool starts. A blocked one moves to the step that unblocks it
+    /// when there is one, and says why in the status line either way.
+    void choose() {
+      if (command.isEnabled()) {
+        command.doClick(0);
+        return;
+      }
+      var blocker = ToolBlocker.of(reason);
+      if (blocker.isEmpty()
+          || !Availability.of(owner, blocker.get().prerequisite()).equals(Availability.READY)) {
+        owner.status(reason);
+        return;
+      }
+      String id = blocker.get().prerequisite();
+      owner.status(reason + " " + blocker.get().opening());
+      MenuBars.dispatch(owner, id);
+    }
+
+    private MouseAdapter pressed() {
+      return new MouseAdapter() {
+        @Override
+        public void mouseClicked(MouseEvent event) {
+          if (!command.isEnabled() && SwingUtilities.isLeftMouseButton(event)) choose();
+        }
+      };
+    }
+  }
+
+  private static boolean showsContributor(Entry entry) {
+    return entry.fromExtension() && !entry.contributor().equals(entry.group());
+  }
+
+  private static String contributorLine(Entry entry) {
+    return "From " + entry.contributor();
   }
 
   private static void updateCopy(Prose prose, String text) {
@@ -531,7 +677,7 @@ final class Explore extends StudioPanel {
     prose.getAccessibleContext().setAccessibleName(text);
   }
 
-  private static Prose description(Entry entry, StudioKit.Command button) {
+  private static Prose description(Entry entry, StudioKit.Command button, Runnable choose) {
     var detail = StudioKit.copy(entry.purpose());
     detail.setName(entry.id() + ".description");
     Runnable pointer =
@@ -557,8 +703,7 @@ final class Explore extends StudioPanel {
           public void mouseClicked(MouseEvent event) {
             if (event.getClickCount() == 1
                 && SwingUtilities.isLeftMouseButton(event)
-                && detail.getSelectedText() == null
-                && button.isEnabled()) button.doClick(0);
+                && detail.getSelectedText() == null) choose.run();
           }
         });
     detail.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));

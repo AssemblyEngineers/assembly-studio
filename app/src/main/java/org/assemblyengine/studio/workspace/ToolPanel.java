@@ -10,7 +10,6 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -41,8 +40,6 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -100,6 +97,7 @@ final class ToolPanel {
   private final ToolLayer layer;
   private List<ToolClient.ToolInfo> declared = List.of();
   private ElementInspector.MemberSelection selection;
+  private static final String CHOOSE_AGAIN = "The drawing tools changed. Choose a tool again.";
   private boolean closed;
   private Runnable changed = () -> {};
   private BooleanSupplier externalJobs = () -> false;
@@ -147,8 +145,7 @@ final class ToolPanel {
   private Supplier<List<Path>> designFiles = List::of;
   private Consumer<Path> openDesignFile;
   private BiConsumer<Path, Runnable> openDesignFileForDrawing;
-  private ScratchForm scratchForm;
-  private String scratchFileToOpen;
+  private ScratchDrawingForm scratchForm;
   private long drawingRequest;
   private OpenedDrawing openedDrawing;
   private DrawingToolCatalog.Choice unboundChoice;
@@ -569,7 +566,7 @@ final class ToolPanel {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
-    if (selection == null) return "Select an element first.";
+    if (selection == null) return ToolBlocker.SELECT_ELEMENT.text();
     if (selection.readOnly()) return readOnlyReason("shape");
     return currentSelection() ? null : "Wait for the selected element to finish loading.";
   }
@@ -738,7 +735,7 @@ final class ToolPanel {
         if (session.tool() == null) {
           layer.title(declaration.title());
           session.drawingError(refusal.get());
-        }
+        } else context.status(refusal.get());
         return;
       }
       if (moduleToolOwner == this && session.tool() != null) {
@@ -747,9 +744,11 @@ final class ToolPanel {
         return;
       }
       var result = catalog.current();
-      if (result == null) return;
-      var choice = workerChoice(result);
-      if (choice == null) return;
+      var choice = result == null ? null : workerChoice(result);
+      if (choice == null) {
+        context.status(CHOOSE_AGAIN);
+        return;
+      }
       var requested = requestTool(choice, this);
       session.switchTool(() -> activate(requested));
     }
@@ -942,7 +941,11 @@ final class ToolPanel {
   }
 
   private Path fileToOpen() {
-    String name = scratchFileToOpen != null ? scratchFileToOpen : session.fileToOpen();
+    var form = scratchForm == null ? null : scratchForm.fileToOpen();
+    return openable(form != null ? form : session.fileToOpen());
+  }
+
+  private Path openable(String name) {
     if (name == null || openDesignFile == null || text.apply(name) != null) return null;
     return designFiles.get().stream()
         .filter(
@@ -954,7 +957,7 @@ final class ToolPanel {
   private void catalogChanged() {
     refreshDiscovered();
     if (closed) return;
-    refreshScratchChoice();
+    if (scratchForm != null) scratchForm.refresh();
     startOpenedDrawing();
     layer.drawingInputChanged();
     changed.run();
@@ -1013,7 +1016,7 @@ final class ToolPanel {
   private String selectedReason(List<String> kinds) {
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
-    if (selectedName.get() == null) return "Select an element first.";
+    if (selectedName.get() == null) return ToolBlocker.SELECT_ELEMENT.text();
     if (!currentSelection()) return "Wait for the selected element to finish loading.";
     if (selection.readOnly()) return readOnlyReason("element");
     if (!kinds.contains(selection.members().element().kind()))
@@ -1063,8 +1066,8 @@ final class ToolPanel {
       if (bound.isEmpty() || tool.kinds().contains(bound.get().kind()))
         return "Wait for the selected element to finish loading.";
     }
-    if (tool.kinds().size() != 1) return "Select a compatible element first.";
-    return scratchFile.get().isBlank() ? "Create a design file to draw in." : null;
+    if (tool.kinds().size() != 1) return ToolBlocker.SELECT_COMPATIBLE.text();
+    return scratchFile.get().isBlank() ? ToolBlocker.NO_DESIGN_FILE.text() : null;
   }
 
   private boolean compatibleSelection(ToolClient.ToolInfo tool) {
@@ -1077,7 +1080,7 @@ final class ToolPanel {
 
   private String mismatchFileReason(ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
     return shapeMismatch(tool) && scratchFile.get().isBlank()
-        ? "Create a design file to draw in."
+        ? ToolBlocker.NO_DESIGN_FILE.text()
         : null;
   }
 
@@ -1234,8 +1237,7 @@ final class ToolPanel {
     long request = ++drawingRequest;
     var form = scratchForm;
     scratchForm = null;
-    scratchFileToOpen = null;
-    if (form != null) form.dialog().dismiss();
+    if (form != null) form.retire();
     return request;
   }
 
@@ -1313,7 +1315,10 @@ final class ToolPanel {
 
   private void startNew(ToolStart requested, NewDrawing draft) {
     String file = requested.scratchFile();
-    if (file.isBlank()) return;
+    if (file.isBlank()) {
+      context.status(ToolBlocker.NO_DESIGN_FILE.text());
+      return;
+    }
     rememberFocus();
     String source = text.apply(file);
     if (source != null) {
@@ -1343,8 +1348,14 @@ final class ToolPanel {
     if (pending == null) return;
     var requested = pending.start();
     var draft = pending.draft();
-    if (!ownsRequest(requested) || session.unavailableReason("scratch") != null) {
+    if (!ownsRequest(requested)) {
       openedDrawing = null;
+      return;
+    }
+    String busy = session.unavailableReason("scratch");
+    if (busy != null) {
+      openedDrawing = null;
+      context.status(busy);
       return;
     }
     if (catalog.waitingFor(requested.choice())) return;
@@ -1406,7 +1417,11 @@ final class ToolPanel {
   }
 
   private void startWorker(ToolStart requested, Runnable begin) {
-    if (session.unavailableReason("begin") != null) return;
+    String busy = session.unavailableReason("begin");
+    if (busy != null) {
+      context.status(busy);
+      return;
+    }
     moduleToolOwner = requested.owner();
     unboundChoice = requested.choice();
     worker.startWith(unboundChoice, begin);
@@ -1696,163 +1711,44 @@ final class ToolPanel {
     }
   }
 
-  private record ScratchFields(
-      JComboBox<String> tools,
-      JComboBox<String> kinds,
-      JTextField file,
-      JTextField name,
-      Prose refusal,
-      AbstractButton openFile) {}
-
-  private record ScratchForm(
-      DialogScaffold dialog, ScratchFields fields, DrawingToolCatalog.Result result) {
-    DrawingToolCatalog.Choice choice() {
-      return result.choose(result.tools().get(fields.tools().getSelectedIndex()));
-    }
-  }
-
   private void scratch() {
     var result = catalog.current();
     if (result == null || result.tools().isEmpty()) return;
     nextDrawingRequest();
     rememberFocus();
-    var fields = scratchFields(result.tools());
-    var dialog = scratchDialog(fields);
-    var form = new ScratchForm(dialog, fields, result);
+    var form =
+        new ScratchDrawingForm(
+            result,
+            this::toolTitle,
+            designFileForScratch(),
+            new ScratchDrawingForm.Rules() {
+              @Override
+              public String toolRefusal(DrawingToolCatalog.Choice choice) {
+                return externalJobs.getAsBoolean() ? externalJobReason() : catalog.refusal(choice);
+              }
+
+              @Override
+              public boolean waitingFor(DrawingToolCatalog.Choice choice) {
+                return catalog.waitingFor(choice);
+              }
+
+              @Override
+              public String startRefusal(String path, String element) {
+                return scratchReason(path, element);
+              }
+
+              @Override
+              public boolean canOpen(String path) {
+                return openable(path) != null;
+              }
+            },
+            () -> MenuBars.dispatch(context, "tools.open-design-file"),
+            (choice, path, kind, element) ->
+                startScratch(
+                    requestTool(choice, null, path), new NewDrawing(kind, null, ""), element));
     scratchForm = form;
-    dialog.onDismiss(() -> {
-      if (scratchForm != form) return;
-      scratchForm = null;
-      scratchFileToOpen = null;
-    });
-    clearScratchRefusalOnFileEdit(form);
-    dialog.primary("Start drawing").addActionListener(event -> submitScratch(form));
-    refreshScratchChoice();
-    presenter.show(dialog, "Create element with tool", true);
-  }
-
-  private ScratchFields scratchFields(List<ToolClient.ToolInfo> availableTools) {
-    var names = availableTools.stream().map(this::toolTitle).toArray(String[]::new);
-    var choice = new JComboBox<>(names);
-    var kind = new JComboBox<String>();
-    Runnable update =
-        () -> {
-          kind.removeAllItems();
-          for (String name : availableTools.get(choice.getSelectedIndex()).kinds())
-            kind.addItem(name);
-        };
-    choice.addActionListener(event -> {
-      update.run();
-      refreshScratchChoice();
-    });
-    update.run();
-    var file = new JTextField(designFileForScratch());
-    var name = new JTextField();
-    var refusal = Prose.small("", "danger-text");
-    refusal.setVisible(false);
-    var openFile = Buttons.secondary("Open design file");
-    openFile.setActionCommand("tools.open-design-file");
-    openFile.putClientProperty("studio.actionId", "tools.open-design-file");
-    openFile.addActionListener(event -> MenuBars.dispatch(context, "tools.open-design-file"));
-    openFile.setVisible(false);
-    choice.getAccessibleContext().setAccessibleName("Authoring tool");
-    kind.getAccessibleContext().setAccessibleName("Element kind");
-    file.getAccessibleContext().setAccessibleName("Design file");
-    name.getAccessibleContext().setAccessibleName("New element name");
-    return new ScratchFields(choice, kind, file, name, refusal, openFile);
-  }
-
-  private DialogScaffold scratchDialog(ScratchFields fields) {
-    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
-    scaffold.heading("Choose the tool and name the new element.");
-    scaffold.body(
-        FormLayout.form()
-            .field("Tool", fields.tools())
-            .field("Kind", fields.kinds())
-            .field("Design file", fields.file())
-            .field("New element name", fields.name())
-            .full(fields.refusal())
-            .full(fields.openFile()));
-    scaffold.closeLabel("Cancel");
-    return scaffold;
-  }
-
-  /// The recovery action belongs to the refused path and expires when that input changes.
-  private void clearScratchRefusalOnFileEdit(ScratchForm form) {
-    form.fields()
-        .file()
-        .getDocument()
-        .addDocumentListener(
-            new DocumentListener() {
-              @Override
-              public void insertUpdate(DocumentEvent event) {
-                clear();
-              }
-
-              @Override
-              public void removeUpdate(DocumentEvent event) {
-                clear();
-              }
-
-              @Override
-              public void changedUpdate(DocumentEvent event) {}
-
-              private void clear() {
-                if (scratchForm == form
-                    && form.dialog().primaryButton().isEnabled()
-                    && form.fields().refusal().isVisible()) showScratchRefusal(form, null, null);
-              }
-            });
-  }
-
-  private String scratchChoiceRefusal(DrawingToolCatalog.Choice choice) {
-    return externalJobs.getAsBoolean() ? externalJobReason() : catalog.refusal(choice);
-  }
-
-  private void refreshScratchChoice() {
-    var form = scratchForm;
-    if (form == null) return;
-    var choice = form.choice();
-    var reason = scratchChoiceRefusal(choice);
-    var start = form.dialog().primaryButton();
-    if (reason != null || !start.isEnabled()) {
-      StudioTheme.fg(
-          form.fields().refusal(), catalog.waitingFor(choice) ? "text-secondary" : "danger-text");
-      showScratchRefusal(form, reason, null);
-    }
-    start.setEnabled(reason == null);
-  }
-
-  private void submitScratch(ScratchForm form) {
-    if (closed || scratchForm != form) return;
-    var fields = form.fields();
-    String path = fields.file().getText().strip();
-    String element = fields.name().getText().strip();
-    var choice = form.choice();
-    String reason = scratchChoiceRefusal(choice);
-    if (reason != null) {
-      refreshScratchChoice();
-      return;
-    }
-    reason = scratchReason(path, element);
-    if (reason != null) {
-      showScratchRefusal(form, reason, path);
-      return;
-    }
-
-    var requested = requestTool(choice, null, path);
-    startScratch(
-        requested, new NewDrawing((String) fields.kinds().getSelectedItem(), null, ""), element);
-  }
-
-  private void showScratchRefusal(ScratchForm form, String reason, String path) {
-    var fields = form.fields();
-    scratchFileToOpen = path;
-    fields.refusal().setText(reason == null ? "" : reason);
-    fields.refusal().getAccessibleContext().setAccessibleName(reason);
-    fields.refusal().setVisible(reason != null);
-    fields.openFile().setVisible(path != null && fileToOpen() != null);
-    form.dialog().fit();
+    form.refresh();
+    presenter.show(form.dialog(), "Create element with tool", true);
   }
 
   private String designFileForScratch() {
@@ -1966,13 +1862,14 @@ final class ToolPanel {
     var selected = layer.selected();
     if (selected != null) handle.setSelectedItem(selected.handle());
     handle.setEnabled(insert);
-    var field = new JTextField(selected == null ? "0, 0, 0" : coordinates(selected.position()));
+    var field =
+        new JTextField(selected == null ? "0, 0, 0" : ExactCoordinates.text(selected.position()));
     field.setColumns(24);
     String id = insert ? "tools.insert" : "tools.coordinates";
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point's coordinates.");
     scaffold.closeLabel("Cancel").initialFocus(field);
-    var refusal = coordinateRefusal();
+    var refusal = ExactCoordinates.refusal();
     var submit = scaffold.primary(insert ? "Add point" : "Move point");
     submit.addActionListener(event -> MenuBars.dispatch(context, id));
     field.addActionListener(event -> MenuBars.dispatch(context, id));
@@ -1999,7 +1896,7 @@ final class ToolPanel {
   private void submitPoint() {
     var entry = pointEntry;
     if (entry == null) return;
-    var position = readCoordinates(entry.dialog(), entry.coordinates(), entry.refusal());
+    var position = ExactCoordinates.read(entry.dialog(), entry.coordinates(), entry.refusal());
     if (position != null) {
       if (entry.insert()) {
         String name = (String) entry.handle().getSelectedItem();
@@ -2024,14 +1921,14 @@ final class ToolPanel {
   private void box() {
     var points = boxPoints();
     if (points.size() != 2) return;
-    var min = new JTextField(coordinates(points.get(0).position()));
-    var max = new JTextField(coordinates(points.get(1).position()));
+    var min = new JTextField(ExactCoordinates.text(points.get(0).position()));
+    var max = new JTextField(ExactCoordinates.text(points.get(1).position()));
     min.getAccessibleContext().setAccessibleName("First tool corner coordinates");
     max.getAccessibleContext().setAccessibleName("Second tool corner coordinates");
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     scaffold.heading("Set exact coordinates for both corners.");
-    var minRefusal = coordinateRefusal();
-    var maxRefusal = coordinateRefusal();
+    var minRefusal = ExactCoordinates.refusal();
+    var maxRefusal = ExactCoordinates.refusal();
     scaffold.body(
         FormLayout.form()
             .field("First corner: X, Y, Z", min)
@@ -2042,9 +1939,9 @@ final class ToolPanel {
     scaffold
         .primary("Set corners")
         .addActionListener(event -> {
-          Point first = readCoordinates(scaffold, min, minRefusal);
+          Point first = ExactCoordinates.read(scaffold, min, minRefusal);
           if (first == null) return;
-          Point second = readCoordinates(scaffold, max, maxRefusal);
+          Point second = ExactCoordinates.read(scaffold, max, maxRefusal);
           if (second == null) return;
           session.move(points.get(0).handle(), points.get(0).index(), first);
           session.move(points.get(1).handle(), points.get(1).index(), second);
@@ -2052,54 +1949,6 @@ final class ToolPanel {
           view.focus();
         });
     presenter.show(scaffold, "Set tool corners", true);
-  }
-
-  private static Prose coordinateRefusal() {
-    var refusal = Prose.small("", "danger-text");
-    refusal.setVisible(false);
-    return refusal;
-  }
-
-  private static Point readCoordinates(DialogScaffold dialog, JTextField field, Prose refusal) {
-    try {
-      var point = parseCoordinates(field.getText());
-      if (refusal.isVisible()) {
-        refusal.setVisible(false);
-        field.getAccessibleContext().setAccessibleDescription(null);
-        dialog.fit();
-      }
-      return point;
-    } catch (IllegalArgumentException failure) {
-      refusal.setText(failure.getMessage());
-      refusal.setVisible(true);
-      field.getAccessibleContext().setAccessibleDescription(failure.getMessage());
-      dialog.fit();
-      field.requestFocusInWindow();
-      field.selectAll();
-      return null;
-    }
-  }
-
-  static Point parseCoordinates(String text) {
-    var parts = text.strip().split("[\\s,]+", -1);
-    if (parts.length != 3) throw new IllegalArgumentException("Enter X, Y and Z in blocks.");
-    try {
-      return new Point(
-          new BigDecimal(parts[0]).movePointRight(3).longValueExact(),
-          new BigDecimal(parts[1]).movePointRight(3).longValueExact(),
-          new BigDecimal(parts[2]).movePointRight(3).longValueExact());
-    } catch (NumberFormatException | ArithmeticException failure) {
-      throw new IllegalArgumentException(
-          "Enter numbers with up to three decimal places within the coordinate range.", failure);
-    }
-  }
-
-  private static String coordinates(Point point) {
-    return BigDecimal.valueOf(point.x(), 3).toPlainString()
-        + ", "
-        + BigDecimal.valueOf(point.y(), 3).toPlainString()
-        + ", "
-        + BigDecimal.valueOf(point.z(), 3).toPlainString();
   }
 
   /// A check or reconnect can intervene while the session reads the editor buffer or publishes its

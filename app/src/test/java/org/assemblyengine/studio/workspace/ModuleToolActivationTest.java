@@ -42,6 +42,29 @@ class ModuleToolActivationTest {
     }
   }
 
+  @Test
+  void aRefusedSwitchWhileAnotherToolIsActiveSaysWhy() throws Exception {
+    var worker = new RecordedWorker();
+    var members = new WorkspaceClient(worker).members(PIECE.path(), PIECE.start()).join();
+    try (var ui = onEdt(() -> new ToolPanelHarness(worker))) {
+      awaitState(() -> !ui.panel.loading(), "module worker catalog");
+      SwingUtilities.invokeAndWait(() -> {
+        ui.panel.select(new ElementInspector.MemberSelection(PIECE, members, false));
+        var first = register(ui.panel, "fixture.test", "Reshape from module", ACTIVATE);
+        var other = register(ui.panel, "fixture.other", "Reshape elsewhere", OTHER);
+        first.requestActivation();
+        assertTrue(
+            ui.panel.session().tool() != null,
+            "first: " + first.unavailableReason() + " " + ui.messages);
+        other.requestActivation();
+        assertTrue(
+            ui.messages.contains("This component doesn’t provide this drawing tool."),
+            "the refused press explains itself: " + ui.messages);
+      });
+    }
+  }
+
+  private static final String OTHER = "extension.fixture.other.action.reshape";
   private static final String ACTIVATE = "extension.fixture.test.action.reshape";
   private static final WorkspaceClient.ElementTarget PIECE =
       new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0));
