@@ -899,7 +899,7 @@ class StartFromServerTest {
     h.chosenFile = Files.writeString(temp.resolve("not-an-archive.zip"), "zip");
     h.click("startAssetsChoose");
     h.await("unreadable archive", () -> !h.shown("startAssetsProblem").isEmpty());
-    assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
+    assertTrue(h.text("startAssetsProblem").contains("couldn’t read the game version"));
     assertNull(h.journey.archive);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));
@@ -1030,7 +1030,7 @@ class StartFromServerTest {
     h.set("startAssetsClient", jar.toString());
     h.click("startRunAssets");
     h.await("unreadable build result", () -> !h.shown("startAssetsProblem").isEmpty());
-    assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
+    assertTrue(h.text("startAssetsProblem").contains("couldn’t read the game version"));
     assertNull(h.journey.archive);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));

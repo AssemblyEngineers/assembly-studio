@@ -391,7 +391,7 @@ final class SiteStep implements WizardStep {
     } catch (ServerConfiguration.ReadException unreadable) {
       var message =
           afterWrite
-              ? "Studio updated the servers file but could not read it back."
+              ? "Studio updated the servers file but couldn’t read it back."
               : "Studio can no longer read " + path + ".";
       return new ServersRead(null, message, unreadable.toString());
     }
@@ -413,7 +413,7 @@ final class SiteStep implements WizardStep {
     } catch (SiteFile.UnverifiableFolderException failure) {
       siteCreationFailed = true;
       outcome.setText(
-          "Studio could not verify the site folder on this drive, so it did not write site.ae."
+          "Studio couldn’t verify the site folder on this drive, so it did not write site.ae."
               + " Choose a folder on another local drive.");
       StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
       journey.changed.run();
@@ -421,7 +421,7 @@ final class SiteStep implements WizardStep {
     } catch (IOException failure) {
       siteCreationFailed = true;
       outcome.setText(
-          "Studio could not create "
+          "Studio couldn’t create "
               + site
               + ". The servers file already lists this folder. Check that Studio can create it.");
       StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());

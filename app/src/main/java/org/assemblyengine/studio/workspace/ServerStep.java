@@ -184,7 +184,7 @@ final class ServerStep implements WizardStep {
 
   private void showFailure(ServerConfiguration.ReadException unreadable) {
     problem.setText(
-        "Studio cannot use this servers file: "
+        "Studio couldn’t use this servers file: "
             + explainReadFailure(unreadable.reason())
             + " Choose another.");
     journey.changed.run();

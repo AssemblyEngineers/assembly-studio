@@ -103,7 +103,7 @@ class StartFromServerSelectionTest {
     confirm();
 
     assertEquals(1, harness.step());
-    assertTrue(harness.text("startSiteOutcome").contains("could not read it back"));
+    assertTrue(harness.text("startSiteOutcome").contains("couldn’t read it back"));
     assertFalse(Files.exists(harness.site()));
     assertTrue(harness.calls().isEmpty());
   }

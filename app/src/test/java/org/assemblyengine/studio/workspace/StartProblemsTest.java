@@ -25,7 +25,7 @@ class StartProblemsTest {
   void unreadableOutputSaysSoAndKeepsWhatTheCommandWroteInDetails() {
     var invalid = new EngineOutcome.Invalid<String>("the command printed nothing", "warning");
     assertEquals(
-        "Studio could not read what the command printed, so it cannot tell how it went.",
+        "Studio couldn’t read what the command printed, so it can’t tell how it went.",
         StartProblems.describe(invalid));
     assertEquals("the command printed nothing\nwarning", StartProblems.details(invalid));
     assertEquals(

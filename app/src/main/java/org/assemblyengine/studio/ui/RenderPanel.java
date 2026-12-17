@@ -795,7 +795,7 @@ public final class RenderPanel extends StudioPanel {
       output.copy();
     });
     new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
-        .heading("Studio could not show the saved render.")
+        .heading("Studio couldn’t show the saved render.")
         .body(new JScrollPane(output))
         .secondary(copy)
         .showModal(this, "Render load details");

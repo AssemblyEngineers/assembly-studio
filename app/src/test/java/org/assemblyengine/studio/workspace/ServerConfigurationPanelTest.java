@@ -128,7 +128,7 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("could not load the servers file"));
+            .contains("couldn’t load the servers file"));
     SwingUtilities.invokeAndWait(() -> {
       assertNull(list(panel.get()).getSelectedValue());
       assertEquals(0, list(panel.get()).getModel().getSize());
@@ -356,7 +356,7 @@ class ServerConfigurationPanelTest {
       answers.get(4).accept(SiteServerChoice.Outcome.NOT_CHECKED);
       assertEquals(
           isDefault
-              + " This site’s server is unchanged, because Studio could not check where "
+              + " This site’s server is unchanged, because Studio couldn’t check where "
               + real
               + " is. Choose Use this server to try again.",
           status(panel.get()),
@@ -660,7 +660,7 @@ class ServerConfigurationPanelTest {
     recover(panel, file, ServerChoices.Trouble.UNREADABLE, null);
     waitFor(() -> find(panel, "serverConfigurationReadDetails") != null);
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(status(panel).startsWith("Studio could not load the servers file."));
+      assertTrue(status(panel).startsWith("Studio couldn’t load the servers file."));
       assertEquals(file.toString(), field(panel).getText());
       assertEquals(java.util.List.of(), edits);
       panel.close();
@@ -741,7 +741,7 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("could not load the servers file"));
+            .contains("couldn’t load the servers file"));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(button(panel.get(), "Load").isEnabled());
       assertEquals("Retry", button(panel.get(), "Load").getText());

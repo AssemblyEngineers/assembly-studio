@@ -515,7 +515,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
       var cause = e.getCause();
       // A location refusal happens before any read, so a retry would repeat it.
       if (cause instanceof SiteRefusal) status.setText(cause.getMessage());
-      else showReadFailure("Studio could not load the servers file.", cause);
+      else showReadFailure("Studio couldn’t load the servers file.", cause);
     } catch (CancellationException e) {
       status.setText(
           "Loading cancelled. Previous configuration is not current; reload to select a server.");
@@ -641,7 +641,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
     try {
       file = fileForEdit(mode);
     } catch (ServerConfiguration.ReadException e) {
-      showReadFailure("Studio could not open the servers file for editing.", e);
+      showReadFailure("Studio couldn’t open the servers file for editing.", e);
       return;
     }
     var current = server == null ? null : fresh(file, server.name());
@@ -825,7 +825,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
               + " preferences are unavailable.";
       case NOT_CHECKED ->
           isDefault
-              + " This site’s server is unchanged, because Studio could not"
+              + " This site’s server is unchanged, because Studio couldn’t"
               + " check where "
               + selectedPath
               + " is. Choose Use this server to try again.";
