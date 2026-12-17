@@ -7,7 +7,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -605,8 +604,15 @@ public final class CheckpointStore {
     advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
     try {
-      Files.createDirectories(destination.getParent());
-      Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+      // The restore replaces the site's files with forced bytes, so the only copy of what they
+      // held must be on disk, and named, before the restore is recorded.
+      forceTree(copy.directory());
+      var saved = destination.getParent();
+      if (!Files.isDirectory(saved, LinkOption.NOFOLLOW_LINKS)) {
+        Files.createDirectories(saved);
+        DurableFiles.forceFolder(saved.getParent());
+      }
+      DurableFiles.publishFolder(copy.directory(), destination);
     } catch (IOException failed) {
       // Only the private staging copy is disposable. The reserved number is never reused.
       var unpublished = new BackupFailed(failed);
@@ -618,6 +624,19 @@ public final class CheckpointStore {
       throw unpublished;
     }
     return readSaved(copy.id());
+  }
+
+  /// Forces every file under `directory`, then every folder from the deepest up, so a folder is
+  /// forced after the names in it.
+  private static void forceTree(Path directory) throws IOException {
+    List<Path> all;
+    try (Stream<Path> walk = Files.walk(directory)) {
+      all = walk.sorted(Comparator.reverseOrder()).toList();
+    }
+    for (var path : all)
+      if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
+    for (var path : all)
+      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
   }
 
   private static void checkBackup(Checkpoint backup, Map<String, String> approved)

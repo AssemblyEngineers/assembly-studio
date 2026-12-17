@@ -97,6 +97,17 @@ public final class DurableFiles {
     steps().forceFolder(folder);
   }
 
+  /// Renames a `staged` folder, whose contents and subfolders are already forced, to `target`
+  /// atomically, then forces the folder that holds the new name. A target folder that is not empty
+  /// is never replaced.
+  ///
+  /// @throws IOException if the rename fails or the holding folder cannot be forced after it
+  public static void publishFolder(Path staged, Path target) throws IOException {
+    var steps = steps();
+    steps.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
+    steps.forceFolder(target.getParent());
+  }
+
   /// Renames a forced `temporary` to a `target` that must not exist, then forces their folder.
   ///
   /// @throws java.nio.file.FileAlreadyExistsException if the target exists
