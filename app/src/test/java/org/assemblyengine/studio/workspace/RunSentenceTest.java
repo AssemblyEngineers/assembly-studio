@@ -44,7 +44,7 @@ class RunSentenceTest {
     assertTrue(running.startsWith("May still be running."), running);
     assertTrue(running.contains("Check and stop it"), running);
     var unknown = RunSentence.of("Outcome unknown", "4.0 s");
-    assertTrue(unknown.contains("could not confirm how this ended"), unknown);
+    assertTrue(unknown.contains("couldn’t confirm how this ended"), unknown);
     for (var words : new String[] {running, unknown}) {
       assertFalse(words.startsWith("Failed"), words);
       assertFalse(words.startsWith("Finished"), words);
@@ -59,7 +59,7 @@ class RunSentenceTest {
       run.holdForTermination();
       assertTrue(RunSentence.of(run).startsWith("May still be running."), RunSentence.of(run));
       run.finishWithUnknownOutcome();
-      assertTrue(RunSentence.of(run).contains("could not confirm how this ended"));
+      assertTrue(RunSentence.of(run).contains("couldn’t confirm how this ended"));
     });
   }
 
@@ -101,7 +101,7 @@ class RunSentenceTest {
       }
     });
     assertTrue(seen[0].startsWith("May still be running."), seen[0]);
-    assertTrue(seen[1].contains("could not confirm how this ended"), seen[1]);
+    assertTrue(seen[1].contains("couldn’t confirm how this ended"), seen[1]);
     assertTrue(seen[2].startsWith("Finished in"), seen[2]);
   }
 

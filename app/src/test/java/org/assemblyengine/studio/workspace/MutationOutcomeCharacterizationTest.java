@@ -216,7 +216,7 @@ class MutationOutcomeCharacterizationTest {
             UNMATCHED);
     assertTrue(shown.banner().contains("The engine reported completion"), shown.banner());
     assertTrue(shown.summary().contains("Inspect the saved command results"), shown.summary());
-    assertTrue(shown.summary().contains("could not confirm the complete report"));
+    assertTrue(shown.summary().contains("couldn’t confirm the complete report"));
   }
 
   @Test

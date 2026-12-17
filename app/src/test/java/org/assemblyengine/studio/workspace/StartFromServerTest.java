@@ -1302,7 +1302,7 @@ class StartFromServerTest {
             });
     h.click("startAddExample");
     h.await(
-        "read failure", () -> h.shown("startExampleNote").contains("could not check the fetched"));
+        "read failure", () -> h.shown("startExampleNote").contains("couldn’t check the fetched"));
     assertFalse(StartHarness.onEdt(() -> h.find(JButton.class, "startAddExample").isVisible()));
     assertTrue(Files.notExists(h.site().resolve("plots")));
     h.click("startNext");

@@ -206,7 +206,7 @@ class AgentToolTextTest {
         asked(Map.of("kind", "fetch", "rawInput", Map.of("command", "curl x", "url", "u"))).kind());
   }
 
-  /// "Studio cannot check this" opened every card, even one for ls. Each kind of request says what
+  /// "Studio can’t check this" opened every card, even one for ls. Each kind of request says what
   /// is true and worth knowing for it, and only a tool Studio knows nothing of says that.
   @Test
   void eachKindOfRequestSaysWhatMattersForIt() {
@@ -220,7 +220,8 @@ class AgentToolTextTest {
         "Studio can’t check this. If you allow it, the agent does it with your permissions.",
         asked(Map.of()).caution());
     for (var kind : List.of("execute", "edit", "read", "search", "fetch"))
-      assertFalse(asked(Map.of("kind", kind)).caution().startsWith("Studio can’t"), kind);
+      assertFalse(
+          asked(Map.of("kind", kind)).caution().startsWith("Studio can’t check this"), kind);
   }
 
   @Test

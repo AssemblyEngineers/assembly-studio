@@ -78,7 +78,7 @@ final class OperationReadRunnerTest {
   private static final String PLAN = "p-1122334455667788";
   private static final String DIMENSION = "minecraft:overworld";
   private static final String VERIFY = "operation.verify";
-  private static final String SAVE_FAILURE = "could not save verification progress";
+  private static final String SAVE_FAILURE = "couldn’t save verification progress";
   private static final String LOCAL_RETRY = "status.retry";
   private static final String ORIGINAL = "r-000000000001", REVERSAL = "r-000000000002";
 
@@ -961,7 +961,7 @@ final class OperationReadRunnerTest {
     var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
     try {
       awaitState(
-          () -> view.statusBar().message().contains("could not read saved verification progress"),
+          () -> view.statusBar().message().contains("couldn’t read saved verification progress"),
           "unreadable checkpoint");
       assertEquals("Open Plan", onEdt(() -> view.statusBar().actionLabel("view.plan")));
       assertEquals(

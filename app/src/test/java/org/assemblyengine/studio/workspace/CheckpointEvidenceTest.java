@@ -51,7 +51,8 @@ class CheckpointEvidenceTest {
       assertTrue(review.before().isEmpty());
       assertTrue(review.after().isEmpty());
       assertFalse(proposal.checkpoint().orElseThrow().hasDesignCells());
-      String problem = malformed ? "invalid" : "missing or unreadable";
+      String problem =
+          malformed ? "couldn’t read the engine’s cells file" : "missing or unreadable";
       assertTrue(review.designNote().contains(problem), review::designNote);
       assertTrue(review.beforeUnread().orElseThrow().reason().contains(problem));
       assertFalse(review.afterUnread().orElseThrow().detail().isBlank());
@@ -128,7 +129,10 @@ class CheckpointEvidenceTest {
       }
       var unread =
           (beforeMissing ? incomplete.beforeUnread() : incomplete.afterUnread()).orElseThrow();
-      assertTrue(unread.reason().contains(malformed ? "invalid" : "missing or unreadable"));
+      assertTrue(
+          unread
+              .reason()
+              .contains(malformed ? "isn’t in a form Studio can read" : "missing or unreadable"));
       assertEquals(unread.reason(), incomplete.designNote());
       assertFalse(engine.designCurrent(), "the restored design has no live check yet");
       assertSame(incomplete, ReviewSolveStanding.project(incomplete, true, null, engine));

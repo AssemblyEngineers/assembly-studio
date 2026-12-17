@@ -468,8 +468,7 @@ class SiteServersTest {
               said.stream().noneMatch(text -> text.contains("Choose a saved plan")),
               prefix + ": " + said);
           assertTrue(
-              said.stream().noneMatch(text -> text.contains("could not use")),
-              prefix + ": " + said);
+              said.stream().noneMatch(text -> text.contains("couldn’t use")), prefix + ": " + said);
         } finally {
           form.close();
         }

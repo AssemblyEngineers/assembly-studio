@@ -213,7 +213,7 @@ class PlanSnapshotLineTest {
     for (var used : List.of(unknown, new CommandFlow.Inputs(MADE_FROM, null))) {
       String open = PlanFreshness.currentReason(planned, used, true);
       assertTrue(open.startsWith(PlanDesignMatch.CONFIRMED.note()));
-      assertTrue(open.contains("cannot confirm both the world snapshot and the block list"));
+      assertTrue(open.contains("can’t confirm both the world snapshot and the block list"));
       assertTrue(
           open.endsWith("Use Change world snapshot… and Change block list… to choose them."), open);
       assertTrue(
@@ -528,8 +528,7 @@ class PlanSnapshotLineTest {
   private static void assertSiteInputsUnknown(WorkspaceView view) {
     String reason = view.unavailableReason(CommandFlow.PLAN);
     assertTrue(reason.startsWith(PlanDesignMatch.DATES.note()), reason);
-    assertTrue(
-        reason.contains("cannot confirm both the world snapshot and the block list"), reason);
+    assertTrue(reason.contains("can’t confirm both the world snapshot and the block list"), reason);
     assertEquals("", view.planOutOfDateSentence(PLAN));
     assertFalse(view.primaryCommand(CommandFlow.PLAN));
     assertTrue(((JButton) find(view.planPane(), "applyPlan")).isEnabled());
