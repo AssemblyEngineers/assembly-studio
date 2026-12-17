@@ -182,6 +182,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ExtensionWorkspace extensions;
   private boolean checkpointsOpened;
   private KitPanes kitPanes;
+  private final ExtensionHost extensionHost = new HostedExtensions();
   private final JPanel extensionNotices = new StudioPanel();
 
   /// What docking, tools and extension modules add to this window. Each window has its own, so a
@@ -1650,7 +1651,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private ExtensionWorkspace createLocalExtensions() {
     return preferences != null && !site.isDemo()
-        ? new ExtensionWorkspace(site.root(), preferences.directory(), selection, lsp, this)
+        ? new ExtensionWorkspace(
+            site.root(), preferences.directory(), selection, lsp, extensionHost)
         : null;
   }
 
@@ -1685,13 +1687,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::siteFilesChanged,
         this::artifactWatchFailed);
     refreshArtifacts();
-  }
-
-  Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
-    var started = jobs.start(request);
-    solves.cancelPending();
-    proposals.solveStarted();
-    return started;
   }
 
   void stopWatchingSiteForTest() {
@@ -2596,11 +2591,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  boolean solveElementLoading() {
-    return inspector.currentMembers() == null;
-  }
-
-  ExtensionWorkspace.SolveEngine solveEngine() {
+  private ExtensionWorkspace.SolveEngine solveEngine() {
     return switch (engineState()) {
       case STARTING, SLOW_START -> ExtensionWorkspace.SolveEngine.STARTING;
       case READY, CHECKING -> ExtensionWorkspace.SolveEngine.READY;
@@ -2609,7 +2600,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Loader refusals persist above the workspace instead of disappearing with status messages.
-  void extensionNotices(List<? extends JComponent> notices) {
+  private void showExtensionNotices(List<? extends JComponent> notices) {
     extensionNotices.removeAll();
     for (var notice : notices) extensionNotices.add(notice);
     extensionNotices.setVisible(!notices.isEmpty());
@@ -2987,15 +2978,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     plans.display().openReceipt(id);
   }
 
-  /// The receipt that applied an element, for an extension, read on the caller's thread.
-  SiteFiles.AppliedReceipt appliedReceipt(Path root, String element) {
-    return plans.extensionReceipts().applied(root, element);
-  }
-
-  boolean openExtensionReceipt(String id) {
-    return plans.extensionReceipts().open(id);
-  }
-
   private ServerStatus.State engineState() {
     return engineStage.state();
   }
@@ -3096,25 +3078,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Whether this component's named Engine tool currently owns the editable worker session.
   public boolean ownsActiveTool(String componentId, String toolId) {
-    return activeToolOwnership(componentId, toolId).isPresent();
-  }
-
-  OptionalLong activeToolOwnership(String componentId, String toolId) {
-    return disposed || tools == null
-        ? OptionalLong.empty()
-        : tools.activeToolOwnership(componentId, toolId);
+    return extensionHost.activeToolOwnership(componentId, toolId).isPresent();
   }
 
   /// Registers a module's namespaced activation action for one of its declared Engine tools.
   public Viewport.ToolRegistration registerAuthoringTool(String componentId, Viewport.Tool tool) {
     if (disposed) throw new IllegalStateException("This workspace is closed.");
     return tools.registerAuthoringTool(componentId, tool);
-  }
-
-  /// Starts Studio's member drawing flow for a compatible selected element.
-  void startShapeTool(String member) {
-    if (disposed) throw new IllegalStateException("This workspace is closed.");
-    shapeDrawing.add(member);
   }
 
   // The drawer's Findings tab, which the docked list opens once the host exists.
@@ -4109,7 +4079,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private int decideClose(String title) {
-    return dialogs.askCloseSite(title, site.root(), editor.dirtyFiles(), closing.unsavedKit());
+    return dialogs.decideCloseSite(title, site.root(), editor.dirtyFiles(), closing.unsavedKit());
   }
 
   private ClosePolicy closePolicy() {
@@ -4172,10 +4142,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showBlockingLocalRun(LocalCommandRuns.Entry entry) {
     entry.openInRun();
     showFindingRun(entry);
-  }
-
-  int askUnsavedKit(String message) {
-    return dialogs.askUnsavedKit(message);
   }
 
   static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
@@ -4439,10 +4405,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     files.discoverWith(discovery, finished);
   }
 
-  int decideConflict(Path path) {
-    return documents.decideConflict(path);
-  }
-
   private String lastGoToLine = "";
 
   /// Asks for a line or line:column and keeps invalid input available to correct.
@@ -4496,7 +4458,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Keeps `headline` in the status bar until the problem under `key` is cleared, with details that
   /// show the failure and offer `retry`.
-  void showWorkspaceProblem(
+  private void showWorkspaceProblem(
       String key, String title, String headline, Throwable failure, Runnable retry) {
     problems.report(key, title, headline, failure, retry);
   }
@@ -4603,7 +4565,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The open kit panes, made on first use so a site whose extensions offer no kit has none.
   KitPanes kitPanes() {
-    if (kitPanes == null) kitPanes = new KitPanes(this, site.root());
+    if (kitPanes == null) kitPanes = new KitPanes(extensionHost, site.root());
     return kitPanes;
   }
 
@@ -4692,5 +4654,151 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Whether Welcome opened the sample's editable source with a fixed recorded preview.
   public boolean exploringSample() {
     return recording != null && !recording.diagnostic();
+  }
+
+  /// What the window offers its extensions. A class of its own, so the window's answers stay
+  /// private to it.
+  private final class HostedExtensions implements ExtensionHost {
+    @Override
+    public ActionContext commands() {
+      return WorkspaceView.this;
+    }
+
+    @Override
+    public Component window() {
+      return WorkspaceView.this;
+    }
+
+    @Override
+    public WorkspaceToolbar toolbar() {
+      return toolbar;
+    }
+
+    @Override
+    public ElementInspector inspector() {
+      return inspector;
+    }
+
+    @Override
+    public View3dPane view() {
+      return view3d;
+    }
+
+    @Override
+    public PaneRegistry panes() {
+      return panes;
+    }
+
+    @Override
+    public DockHost dock() {
+      return dock;
+    }
+
+    @Override
+    public KitPanes kits() {
+      return kitPanes();
+    }
+
+    @Override
+    public EditorPanel editor() {
+      return editor;
+    }
+
+    @Override
+    public ProposalController review() {
+      return proposals;
+    }
+
+    @Override
+    public RunLog runLog() {
+      return runLog;
+    }
+
+    @Override
+    public void refreshAvailability() {
+      refreshExtensionAvailability();
+    }
+
+    @Override
+    public void showNotices(List<? extends JComponent> notices) {
+      showExtensionNotices(notices);
+    }
+
+    @Override
+    public void showProblem(
+        String key, String title, String headline, Throwable failure, Runnable retry) {
+      showWorkspaceProblem(key, title, headline, failure, retry);
+    }
+
+    @Override
+    public WorkspaceToolbar.ExtensionCommand toolCommand(String id) {
+      return WorkspaceView.this.toolCommand(id);
+    }
+
+    @Override
+    public Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request) {
+      var started = jobs.start(request);
+      solves.cancelPending();
+      proposals.solveStarted();
+      return started;
+    }
+
+    @Override
+    public ExtensionWorkspace.SolveEngine solveEngine() {
+      return WorkspaceView.this.solveEngine();
+    }
+
+    @Override
+    public boolean solveElementLoading() {
+      return inspector.currentMembers() == null;
+    }
+
+    @Override
+    public void startShapeTool(String member) {
+      if (disposed) throw new IllegalStateException("This workspace is closed.");
+      shapeDrawing.add(member);
+    }
+
+    @Override
+    public Viewport.ToolRegistration registerAuthoringTool(String componentId, Viewport.Tool tool) {
+      return WorkspaceView.this.registerAuthoringTool(componentId, tool);
+    }
+
+    @Override
+    public OptionalLong activeToolOwnership(String componentId, String toolId) {
+      return disposed || tools == null
+          ? OptionalLong.empty()
+          : tools.activeToolOwnership(componentId, toolId);
+    }
+
+    @Override
+    public SiteFiles.AppliedReceipt appliedReceipt(Path root, String element) {
+      return plans.extensionReceipts().applied(root, element);
+    }
+
+    @Override
+    public boolean openReceipt(String id) {
+      return plans.extensionReceipts().open(id);
+    }
+
+    @Override
+    public void applyDesignEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
+      WorkspaceView.this.applyDesignEdit(edit, done);
+    }
+
+    @Override
+    public int decideConflict(Path path) {
+      return documents.decideConflict(path);
+    }
+
+    @Override
+    public int askUnsavedKit(String message) {
+      return dialogs.askUnsavedKit(message);
+    }
+  }
+
+  /// What the extensions see of this window.
+  ExtensionHost extensionHost() {
+    return extensionHost;
   }
 }

@@ -1366,7 +1366,7 @@ class JobResultWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         var request =
             Jobs.Request.forElement(StoppedSolveEngine.SOLVER, StoppedSolveEngine.ELEMENT);
-        var job = view.startExtensionJob(jobs, request);
+        var job = view.extensionHost().startJob(jobs, request);
         assertNull(solveConfirmation());
         job.follow(update -> {
           if (update.state().equals("stopped")) stopped.complete(null);

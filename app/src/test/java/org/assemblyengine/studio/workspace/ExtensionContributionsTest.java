@@ -110,7 +110,9 @@ class ExtensionContributionsTest {
       });
       assertTrue(
           WorkspaceStateTestSupport.await(
-              view, ENGINE_WAIT, () -> !ExtensionUiFixture.edt(view::solveElementLoading)),
+              view,
+              ENGINE_WAIT,
+              () -> !ExtensionUiFixture.edt(view.extensionHost()::solveElementLoading)),
           () -> "Sample members did not load: " + language.diagnostics());
       var solvers = new JobClient(ServeChannel.over(language)).list().get(10, TimeUnit.SECONDS);
       assertSampleSolverOwnership(view, solvers);
@@ -685,7 +687,8 @@ class ExtensionContributionsTest {
     var element = recorded.lsp().elements().getFirst();
     var selected = new ElementSelection();
     var presentation =
-        ExtensionUiFixture.edt(() -> new ExtensionPresentation(view, selected, recorded.lsp()));
+        ExtensionUiFixture.edt(
+            () -> new ExtensionPresentation(view.extensionHost(), selected, recorded.lsp()));
     var primary =
         ExtensionUiFixture.edt(
             () -> ExtensionUiFixture.extra(opened, element.component(), presentation));

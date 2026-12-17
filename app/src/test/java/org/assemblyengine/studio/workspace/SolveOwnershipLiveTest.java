@@ -551,7 +551,7 @@ class SolveOwnershipLiveTest {
       view.reveal(name);
     });
     awaitSource(view, engine, name, false);
-    awaitState(() -> !view.solveElementLoading(), "members for " + name, 20);
+    awaitState(() -> !view.extensionHost().solveElementLoading(), "members for " + name, 20);
   }
 
   private static void replace(WorkspaceView view, String from, String to) throws Exception {

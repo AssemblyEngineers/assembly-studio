@@ -147,7 +147,7 @@ final class ExtensionUiFixture {
             owner.editorPanel(),
             owner.proposals(),
             owner::applyDesignEdit,
-            tool -> owner.activeToolOwnership(componentId, tool),
+            tool -> owner.extensionHost().activeToolOwnership(componentId, tool),
             problem -> owner.status(problem.message()));
     var services =
         new ModuleContext.Services(
@@ -158,8 +158,8 @@ final class ExtensionUiFixture {
             edits,
             tool -> owner.registerAuthoringTool(componentId, tool),
             owner.proposals()::registerCheckpointStore,
-            owner::appliedReceipt,
-            owner::openExtensionReceipt,
+            owner.extensionHost()::appliedReceipt,
+            owner.extensionHost()::openReceipt,
             request ->
                 owner
                     .view3dPane()
@@ -175,7 +175,7 @@ final class ExtensionUiFixture {
                                 .ifPresentOrElse(request.picked(), request.cancelled()),
                         request.cancelled()),
             ExtensionWorkspace.shapeServices(
-                owner, componentId, navigation.selection(), open.site().lsp()),
+                owner.extensionHost(), componentId, navigation.selection(), open.site().lsp()),
             () -> {
               try {
                 edits.close();

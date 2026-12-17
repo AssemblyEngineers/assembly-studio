@@ -76,8 +76,12 @@ final class DocumentDialogs {
     closeSite = prompts.closeSite();
   }
 
+  /// Whether to save before the site closes, from a test's answer where it gives one.
+  int decideCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
+    return closeSite != null ? closeSite.getAsInt() : askCloseSite(title, root, dirty, kits);
+  }
+
   int askCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
-    if (closeSite != null) return closeSite.getAsInt();
     // The path distinguishes open sites that share the same folder name.
     var details =
         Ui.stack(DialogScaffold.gap(), pathText("Site path", "documentSitePath", root.toString()));

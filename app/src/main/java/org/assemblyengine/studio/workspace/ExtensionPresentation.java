@@ -29,22 +29,23 @@ import org.assemblyengine.studio.ui.Ui;
 
 /// Mounts each module's owned records into the same per-window registries as Studio's own UI.
 final class ExtensionPresentation implements AutoCloseable {
-  private final WorkspaceView owner;
+  private final ExtensionHost host;
   private final Map<String, Mount> modules = new LinkedHashMap<>();
   private final Runnable stopSelection;
   private final Runnable stopLanguage;
   private final Runnable stopToolbarAvailability;
   private boolean closed;
 
-  ExtensionPresentation(WorkspaceView owner, ElementSelection selection, LanguageServer language) {
-    this.owner = owner;
-    stopSelection = selection.onChange(unused -> owner.refreshExtensionAvailability());
+  ExtensionPresentation(ExtensionHost host, ElementSelection selection, LanguageServer language) {
+    this.host = host;
+    stopSelection = selection.onChange(unused -> host.refreshAvailability());
     stopLanguage =
         language.onChange(() -> {
-          if (SwingUtilities.isEventDispatchThread()) owner.refreshExtensionAvailability();
-          else SwingUtilities.invokeLater(owner::refreshExtensionAvailability);
+          if (SwingUtilities.isEventDispatchThread()) host.refreshAvailability();
+          else SwingUtilities.invokeLater(host::refreshAvailability);
         });
-    stopToolbarAvailability = owner.onAvailabilityChanged(this::refreshToolbarAvailability);
+    stopToolbarAvailability =
+        host.commands().onAvailabilityChanged(this::refreshToolbarAvailability);
   }
 
   void mount(String componentId, ModuleContext context) {
@@ -90,10 +91,10 @@ final class ExtensionPresentation implements AutoCloseable {
         var commands = new ArrayList<WorkspaceToolbar.ExtensionCommand>();
         for (String localId : group.actionIds()) {
           String id = actionId(module.componentId, localId);
-          var action = owner.siteActions().find(id);
+          var action = host.commands().siteActions().find(id);
           if (action.isEmpty()) continue;
           var contribution = module.actions.get(localId);
-          var tool = owner.toolCommand(id);
+          var tool = host.toolCommand(id);
           if (tool != null) {
             // Registered tools need their live session state instead of the static action
             // contribution.
@@ -115,14 +116,13 @@ final class ExtensionPresentation implements AutoCloseable {
               new WorkspaceToolbar.ExtensionGroup(module.componentId, group.title(), commands));
       }
     }
-    owner.workspaceToolbar().extensionGroups(groups);
-    owner.refreshExtensionAvailability();
+    host.toolbar().extensionGroups(groups);
+    host.refreshAvailability();
   }
 
   private void refreshToolbarAvailability() {
     if (closed) return;
-    if (SwingUtilities.isEventDispatchThread())
-      owner.workspaceToolbar().refreshExtensionAvailability();
+    if (SwingUtilities.isEventDispatchThread()) host.toolbar().refreshExtensionAvailability();
     else SwingUtilities.invokeLater(this::refreshToolbarAvailability);
   }
 
@@ -135,7 +135,7 @@ final class ExtensionPresentation implements AutoCloseable {
     stopToolbarAvailability.run();
     for (var module : List.copyOf(modules.values())) module.close();
     modules.clear();
-    owner.workspaceToolbar().extensionGroups(List.of());
+    host.toolbar().extensionGroups(List.of());
   }
 
   private record Mounted<T>(T value, Registration release) {}
@@ -167,9 +167,10 @@ final class ExtensionPresentation implements AutoCloseable {
       extensionLabel = MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
       this.context = context;
       changes = context.onContributionsChanged(this::refresh);
-      availability = context.onActionAvailabilityChanged(owner::refreshExtensionAvailability);
+      availability = context.onActionAvailabilityChanged(host::refreshAvailability);
       profileRequests =
-          context.onProfileRequested(() -> MenuBars.dispatch(owner, "scene.mode-profile"));
+          context.onProfileRequested(
+              () -> MenuBars.dispatch(host.commands(), "scene.mode-profile"));
     }
 
     void refresh() {
@@ -203,8 +204,7 @@ final class ExtensionPresentation implements AutoCloseable {
           overlays,
           context.overlays(),
           (id, supplier) ->
-              owner
-                  .view3dPane()
+              host.view()
                   .extensionOverlay(
                       componentId + "/" + id,
                       () ->
@@ -225,8 +225,7 @@ final class ExtensionPresentation implements AutoCloseable {
             releaseKit();
           } else if (requested != null) {
             var offer =
-                owner
-                    .kitPanes()
+                host.kits()
                     .offer(
                         componentId,
                         extensionLabel,
@@ -253,8 +252,7 @@ final class ExtensionPresentation implements AutoCloseable {
     }
 
     private Registration profile(String id, ProfileSource source) {
-      return owner
-          .view3dPane()
+      return host.view()
           .extensionProfile(
               componentId + "/" + id,
               new ProfileSource() {
@@ -291,7 +289,7 @@ final class ExtensionPresentation implements AutoCloseable {
       String key = action.shortcut().orElse(null);
       String mac = key == null ? null : key.replaceAll("\\bprimary\\b", "meta");
       String other = key == null ? null : key.replaceAll("\\bprimary\\b", "ctrl");
-      owner
+      host.commands()
           .siteActions()
           .register(
               new SiteActions.SiteAction(
@@ -312,7 +310,7 @@ final class ExtensionPresentation implements AutoCloseable {
                               () -> action.unavailableReason().get().orElse(null),
                               () ->
                                   "Studio couldn’t check whether this extension action is available.")));
-      return () -> owner.siteActions().remove(id);
+      return () -> host.commands().siteActions().remove(id);
     }
 
     private Registration pane(Contributions.Pane pane) {
@@ -329,7 +327,7 @@ final class ExtensionPresentation implements AutoCloseable {
       }
       var window = new ToolWindow(id, pane.title(), "inspect");
       window.body().add(content(pane.content(), "pane " + pane.title()), BorderLayout.CENTER);
-      owner
+      host.commands()
           .siteActions()
           .register(
               SiteActions.SiteAction.of(
@@ -343,28 +341,26 @@ final class ExtensionPresentation implements AutoCloseable {
                           + extensionLabel
                           + ")",
                       () -> {
-                        owner.dockHost().focusPane(id);
+                        host.dock().focusPane(id);
                       })
                   .inMenu("View"));
       try {
-        owner
-            .extensionPanes()
+        host.panes()
             .register(
                 new PaneSpec(
                     id, pane.title(), "inspect", region, 1_000, true, true, action, window));
       } catch (RuntimeException | LinkageError failure) {
-        owner.siteActions().remove(action);
+        host.commands().siteActions().remove(action);
         throw failure;
       }
       return () -> {
-        owner.extensionPanes().remove(id);
-        owner.siteActions().remove(action);
+        host.panes().remove(id);
+        host.commands().siteActions().remove(action);
       };
     }
 
     private Registration section(Contributions.InspectorSection section) {
-      return owner
-          .elementInspector()
+      return host.inspector()
           .extensionSection(
               componentId + "/" + section.id(),
               componentId,
@@ -386,8 +382,7 @@ final class ExtensionPresentation implements AutoCloseable {
         fallbackSolve = Ui.label("", "text-primary");
         fallbackSolve.setName("inspectorFallbackSolveState");
         fallbackRegistration =
-            owner
-                .elementInspector()
+            host.inspector()
                 .extensionSection(
                     "host-fallback/" + componentId,
                     componentId,
@@ -470,7 +465,7 @@ final class ExtensionPresentation implements AutoCloseable {
     try {
       registration.close();
     } catch (RuntimeException | LinkageError failure) {
-      owner.showWorkspaceProblem(
+      host.showProblem(
           "extension-remove-" + componentId,
           "Extension controls",
           "Studio couldn’t remove the extension’s controls.",
