@@ -1240,6 +1240,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return focus == composer;
   }
 
+  /// Puts the keys in the message being written.
+  void focusDraft() {
+    FocusReturn.request(composer);
+  }
+
   void focusPermission() {
     permissionCards.focus();
   }

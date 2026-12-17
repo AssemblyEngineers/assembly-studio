@@ -35,6 +35,7 @@ import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
@@ -448,12 +449,30 @@ final class AgentPermissionCards {
     private void answer(PermissionOption option) {
       boolean focused = hasFocus();
       if (!isCurrent() || !queue.answer(call.pending(), option)) return;
-      showAndRestoreFocus(focused);
+      showAndKeepFocus(focused);
     }
 
     /// Turns a request down when the agent offered no choice that does.
     private void deny() {
-      if (isCurrent() && queue.deny(call.pending())) showAndRefresh();
+      boolean focused = hasFocus();
+      if (isCurrent() && queue.deny(call.pending())) showAndKeepFocus(focused);
+    }
+
+    /// The answered card leaves with the button that had the keys. They go to the next request, or
+    /// else to the call just answered, where its outcome now shows, so the next key does not land
+    /// on whatever control the window picks.
+    private void showAndKeepFocus(boolean focused) {
+      showAndRefresh();
+      if (!focused) return;
+      if (queue.first() != null) focus();
+      else if (shown(call.row().title)) FocusReturn.request(call.row().title);
+      else panel.focusDraft();
+    }
+
+    private boolean shown(Component component) {
+      for (var at = component; at != null && at != panel; at = at.getParent())
+        if (!at.isVisible()) return false;
+      return SwingUtilities.isDescendingFrom(component, panel);
     }
 
     private void addPermissionChangeNotice(List<Component> parts) {

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
@@ -75,6 +76,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.junit.jupiter.api.Test;
@@ -3452,5 +3454,57 @@ class AgentPanelTest {
       }
     }
     return null;
+  }
+
+  /// Where the keys are after a builder answers a request from the keyboard.
+  @Test
+  void answeringFromTheKeyboardLeavesFocusOnTheCallThatWasAnswered() throws Exception {
+    var tail = new ArrayList<Map<String, Object>>();
+    tail.add(expect(4, "session/prompt", prompt()));
+    tail.add(permission(11));
+    tail.add(answer(11, Map.of("outcome", "selected", "optionId", "reject")));
+    tail.add(reply(4, Map.of("stopReason", "end_turn")));
+    try (var focus = new Focus();
+        var session = openSession(Theme.DARK, tail)) {
+      var panel = session.panel();
+      connect(panel);
+      send(panel);
+      await(panel, () -> component(panel, "agentReject") != null);
+      SwingUtilities.invokeAndWait(() -> {
+        var reject = (JButton) component(panel, "agentReject");
+        focus.grant(reject);
+        reject.doClick();
+      });
+      await(panel, () -> !panel.needsPermission());
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {
+        var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        assertNotNull(owner, "the keys went nowhere");
+        var row = component(panel, "agentCall:tool-11");
+        assertTrue(
+            SwingUtilities.isDescendingFrom(owner, row),
+            "the keys are on " + owner.getName() + ", not the call that was answered");
+      });
+    }
+  }
+
+  private static final class Focus extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants, AutoCloseable {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+
+    Focus() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    @Override
+    public void grant(Component target) {
+      setGlobalFocusOwner(target);
+    }
+
+    @Override
+    public void close() {
+      grant(null);
+      setCurrentKeyboardFocusManager(previous);
+    }
   }
 }
