@@ -569,7 +569,7 @@ final class ToolPanel {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
-    if (selection == null) return "Select an element first.";
+    if (selection == null) return ToolBlocker.SELECT_ELEMENT.text();
     if (selection.readOnly()) return readOnlyReason("shape");
     return currentSelection() ? null : "Wait for the selected element to finish loading.";
   }
@@ -1013,7 +1013,7 @@ final class ToolPanel {
   private String selectedReason(List<String> kinds) {
     var engine = EngineReadiness.refusal(lsp.state());
     if (engine.isPresent()) return engine.get();
-    if (selectedName.get() == null) return "Select an element first.";
+    if (selectedName.get() == null) return ToolBlocker.SELECT_ELEMENT.text();
     if (!currentSelection()) return "Wait for the selected element to finish loading.";
     if (selection.readOnly()) return readOnlyReason("element");
     if (!kinds.contains(selection.members().element().kind()))
@@ -1063,8 +1063,8 @@ final class ToolPanel {
       if (bound.isEmpty() || tool.kinds().contains(bound.get().kind()))
         return "Wait for the selected element to finish loading.";
     }
-    if (tool.kinds().size() != 1) return "Select a compatible element first.";
-    return scratchFile.get().isBlank() ? "Create a design file to draw in." : null;
+    if (tool.kinds().size() != 1) return ToolBlocker.SELECT_COMPATIBLE.text();
+    return scratchFile.get().isBlank() ? ToolBlocker.NO_DESIGN_FILE.text() : null;
   }
 
   private boolean compatibleSelection(ToolClient.ToolInfo tool) {
@@ -1077,7 +1077,7 @@ final class ToolPanel {
 
   private String mismatchFileReason(ToolClient.ToolInfo tool, Supplier<String> scratchFile) {
     return shapeMismatch(tool) && scratchFile.get().isBlank()
-        ? "Create a design file to draw in."
+        ? ToolBlocker.NO_DESIGN_FILE.text()
         : null;
   }
 
