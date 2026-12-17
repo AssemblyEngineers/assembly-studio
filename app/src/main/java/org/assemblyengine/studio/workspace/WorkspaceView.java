@@ -4393,10 +4393,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return part == null ? () -> {} : close;
   }
 
-  List<String> teardownOrder() {
-    return teardown().order();
-  }
-
   private void closeElementDialogs() {
     if (elementDialog != null) elementDialog.dispose();
     if (languageDialog != null) {

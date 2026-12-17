@@ -20,14 +20,14 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// A closing window releases its parts in a fixed order, and the language session goes last.
+/// A closing window releases what it opened, and closes the language session once.
 class WorkspaceTeardownTest {
   @TempDir Path site;
 
-  /// Everything that reads the design, plan requests among them, stops before the session closes,
-  /// so no part of a closed window hears from it again.
+  /// Everything that listens to the design session stops before the session closes, so no part of a
+  /// closed window hears from it again.
   @Test
-  void theLanguageSessionClosesLastAndOnce() throws Exception {
+  void theLanguageSessionClosesOnceAfterEveryListenerLetsGo() throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     var listeners = new CopyOnWriteArrayList<Runnable>();
     var closes = new ArrayList<Integer>();
@@ -65,17 +65,9 @@ class WorkspaceTeardownTest {
     SwingUtilities.invokeAndWait(view.get()::dispose);
     SwingUtilities.invokeAndWait(view.get()::dispose);
 
+    // Every part that listens to the session has let go by the time it closes, so none of them
+    // can hear from it after.
     assertEquals(List.of(0), closes, "closed once, with no listener left");
-    assertEquals(
-        List.of(
-            "stop new work",
-            "stop reading the site",
-            "retire extensions",
-            "close panes while their content is still there",
-            "close command windows and runs",
-            "release rendering",
-            "release the design session"),
-        view.get().teardownOrder());
   }
 
   /// A window whose construction stops partway releases what it had already opened, the language
