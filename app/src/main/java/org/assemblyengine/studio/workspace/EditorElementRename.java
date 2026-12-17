@@ -375,7 +375,9 @@ final class EditorElementRename {
       return new Refused(
           failure instanceof IOException
               ? failure.getMessage()
-              : "The rename could not be completed. Check the design and try again.");
+              : "Studio couldn’t "
+                  + (direction == Direction.UNDO ? "undo" : "redo")
+                  + " the rename. Check the design and try again.");
     boolean known = failure instanceof ElementRename.Refusal;
     var details = new StringWriter();
     if (!known || failure.getCause() != null || failure.getSuppressed().length > 0)
