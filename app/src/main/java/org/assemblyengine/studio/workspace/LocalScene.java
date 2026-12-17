@@ -772,7 +772,8 @@ final class LocalScene implements AutoCloseable {
   /// does.
   private void choose(String element) {
     picked = element;
-    if (selection != null) selection.select(element);
+    // A click in the 3D view is a deliberate pick, so it replaces an element the Inspector holds.
+    if (selection != null) selection.select(element, null, ElementSelection.Origin.PICKED);
     if (element != null) reveal.accept(element);
   }
 

@@ -1008,6 +1008,33 @@ class AgentTurnTest {
     return count;
   }
 
+  /// The draft hears a changed note from the notes panel, not from its once-a-second comparison, so
+  /// the change is said before that comparison could first run.
+  @Test
+  void aChangedNoteIsSaidAsSoonAsTheNotesPanelReadsIt() throws Exception {
+    var notes = find(view, AnnotationsPanel.class);
+    var note = addNote(notes, 4, 69, 8, "Platform edge");
+    fixture(List.of());
+    openSession();
+    var attached = new java.util.concurrent.atomic.AtomicLong();
+    SwingUtilities.invokeAndWait(() -> {
+      notes.select(note.id());
+      view.run("agent.attach-annotation");
+      attached.set(System.nanoTime());
+      try {
+        org.assemblyengine.studio.proposal.Annotations.edit(
+            site, note, note.at(), "Platform edge, now with a rail");
+      } catch (IOException failure) {
+        throw new AssertionError(failure);
+      }
+      notes.refresh();
+    });
+    await(() -> named(pane, "agentAttachmentProblem") instanceof JTextArea);
+    long elapsed =
+        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - attached.get());
+    assertTrue(elapsed < 1_000, "said after " + elapsed + " ms, as the timer would");
+  }
+
   private org.assemblyengine.studio.proposal.Annotation addNote(
       AnnotationsPanel notes, int x, int y, int z, String words) throws Exception {
     var created =

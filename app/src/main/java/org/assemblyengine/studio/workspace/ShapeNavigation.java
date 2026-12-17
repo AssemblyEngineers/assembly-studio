@@ -35,7 +35,8 @@ final class ShapeNavigation {
 
   void revealFromReview(DesignAddress address) {
     reviewAddress = address;
-    if (!address.element().equals(selection.current())) selection.select(address.element());
+    // Opening a review address is a deliberate pick, even of the element already selected.
+    selection.select(address.element(), null, ElementSelection.Origin.PICKED);
     restoreReviewAddress();
   }
 

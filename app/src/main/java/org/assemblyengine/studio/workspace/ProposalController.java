@@ -3175,7 +3175,7 @@ final class ProposalController implements AutoCloseable {
     public void changeSelected(ChangeTree.Target target) {
       if (!reviewEvidenceAvailable()) return;
       reviewNavigation.reveal(() -> {
-        selection.select(target.element());
+        selection.select(target.element(), null, ElementSelection.Origin.PICKED);
         boolean framed = scene.lookAt(target);
         // Selecting checkpoint source in a folded task pane must leave its navigator open.
         if (pane.showingCheckpoint())
@@ -3266,7 +3266,7 @@ final class ProposalController implements AutoCloseable {
       pane.selectCellsQuietly(row.element(), row.cells());
     else pane.selectElementQuietly(target.element());
     reviewNavigation.reveal(() -> {
-      selection.select(target.element());
+      selection.select(target.element(), null, ElementSelection.Origin.PICKED);
       revealCheckpointSource(target.element(), checkpointSourceSide());
     });
     return true;

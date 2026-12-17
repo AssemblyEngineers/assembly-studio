@@ -705,6 +705,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   void annotations(AnnotationsPanel notes) {
     annotations = notes;
+    // The draft compares attached notes when the panel reports a change, so a note without a
+    // file needs no timer.
+    draft.watchNotes(notes::onNotesChanged);
   }
 
   /// Attaches the selected note, or offers the notes to choose from. The selection is read when the
