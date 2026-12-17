@@ -134,7 +134,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 /// Each tab has a breadcrumb of the element under the caret, taken from the language server's
 /// elements, and a slot for the banner the server's state calls for. A file opens at most once:
 /// opening it again selects its tab.
-final class EditorPanel extends ToolWindow {
+final class EditorPanel extends ToolWindow implements DesignDocuments, DesignFileEditing {
   private static final List<EditorPanel> OPEN_EDITORS = new CopyOnWriteArrayList<>();
 
   static List<ExtensionRecovery.Copy> allRecoverySnapshots() {
@@ -384,7 +384,8 @@ final class EditorPanel extends ToolWindow {
   ///
   /// @param work runs off the event thread and must not throw
   /// @throws IllegalStateException if the site's files are locked for formatting
-  <T> void siteIo(Supplier<T> work, Consumer<T> done) {
+  @Override
+  public <T> void siteIo(Supplier<T> work, Consumer<T> done) {
     fileQueue.submit(work, done);
   }
 
@@ -1624,7 +1625,8 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
-  MoveOffer offerMove(BlockMove.Finding finding, Path existing) {
+  @Override
+  public MoveOffer offerMove(BlockMove.Finding finding, Path existing) {
     var tabs = moveTabs(finding.file(), existing);
     return new MoveOffer(
         finding, existing, TabRevisions.capture(tabs), unsavedMoveFiles(finding.file(), existing));
@@ -1645,7 +1647,8 @@ final class EditorPanel extends ToolWindow {
         .toList();
   }
 
-  void moveBlock(
+  @Override
+  public void moveBlock(
       MoveOffer offer,
       BlockMove.Destination destination,
       Supplier<String> unavailable,
@@ -1753,7 +1756,8 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// Reads an open tab without depending on an engine connection or touching the disk.
-  Optional<String> openDesignText(Path file) {
+  @Override
+  public Optional<String> openDesignText(Path file) {
     return onEventThread(() -> {
       int index = indexOf(file);
       return index < 0
@@ -2041,7 +2045,8 @@ final class EditorPanel extends ToolWindow {
     return openTabs.stream().anyMatch(this::dirty);
   }
 
-  boolean hasUnsavedDesignFiles() {
+  @Override
+  public boolean hasUnsavedDesignFiles() {
     return openTabs.stream().anyMatch(this::dirtyDesign);
   }
 
@@ -2321,7 +2326,8 @@ final class EditorPanel extends ToolWindow {
     }
   }
 
-  long designEditGeneration() {
+  @Override
+  public long designEditGeneration() {
     return editing.designRevision();
   }
 
@@ -2404,11 +2410,13 @@ final class EditorPanel extends ToolWindow {
     return List.copyOf(paths);
   }
 
-  boolean isBusy() {
+  @Override
+  public boolean isBusy() {
     return operations.formatLocked() || busy || navigation.opening();
   }
 
-  boolean fileOperationBlocked() {
+  @Override
+  public boolean fileOperationBlocked() {
     return disposed || busy || operations.formatLocked();
   }
 
@@ -2600,7 +2608,8 @@ final class EditorPanel extends ToolWindow {
     return tab.buffer.dirty();
   }
 
-  void open(Path file) {
+  @Override
+  public void open(Path file) {
     open(file, 1, 1);
   }
 
@@ -3288,7 +3297,8 @@ final class EditorPanel extends ToolWindow {
     fileOperations.saveAll(this::dirty, approval, done);
   }
 
-  void saveDesignFiles(Consumer<SaveOutcome> done) {
+  @Override
+  public void saveDesignFiles(Consumer<SaveOutcome> done) {
     fileOperations.saveAll(this::dirtyDesign, done);
   }
 

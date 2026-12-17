@@ -92,7 +92,7 @@ final class PlanWorkflow {
 
   private final LanguageServer language;
   private final PendingSolves pendingSolves;
-  private final EditorPanel editor;
+  private final DesignDocuments editor;
   private final SiteInputs inputs;
   private final PlanStanding standing;
   private final SolveCommands solves;
@@ -120,7 +120,7 @@ final class PlanWorkflow {
   PlanWorkflow(
       LanguageServer language,
       PendingSolves pendingSolves,
-      EditorPanel editor,
+      DesignDocuments editor,
       SiteInputs inputs,
       PlanStanding standing,
       SolveCommands solves,

@@ -36,7 +36,7 @@ final class DesignFileWorkflow {
   }
 
   private final DemoSite site;
-  private final EditorPanel editor;
+  private final DesignFileEditing editor;
   private final SiteTree tree;
   private final ElementDiscovery elements;
   private final ProposalController proposals;
@@ -60,7 +60,7 @@ final class DesignFileWorkflow {
   /// @param prompts a test's answers, where it gives them in place of a dialog
   DesignFileWorkflow(
       DemoSite site,
-      EditorPanel editor,
+      DesignFileEditing editor,
       SiteTree tree,
       ElementDiscovery elements,
       ProposalController proposals,

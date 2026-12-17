@@ -40,7 +40,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   private static final Set<String> ARGUMENTS = Set.of("path", "line", "character", "snapshot");
   private final String componentId;
   private final LanguageServer lsp;
-  private final EditorPanel editor;
+  private final DesignDocuments editor;
   private final JobClient client;
   private final Consumer<String> status;
   private final Consumer<Notice> notice;
@@ -63,7 +63,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   ExtensionJobs(
       String componentId,
       LanguageServer lsp,
-      EditorPanel editor,
+      DesignDocuments editor,
       RunLog runs,
       JobPreviews previews,
       Consumer<String> status,
@@ -76,7 +76,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   ExtensionJobs(
       String componentId,
       JobClient client,
-      EditorPanel editor,
+      DesignDocuments editor,
       RunLog runs,
       JobPreviews previews,
       Consumer<String> status,
@@ -100,7 +100,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
       String componentId,
       LanguageServer lsp,
       JobClient client,
-      EditorPanel editor,
+      DesignDocuments editor,
       RunLog runs,
       JobPreviews previews,
       Consumer<String> status,
