@@ -1413,12 +1413,7 @@ public final class MenuBars {
   }
 
   public static void dispatch(ActionContext context, String id) {
-    var reason =
-        !Actions.has(id) && !context.siteActions().has(id)
-            ? "This action is no longer available."
-            : !Actions.visible(id, context.demo())
-                ? "This command is not available in this site."
-                : context.unavailableReason(id);
+    var reason = Availability.of(context, id).reason();
     if (reason == null) {
       context.run(id);
     } else {

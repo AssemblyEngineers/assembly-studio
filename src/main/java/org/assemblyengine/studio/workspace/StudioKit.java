@@ -10,6 +10,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -91,7 +92,7 @@ final class StudioKit {
     }
 
     String refresh() {
-      var reason = owner.unavailableReason(id);
+      var reason = Availability.of(owner, id).reason();
       setEnabled(reason == null);
       showHelp(reason == null ? hint : Html.literal(reason));
       return reason == null ? "" : reason;

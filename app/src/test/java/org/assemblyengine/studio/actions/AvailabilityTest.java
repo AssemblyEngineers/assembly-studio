@@ -1,0 +1,86 @@
+package org.assemblyengine.studio.actions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class AvailabilityTest {
+  private static final String DESIGN = "file.new-design";
+  private static final String BLOCKED = "Wait for the site to open.";
+
+  @Test
+  void aReadyActionHasNoReason() {
+    var availability = Availability.of(new Window(false, null), DESIGN);
+
+    assertInstanceOf(Availability.Ready.class, availability);
+    assertNull(availability.reason());
+  }
+
+  @Test
+  void aBlockedActionKeepsItsReason() {
+    assertEquals(
+        new Availability.Blocked(BLOCKED), Availability.of(new Window(false, BLOCKED), DESIGN));
+  }
+
+  @Test
+  void anActionForAnotherKindOfSiteIsHiddenEvenWhenItIsAlsoBlocked() {
+    assertInstanceOf(Availability.Hidden.class, Availability.of(new Window(true, BLOCKED), DESIGN));
+  }
+
+  @Test
+  void aRetiredActionIsHidden() {
+    assertInstanceOf(
+        Availability.Hidden.class, Availability.of(new Window(false, null), "extension.retired"));
+  }
+
+  @Test
+  void dispatchReportsTheSameReasonAndRunsNothing() {
+    for (var window : List.of(new Window(true, null), new Window(false, BLOCKED))) {
+      MenuBars.dispatch(window, DESIGN);
+
+      assertEquals(List.of(), window.ran);
+      assertEquals(Availability.of(window, DESIGN).reason(), window.status);
+    }
+  }
+
+  private static final class Window implements ActionContext {
+    private final boolean demo;
+    private final String blocked;
+    private final List<String> ran = new ArrayList<>();
+    private String status;
+
+    private Window(boolean demo, String blocked) {
+      this.demo = demo;
+      this.blocked = blocked;
+    }
+
+    @Override
+    public void run(String id) {
+      ran.add(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {
+      status = text;
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      return blocked;
+    }
+
+    @Override
+    public boolean demo() {
+      return demo;
+    }
+  }
+}
