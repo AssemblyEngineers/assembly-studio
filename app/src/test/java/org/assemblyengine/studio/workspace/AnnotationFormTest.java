@@ -250,4 +250,67 @@ class AnnotationFormTest {
       assertFalse(primary.isEnabled());
     });
   }
+
+  /// Escape, Cancel and the close box share one path, so each asks before a typed note is lost.
+  @Test
+  void escapeAsksBeforeDiscardingATypedNoteAndKeepsItWhenTheyStay() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var note = new JTextArea();
+      var form =
+          new AnnotationForm(
+              List.of(new JTextField("1"), new JTextField("2"), new JTextField("3")),
+              note,
+              false,
+              "",
+              false,
+              () -> true,
+              draft -> CompletableFuture.completedFuture(null));
+      var asked = new ArrayList<Boolean>();
+      var answer = new AtomicBoolean(false);
+      form.discardQuestionForTest(() -> {
+        asked.add(true);
+        return answer.get();
+      });
+      var dialog = form.scaffold();
+      var escape = dialog.getActionMap().get(org.assemblyengine.studio.ui.DialogScaffold.DISMISS);
+
+      note.setText("Drainage runs under the platform here.");
+      escape.actionPerformed(new java.awt.event.ActionEvent(dialog, 0, ""));
+      assertEquals(1, asked.size());
+      assertFalse(dialog.dismissed(), "staying keeps the form open");
+      assertEquals("Drainage runs under the platform here.", note.getText());
+
+      answer.set(true);
+      dialog.closeButton().doClick(0);
+      assertEquals(2, asked.size());
+      assertTrue(dialog.dismissed());
+    });
+  }
+
+  @Test
+  void anUntouchedOrSavedNoteClosesWithoutAsking() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      for (boolean save : new boolean[] {false, true}) {
+        var note = new JTextArea("Existing note");
+        var form =
+            new AnnotationForm(
+                List.of(),
+                note,
+                true,
+                "",
+                false,
+                () -> true,
+                draft -> CompletableFuture.completedFuture(null));
+        form.discardQuestionForTest(() -> fail("nothing typed would be lost"));
+        var dialog = form.scaffold();
+        if (save) {
+          note.setText("Changed and saved");
+          dialog.primaryButton().doClick(0);
+        } else dialog.closeButton().doClick(0);
+        assertTrue(dialog.dismissed());
+      }
+    });
+  }
 }

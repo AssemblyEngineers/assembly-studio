@@ -16,6 +16,7 @@ import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -48,6 +49,10 @@ final class AnnotationForm {
   private final JButton primary;
   private final BooleanSupplier siteOpen;
   private final Function<Draft, CompletableFuture<?>> save;
+  private final String openingNote;
+  private BooleanSupplier discardQuestion = this::askDiscard;
+  private boolean saving;
+  private boolean saved;
 
   AnnotationForm(
       List<JTextField> coordinates,
@@ -61,14 +66,19 @@ final class AnnotationForm {
     this.note = note;
     this.siteOpen = siteOpen;
     this.save = save;
+    openingNote = note.getText();
     note.setLineWrap(true);
     note.setWrapStyleWord(true);
     note.getAccessibleContext().setAccessibleName("Annotation note");
     noteScroll = new JScrollPane(note);
     outlineNote(false);
     scaffold =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading(editing ? "Update this note." : "Leave a note at these coordinates.")
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY) {
+          @Override
+          protected boolean canDismiss() {
+            return mayClose();
+          }
+        }.heading(editing ? "Update this note." : "Leave a note at these coordinates.")
             .initialFocus(editing ? note : coordinates.getFirst())
             .closeLabel("Cancel");
     if (freeLocation) {
@@ -92,6 +102,30 @@ final class AnnotationForm {
     return scaffold;
   }
 
+  void discardQuestionForTest(BooleanSupplier question) {
+    discardQuestion = question;
+  }
+
+  /// Whether closing may drop the form. A note typed since the form opened is a draft, so Escape,
+  /// Cancel and the close box ask first. A save in flight or finished, or a closed site, has
+  /// nothing left here to lose.
+  private boolean mayClose() {
+    if (saving || saved || !siteOpen.getAsBoolean()) return true;
+    if (note.getText().equals(openingNote)) return true;
+    return discardQuestion.getAsBoolean();
+  }
+
+  private boolean askDiscard() {
+    var discard = new boolean[1];
+    Messages.choicePanel(
+            "Discard this note?\nThe text you typed hasn’t been saved.",
+            List.of("Discard note"),
+            DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
+            choice -> discard[0] = choice == 0)
+        .showModal(scaffold, "Discard note");
+    return discard[0];
+  }
+
   private void submit() {
     if (!siteOpen.getAsBoolean()) return;
     var input = validateCoordinates();
@@ -105,6 +139,7 @@ final class AnnotationForm {
     scaffold.closeButton().setEnabled(false);
     enableInput(false);
     failureDetails.setVisible(false);
+    saving = true;
     save.apply(new Draft(input.position(), note.getText()))
         .whenComplete((saved, failure) -> saveFinished(failure));
   }
@@ -156,8 +191,10 @@ final class AnnotationForm {
 
   private void saveFinished(Throwable failure) {
     // A completed write belongs to the site even when its dialog can no longer show the result.
+    saving = false;
     if (scaffold.dismissed() || !siteOpen.getAsBoolean()) return;
     if (failure == null) {
+      saved = true;
       scaffold.dismiss();
       return;
     }
