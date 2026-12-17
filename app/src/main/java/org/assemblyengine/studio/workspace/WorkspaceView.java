@@ -770,9 +770,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PlanConfirmations confirmations,
       PlanStanding standing,
       SavedPlanDisplay display,
-      SavedFileRefresh savedFiles) {}
+      SavedFileRefresh savedFiles,
+      PlanNotices notices) {}
 
   private Plans createPlans() {
+    var answers = new PlanCommandAnswers();
     var detail = new SavedArtifactSelection();
     var confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
     var standing =
@@ -785,27 +787,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             detail,
             artifactReads::readingPlan,
             planPane,
-            new PlanStanding.Commands() {
-              @Override
-              public String planPreparationReason() {
-                return WorkspaceView.this.planPreparationReason();
-              }
-
-              @Override
-              public String toolbarStep() {
-                return toolbarCommands().stream().findFirst().orElse(null);
-              }
-
-              @Override
-              public String unavailableReason(String id) {
-                return WorkspaceView.this.unavailableReason(id);
-              }
-
-              @Override
-              public String applyBlocked() {
-                return applyCommandReason();
-              }
-            });
+            answers);
     var display =
         new SavedPlanDisplay(
             detail,
@@ -827,7 +809,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             files,
             problems,
             new SavedFileUpdates());
-    return new Plans(confirmations, standing, display, savedFiles);
+    var notices =
+        new PlanNotices(
+            site.isDemo(),
+            standing,
+            display,
+            planPane,
+            preview,
+            view3d,
+            this::configuredServer,
+            answers);
+    return new Plans(confirmations, standing, display, savedFiles, notices);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -1892,8 +1884,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  /// What the proposal controller asks of this window. What the window updates as the Plan pane's
-  /// detail changes.
+  /// What the window answers about its commands for the plan owners, since command availability is
+  /// the window's job.
+  private final class PlanCommandAnswers implements PlanStanding.Commands, PlanNotices.Commands {
+    @Override
+    public String planPreparationReason() {
+      return WorkspaceView.this.planPreparationReason();
+    }
+
+    @Override
+    public String toolbarStep() {
+      return toolbarCommands().stream().findFirst().orElse(null);
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      return WorkspaceView.this.unavailableReason(id);
+    }
+
+    @Override
+    public boolean primaryCommand(String id) {
+      return WorkspaceView.this.primaryCommand(id);
+    }
+
+    @Override
+    public String applyBlocked() {
+      return applyCommandReason();
+    }
+  }
+
+  /// What the window updates as the Plan pane's detail changes.
   private final class PlanDetailUpdates implements SavedPlanDisplay.Updates {
     @Override
     public void presented(
@@ -1965,6 +1985,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
+  /// What the proposal controller asks of this window.
   private final class ProposalLinks implements ProposalController.Links {
     @Override
     public ActionContext actions() {
@@ -2567,38 +2588,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Every change of what the site uses comes through here, and an Apply review made before it
     // says what was so then.
     if (commandForms.mutation() != null) commandForms.mutation().siteInputsMayHaveChanged();
-    var freshness = planFreshness();
-    boolean dirty = editor.hasUnsavedDesignFiles();
-    planPane.records.showFreshness(freshness, dirty);
-    // Selecting another plan requests a read. The summary still belongs to the inspection on view.
-    var recorded = plans.display().displayed();
-    if (recorded == null) return;
-    var summary = freshness.snapshotSummary(recorded, dirty);
-    planPane.stagingPlan(freshness.offersStaging(recorded) ? recorded.id() : null);
-    if (pendingSolves.any()) {
-      summary =
-          new PlanFreshness.SnapshotSummary(
-              PlanStanding.joinNotes(summary.text(), pendingSolves.nextStep()), null);
-    }
-    var match = freshness.inspectedDesign(recorded.id(), recorded.manifestFingerprint());
-    if ((match == PlanDesignMatch.CHANGED || match == PlanDesignMatch.UNCONFIRMED)
-        && plans.standing().applicable(recorded.id())) {
-      summary =
-          new PlanFreshness.SnapshotSummary(
-              PlanStanding.joinNotes(summary.text(), "Apply opens a review for this saved plan."),
-              summary.action());
-    }
-    publishPlanSnapshot(summary);
-  }
-
-  private void publishPlanSnapshot(PlanFreshness.SnapshotSummary summary) {
-    if (CommandFlow.PLAN.equals(summary.action())) {
-      var blocked = unavailableReason(CommandFlow.PLAN);
-      if (blocked != null) summary = summary.createBlocked(blocked);
-    }
-    var action = summary.action();
-    if ("language.restart".equals(action) && unavailableReason(action) != null) action = null;
-    planPane.snapshot(summary.text(), action);
+    plans.notices().snapshot();
   }
 
   AgentPanel agentPanelForTest() {
@@ -2685,19 +2675,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     notifyCommandAvailability();
   }
 
-  /// The Plan pane leads with the current design: what its next plan would change, where Apply
-  /// would send it, and the step that moves it on.
   private void refreshPlanLead() {
-    if (site.isDemo()) {
-      planPane.lead(PlanLead.State.NONE);
-      return;
-    }
-    var current = currentDesignPlan();
-    var step =
-        current.nextAction() != null
-            ? current.nextAction()
-            : toolbarCommands().stream().findFirst().orElse(null);
-    planPane.lead(new PlanLead.State(current.text(), configuredServer(), step));
+    plans.notices().lead();
   }
 
   private void notifyCommandAvailability() {
@@ -2705,26 +2684,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void refreshSliceNotice() {
-    var displayed = preview.displayedPlan();
-    if (displayed == null) {
-      view3d.showPlanState("", "", View3dPane.SliceNotice.DETAILS);
-      return;
-    }
-    var outOfDate = planFreshness().compareDisplayedPlan(displayed, editor.hasUnsavedDesignFiles());
-    boolean changedPlan = outOfDate != null;
-    var summary = preview.summary();
-    var detail = preview.details();
-    if (changedPlan) {
-      // A missing or empty cell set is the first thing to explain. Keep freshness in the details.
-      if (preview.planReason().isEmpty())
-        summary = CommandDefaults.shortId(displayed.id()) + " · " + outOfDate.brief();
-      detail += "\n" + outOfDate.sentence();
-    }
-    boolean offerPlan = changedPlan && !site.isDemo() && primaryCommand("plan.again");
-    view3d.showPlanState(
-        summary,
-        detail,
-        offerPlan ? View3dPane.SliceNotice.PLAN_AGAIN : View3dPane.SliceNotice.DETAILS);
+    plans.notices().slice();
   }
 
   private void refreshPlanMetadata() {
@@ -2750,20 +2710,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void refreshRenderNotice() {
-    var renders = view3d.renders();
-    var id = renders.selectedPlanId();
-    String changed = null;
-    if (id != null && !site.isDemo()) {
-      var outOfDate = plans.standing().outOfDate(id);
-      changed = outOfDate == null ? null : outOfDate.sentence();
-    }
-    boolean needsSolve = changed != null && pendingSolves.any();
-    var wait =
-        changed == null
-            ? null
-            : needsSolve ? pendingSolves.nextStep() : unavailableReason("plan.again");
-    if (needsSolve) changed = PlanStanding.joinNotes(changed, wait);
-    renders.planOutOfDate(changed, wait);
+    plans.notices().render();
   }
 
   private void receiptCommand(String id, String action) {
