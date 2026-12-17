@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.awt.Component;
 import java.nio.file.Files;
@@ -26,10 +26,12 @@ import org.assemblyengine.studio.ui.StatusBar;
 public final class SiteMemory {
   private static final String SAVE_PROBLEM = "site.retry-save-view";
   private static final String VIEW_NOT_SAVED = "Studio couldn’t save this site’s view settings.";
-  static final String SETTINGS_FOLDER = "Check that you can write to Studio’s settings folder.";
+  public static final String SETTINGS_FOLDER =
+      "Check that you can write to Studio’s settings folder.";
 
+  /// Where a failed save of the site's view settings is reported, with the action that retries it.
   @FunctionalInterface
-  interface SaveFeedback {
+  public interface SaveFeedback {
     /// A null failure clears the last problem.
     void update(Throwable failure, Runnable retry);
   }
@@ -52,19 +54,21 @@ public final class SiteMemory {
 
   /// Every form and the Servers window update the same destination. Reserve the choice when it is
   /// made, before its disk check. Even a refused later choice retires all earlier replies.
-  ServerUpdate beginServerUpdate() {
+  public ServerUpdate beginServerUpdate() {
     latestServer = new ServerUpdate();
     return latestServer;
   }
 
-  final class ServerUpdate {
+  /// One choice of server, reserved when it is made. It is remembered only while no later choice
+  /// was reserved and the site is open.
+  public final class ServerUpdate {
     private ServerUpdate() {}
 
-    boolean current() {
+    public boolean current() {
       return !closed && this == latestServer;
     }
 
-    void remember(Path file, String name, SiteState.ServerFacts facts) {
+    public void remember(Path file, String name, SiteState.ServerFacts facts) {
       if (!current()) return;
       latestServer = null;
       update(state -> state.withServers(file, name, facts));
@@ -96,11 +100,12 @@ public final class SiteMemory {
             tabs.active()));
   }
 
-  static SiteMemory open(Prepared prepared, int pauseMillis, SaveFeedback feedback) {
+  public static SiteMemory open(Prepared prepared, int pauseMillis, SaveFeedback feedback) {
     return new SiteMemory(prepared, pauseMillis, feedback);
   }
 
-  static SiteMemory open(Prepared prepared, int pauseMillis, Component owner, StatusBar status) {
+  public static SiteMemory open(
+      Prepared prepared, int pauseMillis, Component owner, StatusBar status) {
     return open(
         prepared,
         pauseMillis,
@@ -127,7 +132,7 @@ public final class SiteMemory {
   }
 
   /// What was saved before this window opened.
-  SiteState saved() {
+  public SiteState saved() {
     return saved;
   }
 
@@ -138,39 +143,39 @@ public final class SiteMemory {
 
   /// Starts saving. `capture` takes the state as last saved and returns it with the window's live
   /// parts read into it. The initial capture also saves migrations made while restoring.
-  void begin(UnaryOperator<SiteState> reader) {
+  public void begin(UnaryOperator<SiteState> reader) {
     if (closed) return;
     capture = reader;
     changed();
   }
 
   /// Whether [#begin] has been called, so changes are being kept.
-  boolean saving() {
+  public boolean saving() {
     return capture != null && !closed;
   }
 
   /// Something the window shows changed, so the state is saved after a short pause. A burst of
   /// changes, such as a drag of the camera, is one save.
-  void changed() {
+  public void changed() {
     if (saving()) pause.restart();
   }
 
   /// Changes the parts the window does not own, such as the server and the region a fetch used, and
   /// saves.
-  void update(UnaryOperator<SiteState> edit) {
+  public void update(UnaryOperator<SiteState> edit) {
     if (closed) return;
     current = edit.apply(current);
     changed();
   }
 
   /// The state now: what was saved, with what [#update] changed since.
-  SiteState state() {
+  public SiteState state() {
     return current;
   }
 
   /// Reads the window's state now and queues it for writing at once, unless it is what was queued
   /// last. Does nothing before [#begin] or after [#close].
-  void save() {
+  public void save() {
     if (!saving()) return;
     read();
     write(current);
@@ -235,7 +240,7 @@ public final class SiteMemory {
   }
 
   /// Queues one final captured state without waiting for disk. Safe to call twice.
-  void close() {
+  public void close() {
     if (closed) return;
     pause.stop();
     if (saving()) {

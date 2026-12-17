@@ -93,6 +93,8 @@ import org.assemblyengine.studio.workspace.ReviewDecisions.Target;
 import org.assemblyengine.studio.workspace.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.ElementLocation;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
 /// review by accepting, sending back or rejecting.

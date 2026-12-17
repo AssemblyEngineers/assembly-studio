@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.Locale;
 import java.util.function.BiFunction;
+import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 
 /// A small floor near the center of the site, above the highest loaded terrain under it.
 final class ExampleDesign {

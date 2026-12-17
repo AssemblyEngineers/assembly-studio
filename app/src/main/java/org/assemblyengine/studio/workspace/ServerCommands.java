@@ -9,6 +9,8 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.CommandWindows;
 
 /// The Servers window of one open site, the commands that open it, and the server chosen in it for
 /// the site.

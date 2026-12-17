@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.workspace.SavedArtifactSelection.PlanPresentation;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// Which saved plan or receipt the Plan pane shows: choosing one, reading its files, publishing
 /// what was read, and leaving it.

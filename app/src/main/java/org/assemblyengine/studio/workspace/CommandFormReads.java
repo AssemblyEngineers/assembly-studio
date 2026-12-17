@@ -11,6 +11,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// One read at a time for this site. A watcher can queue newer picker data while a read is in
 /// flight. Only a new request for the same form or closing it can supersede an explicit handoff.

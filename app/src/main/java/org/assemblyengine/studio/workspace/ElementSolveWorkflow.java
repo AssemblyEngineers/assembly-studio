@@ -14,6 +14,8 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
 
 /// Owns the run widget's targets on the event thread. A module can report a candidate before the
 /// engine catalog confirms it. Leaving the selection keeps that evidence, while requesting a solve

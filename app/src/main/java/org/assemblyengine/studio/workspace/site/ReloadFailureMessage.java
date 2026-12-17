@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;

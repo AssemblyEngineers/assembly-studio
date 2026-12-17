@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -9,14 +9,14 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
 
 /// Declaration names are useful before the engine starts, but never claim a loaded version.
-final class SiteComponents {
+public final class SiteComponents {
   private static final long MAX_BYTES = 1024 * 1024;
   private static final Pattern USES = Pattern.compile("(?m)^\\s*uses\\s*=\\s*(\\[[^\\]]*\\])\\s*$");
   private static final Pattern ID = Pattern.compile("[a-zA-Z][a-zA-Z0-9_.-]*");
 
   private SiteComponents() {}
 
-  static List<String> read(Path site) {
+  public static List<String> read(Path site) {
     try {
       var lock = site.resolve("ae.lock");
       if (Files.isRegularFile(lock)) {

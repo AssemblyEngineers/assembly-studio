@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -7,11 +7,11 @@ import java.nio.file.Path;
 import org.assemblyengine.studio.documents.StudioDocument;
 
 /// Builds a short, actionable explanation for a failed local save.
-final class SaveFailureMessage {
+public final class SaveFailureMessage {
 
   private SaveFailureMessage() {}
 
-  static String create(Path target, IOException error) {
+  public static String create(Path target, IOException error) {
     var context = reason(error);
     return "Studio couldn’t save "
         + target.getFileName()

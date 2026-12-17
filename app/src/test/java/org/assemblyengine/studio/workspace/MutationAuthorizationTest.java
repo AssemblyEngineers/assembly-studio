@@ -35,6 +35,8 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

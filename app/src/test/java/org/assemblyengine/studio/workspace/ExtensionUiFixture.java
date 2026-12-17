@@ -16,6 +16,7 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
 final class ExtensionUiFixture {

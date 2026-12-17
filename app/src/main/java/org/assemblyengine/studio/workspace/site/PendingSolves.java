@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.util.List;
 import java.util.Objects;
@@ -12,16 +12,16 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 /// sits apart from all of them: a plan can ask whether a solve is pending without reaching the
 /// solve workflow, and a solve can start while the plan stays on show. Every answer is read afresh
 /// from the engine, so it holds no state of its own.
-final class PendingSolves {
+public final class PendingSolves {
   private final LanguageServer lsp;
 
-  PendingSolves(LanguageServer lsp) {
+  public PendingSolves(LanguageServer lsp) {
     this.lsp = lsp;
   }
 
   /// Whether any element needs a solve. The engine's count is used when it gives one, since it also
   /// counts elements whose findings it has not published.
-  boolean any() {
+  public boolean any() {
     var count = lsp.pendingSolveCount();
     return count.isPresent()
         ? count.getAsInt() > 0
@@ -29,7 +29,7 @@ final class PendingSolves {
   }
 
   /// The elements whose findings say they need a solve, each named once, in the engine's order.
-  List<String> blockingPlan() {
+  public List<String> blockingPlan() {
     return lsp.diagnostics().stream()
         .filter(finding -> SolveStanding.of(finding).direct())
         .map(LanguageServer.Diagnostic::namedPart)
@@ -39,7 +39,7 @@ final class PendingSolves {
   }
 
   /// What to do before a plan, naming the elements to solve.
-  String nextStep() {
+  public String nextStep() {
     return PlanEvents.solveNextStep(blockingPlan());
   }
 }

@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

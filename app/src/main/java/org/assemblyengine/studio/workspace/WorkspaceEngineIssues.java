@@ -7,7 +7,9 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.workspace.WorkspaceEngine.Problem;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine.Problem;
 
 /// Owns toolbar selections and the Engine problem shown by the workspace, on the event thread. An
 /// unanswered selection belongs to its connection. A reported rejection remains useful across a

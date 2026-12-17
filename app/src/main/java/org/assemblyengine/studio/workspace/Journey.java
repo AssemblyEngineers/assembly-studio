@@ -34,6 +34,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection.Problem;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// What a person has chosen so far on the way from a server to a site, and what the steps use to
 /// ask for more: the Engine to run, the dialogs, and the Run pane's log.

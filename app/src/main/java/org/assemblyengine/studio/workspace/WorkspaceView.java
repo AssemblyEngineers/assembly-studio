@@ -122,6 +122,15 @@ import org.assemblyengine.studio.workspace.dock.PaneRegistry;
 import org.assemblyengine.studio.workspace.dock.WindowPlacement;
 import org.assemblyengine.studio.workspace.dock.WorkspaceLayout;
 import org.assemblyengine.studio.workspace.dock.WorkspacePanes;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.CommandWindows;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///

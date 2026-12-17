@@ -7,6 +7,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// What a pick in the source, the Site tree or the preview does to the shared selection, and Go to
 /// element.

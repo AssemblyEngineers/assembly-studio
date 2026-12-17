@@ -18,6 +18,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;

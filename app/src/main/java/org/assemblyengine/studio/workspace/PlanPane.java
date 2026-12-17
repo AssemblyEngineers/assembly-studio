@@ -41,6 +41,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Saved plans and their receipts share one selection list and distinct detail views.
 public final class PlanPane extends StudioPanel implements PlanStanding.Evidence {

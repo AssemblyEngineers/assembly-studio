@@ -17,6 +17,7 @@ import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 
 /// Asks for the name of a new design file and creates it in the site.
 ///

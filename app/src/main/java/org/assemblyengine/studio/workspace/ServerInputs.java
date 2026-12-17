@@ -26,6 +26,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// The servers file and server of a command form: usable inputs, or what is wrong and the ways out
 /// of it, never both. Usable inputs may come with a notice of what changed since the site last used

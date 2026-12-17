@@ -7,6 +7,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Solve options: the menu of commands the selected solve offers beside Solve, such as undoing its
 /// last result.

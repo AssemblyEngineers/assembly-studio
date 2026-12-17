@@ -50,6 +50,9 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 
 /// Draws a local site's world in the 3D view from the tiles `ae serve` builds.
 ///

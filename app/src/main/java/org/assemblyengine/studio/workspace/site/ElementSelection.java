@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -21,11 +21,11 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 ///
 /// Only the event thread reads or changes it. A call from another thread is queued onto the event
 /// thread, and a call that arrives after [#dispose] changes nothing.
-final class ElementSelection {
-  static final String SELECT_TO_SOLVE = "Select an element to solve it.";
+public final class ElementSelection {
+  public static final String SELECT_TO_SOLVE = "Select an element to solve it.";
 
   /// Why a surface reports an element. Only a pick may replace what a held Inspector shows.
-  enum Origin {
+  public enum Origin {
     /// The builder chose the element: in the Site tree, by a click in the preview, with Go to or
     /// the element navigator, or by opening a finding or a setting.
     PICKED,
@@ -35,8 +35,8 @@ final class ElementSelection {
   }
 
   /// An element the builder picked, with its source file when the picking surface knew it.
-  record Pick(String element, Path file) {
-    Pick {
+  public record Pick(String element, Path file) {
+    public Pick {
       Objects.requireNonNull(element, "element");
     }
   }
@@ -51,32 +51,32 @@ final class ElementSelection {
   private boolean disposed;
 
   /// The selected element's name, or null when nothing is selected.
-  String current() {
+  public String current() {
     return element;
   }
 
   /// The source file when the surface selecting the element already knows it.
-  Path file() {
+  public Path file() {
     return file;
   }
 
   /// The element and its address are one work location. A new choice supersedes a pending return
   /// even if the builder subsequently comes back to the same element or address.
-  long navigationRevision() {
+  public long navigationRevision() {
     return navigationRevision;
   }
 
-  void addressNavigated() {
+  public void addressNavigated() {
     navigationRevision++;
   }
 
   /// Selects an element as [Origin#FOLLOWED], or clears the selection with null.
-  void select(String name) {
+  public void select(String name) {
     select(name, null, Origin.FOLLOWED);
   }
 
   /// Selects an element in a known file as [Origin#FOLLOWED].
-  void select(String name, Path source) {
+  public void select(String name, Path source) {
     select(name, source, Origin.FOLLOWED);
   }
 
@@ -84,7 +84,7 @@ final class ElementSelection {
   /// a listener that selects the same element back cannot loop. Pick listeners hear every pick of
   /// an element after the change listeners, including a pick of the element already selected,
   /// because a held Inspector may be showing another one.
-  void select(String name, Path source, Origin origin) {
+  public void select(String name, Path source, Origin origin) {
     if (!SwingUtilities.isEventDispatchThread()) {
       SwingUtilities.invokeLater(() -> select(name, source, origin));
       return;
@@ -106,7 +106,7 @@ final class ElementSelection {
   /// Calls the listener with the new selection each time it changes.
   ///
   /// @return a handle that removes the listener
-  Runnable onChange(Consumer<String> listener) {
+  public Runnable onChange(Consumer<String> listener) {
     listeners.add(listener);
     return () -> listeners.remove(listener);
   }
@@ -114,19 +114,19 @@ final class ElementSelection {
   /// Calls the listener for each pick, as [#select(String, Path, Origin)] describes.
   ///
   /// @return a handle that removes the listener
-  Runnable onPick(Consumer<Pick> listener) {
+  public Runnable onPick(Consumer<Pick> listener) {
     pickListeners.add(listener);
     return () -> pickListeners.remove(listener);
   }
 
   /// Publishes the selected element's immutable facts from the inspector's members reply.
-  void solved(Map<String, SolveState> states) {
+  public void solved(Map<String, SolveState> states) {
     if (disposed || solved.equals(states)) return;
     solved = states;
     for (var listener : solvedListeners) listener.run();
   }
 
-  Workspace.Selection forExtension(LanguageServer lsp) {
+  public Workspace.Selection forExtension(LanguageServer lsp) {
     return new Workspace.Selection() {
       @Override
       public Workspace.Selected current() {
@@ -155,7 +155,7 @@ final class ElementSelection {
   }
 
   /// Ends the selection: clears it silently and drops the listeners.
-  void dispose() {
+  public void dispose() {
     disposed = true;
     navigationRevision++;
     element = null;

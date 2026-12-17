@@ -34,6 +34,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;

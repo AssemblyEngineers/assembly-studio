@@ -25,6 +25,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Confirms the fetch of a world's region and registry as two commands that run in order.
 final class FetchWorldPanel extends LocalCommandPanel {

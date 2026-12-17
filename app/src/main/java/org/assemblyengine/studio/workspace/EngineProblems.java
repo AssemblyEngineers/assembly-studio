@@ -4,6 +4,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// The engine's problem in the status bar: its headline, its details, and the recovery it offers.
 ///

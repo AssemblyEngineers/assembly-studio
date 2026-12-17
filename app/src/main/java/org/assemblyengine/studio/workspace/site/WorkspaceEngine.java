@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.awt.Component;
 import java.awt.GraphicsEnvironment;
@@ -38,7 +38,7 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 /// Everything but the [Locator] runs on the `foreground` executor, the event thread in the app.
 public final class WorkspaceEngine implements EngineChoice {
   /// Looks for an engine. Runs off the event thread.
-  interface Locator {
+  public interface Locator {
     Optional<Engine> locate() throws Exception;
   }
 
@@ -61,7 +61,9 @@ public final class WorkspaceEngine implements EngineChoice {
   private boolean savingPreferences;
   private long preferenceWrite;
 
-  record Problem(
+  /// What went wrong in finding or choosing the engine, as a problem notice shows it, with the
+  /// action that fixes it.
+  public record Problem(
       String headline, String reason, String details, String actionId, String actionLabel) {}
 
   private record Located(Engine engine, Path remembered) {}
@@ -71,7 +73,7 @@ public final class WorkspaceEngine implements EngineChoice {
   /// @param chooser asks the user for an engine folder or `ae` file
   /// @param refused tells the user why what they chose is not an engine
   /// @param report says what went wrong in remembering it
-  WorkspaceEngine(
+  public WorkspaceEngine(
       StudioPreferences preferences,
       Locator locator,
       Supplier<Optional<Path>> chooser,
@@ -108,14 +110,14 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   /// An engine that is set from the start and never looked for, for a form opened on its own.
-  static WorkspaceEngine fixed(Engine engine) {
+  public static WorkspaceEngine fixed(Engine engine) {
     var fixed = none();
     fixed.current = engine;
     return fixed;
   }
 
   /// No engine, and nowhere to find or remember one.
-  static WorkspaceEngine none() {
+  public static WorkspaceEngine none() {
     return new WorkspaceEngine(
         null,
         Optional::empty,
@@ -165,7 +167,7 @@ public final class WorkspaceEngine implements EngineChoice {
     discover(this::locateDefault, null, true, engine -> {});
   }
 
-  void sessionState(Supplier<State> state) {
+  public void sessionState(Supplier<State> state) {
     sessionState = state;
   }
 
@@ -337,15 +339,15 @@ public final class WorkspaceEngine implements EngineChoice {
     changed();
   }
 
-  Problem problem() {
+  public Problem problem() {
     return preferenceProblem != null ? preferenceProblem : searchProblem;
   }
 
-  boolean canRetryPreferences() {
+  public boolean canRetryPreferences() {
     return preferenceProblem != null && !savingPreferences;
   }
 
-  void retryPreferences() {
+  public void retryPreferences() {
     if (canRetryPreferences()) observePreferenceWrite(preferences.retryPersist());
   }
 
@@ -480,7 +482,7 @@ public final class WorkspaceEngine implements EngineChoice {
     return chooseInstallation(engine -> {});
   }
 
-  boolean chooseInstallation(Consumer<Engine> applied) {
+  public boolean chooseInstallation(Consumer<Engine> applied) {
     var chosen = chooser.get();
     if (chosen.isEmpty()) return false;
     var before = current;
@@ -489,7 +491,7 @@ public final class WorkspaceEngine implements EngineChoice {
     return current != null && before != current;
   }
 
-  static Engine resolvePickedEngine(Path path) {
+  public static Engine resolvePickedEngine(Path path) {
     if (Files.isDirectory(path) && !Files.exists(path.resolve(Engine.EXECUTABLE))) {
       var bundled = path.resolve("bin").resolve(Engine.EXECUTABLE);
       if (Files.isRegularFile(bundled)) return Engine.of(bundled);
@@ -498,7 +500,7 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   /// The failure an engine request reports, without the wrappers that carried it across threads.
-  static Throwable unwrap(Throwable failure) {
+  public static Throwable unwrap(Throwable failure) {
     while ((failure instanceof CompletionException || failure instanceof UncheckedIOException)
         && failure.getCause() != null) failure = failure.getCause();
     return failure;
@@ -506,7 +508,7 @@ public final class WorkspaceEngine implements EngineChoice {
 
   /// The text a problem's details show for an engine request that failed: the engine's own details
   /// when it gave any, otherwise the failure itself.
-  static String failureDetails(Throwable failure) {
+  public static String failureDetails(Throwable failure) {
     var cause = unwrap(failure);
     if (cause instanceof ServeRefusal refusal) return refusal.details();
     if (cause instanceof LiveLanguageServer.RequestFailure request) return request.details();
@@ -515,14 +517,14 @@ public final class WorkspaceEngine implements EngineChoice {
   }
 
   /// One line naming the engine, for a form to show.
-  String describe() {
+  public String describe() {
     var engine = current;
     if (engine != null) return "Engine: " + engine.name() + " (" + engine.executable() + ")";
     return searching ? "Looking for the engine…" : NO_ENGINE;
   }
 
   /// What a command says when it cannot run for want of an engine.
-  static final String NO_ENGINE = "No engine chosen. Choose an engine to run this command.";
+  public static final String NO_ENGINE = "No engine chosen. Choose an engine to run this command.";
 
   /// Registers a listener for a change of engine or the end of a search.
   ///

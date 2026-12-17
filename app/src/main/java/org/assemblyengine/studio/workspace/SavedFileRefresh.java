@@ -5,6 +5,8 @@ import java.util.List;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// Keeps the site's saved-file catalog current: rereads the saved plans, receipts, snapshots and
 /// design files, and publishes what it read.

@@ -12,6 +12,8 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// Disabling a loaded extension for the next time the site opens, and forgetting a saved decision
 /// about one.

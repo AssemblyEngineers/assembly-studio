@@ -65,11 +65,11 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.workspace.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.PlanBrowser;
 import org.assemblyengine.studio.workspace.SessionOperations;
-import org.assemblyengine.studio.workspace.SiteMemory;
 import org.assemblyengine.studio.workspace.StartFromServer;
-import org.assemblyengine.studio.workspace.WorkspaceEngine;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Builds the welcome and workspace screens.
 ///

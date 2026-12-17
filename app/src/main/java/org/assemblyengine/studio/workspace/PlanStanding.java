@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
 
 /// Whether a saved plan is current with the design and the world data the site uses, and whether
 /// Apply can take it. The Plan pane, the toolbar, the plan lead, Apply's review and the plan

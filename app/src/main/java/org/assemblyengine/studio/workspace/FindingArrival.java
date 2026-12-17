@@ -8,6 +8,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.dock.DockHost;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// What the window shows once a jump to a finding has its answer from the editor.
 ///

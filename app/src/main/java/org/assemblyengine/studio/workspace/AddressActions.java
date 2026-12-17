@@ -6,6 +6,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Runs an action at a design address, such as a finding's Go to setting or a shape command from a
 /// message.

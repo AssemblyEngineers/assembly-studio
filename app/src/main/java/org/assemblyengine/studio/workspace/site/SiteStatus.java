@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer.CheckStop;
@@ -10,7 +10,7 @@ import org.assemblyengine.studio.lsp.LanguageServer.State;
 /// @param kind which case this is
 /// @param text the sentence to show
 /// @param offersNewFile whether creating a design file is the way forward
-record SiteStatus(Kind kind, String text, boolean offersNewFile) {
+public record SiteStatus(Kind kind, String text, boolean offersNewFile) {
   enum Kind {
     NO_FILES,
     NO_DESIGN,
@@ -30,7 +30,7 @@ record SiteStatus(Kind kind, String text, boolean offersNewFile) {
   ///   do next
   /// @param hasFindings whether the engine reports any finding
   /// @return null when there are rows to show
-  static SiteStatus of(
+  public static SiteStatus of(
       boolean hasFiles,
       boolean hasDesigns,
       boolean hasElements,

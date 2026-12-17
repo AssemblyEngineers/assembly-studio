@@ -12,6 +12,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.CommandWindows;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.util.Objects;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Whether the Inspector shows the selection or keeps an element of its own.
 ///

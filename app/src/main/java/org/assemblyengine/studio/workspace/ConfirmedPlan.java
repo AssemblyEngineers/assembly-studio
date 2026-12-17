@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// The plan the builder confirmed for the site's inputs, remembered for the next time the site
 /// opens.

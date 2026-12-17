@@ -17,6 +17,8 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.workspace.site.SiteComponents;
+import org.assemblyengine.studio.workspace.site.SnapshotExtent;
 
 /// Disk reads for one site. The saved artifact list and its detail pane can refresh independently.
 /// Selecting a receipt supersedes a plan read, and vice versa.

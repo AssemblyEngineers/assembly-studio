@@ -5,6 +5,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.lsp.LanguageServer.SavedInput;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// A failed attempt to select saved inputs. Only a refusal that identifies a single input allows
 /// Studio to point to its chooser. The caller knows whether a retry restores saved inputs or

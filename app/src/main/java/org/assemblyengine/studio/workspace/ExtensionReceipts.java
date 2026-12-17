@@ -11,6 +11,8 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// The receipts an extension may ask about and open: the receipt that applied an element, with the
 /// command that would roll it back, and opening a receipt by its ID.

@@ -10,6 +10,7 @@ import javax.swing.JComponent;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Puts a window, or an Inspector on its own, into the held and partial-move states the screenshots
 /// show.

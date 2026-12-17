@@ -1,10 +1,10 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.nio.file.Path;
 import java.util.List;
 
 /// A local writer's report to the workspace about the site's saved inputs.
-sealed interface SiteDiskChange {
+public sealed interface SiteDiskChange {
   List<Path> paths();
 
   /// Site-relative files and folders the writer changed.
@@ -16,7 +16,7 @@ sealed interface SiteDiskChange {
 
   /// The named paths may have changed. An empty list means the writer could not identify them.
   record Recheck(List<Path> paths) implements SiteDiskChange {
-    static final Recheck REQUIRED = new Recheck(List.of());
+    public static final Recheck REQUIRED = new Recheck(List.of());
 
     public Recheck {
       paths = List.copyOf(paths);

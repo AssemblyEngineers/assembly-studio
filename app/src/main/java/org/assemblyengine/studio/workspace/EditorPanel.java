@@ -128,6 +128,8 @@ import org.assemblyengine.studio.workspace.EditorOpen.Restore;
 import org.assemblyengine.studio.workspace.EditorOpen.Visit;
 import org.assemblyengine.studio.workspace.dock.PaneChrome;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.ElementLocation;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 

@@ -75,6 +75,8 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
 
 /// One worker session for toolbar commands, palette commands and the drawing in the view.
 final class ToolPanel {

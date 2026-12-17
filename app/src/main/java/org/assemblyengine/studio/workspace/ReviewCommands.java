@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 
 /// Review actions follow the open proposal. Diff navigation follows keyboard focus, which may be
 /// inside a different comparison by the time an action is invoked.

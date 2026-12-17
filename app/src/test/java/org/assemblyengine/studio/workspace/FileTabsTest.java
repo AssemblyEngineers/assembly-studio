@@ -35,6 +35,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.FileTabs.Hit;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

@@ -41,6 +41,7 @@ import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Decision;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Eligibility;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 final class RenderAllPanel extends LocalCommandPanel {
   private static final Pattern PLAN_ID = Pattern.compile("p-[0-9a-f]{16}");

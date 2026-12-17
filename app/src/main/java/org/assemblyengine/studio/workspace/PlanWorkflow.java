@@ -11,6 +11,8 @@ import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
+import org.assemblyengine.studio.workspace.site.PendingSolves;
 
 /// Owns a window's requests to make a plan, from the decision whether one can be made through what
 /// follows its result. The window supplies facts and displays; this decides.

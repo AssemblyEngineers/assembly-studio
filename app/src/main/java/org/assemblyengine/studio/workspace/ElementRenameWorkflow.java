@@ -18,6 +18,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Owns one rename prompt and its confirmation on the event thread. The editor owns the accepted
 /// write and its history, even if the prompt has since been retired.

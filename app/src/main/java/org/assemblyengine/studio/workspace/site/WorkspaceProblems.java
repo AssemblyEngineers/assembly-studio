@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.awt.Component;
 import java.io.PrintWriter;
@@ -13,18 +13,18 @@ import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
 
 /// A retry offered in a details dialog belongs to the window that reported the failure.
-final class WorkspaceProblems {
+public final class WorkspaceProblems {
   private final Component owner;
   private final StatusBar status;
   private final BooleanSupplier disposed;
 
-  WorkspaceProblems(Component owner, StatusBar status, BooleanSupplier disposed) {
+  public WorkspaceProblems(Component owner, StatusBar status, BooleanSupplier disposed) {
     this.owner = owner;
     this.status = status;
     this.disposed = disposed;
   }
 
-  void report(String key, String title, String headline, Throwable failure, Runnable retry) {
+  public void report(String key, String title, String headline, Throwable failure, Runnable retry) {
     status.problem(
         key,
         headline,
@@ -34,17 +34,17 @@ final class WorkspaceProblems {
   }
 
   /// Retires the problem reported under `key`, once what failed has worked or been replaced.
-  void clear(String key) {
+  public void clear(String key) {
     status.clearProblem(key);
   }
 
-  static String failureText(Throwable failure) {
+  public static String failureText(Throwable failure) {
     var output = new StringWriter();
     failure.printStackTrace(new PrintWriter(output));
     return output.toString();
   }
 
-  void details(
+  public void details(
       String title,
       String headline,
       String details,
@@ -54,7 +54,7 @@ final class WorkspaceProblems {
     reportDialog(headline, null, details, actionId, actionLabel, action).showModal(owner, title);
   }
 
-  DialogScaffold reportDialog(
+  public DialogScaffold reportDialog(
       String headline,
       JComponent context,
       String details,
@@ -75,7 +75,7 @@ final class WorkspaceProblems {
             });
   }
 
-  static DialogScaffold dialog(
+  public static DialogScaffold dialog(
       DialogScaffold.Risk risk,
       String headline,
       String choice,

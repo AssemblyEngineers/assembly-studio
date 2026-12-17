@@ -79,6 +79,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The changes waiting for a decision, including the source, files and findings. Only an agent
 /// review has a comment and a way to send the changes back.

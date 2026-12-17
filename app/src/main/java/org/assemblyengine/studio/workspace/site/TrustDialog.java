@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.awt.Component;
 import java.nio.file.Path;
@@ -7,15 +7,15 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 
 /// The question Studio asks before it starts a site's Engine or loads its approved extensions. A
-/// site that New site from a server made and finished is not asked about (see
-/// [Journey#trustMadeSite]).
-final class TrustDialog {
+/// site that New site from a server made and finished is not asked about: the wizard records trust
+/// for it when it finishes.
+public final class TrustDialog {
   private static final String RUN = "Trust this site";
 
   private TrustDialog() {}
 
   /// Returns true only for Trust this site. Escape is the same as Cancel.
-  static boolean ask(Component parent, Path site) {
+  public static boolean ask(Component parent, Path site) {
     var scaffold = createScaffold(site);
     var trusted = new boolean[1];
     scaffold.primaryButton().addActionListener(event -> trusted[0] = true);
@@ -23,7 +23,7 @@ final class TrustDialog {
     return trusted[0];
   }
 
-  static DialogScaffold createScaffold(Path site) {
+  public static DialogScaffold createScaffold(Path site) {
     var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
     scaffold.heading("Trust " + site.getFileName() + " to run the engine?");
     scaffold.intro(

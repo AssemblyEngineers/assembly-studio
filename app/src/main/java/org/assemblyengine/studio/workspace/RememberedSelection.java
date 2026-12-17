@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Replays the site's selection once its source and Inspector members are ready. The selected
 /// element may be different from the one under the restored caret.

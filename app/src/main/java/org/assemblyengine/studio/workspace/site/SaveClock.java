@@ -1,11 +1,11 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import javax.swing.Timer;
 
 /// Times the feedback for a design edit that is saving: "Saving…" after a second and the offer to
 /// cancel after ten. Studio uses wall time; a test moves a manual clock so it reaches ten seconds
 /// at once.
-interface SaveClock {
+public interface SaveClock {
   long nanoTime();
 
   /// A one-shot alarm that runs `onEdt` on the event thread.

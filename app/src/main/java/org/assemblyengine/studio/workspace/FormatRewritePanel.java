@@ -12,6 +12,7 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FormatRewrite;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /** Reviews and runs the local formatter under session-wide editor ownership. */
 final class FormatRewritePanel extends LocalCommandPanel {

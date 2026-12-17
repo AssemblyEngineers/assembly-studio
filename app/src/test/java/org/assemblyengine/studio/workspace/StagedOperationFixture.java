@@ -16,6 +16,7 @@ import java.util.TreeMap;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Uses the recorded floor plan's cell and block list shapes, with smaller disposable scopes.
 final class StagedOperationFixture {

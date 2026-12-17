@@ -36,6 +36,9 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.CommandFlow.Activity;
 import org.assemblyengine.studio.workspace.CommandFlow.Design;
+import org.assemblyengine.studio.workspace.site.SiteDiskChange;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

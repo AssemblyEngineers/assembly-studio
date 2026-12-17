@@ -29,6 +29,9 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
+import org.assemblyengine.studio.workspace.site.EngineReadiness;
+import org.assemblyengine.studio.workspace.site.TrustDialog;
+import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 
 /// Owns the workspace's site trust decision and starts its language service.
 ///

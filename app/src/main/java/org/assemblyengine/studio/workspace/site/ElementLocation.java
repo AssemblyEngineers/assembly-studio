@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -6,8 +6,11 @@ import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 
-record ElementLocation(Path file, int line) {
-  static Optional<ElementLocation> from(Element element, List<Path> files) {
+/// Where an element's declaration starts: a design file relative to the site, and its line counted
+/// from 1.
+public record ElementLocation(Path file, int line) {
+  /// The element's location, or empty when the engine's range does not name one of `files`.
+  public static Optional<ElementLocation> from(Element element, List<Path> files) {
     if (element == null
         || element.first() < 0
         || element.last() < element.first()

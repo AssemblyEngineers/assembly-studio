@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,7 +23,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 /// @param minZ the lowest z block
 /// @param maxX one past the highest x block
 /// @param maxZ one past the highest z block
-record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
+public record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   private static final int CHUNK_BLOCKS = 16;
   private static final int HEAD_BYTES = 4096;
   private static final int MANIFEST_LIMIT = 8 * 1024 * 1024;
@@ -35,7 +35,7 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
           "\\b(min|max)\\s*=\\s*\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*]");
 
   /// The design is the subject; include a chunk or a fifth of its span as nearby terrain.
-  static Optional<SnapshotExtent> design(List<LanguageServer.Element> elements) {
+  public static Optional<SnapshotExtent> design(List<LanguageServer.Element> elements) {
     long minX = Long.MAX_VALUE;
     long minZ = Long.MAX_VALUE;
     long maxX = Long.MIN_VALUE;
@@ -56,11 +56,11 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   }
 
   /// Reads the capture first, then the declared site area when no usable capture box exists.
-  static Optional<SnapshotExtent> initial(Path site, String selector) {
+  public static Optional<SnapshotExtent> initial(Path site, String selector) {
     return read(site, selector).or(() -> readSite(site));
   }
 
-  static Optional<SnapshotExtent> readSite(Path site) {
+  public static Optional<SnapshotExtent> readSite(Path site) {
     return readSiteBounds(site)
         .flatMap(bounds -> {
           if (bounds.max().x() == Long.MAX_VALUE || bounds.max().z() == Long.MAX_VALUE)
@@ -71,10 +71,11 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
         });
   }
 
-  record SiteBounds(
+  /// The site's bounds as `site.ae` declares them, both corners inclusive.
+  public record SiteBounds(
       org.assemblyengine.studio.serve.Point min, org.assemblyengine.studio.serve.Point max) {}
 
-  static Optional<SiteBounds> readSiteBounds(Path site) {
+  public static Optional<SiteBounds> readSiteBounds(Path site) {
     var file = site.resolve("site.ae");
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
     try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -107,23 +108,23 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
     }
   }
 
-  double centerX() {
+  public double centerX() {
     return (minX + maxX) / 2.0;
   }
 
-  double centerZ() {
+  public double centerZ() {
     return (minZ + maxZ) / 2.0;
   }
 
   /// The longer side, in blocks.
-  double span() {
+  public double span() {
     return Math.max(maxX - minX, maxZ - minZ);
   }
 
   /// The extent of the stored snapshot a selector names, read from the head of its file under
   /// `.ae/snapshots` in the site, or from the manifest of that name under `.ae/manifests` when
   /// there is no snapshot. It reads the disk, so it runs off the event thread.
-  static Optional<SnapshotExtent> read(Path site, String selector) {
+  public static Optional<SnapshotExtent> read(Path site, String selector) {
     var name = selector.startsWith("sha256:") ? selector.substring("sha256:".length()) : selector;
     if (!name.matches("[0-9a-f]{1,64}")) return Optional.empty();
     var file = site.resolve(".ae").resolve("snapshots").resolve(name + ".json");
@@ -150,7 +151,7 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   }
 
   /// The extent of the boxes a manifest lists, or empty when it lists none that read.
-  static Optional<SnapshotExtent> parseManifest(String text) {
+  public static Optional<SnapshotExtent> parseManifest(String text) {
     try {
       var tiles = Json.object(Json.parse(text)).get("tiles");
       if (!(tiles instanceof java.util.List<?> listed) || listed.isEmpty()) return Optional.empty();
@@ -178,7 +179,7 @@ record SnapshotExtent(long minX, long minZ, long maxX, long maxZ) {
   }
 
   /// The extent a snapshot's opening text gives, or empty when it does not open with a box.
-  static Optional<SnapshotExtent> parse(String head) {
+  public static Optional<SnapshotExtent> parse(String head) {
     var match = BOX.matcher(head);
     if (!match.find()) return Optional.empty();
     try {

@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -15,7 +15,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 /// The engine is the caller's to start and this helper's to close: it is closed when the answer
 /// comes, when it fails, after the time given, and when giving it the text fails, so none is left
 /// running.
-final class SecondEngine {
+public final class SecondEngine {
   private SecondEngine() {}
 
   /// Gives `engine` the texts and, at each change once it runs with `inputs`, lets `ask` put the
@@ -24,7 +24,7 @@ final class SecondEngine {
   ///
   /// @param texts the text of each file, by its path relative to the site
   /// @param inputs the snapshot and block list it must use, or empty for any
-  static <T> CompletableFuture<T> ask(
+  public static <T> CompletableFuture<T> ask(
       LanguageServer engine,
       Map<String, String> texts,
       LanguageContext inputs,

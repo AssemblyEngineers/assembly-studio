@@ -61,6 +61,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.InspectorViewTest;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;

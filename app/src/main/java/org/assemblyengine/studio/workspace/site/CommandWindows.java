@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.site;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,12 +13,12 @@ import javax.swing.JDialog;
 /// Each kind of window is open at most once: asking again brings it forward. The site closes them
 /// all, each once, with what runs in them, and none opens after that, so a late request cannot
 /// leave a window behind for a site that has gone.
-final class CommandWindows {
+public final class CommandWindows {
   private final List<Slot<?>> slots = new ArrayList<>();
   private boolean closed;
 
   /// One kind of window.
-  final class Slot<W> {
+  public final class Slot<W> {
     private final Predicate<W> open;
     private final Consumer<W> front;
     private final Consumer<W> close;
@@ -35,7 +35,7 @@ final class CommandWindows {
     /// @param opener makes the window, or returns null when the builder cancelled its opening
     /// @param opened runs once for a window `opener` made
     /// @return the window, or null when none is open
-    W show(Supplier<W> opener, Consumer<W> opened) {
+    public W show(Supplier<W> opener, Consumer<W> opened) {
       if (closed) return null;
       if (window != null && open.test(window)) {
         front.accept(window);
@@ -47,7 +47,7 @@ final class CommandWindows {
     }
 
     /// The window last opened, which may since have been closed by the builder, or null.
-    W window() {
+    public W window() {
       return window;
     }
 
@@ -67,7 +67,7 @@ final class CommandWindows {
   }
 
   /// A dialog whose content is closed before the dialog is disposed, so whatever it runs stops.
-  Slot<JDialog> dialog(Consumer<JDialog> closeContent) {
+  public Slot<JDialog> dialog(Consumer<JDialog> closeContent) {
     return slot(
         JDialog::isDisplayable,
         JDialog::toFront,
@@ -78,7 +78,7 @@ final class CommandWindows {
   }
 
   /// Closes every open window once. Later calls, and later requests to open one, do nothing.
-  void close() {
+  public void close() {
     if (closed) return;
     closed = true;
     for (var slot : slots) slot.close();

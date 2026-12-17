@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// Coordinates saves and reloads against the document for which a choice was made. A save can
 /// finish after a tab switch. A modal conflict prompt can also let another event change the text
