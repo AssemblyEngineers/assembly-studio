@@ -148,7 +148,7 @@ final class DocumentDialogs {
             ? "You may lose the latest version of this check and the inputs needed to retry it."
                 + " An earlier operation or an earlier stage of this check may appear when you reopen the site."
             : "An earlier operation or a check that already finished may appear as pending when you reopen the site.";
-    return "Studio could not save verification progress.\n" + root + "\n\n" + consequence;
+    return "Studio couldn’t save verification progress.\n" + root + "\n\n" + consequence;
   }
 
   static DialogScaffold verificationCloseChoice(

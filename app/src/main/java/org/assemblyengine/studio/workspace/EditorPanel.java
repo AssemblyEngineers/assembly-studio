@@ -2198,7 +2198,7 @@ final class EditorPanel extends ToolWindow {
           lsp.watchedFilesChanged();
           if (!failures.isEmpty())
             reportHistory(
-                "The files were restored, but Studio could not reload "
+                "The files were restored, but Studio couldn’t reload "
                     + String.join("; ", failures));
           finishCheckpointReplay(done, replay.problem());
         });
