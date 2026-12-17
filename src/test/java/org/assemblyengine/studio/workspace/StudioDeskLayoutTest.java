@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import javax.accessibility.AccessibleRole;
+import javax.accessibility.AccessibleState;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.Action;
@@ -47,6 +49,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -188,6 +191,81 @@ class StudioDeskLayoutTest {
       pressEnter(pinButton("Unpin", "Unpin Inspector"));
       assertFalse(owner.inspectorPinned());
     });
+  }
+
+  @Test
+  void inspectorFollowToggleShowsTheStateTheMenuChecks() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
+    SwingUtilities.invokeAndWait(() -> {
+      resize(owner, 1440, 900);
+      owner.run("view.inspector");
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var follow = find(owner, AbstractButton.class, "view.inspector-follow");
+      var context = follow.getAccessibleContext();
+      assertEquals("Inspector follows selection", context.getAccessibleName());
+      assertEquals(AccessibleRole.TOGGLE_BUTTON, context.getAccessibleRole());
+      assertTrue(follow.isSelected());
+      assertTrue(context.getAccessibleStateSet().contains(AccessibleState.CHECKED));
+      pressEnter(follow);
+      assertFalse(owner.isActionSelected("view.inspector-follow"));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var follow = find(owner, AbstractButton.class, "view.inspector-follow");
+      assertFalse(follow.isSelected());
+      assertFalse(
+          follow.getAccessibleContext().getAccessibleStateSet().contains(AccessibleState.CHECKED));
+    });
+  }
+
+  @Test
+  void choosingTheFindingsTabAgainReturnsToWhereThePersonWas() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(Theme.DARK));
+    try (var focus = new GrantingFocus()) {
+      SwingUtilities.invokeAndWait(() -> {
+        resize(owner, 1440, 900);
+        var findings = owner.allFindings();
+        owner.dockHost().focusPane("findings");
+        assertEquals(findings.listFocusTarget(), focus.granted);
+        // The person moves to the filter, looks at Run, then chooses Findings again.
+        var control = comboIn(findings.surface());
+        for (var listener : control.getFocusListeners())
+          listener.focusGained(new FocusEvent(control, FocusEvent.FOCUS_GAINED));
+        owner.dockHost().focusPane("run");
+        owner.dockHost().focusPane("findings");
+        assertEquals(control, focus.granted);
+      });
+    }
+  }
+
+  private static Component comboIn(Component root) {
+    if (root instanceof javax.swing.JComboBox<?>) return root;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = comboIn(child);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static final class GrantingFocus extends java.awt.DefaultKeyboardFocusManager
+      implements FocusReturn.Grants, AutoCloseable {
+    private final java.awt.KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+    private Component granted;
+
+    GrantingFocus() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    @Override
+    public void grant(Component target) {
+      granted = target;
+    }
+
+    @Override
+    public void close() {
+      setCurrentKeyboardFocusManager(previous);
+    }
   }
 
   private AbstractButton pinButton(String label, String help) {

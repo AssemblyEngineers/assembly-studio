@@ -314,6 +314,7 @@ final class AllFindings {
     this.reveal = reveal;
     popover.dismiss();
     docked = new StudioPanel(new BorderLayout());
+    DrawerFocus.install(docked, () -> FocusReturn.request(memory.target()));
     StudioTheme.bg(docked, "surface-panel");
     // The drawer tab already says Findings, so the heading leaves the pane: a hidden one would
     // still be a second title in the tree a screen reader walks.

@@ -35,6 +35,8 @@ import java.awt.dnd.DragGestureRecognizer;
 import java.awt.dnd.DragSource;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.ByteArrayOutputStream;
@@ -505,6 +507,18 @@ final class DockingHost extends StudioPanel implements DockHost {
           @Override
           public void componentRemoved(ContainerEvent event) {
             nameTabsLater();
+          }
+        });
+    // A click on a drawer tab returns focus to where the person was in that pane. Arrow keys on the
+    // strip keep focus there so the next tab stays one key away.
+    tabs.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            int index = tabs.indexAtLocation(event.getX(), event.getY());
+            if (index < 0 || index != tabs.getSelectedIndex()) return;
+            var pane = containedPane(tabs.getComponentAt(index));
+            if (pane != null) DrawerFocus.restore(pane.spec.component());
           }
         });
   }
@@ -1432,6 +1446,7 @@ final class DockingHost extends StudioPanel implements DockHost {
     var dockable = dockable(spec);
     showPane(id);
     if (isFloating(id)) Docking.bringToFront(dockable);
+    if (overlay.paneOf(spec.component()) == null && DrawerFocus.restore(spec.component())) return;
     DockHost.focusIn(overlay.paneOf(spec.component()) == null ? dockable : spec.component());
   }
 

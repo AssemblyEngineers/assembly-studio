@@ -931,7 +931,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         && (owner.editorPanel().selectedEditor() != null || owner.editorPanel().comparing()))
       owner.editorPanel().focusText();
     else if (id.equals("explore")) explore.focusSearch();
-    else DockHost.focusIn(pane.component());
+    else if (!DrawerFocus.restore(pane.component())) DockHost.focusIn(pane.component());
   }
 
   @Override

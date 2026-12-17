@@ -40,6 +40,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -119,6 +120,7 @@ final class RunPane extends ToolWindow {
   RunPane(RunLog log) {
     super("run", "Run", "command");
     this.log = log;
+    DrawerFocus.install(this, this::focusList);
     cancel = Buttons.quiet("Stop", Buttons.Height.COMPACT);
     clear = Buttons.quiet("Clear", Buttons.Height.COMPACT);
     cancel.setName("runCancel");
@@ -381,7 +383,7 @@ final class RunPane extends ToolWindow {
   void focusList() {
     flush();
     if (runModel.isEmpty() && !next.isVisible()) return;
-    memory.target().requestFocusInWindow();
+    FocusReturn.request(memory.target());
   }
 
   private JComponent defaultFocus() {
