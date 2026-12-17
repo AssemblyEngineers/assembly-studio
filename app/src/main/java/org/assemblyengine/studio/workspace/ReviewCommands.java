@@ -22,7 +22,9 @@ final class ReviewCommands {
         "agent.check-receipts",
         "agent.cancel",
         "agent.allow",
-        "agent.reject");
+        "agent.reject",
+        "agent.previous-message",
+        "agent.next-message");
     commands.delegate(
         proposals::run,
         proposals::unavailableReason,

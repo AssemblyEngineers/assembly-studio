@@ -852,7 +852,7 @@ class ReviewPaneTest {
       assertEquals(Optional.empty(), onElement.file());
       assertEquals(
           "About element platform_deck",
-          ((javax.swing.JLabel) find(pane, "reviewAbout")).getText());
+          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.tabs().setSelectedIndex(1);
       pane.selectFile("plots/east.ae");
@@ -861,14 +861,16 @@ class ReviewPaneTest {
       assertEquals(Optional.of("plots/east.ae"), onFile.file());
       assertTrue(onFile.line().orElseThrow() > 1);
       assertEquals(
-          "About plots/east.ae", ((javax.swing.JLabel) find(pane, "reviewAbout")).getText());
+          "About plots/east.ae",
+          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.tabs().setSelectedIndex(2);
       var whole = pane.comment().orElseThrow();
       assertEquals(Optional.empty(), whole.element());
       assertEquals(Optional.empty(), whole.file());
       assertEquals(
-          "About the whole proposal", ((javax.swing.JLabel) find(pane, "reviewAbout")).getText());
+          "About the whole proposal",
+          ((javax.swing.text.JTextComponent) find(pane, "reviewAbout")).getText());
 
       pane.clearComment();
       assertTrue(pane.comment().isEmpty());

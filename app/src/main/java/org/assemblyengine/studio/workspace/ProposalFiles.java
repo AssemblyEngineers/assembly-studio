@@ -25,6 +25,7 @@ import javax.swing.Scrollable;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
@@ -58,13 +59,21 @@ final class ProposalFiles extends StudioPanel {
   private final Prose savedAddresses = Prose.small("", "text-secondary");
   private final Prose fileHelp = Prose.small("", "text-secondary");
   private final Prose decisionHelp = Prose.small("", "text-primary");
+  // Why the decision buttons are blocked, beside them: a disabled button takes no focus, so a
+  // reason in its tooltip reaches only a pointer. A step that holds the buttons for a moment, as
+  // each decision does, ends before the line would show, so it does not flash.
+  private static final int BLOCKED_PAUSE_MILLIS = 600;
+  private final Prose decisionBlocked = Prose.small("", "text-primary");
+  private final javax.swing.Timer showBlocked =
+      new javax.swing.Timer(BLOCKED_PAUSE_MILLIS, event -> decisionBlocked.setVisible(true));
   private final Prose conflictNote = Prose.of("", "text-primary");
   private final JButton openConflict;
   private final JPanel conflictCard;
   private Path conflict;
   private final Prose cellResult = Prose.small("Cells pending a solve.", "text-primary");
-  private final JLabel when = Ui.small("", "text-secondary"),
-      files = Ui.title("Files changed"),
+  // Wraps: at the pane's narrowest the date and the file count do not fit on one line.
+  private final Prose when = Prose.small("", "text-secondary");
+  private final JLabel files = Ui.title("Files changed"),
       changesTitle = Ui.title("What changed"),
       remaining = Ui.small("", "text-secondary");
   private final Prose checked = Prose.small("", "text-primary");
@@ -150,9 +159,16 @@ final class ProposalFiles extends StudioPanel {
     blocking.setName("agentKeepMeaning");
     blocking.setVisible(false);
     decisionHelp.setName("agentDecisionHelp");
+    decisionBlocked.setName("agentDecisionBlocked");
+    decisionBlocked.setVisible(false);
+    showBlocked.setRepeats(false);
     decision =
         Ui.stack(
-            gap, blocking, decisionHelp, new WrapRow(gap, acceptAll, rejectAll, closeUnchanged));
+            gap,
+            blocking,
+            decisionHelp,
+            decisionBlocked,
+            new WrapRow(gap, acceptAll, rejectAll, closeUnchanged));
     setupCheckAction();
 
     conflictNote.setName("agentEditConflict");
@@ -656,7 +672,7 @@ final class ProposalFiles extends StudioPanel {
     standingNote.setVisible(held);
     elsewhere.setText(elsewhereText(stoppingElsewhere));
     elsewhereRow.setVisible(stoppingElsewhere > 0);
-    var why = actions.unavailableReason("view.findings");
+    var why = Availability.of(actions, "view.findings").reason();
     showAll.setEnabled(why == null);
     showAll.setToolTipText(why);
     findingSection.setVisible(held || !findings.isEmpty() || stoppingElsewhere > 0);
@@ -905,7 +921,24 @@ final class ProposalFiles extends StudioPanel {
       b.setToolTipText(why);
       b.getAccessibleContext().setAccessibleDescription(why);
     }
+    showDecisionBlocked();
     refreshFileActions(row);
+  }
+
+  private void showDecisionBlocked() {
+    var reasons = new java.util.LinkedHashSet<String>();
+    for (var button : List.of(acceptAll, rejectAll, closeUnchanged)) {
+      var why = button.isVisible() ? unavailableReason(button) : null;
+      if (why != null) reasons.add(why);
+    }
+    var text = String.join("\n", reasons);
+    if (!text.equals(decisionBlocked.getText())) decisionBlocked.setText(text);
+    if (text.isEmpty()) {
+      showBlocked.stop();
+      decisionBlocked.setVisible(false);
+    } else if (!decisionBlocked.isVisible() && !showBlocked.isRunning()) {
+      showBlocked.start();
+    }
   }
 
   void redoKeepPath(String path) {
@@ -939,7 +972,7 @@ final class ProposalFiles extends StudioPanel {
   }
 
   private String unavailableReason(JButton button) {
-    return actions.unavailableReason((String) button.getClientProperty("studio.actionId"));
+    return Availability.of(actions, (String) button.getClientProperty("studio.actionId")).reason();
   }
 
   private static void describeFileAction(JButton button, Review.FileDiff row, String why) {

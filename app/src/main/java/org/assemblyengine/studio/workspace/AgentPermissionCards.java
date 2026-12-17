@@ -35,6 +35,7 @@ import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
@@ -339,6 +340,43 @@ final class AgentPermissionCards {
     };
   }
 
+  /// One line saying how far an answer reaches, from what each offered choice does when Studio
+  /// sends it. Allow once, Deny once and Studio's own Deny end this request and nothing else. An
+  /// Always deny is the agent's to keep, and Studio cannot see for how long. A choice of a kind
+  /// Studio doesn't know may do either.
+  static String reach(List<PermissionOption> options) {
+    var once = new ArrayList<String>();
+    boolean denies = false;
+    boolean always = false;
+    boolean unknown = false;
+    for (var option : options) {
+      denies |= AgentPermissions.rejects(option);
+      switch (option.kind()) {
+        case "allow_once", "reject_once" -> once.add(choiceName(option.kind()));
+        case "reject_always" -> always = true;
+        default -> unknown = true;
+      }
+    }
+    if (!denies) once.add("Deny");
+    var line = new StringBuilder();
+    if (!once.isEmpty()) {
+      line.append(String.join(" and ", once))
+          .append(once.size() == 1 ? " covers" : " cover")
+          .append(" this request only.");
+    }
+    if (always) {
+      line.append(line.isEmpty() ? "" : " ")
+          .append("Always deny also covers later requests like this one, for as long as the agent")
+          .append(" keeps it.");
+    }
+    if (unknown) {
+      line.append(line.isEmpty() ? "" : " ")
+          .append("A choice of unknown kind may reach beyond this request, and Studio can’t tell")
+          .append(" how far.");
+    }
+    return line.toString();
+  }
+
   /// The exact text of what a request asks to allow, in code mode: the command of a call that runs
   /// one, and otherwise every file the call names, each on its own line. Empty when the agent gave
   /// none.
@@ -411,12 +449,30 @@ final class AgentPermissionCards {
     private void answer(PermissionOption option) {
       boolean focused = hasFocus();
       if (!isCurrent() || !queue.answer(call.pending(), option)) return;
-      showAndRestoreFocus(focused);
+      showAndKeepFocus(focused);
     }
 
     /// Turns a request down when the agent offered no choice that does.
     private void deny() {
-      if (isCurrent() && queue.deny(call.pending())) showAndRefresh();
+      boolean focused = hasFocus();
+      if (isCurrent() && queue.deny(call.pending())) showAndKeepFocus(focused);
+    }
+
+    /// The answered card leaves with the button that had the keys. They go to the next request, or
+    /// else to the call just answered, where its outcome now shows, so the next key does not land
+    /// on whatever control the window picks.
+    private void showAndKeepFocus(boolean focused) {
+      showAndRefresh();
+      if (!focused) return;
+      if (queue.first() != null) focus();
+      else if (shown(call.row().title)) FocusReturn.request(call.row().title);
+      else panel.focusDraft();
+    }
+
+    private boolean shown(Component component) {
+      for (var at = component; at != null && at != panel; at = at.getParent())
+        if (!at.isVisible()) return false;
+      return SwingUtilities.isDescendingFrom(component, panel);
     }
 
     private void addPermissionChangeNotice(List<Component> parts) {
@@ -614,6 +670,9 @@ final class AgentPermissionCards {
 
     private List<Component> permissionChoiceDetails(PermissionRequest request, String labels) {
       var after = new ArrayList<Component>();
+      var reach = note(reach(request.options()), "text-primary");
+      reach.setName("agentPermissionReach");
+      after.add(reach);
       if (request.onlyPermanent()) {
         var permanent = note(ONLY_PERMANENT, "text-primary");
         permanent.setName("agentPermissionPermanentOnly");

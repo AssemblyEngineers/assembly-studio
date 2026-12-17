@@ -489,7 +489,7 @@ final class CheckpointReview {
       return cachedCells;
     } catch (MalformedReply failure) {
       throw new IOException(
-          "The engine’s cells file is invalid. Review the file changes.", failure);
+          "Studio couldn’t read the engine’s cells file. Review the file changes.", failure);
     } catch (IOException failure) {
       throw new IOException(
           "The engine’s cells file is missing or unreadable. Refresh review to try again.",
@@ -598,7 +598,7 @@ final class CheckpointReview {
   /// is not chosen the reviewer is told which.
   static String reason(Throwable cause, Optional<LanguageContext> context) {
     if (cause instanceof MalformedReply)
-      return "The engine returned an invalid answer for the cells. Review the file changes.";
+      return "Studio couldn’t read the engine’s answer for the cells. Review the file changes.";
     if (cause instanceof ServeError refusal) {
       if (refusal.data().get("finding") instanceof Map<?, ?> finding
           && "no_design".equals(finding.get("cause"))) {

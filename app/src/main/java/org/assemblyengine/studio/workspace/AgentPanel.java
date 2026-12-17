@@ -258,7 +258,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private String reviewRouteBlocked() {
     return demo
         ? "The recorded sample has no review."
-        : actions.unavailableReason(ProposalController.REVIEW);
+        : Availability.of(actions, ProposalController.REVIEW).reason();
   }
 
   /// Says in the conversation what became of the agent's changes, where the builder asked for them,
@@ -320,7 +320,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             demo ? "Pavilion sample" : siteName == null ? "This site" : siteName.toString(),
             this::displayFailure,
             this::presentationChanged,
-            this::unavailableReason,
+            id -> availability(id).reason(),
             this::run,
             this::setTranscriptMode);
     draft =
@@ -340,7 +340,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     attach.setName("agentAttach");
     attach.setActionCommand("agent.attach-annotation");
     attach.addActionListener(event -> {
-      if (unavailableReason("agent.attach-annotation") == null) pickAttachment(attach);
+      if (availability("agent.attach-annotation") instanceof Availability.Ready)
+        pickAttachment(attach);
     });
     buttons.put("agent.attach-annotation", attach);
     var cancel = button("agent.cancel", "Stop turn", "agentCancel");
@@ -653,7 +654,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             } catch (IOException | RuntimeException failure) {
               result =
                   new AgentDiscovery.Missing(
-                      "Studio couldn’t save the agent command.", "", failure.toString());
+                      "Studio couldn’t save the agent command.",
+                      "",
+                      failure.toString(),
+                      AgentDiscovery.Cause.NOT_SAVED);
             }
             var checked = result;
             edt(() -> {
@@ -671,7 +675,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                   details.add(ProblemDetails.disclosure("agentSetupDetails", missing.details()));
                   details.setVisible(true);
                 }
-                if (missing.reason().equals("Studio couldn’t save the agent command."))
+                if (missing.cause() == AgentDiscovery.Cause.NOT_SAVED)
                   connectButton.setText("Retry");
                 scaffold.fit();
               }
@@ -793,6 +797,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             case CHECKING -> "Studio is checking for new receipts.";
             case READY -> null;
           };
+      case "agent.previous-message" -> thread.messageMoveReason(-1);
+      case "agent.next-message" -> thread.messageMoveReason(1);
       case "agent.allow" -> permissionCards.unavailableReason(Choice.ALLOW);
       case "agent.reject" -> permissionCards.unavailableReason(Choice.REJECT);
       default -> "Proposal review is separate from the agent session.";
@@ -809,7 +815,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   void run(String id) {
     requireEdt();
-    if (unavailableReason(id) != null) return;
+    if (!(availability(id) instanceof Availability.Ready)) return;
     switch (id) {
       case "agent.start" -> open();
       case "agent.configure" -> setUp();
@@ -824,6 +830,8 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       case "agent.remove-annotation" -> removeLastAttachment();
       case "agent.cancel" -> turns.cancel();
       case "agent.check-receipts" -> turns.retryReceipts();
+      case "agent.previous-message" -> thread.moveMessage(-1);
+      case "agent.next-message" -> thread.moveMessage(1);
       case "agent.allow" -> permissionCards.decide(Choice.ALLOW);
       case "agent.reject" -> permissionCards.decide(Choice.REJECT);
       default -> {}
@@ -1232,6 +1240,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     return focus == composer;
   }
 
+  /// Puts the keys in the message being written.
+  void focusDraft() {
+    FocusReturn.request(composer);
+  }
+
   void focusPermission() {
     permissionCards.focus();
   }
@@ -1489,16 +1502,19 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     draft.lock(turns.saving());
   }
 
-  /// Why `id` cannot run, asked as every surface does: first whether the window offers the action
-  /// at all, then this pane's own reason.
-  private String blockedReason(String id) {
+  /// Whether `id` can run, answered as every surface does: first whether the window offers the
+  /// action at all, then this pane's own reason. The window asks the pane for that reason too, so a
+  /// button, a menu item and a shortcut cannot disagree.
+  private Availability availability(String id) {
     var hidden = Availability.hidden(actions, id);
-    return hidden != null ? hidden.reason() : unavailableReason(id);
+    if (hidden != null) return hidden;
+    var reason = unavailableReason(id);
+    return reason == null ? Availability.READY : new Availability.Blocked(reason);
   }
 
   private void refreshButtons() {
     buttons.forEach((id, button) -> {
-      var reason = blockedReason(id);
+      var reason = availability(id).reason();
       button.setEnabled(reason == null);
       button.setToolTipText(reason);
       button.getAccessibleContext().setAccessibleDescription(reason);
@@ -1562,7 +1578,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     sendNotice.setVisible(sendFailed);
     retrySend.setVisible(sendFailed);
     sendProblem.setVisible(sendFailed);
-    retrySend.setEnabled(sendFailed && unavailableReason("agent.send") == null);
+    retrySend.setEnabled(sendFailed && availability("agent.send") instanceof Availability.Ready);
   }
 
   /// How the pane describes the agent, from the state that decides it.
@@ -1588,12 +1604,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   private void refreshEmptyStateActions(boolean empty) {
-    emptyAgent.setText(found == null ? "Set up agent…" : "Connect " + found.name());
+    emptyAgent.setText(found == null ? "Set up agent…" : "Connect agent");
+    emptyAgent
+        .getAccessibleContext()
+        .setAccessibleName(found == null ? "Set up agent" : "Connect " + found.name());
     emptyAgent.setVisible(empty && !starting && !discovering);
     emptyAgent.setToolTipText(found == null ? null : String.join(" ", found.command()));
-    emptyAgent.setEnabled(blockedReason(found == null ? "agent.configure" : "agent.start") == null);
+    emptyAgent.setEnabled(
+        availability(found == null ? "agent.configure" : "agent.start").reason() == null);
     emptySetup.setVisible(empty && found != null && !starting && !discovering);
-    emptySetup.setEnabled(blockedReason("agent.configure") == null);
+    emptySetup.setEnabled(availability("agent.configure").reason() == null);
   }
 
   void render(Runnable update) {

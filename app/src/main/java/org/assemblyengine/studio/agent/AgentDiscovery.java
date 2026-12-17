@@ -35,7 +35,21 @@ public final class AgentDiscovery {
     }
   }
 
-  public record Missing(String reason, String guidance, String details) implements Result {
+  /// Why no agent was found. A caller that treats one cause differently reads this, never the words
+  /// of the reason, which are for people.
+  public enum Cause {
+    /// The search found nothing usable.
+    NOT_FOUND,
+    /// The command was usable, but Studio couldn’t remember it, so confirming again may help.
+    NOT_SAVED
+  }
+
+  public record Missing(String reason, String guidance, String details, Cause cause)
+      implements Result {
+    public Missing(String reason, String guidance, String details) {
+      this(reason, guidance, details, Cause.NOT_FOUND);
+    }
+
     public Missing(String reason, String guidance) {
       this(reason, guidance, null);
     }

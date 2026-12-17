@@ -3,7 +3,9 @@ package org.assemblyengine.studio.workspace;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -155,7 +157,7 @@ final class AgentThread extends StudioPanel {
     block.add(plain);
     var turn = Ui.column(gap, Ui.title(role), block);
     turn.setBorder(Ui.pad(0, 0, StudioTheme.px("space-12"), 0));
-    addRow(turn);
+    addRow(new MessageRow(role, turn));
     message.append(words);
   }
 
@@ -182,9 +184,88 @@ final class AgentThread extends StudioPanel {
               ? Ui.column(gap, title, runOnNote(), agents(pane))
               : Ui.column(gap, title, agents(pane));
       turn.setBorder(Ui.pad(0, 0, StudioTheme.px("space-12"), 0));
-      addRow(turn);
+      addRow(new MessageRow(runOn ? "Agent" : role, turn));
     }
     reply.append(chunk);
+  }
+
+  /// Moves focus to the message before or after the one that has it, or to the last or first when
+  /// none has it, and brings it into view. Studio's notes and tool calls are skipped: they are not
+  /// something a person said.
+  ///
+  /// @param step -1 for the previous message, 1 for the next
+  /// @return whether a message took focus
+  boolean moveMessage(int step) {
+    var messages = messageRows();
+    int at = focusedMessage(messages);
+    if (messages.isEmpty()) return false;
+    int to = at < 0 ? (step < 0 ? messages.size() - 1 : 0) : at + step;
+    if (to < 0 || to >= messages.size()) return false;
+    var target = messages.get(to);
+    target.requestFocusInWindow();
+    target.scrollRectToVisible(new java.awt.Rectangle(target.getSize()));
+    return true;
+  }
+
+  private List<MessageRow> messageRows() {
+    var messages = new ArrayList<MessageRow>();
+    for (var row : rows.getComponents())
+      if (row instanceof MessageRow message) messages.add(message);
+    return messages;
+  }
+
+  private static int focusedMessage(List<MessageRow> messages) {
+    for (int i = 0; i < messages.size(); i++) if (messages.get(i).isFocusOwner()) return i;
+    return -1;
+  }
+
+  /// Why a move between messages cannot happen, or null when it can.
+  String messageMoveReason(int step) {
+    var messages = messageRows();
+    int at = focusedMessage(messages);
+    if (messages.isEmpty()) return "The conversation has no messages yet.";
+    if (at < 0) return null;
+    if (step < 0) return at == 0 ? "This is the first message." : null;
+    return at == messages.size() - 1 ? "This is the last message." : null;
+  }
+
+  /// One message of the conversation, which a keyboard can reach and which shows a ring while it
+  /// has focus.
+  private static final class MessageRow extends StudioPanel {
+    MessageRow(String role, JComponent content) {
+      super(new BorderLayout());
+      setOpaque(false);
+      add(content);
+      setFocusable(true);
+      getAccessibleContext().setAccessibleName("Message from " + role);
+      addFocusListener(
+          new java.awt.event.FocusAdapter() {
+            @Override
+            public void focusGained(java.awt.event.FocusEvent event) {
+              repaint();
+            }
+
+            @Override
+            public void focusLost(java.awt.event.FocusEvent event) {
+              repaint();
+            }
+          });
+    }
+
+    @Override
+    public void paint(java.awt.Graphics graphics) {
+      super.paint(graphics);
+      if (!isFocusOwner()) return;
+      var ring = (java.awt.Graphics2D) graphics.create();
+      try {
+        int width = StudioTheme.px("space-2");
+        ring.setColor(StudioTheme.color("focus-ring"));
+        ring.setStroke(new java.awt.BasicStroke(width));
+        ring.drawRect(width / 2, width / 2, getWidth() - width, getHeight() - width);
+      } finally {
+        ring.dispose();
+      }
+    }
   }
 
   private static JComponent runOnNote() {
