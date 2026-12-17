@@ -1,0 +1,54 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.Set;
+import org.assemblyengine.studio.actions.Actions;
+
+/// The saved plans of a site as far as Studio can vouch for them: the ones the last completed read
+/// listed, and the ones created or opened since, which that read may not list yet.
+///
+/// Plans are read in the background, so the list can be unread or trail a plan that was just
+/// created. Neither is evidence that a site has no plan, or only one. Only a completed read that
+/// lists nothing newer than what Studio has seen can say so.
+///
+/// @param read whether a catalog read has completed for this site
+/// @param reading whether a read is in flight, which will list any plan written before it began
+/// @param listed the plan IDs the last completed read listed
+/// @param unlisted plan IDs Studio has seen created or selected that `listed` does not contain
+record KnownPlans(boolean read, boolean reading, Set<String> listed, Set<String> unlisted) {
+  static final String READING = "Studio is reading this site’s saved plans.";
+  static final String UNREAD =
+      "Studio couldn’t read this site’s saved plans. Retry the read from the status bar.";
+
+  KnownPlans {
+    listed = Set.copyOf(listed);
+    unlisted = Set.copyOf(unlisted);
+  }
+
+  /// Why a command that works on one saved plan has nothing to work on, or null. Only a read that
+  /// listed none, with no plan seen since, can refuse: an unread list leaves the form to decide.
+  String noneReason(String verb) {
+    return read && listed.isEmpty() && unlisted.isEmpty()
+        ? "No saved plans to " + verb + " yet. Create a plan first."
+        : null;
+  }
+
+  /// Why a comparison cannot open yet, or null when it can. A comparison needs two listed plans,
+  /// since it reads both from the list. Until a site has them, the reason says what the next plan
+  /// makes possible, because that is the step the person can take.
+  String compareReason() {
+    if (!read) return reading ? READING : UNREAD;
+    if (listed.size() >= 2) return null;
+    int known = listed.size() + unlisted.size();
+    if (known >= 2 && reading) return READING;
+    return known == 0
+        ? "No saved plans yet. " + create("a plan") + " to save the first. Comparing needs two."
+        : "One saved plan. "
+            + create("another plan")
+            + " to compare the two and see which elements and cells change.";
+  }
+
+  private static String create(String plan) {
+    var keys = Actions.get(CommandFlow.PLAN).keyText();
+    return "Create " + plan + (keys.isEmpty() ? "" : " (" + keys + ")");
+  }
+}

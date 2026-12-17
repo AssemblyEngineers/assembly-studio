@@ -209,6 +209,45 @@ class WorkspaceFlowTest {
     }
   }
 
+  /// The Plan pane leads with the current design: what its next plan would change, where Apply
+  /// would send it, and the step to take. Saved plans and receipts follow as history.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  void planPaneLeadsWithTheCurrentDesignAndWhereApplyWouldSendIt(Theme theme) throws Exception {
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    Files.createDirectories(site.resolve(".ae/manifests"));
+    Files.writeString(site.resolve(".ae/manifests/" + DIGEST + ".json"), "{}");
+    Files.createDirectories(site.resolve(".ae/registry"));
+    Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
+    var state = new AtomicReference<>(LanguageServer.State.READY);
+    var view = stoppable(state, new java.util.concurrent.CopyOnWriteArrayList<>(), theme, true);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitNext(view, "workspacePlanAgain");
+      await(() -> !view.planPane().planLead().sentence().isEmpty());
+      SwingUtilities.invokeAndWait(() -> {
+        var lead = view.planPane().planLead();
+        assertTrue(lead.isVisible());
+        assertEquals(view.currentDesignPlan().text(), lead.sentence());
+        assertEquals("Apply asks for a server. None is chosen for this site.", lead.destination());
+        assertEquals("Create plan…", lead.step().getText());
+        assertTrue(lead.step().isEnabled());
+        assertFalse(
+            find(view.planPane(), "selectedPlanCreate").isVisible(), "one Create plan button");
+        // Compare, beside the history, says why it waits in text a reader can reach.
+        var compare = find(view.planPane(), "planHistoryCompare");
+        assertFalse(compare.isEnabled());
+        assertEquals(
+            view.unavailableReason("plan.compare"),
+            compare.getAccessibleContext().getAccessibleDescription());
+      });
+      ReviewScreenshotTest.shoot(
+          "plan-pane-lead", theme, view.planPane(), new java.awt.Dimension(420, 520));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   /// A plan is offered because the engine reports a design with no error. A stopped engine reports
   /// nothing, so Create plan goes from the toolbar and says why in the menus and the palette. The
   /// steps that work on saved files stay.

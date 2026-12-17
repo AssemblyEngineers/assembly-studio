@@ -754,12 +754,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     annotations.onChanged(() -> stateChanged.run());
     annotations.selection(this::annotationTarget);
     planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
-    // Only a settled binding can establish that a declaration is gone.
-    annotations.declarationPresent(note ->
-        !lsp.designCurrent()
-            || lsp.elements().stream()
-                .anyMatch(element ->
-                    Annotations.matchesDeclaration(note, element.name(), element.path())));
+    annotations.settledDesign(
+        () -> lsp.designCurrent() ? Optional.of(lsp.elements()) : Optional.empty());
     annotations.addressedShape(this::annotationShape);
     annotations.onHistory((name, replay) ->
         editor.rememberHistory(
@@ -1329,21 +1325,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                     .filter(candidate -> candidate.name().equals(element))
                     .findFirst()
                     .map(LanguageServer.Element::path));
+    // The kind is evidence of which element this is, if a same-named one later takes its place.
+    var kind =
+        (lsp.designCurrent() ? lsp.elements() : List.<LanguageServer.Element>of())
+            .stream()
+                .filter(candidate ->
+                    candidate.name().equals(element)
+                        && file.map(candidate.path()::equals).orElse(true))
+                .findFirst()
+                .map(LanguageServer.Element::kind);
     var selected = inspector.currentMembers();
     if (selected == null) selected = inspector.formMembers();
     // A retained reply can still identify the selected declaration while source is incomplete.
     // A matching name alone cannot carry an address over to a different design file.
     if (selected == null || !selected.members().element().name().equals(element))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
+      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
     var retainedFile = selected.target().path();
     if (file.isPresent() && !file.get().equals(retainedFile))
-      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
+      return Optional.of(new Annotations.Target(element, file, Optional.empty(), kind));
     var part = inspector.currentAddress();
     var members = selected.members();
     var address =
         Optional.ofNullable(part)
             .map(id -> new Annotation.MemberAddress(id, MemberNames.address(members, id)));
-    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address));
+    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address, kind));
   }
 
   private Optional<ElementShapes.Shape> annotationShape(ElementShapes.ShapeId part) {
@@ -2189,24 +2194,35 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
   }
 
-  private boolean hasPendingSolve() {
+  boolean hasPendingSolve() {
     var count = lsp.pendingSolveCount();
     return count.isPresent()
         ? count.getAsInt() > 0
         : lsp.diagnostics().stream().map(SolveStanding::of).anyMatch(SolveStanding::direct);
   }
 
-  private void showPlanSolveStep(List<String> names) {
+  /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
+  void offerPlanSolve(List<String> names) {
     String step = PlanEvents.solveNextStep(names);
     if (names.isEmpty()) status.message(step);
-    else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
+    else
+      status.message(
+          step, "solve.for-plan", "Solve", () -> commandForms.planning().solveForPlan(names));
+  }
+
+  List<String> solveElementsBlockingPlan() {
+    return solves.elementsBlockingPlan();
+  }
+
+  boolean trustedSite() {
+    return startup == null || startup.trusted();
   }
 
   private String planSolveStep() {
     return PlanEvents.solveNextStep(solves.elementsBlockingPlan());
   }
 
-  private void solveForPlan(List<String> names) {
+  void solveForPlan(List<String> names) {
     var target = solves.planTarget(names);
     if (target == null) status.message("The listed elements no longer need a solve.");
     else startSolveTarget(target);
@@ -2721,7 +2737,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     syncDesignState();
     refreshPlanMetadata();
+    refreshPlanLead();
     notifyCommandAvailability();
+  }
+
+  /// The Plan pane leads with the current design: what its next plan would change, where Apply
+  /// would send it, and the step that moves it on.
+  private void refreshPlanLead() {
+    if (site.isDemo()) {
+      planPane.lead(PlanLead.State.NONE);
+      return;
+    }
+    var current = currentDesignPlan();
+    var step =
+        current.nextAction() != null
+            ? current.nextAction()
+            : toolbarCommands().stream().findFirst().orElse(null);
+    planPane.lead(new PlanLead.State(current.text(), configuredServer(), step));
   }
 
   private void notifyCommandAvailability() {
@@ -2813,6 +2845,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     if (disposed) return;
+    for (var run : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
+      commandForms.planning().started(run);
     refreshLocalRunViews();
     if (change != LocalCommandRuns.HistoryChange.ACTIVITY) refreshLocalRunResults();
     if (change == LocalCommandRuns.HistoryChange.POSSIBLE_WRITE)
@@ -4671,10 +4705,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindPlans() {
-    commands.bindPlan(
-        "plan.compare",
-        this::comparePlans,
-        () -> ComparablePlans.of(savedArtifacts.artifacts().plans()).unavailableReason());
+    commands.bindPlan("plan.compare", this::comparePlans, () -> knownPlans().compareReason());
     commands.bind(
         "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
     commands.bind(
@@ -4706,9 +4737,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? null
                 : "No render can be stopped for the selected plan.");
     var planning = commandForms.planning();
-    commands.bind("plan.again", planning::create, this::createPlanReason);
+    commands.bind("plan.again", planning::create, planning::unavailableReason);
     commands.bind(CommandFlow.STAGING, commandForms::openStaging, this::stagingReason);
-    commands.bind("plan.repeat", planning::repeat, this::createPlanReason);
+    commands.bind("plan.repeat", planning::repeat, planning::unavailableReason);
     commands.bindPlan(
         "plan.render",
         plan -> commandForms.open(CommandForm.RENDER, plan),
@@ -4725,15 +4756,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : savedPlanReason("record renders for"));
   }
 
-  /// A command that works on a saved plan has nothing to work on until the site has one. The list
-  /// of plans is read in the background, so it can be unread, or trail a plan that was just created
-  /// and selected. Neither is evidence that the site has no plan.
   private String savedPlanReason(String verb) {
-    boolean knownEmpty =
-        savedArtifacts.loaded()
-            && savedArtifacts.artifacts().plans().isEmpty()
-            && selectedPlanId() == null;
-    return knownEmpty ? "No saved plans to " + verb + " yet. Create a plan first." : null;
+    return knownPlans().noneReason(verb);
+  }
+
+  /// The plans the last read listed, and those created or selected since that it may not list yet.
+  /// Run history outlives a deleted plan, so it counts only until the read in flight can settle it.
+  private KnownPlans knownPlans() {
+    var listed = new java.util.HashSet<String>();
+    for (var plan : savedArtifacts.artifacts().plans()) listed.add(plan.id());
+    var unlisted = new java.util.HashSet<String>();
+    var selected = selectedPlanId();
+    if (selected != null) unlisted.add(selected);
+    boolean reading = artifactReads.scanning();
+    if (reading)
+      for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
+        if (!entry.running()
+            && entry.report() != null
+            && entry.report().observation() instanceof CommandReport.Plan plan
+            && plan.result() instanceof PlanEvents.Finished finished)
+          unlisted.add(finished.planId());
+    unlisted.removeAll(listed);
+    return new KnownPlans(savedArtifacts.loaded(), reading, listed, unlisted);
   }
 
   private String planReadRetryReason() {
@@ -4782,41 +4826,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else commandForms.openTarget(form, target);
   }
 
-  private String createPlanReason() {
-    return planDecision() instanceof PlanWorkflow.PlanDecision.Refused refused
-        ? refused.reason()
-        : null;
-  }
-
-  private PlanWorkflow.PlanDecision planDecision() {
-    var refusal = planPreparationReason();
-    if (refusal != null) return new PlanWorkflow.PlanDecision.Refused(refusal);
-    // A solve is an available next action, but it terminates this request to create a plan.
-    if (hasPendingSolve()) return PlanWorkflow.PlanDecision.Next.SOLVE;
-    refusal =
-        planFreshness()
-            .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
-    return refusal == null
-        ? PlanWorkflow.PlanDecision.Next.PROCEED
-        : new PlanWorkflow.PlanDecision.Refused(refusal);
-  }
-
-  boolean proceedToPlan(BooleanSupplier current) {
-    return switch (planDecision()) {
-      case PlanWorkflow.PlanDecision.Next.PROCEED -> current.getAsBoolean();
-      case PlanWorkflow.PlanDecision.Next.SOLVE -> {
-        var elements = solves.elementsBlockingPlan();
-        if (current.getAsBoolean()) showPlanSolveStep(elements);
-        yield false;
-      }
-      case PlanWorkflow.PlanDecision.Refused refused -> {
-        if (current.getAsBoolean()) status.message(refused.reason());
-        yield false;
-      }
-    };
-  }
-
-  private String planPreparationReason() {
+  /// Why the window cannot make a plan now, whatever the design: the facts the plan workflow weighs
+  /// before a solve or the saved plans.
+  String planPreparationReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
     var source = PlanSource.read(lsp).createRefusal();
     if (source != null) return source;
@@ -4926,35 +4938,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : "Choose an engine before applying changes.";
   }
 
+  /// Opens what a finished command made. A result that arrives after the window closed is dropped.
   void commandResultAction(LocalCommandRuns.Entry entry) {
-    if (!entry.renderFindings().isEmpty()) {
-      findings.showEarlier(entry, status);
-    } else if (entry.report() != null
-        && entry.report().observation() instanceof CommandReport.Plan refusedPlan
-        && refusedPlan.result() instanceof PlanEvents.Refused refused
-        && refused.needsSolve()) {
-      solveForPlan(refused.solveElements());
-    } else if (entry.report() != null
-        && entry.report().observation() instanceof CommandReport.Plan plan
-        && plan.result() instanceof PlanEvents.Finished finished) {
-      openFinishedPlan(finished, entry.planConfirmation());
-    } else if (entry.operation.equals("renderAll")) {
-      openRenderResult(entry.invocations);
-    }
+    if (disposed) return;
+    if (!entry.renderFindings().isEmpty()) findings.showEarlier(entry, status);
+    else if (entry.operation.equals("renderAll")) openRenderResult(entry.invocations);
+    else commandForms.planning().followUp(entry);
   }
 
-  private void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed) {
+  /// Selects the plan a finished run made and says what came of it.
+  ///
+  /// @param note a sentence to add about the plan, or null
+  void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
     selectStoredPlan(finished.planId());
     // The form has closed, so warnings and cells already in place need a result here.
     int count = finished.problems().size();
     var version = observed == null ? null : observed.manifestFingerprint();
-    if (count > 0)
-      showPlanResult(
-          finished.planId(),
-          version,
-          "Plan created with " + (count == 1 ? "1 finding." : count + " findings."));
-    else if (!finished.findings().isEmpty())
-      showPlanResult(finished.planId(), version, "Plan created. " + finished.counted());
+    String said = null;
+    if (count > 0) said = "Plan created with " + (count == 1 ? "1 finding." : count + " findings.");
+    else if (!finished.findings().isEmpty()) said = "Plan created. " + finished.counted();
+    if (note != null) said = said == null ? note : said + " " + note;
+    if (said != null) showPlanResult(finished.planId(), version, said);
   }
 
   private void openRenderResult(List<Invocation> renders) {
@@ -5285,63 +5289,104 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
-    selectionReveal.close();
-    operationVerification.close();
-    findingFixes.close();
-    engineIssues.close();
-    if (startup != null) startup.close();
-    toolbar.closeSolveMenu();
-    solves.close();
-    elementRename.close();
-    designFileWorkflow.close();
-    closing.close();
-    documents.close();
-    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus);
-    workspaceLayout.finishResize();
-    engines.cancelDiscovery();
-    serverStatus.close();
-    tasks.close();
-    stopArtifactUpdates();
-    // Kit panes close first, so turning their extensions off doesn't ask about a closed window's
-    // painting a second time.
-    if (kitPanes != null) kitPanes.close();
-    if (extensions != null) extensions.close();
-    // While the editor, the layers and the camera still have what they show.
-    workspaceLayout.close();
-    presentation.close();
-    tools.close();
-    siteActions.close();
-    annotations.close();
-    agent.close();
-    inspector.dispose();
-    tree.dispose();
-    selection.dispose();
-    dock.dispose();
-    status.clear();
+    teardown().run();
+  }
+
+  /// The order this window releases what it owns. Each stage relies on the ones after it still
+  /// being open: work stops before the reads it would start, extensions retire before the panes
+  /// they painted into, panes close while what they show is still there, and the design session
+  /// that everything else reads closes last.
+  private Teardown teardown() {
+    return new Teardown()
+        .then(
+            "stop new work",
+            selectionReveal::close,
+            operationVerification::close,
+            findingFixes::close,
+            engineIssues::close,
+            () -> {
+              if (startup != null) startup.close();
+            },
+            toolbar::closeSolveMenu,
+            solves::close,
+            elementRename::close,
+            designFileWorkflow::close,
+            closing::close,
+            documents::close,
+            () ->
+                KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                    .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus),
+            workspaceLayout::finishResize,
+            engines::cancelDiscovery,
+            serverStatus::close,
+            tasks::close)
+        .then("stop reading the site", this::stopArtifactUpdates)
+        .then(
+            "retire extensions",
+            // Kit panes close first, so turning their extensions off doesn't ask about a closed
+            // window's painting a second time.
+            () -> {
+              if (kitPanes != null) kitPanes.close();
+            },
+            () -> {
+              if (extensions != null) extensions.close();
+            })
+        .then(
+            "close panes while their content is still there",
+            workspaceLayout::close,
+            presentation::close,
+            tools::close,
+            siteActions::close,
+            annotations::close,
+            agent::close,
+            inspector::dispose,
+            tree::dispose,
+            selection::dispose,
+            dock::dispose,
+            status::clear,
+            this::closeElementDialogs)
+        .then(
+            "close command windows and runs",
+            unsubscribeWorkspace::run,
+            // Plan requests end here, before the editor and session they read are released.
+            this::closeCommandDialogs,
+            // Cancels any streaming command and drops its listeners, so a late event changes
+            // nothing.
+            runPane::close,
+            runLog::dispose,
+            proposals::close)
+        .then(
+            "release rendering",
+            preview::close,
+            // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
+            () -> {
+              if (localScene != null) localScene.close();
+            },
+            // Ends the render thread and its GL context, so neither outlives the window.
+            view3d::close,
+            () -> {
+              if (recordedScene != null) recordedScene.close();
+            },
+            marks::close,
+            layers::close,
+            findings::close)
+        .then(
+            "release the design session",
+            editor::dispose,
+            lsp::close,
+            () -> formatSession.unregister(editor));
+  }
+
+  List<String> teardownOrder() {
+    return teardown().order();
+  }
+
+  private void closeElementDialogs() {
     if (elementDialog != null) elementDialog.dispose();
     if (languageDialog != null) {
       ((LanguageConnectionPanel) languageDialog.getContentPane()).close();
       languageDialog.dispose();
     }
-    unsubscribeWorkspace.run();
-    closeCommandDialogs();
-    // Cancels any streaming command and drops its listeners, so a late event changes nothing.
-    runPane.close();
-    runLog.dispose();
-    proposals.close();
-    preview.close();
-    // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
-    if (localScene != null) localScene.close();
-    // Ends the render thread and its GL context, so neither outlives the window.
-    view3d.close();
-    if (recordedScene != null) recordedScene.close();
-    marks.close();
-    layers.close();
-    findings.close();
-    editor.dispose();
-    lsp.close();
-    formatSession.unregister(editor);
   }
 
   private void stopArtifactUpdates() {

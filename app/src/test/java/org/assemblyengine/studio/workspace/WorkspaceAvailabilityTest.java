@@ -383,23 +383,24 @@ class WorkspaceAvailabilityTest {
 
   private static WorkspaceView openWithoutEngine(DemoSite site) throws Exception {
     var views = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      var runs = new org.assemblyengine.studio.cli.MutationRuns();
-      views[0] =
-          new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
-    });
+    SwingUtilities.invokeAndWait(() -> views[0] = openWithoutEngineNow(site));
     return views[0];
+  }
+
+  private static WorkspaceView openWithoutEngineNow(DemoSite site) {
+    StudioTheme.install(Theme.DARK);
+    var runs = new org.assemblyengine.studio.cli.MutationRuns();
+    return new WorkspaceView(
+        site,
+        path -> {},
+        theme -> {},
+        null,
+        null,
+        runs,
+        new LocalCommandRuns(runs.ownership()),
+        new SessionOperations(),
+        LanguageStartup::forWorkspace,
+        WorkspaceEngine.none());
   }
 
   private static void assertLocalActions(WorkspaceView view) {
@@ -484,6 +485,44 @@ class WorkspaceAvailabilityTest {
     assertNotNull(view.unavailableReason("demo.ready"));
     view.run("server.apply");
     view.run("demo.ready");
+  }
+
+  /// Until the first read of the site's plans arrives, Studio knows nothing about how many there
+  /// are. Compare says it is reading them, not that there are none, and the count it gives once the
+  /// read arrives is the one the read listed.
+  @Test
+  void compareBeforeTheFirstCatalogReadSaysItIsReadingThePlans() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var held = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+    var views = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      views[0] = openWithoutEngineNow(DemoSite.openLocal(root));
+      views[0].catalogDeliveryForTest(held::add);
+      // Supersede any read the window started before it could be held.
+      views[0].refreshArtifacts();
+    });
+    var view = views[0];
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(KnownPlans.READING, view.unavailableReason("plan.compare"));
+        assertNull(view.unavailableReason("plan.render"));
+      });
+      var first = held.poll(30, java.util.concurrent.TimeUnit.SECONDS);
+      assertNotNull(first, "the first catalog read");
+      SwingUtilities.invokeAndWait(() -> {
+        first.run();
+        assertTrue(
+            view.unavailableReason("plan.compare").startsWith("No saved plans yet."),
+            view.unavailableReason("plan.compare"));
+        // A plan created and selected before the next read lists it is still a plan.
+        view.selectStoredPlan("just-created");
+        assertTrue(
+            view.unavailableReason("plan.compare").startsWith("One saved plan."),
+            view.unavailableReason("plan.compare"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
   }
 
   /// A new plan is selected before the background read lists it. Render then has a plan to work on,

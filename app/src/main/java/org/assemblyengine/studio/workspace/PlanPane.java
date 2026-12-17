@@ -74,6 +74,9 @@ public final class PlanPane extends StudioPanel {
   private final CardLayout cards = new CardLayout();
   private final JPanel detailCards = new StudioPanel(cards);
   final PlanList records = new PlanList();
+  private final PlanLead lead = new PlanLead();
+  private final JButton compare = Buttons.quiet("Compare…", Buttons.Height.COMPACT);
+  private final JPanel historyActions = new StudioPanel(new BorderLayout());
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -177,8 +180,8 @@ public final class PlanPane extends StudioPanel {
     renderReason = site == null ? "Open a local site to render this plan." : null;
     renders = new PlanRenders(site, this::renderDisplayedPlan);
     setLayout(new BorderLayout());
-    add(records, BorderLayout.NORTH);
-    add(detailCards);
+    add(lead, BorderLayout.NORTH);
+    add(history());
     setName("selectedPlanPane");
     StudioTheme.bg(this, "surface-panel");
 
@@ -224,6 +227,44 @@ public final class PlanPane extends StudioPanel {
     installSummary(actionsRow);
     installEmptyState();
     clearPlan();
+  }
+
+  /// Saved plans and receipts under the lead, with comparison, above the selected one's detail. The
+  /// list caps its height by its parent's, so its parent spans the pane below the lead.
+  private JPanel history() {
+    compare.setName("planHistoryCompare");
+    compare.putClientProperty("studio.actionId", "plan.compare");
+    compare.addActionListener(e -> {
+      if (actions != null) MenuBars.dispatch(actions, "plan.compare");
+    });
+    int pad = StudioTheme.px("space-8");
+    historyActions.setOpaque(false);
+    historyActions.setBorder(Ui.pad(0, pad, 0, pad));
+    historyActions.add(compare, BorderLayout.EAST);
+    var listed = new StudioPanel(new BorderLayout());
+    listed.setOpaque(false);
+    listed.add(records, BorderLayout.NORTH);
+    listed.add(detailCards, BorderLayout.CENTER);
+    var history = new StudioPanel(new BorderLayout());
+    history.setOpaque(false);
+    history.add(historyActions, BorderLayout.NORTH);
+    history.add(listed, BorderLayout.CENTER);
+    return history;
+  }
+
+  /// Says what a plan of the current design would change next, and refreshes the history actions.
+  void lead(PlanLead.State state) {
+    lead.show(state);
+    showPlanCreation();
+    historyActions.setVisible(records.isVisible());
+    var reason = actions == null ? null : actions.unavailableReason("plan.compare");
+    compare.setEnabled(reason == null);
+    compare.setToolTipText(reason);
+    compare.getAccessibleContext().setAccessibleDescription(reason);
+  }
+
+  PlanLead planLead() {
+    return lead;
   }
 
   private void installSummary(JPanel actionsRow) {
@@ -347,6 +388,7 @@ public final class PlanPane extends StudioPanel {
   public void attachActions(ActionContext actions) {
     this.actions = Objects.requireNonNull(actions);
     material.attachActions(actions);
+    lead.attachActions(actions);
     updateActions();
   }
 
@@ -686,8 +728,12 @@ public final class PlanPane extends StudioPanel {
       againRow.setVisible(offerAgain);
       againRow.revalidate();
     }
+    // The lead keeps its step in one place as plans come and go, so it is not offered twice.
     create.setVisible(
-        actions != null && !closed && (actions.demo() || actions.primaryCommand("plan.again")));
+        actions != null
+            && !closed
+            && (actions.demo()
+                || actions.primaryCommand("plan.again") && !lead.offers("plan.again")));
     create.setText(actions != null && actions.demo() ? "Open site…" : "Create plan…");
   }
 

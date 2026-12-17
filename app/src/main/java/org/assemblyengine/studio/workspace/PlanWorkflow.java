@@ -1,12 +1,30 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 
-/// Carries one explicit Repeat request through saving, checking and opening the plan form on the
-/// event thread. CommandForms owns the defaults read and the lifetime of each dialog.
+/// Owns a window's requests to make a plan, from the decision whether one can be made through what
+/// follows its result. The window supplies facts and displays; this decides.
+///
+/// Each request and each result stays attached to what it was made for:
+///
+/// - A Repeat request carries the design and world data it approved through saving, checking and
+///   opening the form. If they change, the request ends and says so.
+/// - A request refused because a solve is needed waits for the solve on its engine connection, then
+///   offers the same request again. It never starts a plan on its own.
+/// - A finished run opens the plan it made, never the current one, and says when the design has
+///   changed since the run began.
+/// - After [#close], every late callback is dropped.
+///
+/// CommandForms owns the defaults read and the lifetime of each dialog.
 final class PlanWorkflow {
   sealed interface PlanDecision {
     enum Next implements PlanDecision {
@@ -16,6 +34,19 @@ final class PlanWorkflow {
 
     record Refused(String reason) implements PlanDecision {}
   }
+
+  /// The two ways a person asks for a plan, which a continuation offers again as they were asked.
+  enum Request {
+    CREATE,
+    REPEAT
+  }
+
+  // An edit can remove the need for a solve as well as a solve can, so this claims neither.
+  static final String AFTER_SOLVE =
+      "The design no longer needs a solve. You can create the plan now.";
+  static final String CHANGED_SINCE_RUN =
+      "The design changed after this plan started, so it shows the design as it was then. Create a"
+          + " plan again to include the changes.";
 
   private enum Step {
     SAVING,
@@ -29,7 +60,14 @@ final class PlanWorkflow {
       long editorRevision,
       long sourceRevision,
       long connection,
-      Optional<LanguageContext> context) {}
+      Optional<LanguageContext> context) {
+    /// Whether the design source differs from `later`. Revisions restart with a new connection, so
+    /// across one nothing is known and nothing is claimed.
+    boolean designChangedBy(Subject later) {
+      return connection == later.connection
+          && (editorRevision != later.editorRevision || sourceRevision != later.sourceRevision);
+    }
+  }
 
   private static final class Repeat {
     private final Subject subject;
@@ -42,10 +80,17 @@ final class PlanWorkflow {
     }
   }
 
+  /// A request that a solve stopped, waiting on the connection that reported the solve.
+  private record AfterSolve(Request request, long connection) {}
+
   private final WorkspaceView workspace;
   private final CommandForms forms;
   private final LanguageServer language;
+  // Runs are identities. A run this window never saw start has no subject, and says nothing.
+  private final Map<LocalCommandRuns.Entry, Subject> started = new WeakHashMap<>();
   private Repeat pending;
+  private AfterSolve afterSolve;
+  private boolean closed;
 
   PlanWorkflow(WorkspaceView workspace, CommandForms forms, LanguageServer language) {
     this.workspace = workspace;
@@ -53,9 +98,29 @@ final class PlanWorkflow {
     this.language = language;
   }
 
+  /// Whether a plan can be made now, or what comes first. Window-level refusals come before a
+  /// solve, and a solve before the comparison with saved plans.
+  PlanDecision decision() {
+    var refusal = workspace.planPreparationReason();
+    if (refusal != null) return new PlanDecision.Refused(refusal);
+    // A solve is an available next action, but it terminates this request to create a plan.
+    if (workspace.hasPendingSolve()) return PlanDecision.Next.SOLVE;
+    refusal =
+        workspace
+            .planFreshness()
+            .createRefusal(
+                workspace.editorPanel().hasUnsavedDesignFiles(), workspace.trustedSite());
+    return refusal == null ? PlanDecision.Next.PROCEED : new PlanDecision.Refused(refusal);
+  }
+
+  /// Why Create plan and Repeat are unavailable, or null.
+  String unavailableReason() {
+    return decision() instanceof PlanDecision.Refused refused ? refused.reason() : null;
+  }
+
   void create() {
     pending = null;
-    if (workspace.proceedToPlan(() -> true)) forms.open(CommandForm.PLAN, null);
+    if (proceed(Request.CREATE, () -> true)) forms.open(CommandForm.PLAN, null);
   }
 
   void repeat() {
@@ -65,7 +130,7 @@ final class PlanWorkflow {
     if (pending != null && pending.subject.equals(subject) && pending.step != Step.READING_DEFAULTS)
       return;
     pending = null;
-    if (!workspace.proceedToPlan(() -> true) || forms.showOpenPlan()) return;
+    if (!proceed(Request.REPEAT, () -> true) || forms.showOpenPlan()) return;
 
     var settings = forms.previousPlan();
     if (settings == null) {
@@ -80,6 +145,30 @@ final class PlanWorkflow {
     pending = repeat;
     if (save) editor.saveDesignFiles(outcome -> saved(repeat, outcome));
     else readWhenChecked(repeat);
+  }
+
+  /// Says why `request` cannot go ahead, or returns true when it can. A refusal for a solve offers
+  /// the solve and waits for it, so the same request can be offered once the design is solved.
+  private boolean proceed(Request request, BooleanSupplier current) {
+    return switch (decision()) {
+      case PlanDecision.Next.PROCEED -> {
+        boolean admitted = current.getAsBoolean();
+        // A request that goes ahead supersedes one still waiting for a solve.
+        if (admitted) afterSolve = null;
+        yield admitted;
+      }
+      case PlanDecision.Next.SOLVE -> {
+        if (current.getAsBoolean()) {
+          afterSolve = new AfterSolve(request, language.connectionGeneration());
+          workspace.offerPlanSolve(workspace.solveElementsBlockingPlan());
+        }
+        yield false;
+      }
+      case PlanDecision.Refused refused -> {
+        if (current.getAsBoolean()) workspace.status(refused.reason());
+        yield false;
+      }
+    };
   }
 
   private void saved(Repeat repeat, EditorPanel.SaveOutcome outcome) {
@@ -104,9 +193,67 @@ final class PlanWorkflow {
     forms.readRepeatDefaults(defaults -> openRepeat(repeat, defaults, reviewReason));
   }
 
+  /// Runs after the engine reports anything: a Repeat waiting for its check goes on, and a request
+  /// waiting for a solve is offered again once nothing needs one.
   void languageChanged() {
+    if (closed) return;
     var repeat = pending;
     if (repeat != null && repeat.step == Step.CHECKING) readWhenChecked(repeat);
+    continueAfterSolve();
+  }
+
+  private void continueAfterSolve() {
+    var waiting = afterSolve;
+    if (waiting == null) return;
+    if (waiting.connection() != language.connectionGeneration()) {
+      afterSolve = null;
+      return;
+    }
+    // A refusal can be the review that holds the solve's result, so the request keeps waiting
+    // until the design is solved and ready. Selection plays no part: a solve is of the design.
+    if (decision() != PlanDecision.Next.PROCEED) return;
+    afterSolve = null;
+    workspace
+        .statusBar()
+        .message(
+            AFTER_SOLVE,
+            CommandFlow.PLAN,
+            "Create plan",
+            () -> {
+              if (waiting.request() == Request.REPEAT) repeat();
+              else create();
+            });
+  }
+
+  /// Starts the solve a plan needs, and waits for it to offer the plan again.
+  void solveForPlan(List<String> elements) {
+    if (closed) return;
+    afterSolve = new AfterSolve(Request.CREATE, language.connectionGeneration());
+    workspace.solveForPlan(elements);
+  }
+
+  /// Notes what a Create plan run started from, the first time this window sees it.
+  void started(LocalCommandRuns.Entry run) {
+    if (!closed && run.running()) started.putIfAbsent(run, subject());
+  }
+
+  /// Acts on the result of a finished Create plan run, when its form hands it off or the person
+  /// opens it. Any other run is left alone.
+  void followUp(LocalCommandRuns.Entry run) {
+    var report = run.report();
+    if (closed || report == null || !(report.observation() instanceof CommandReport.Plan plan))
+      return;
+    switch (plan.result()) {
+      case PlanEvents.Refused refused when refused.needsSolve() ->
+          solveForPlan(refused.solveElements());
+      case PlanEvents.Finished finished -> {
+        var then = started.get(run);
+        boolean changed = then != null && then.designChangedBy(subject());
+        workspace.openFinishedPlan(
+            finished, run.planConfirmation(), changed ? CHANGED_SINCE_RUN : null);
+      }
+      default -> {}
+    }
   }
 
   private void openRepeat(Repeat repeat, CommandDefaults defaults, String reviewReason) {
@@ -153,13 +300,13 @@ final class PlanWorkflow {
 
   private boolean proceed(Repeat repeat) {
     if (!current(repeat)) return false;
-    if (workspace.proceedToPlan(() -> current(repeat))) return pending == repeat;
+    if (proceed(Request.REPEAT, () -> current(repeat))) return pending == repeat;
     if (pending == repeat) pending = null;
     return false;
   }
 
   private boolean current(Repeat repeat) {
-    if (pending != repeat) return false;
+    if (closed || pending != repeat) return false;
     if (repeat.subject.equals(subject())) return true;
     pending = null;
     workspace
@@ -176,7 +323,12 @@ final class PlanWorkflow {
         language.chosenContext());
   }
 
+  /// Ends every request and drops every result still to arrive. The window calls this before it
+  /// releases the editor and language session the requests read.
   void close() {
+    closed = true;
     pending = null;
+    afterSolve = null;
+    started.clear();
   }
 }
