@@ -218,7 +218,7 @@ class CompareAvailabilityTest {
         press.run();
         var comparison = view.activeComparison();
         assertNotNull(comparison, view.statusBar().message());
-        comparison.close();
+        comparison.dismiss();
       });
     }
   }
@@ -363,13 +363,17 @@ class CompareAvailabilityTest {
   }
 
   private WorkspaceView open(DemoSite site) throws Exception {
+    // Answered before it opens, so a run on a real display is not left with the trust question.
+    var preferences =
+        new StudioPreferences(directory.resolve("state").resolve("preferences.properties"));
+    preferences.setSiteTrust(site.root(), false);
     var view =
         edt(() -> {
           StudioTheme.install(Theme.LIGHT);
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
           try {
-            return new WorkspaceView(site);
+            return new WorkspaceView(site, path -> {}, theme -> {}, null, preferences);
           } finally {
             WorkspaceView.hostFactory = previous;
           }
