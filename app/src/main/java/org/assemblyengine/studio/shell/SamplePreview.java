@@ -16,8 +16,8 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// A small picture of the sample as Studio's 3D preview draws it.
 ///
 /// The picture is `sample-preview.png`, rendered from the recorded sample (see
-/// `SamplePreviewImageTest` for how to regenerate it). It is drawn on its own dark ground, so it
-/// reads the same in every theme. If the resource cannot be read the box stays empty, and the
+/// `SamplePreviewPictureSizeTest` for how to regenerate it). It is drawn on its own dark ground, so
+/// it reads the same in every theme. If the resource cannot be read the box stays empty, and the
 /// sample's action beside it still works.
 final class SamplePreview extends JComponent {
   private static final int WIDTH = 12 * StudioTheme.px("space-12");
