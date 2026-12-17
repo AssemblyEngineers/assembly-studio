@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.view3d;
 
+import java.awt.Component;
 import java.awt.Rectangle;
 import java.util.List;
 import java.util.Objects;
@@ -102,14 +103,14 @@ final class CanvasHints {
   }
 
   /// The visible hint's bounds in `surface`, or none, for outline labels to keep clear of.
-  Rectangle boundsIn(JLayeredPane canvas, java.awt.Component surface) {
+  Rectangle boundsIn(JLayeredPane canvas, Component surface) {
     var hint = visible();
     if (hint == null || hint.getBounds().isEmpty()) return null;
     return SwingUtilities.convertRectangle(canvas, hint.getBounds(), surface);
   }
 
   /// Adds the bounds, in `surface`, of each visible hint to `into`.
-  void addFloatingBounds(JLayeredPane canvas, java.awt.Component surface, List<Rectangle> into) {
+  void addFloatingBounds(JLayeredPane canvas, Component surface, List<Rectangle> into) {
     if (grip.getParent() == canvas && grip.isVisible())
       into.add(SwingUtilities.convertRectangle(canvas, grip.getBounds(), surface));
     if (camera.isVisible())
