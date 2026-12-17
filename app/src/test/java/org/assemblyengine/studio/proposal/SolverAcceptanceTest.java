@@ -678,7 +678,7 @@ class SolverAcceptanceTest {
       var location = relative.equals(".") ? "the site folder" : relative;
       var kind = folder ? "folder" : "file";
       assertEquals(
-          "Studio cannot read "
+          "Studio can’t read "
               + location
               + ". Check the "
               + kind

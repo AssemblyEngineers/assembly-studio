@@ -80,7 +80,7 @@ public final class FormatCheck {
                   : "The engine could not check formatting.";
           case FmtEvents.IoFailure ignored -> "The formatting check could not read a design file.";
           case FmtEvents.EngineFailure ignored -> "The formatting check failed.";
-          default -> "Studio could not read the formatting check result.";
+          default -> "Studio couldn’t read the formatting check result.";
         });
   }
 

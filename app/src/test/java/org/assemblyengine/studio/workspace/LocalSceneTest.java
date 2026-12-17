@@ -359,7 +359,7 @@ class LocalSceneTest {
   void aMissingExtentEndsWithoutAnEngineRequestAndTheEdtAnswers() throws Exception {
     context.set(selected("cc33"));
     start(Optional.empty());
-    await(() -> paneTexts().contains("Studio could not prepare the site preview."));
+    await(() -> paneTexts().contains("Studio couldn’t prepare the site preview."));
     onEdt(() -> {
       assertTrue(scene.previewProgress().details().contains("No area was available"));
       assertTrue(button(pane, "Retry").isVisible());
@@ -760,7 +760,7 @@ class LocalSceneTest {
     // The standing save problem yields to the new scene's loading progress.
     await(() ->
         made.size() == 2
-            && paneTexts().contains("Studio could not save the asset archive for this site."));
+            && paneTexts().contains("Studio couldn’t save the asset archive for this site."));
     assertFalse(paneTexts().contains("FileAlreadyExistsException"));
     Files.delete(parent);
     onEdt(() -> pane.runPreviewProgress("scene.retry-loading"));

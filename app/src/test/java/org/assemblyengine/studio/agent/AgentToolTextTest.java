@@ -220,7 +220,7 @@ class AgentToolTextTest {
         "Studio can’t check this. If you allow it, the agent does it with your permissions.",
         asked(Map.of()).caution());
     for (var kind : List.of("execute", "edit", "read", "search", "fetch"))
-      assertFalse(asked(Map.of("kind", kind)).caution().startsWith("Studio cannot"), kind);
+      assertFalse(asked(Map.of("kind", kind)).caution().startsWith("Studio can’t"), kind);
   }
 
   @Test

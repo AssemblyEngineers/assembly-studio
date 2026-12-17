@@ -17,7 +17,7 @@ final class RunSentence {
       case MAY_STILL_BE_RUNNING ->
           "May still be running. Check and stop it and its child processes before trying again.";
       case OUTCOME_UNKNOWN ->
-          "Studio could not confirm how this ended. Its output does not show what changed.";
+          "Studio couldn’t confirm how this ended. Its output does not show what changed.";
       case "Waiting to start" -> "Waiting to start.";
       // The row beside it counts the time, so the sentence stays still for a screen reader.
       case "Running" -> "Running.";

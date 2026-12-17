@@ -78,7 +78,7 @@ public final class StudioMain {
         return location.getParent().getParent();
       return Path.of("").toAbsolutePath();
     } catch (URISyntaxException invalidLocation) {
-      throw new IllegalStateException("Studio could not locate its installation.", invalidLocation);
+      throw new IllegalStateException("Studio couldn’t locate its installation.", invalidLocation);
     }
   }
 

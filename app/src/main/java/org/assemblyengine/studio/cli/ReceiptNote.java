@@ -119,7 +119,7 @@ public final class ReceiptNote {
             switch (parsed) {
               case ReceiptNoteEvents.Finished ignored -> "Inspection record saved.";
               case ReceiptNoteEvents.Invalid ignored ->
-                  "Studio could not read the result. The inspection record may have changed.";
+                  "Studio couldn’t read the result. The inspection record may have changed.";
               default -> "The inspection record could not be saved.";
             });
     return parsed instanceof ReceiptNoteEvents.Finished

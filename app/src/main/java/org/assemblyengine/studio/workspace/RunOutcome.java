@@ -229,7 +229,7 @@ sealed interface RunOutcome {
           + ". Check and stop the command and its child processes before trying again. Its output"
           + " does not prove what changed in the world.";
     if (outcome.recovery().available())
-      return "Inspect the saved command results before trying again. Studio could not"
+      return "Inspect the saved command results before trying again. Studio couldn’t"
           + " confirm the complete report against the saved receipts.";
     return "Some cells may already have changed on "
         + subject.server()
@@ -257,7 +257,7 @@ sealed interface RunOutcome {
           "The command finished. Studio is reading the world to check it, so the result is not"
               + " verified yet.";
       case REFRESH_FAILED ->
-          "The command finished, but Studio could not read the world afterwards, so the result is"
+          "The command finished, but Studio couldn’t read the world afterwards, so the result is"
               + " not verified. This is not a failed command."
               + retry;
       case CHECK_FAILED ->
@@ -276,7 +276,7 @@ sealed interface RunOutcome {
               + " snapshot, so the result is not verified. Fetch a world snapshot to inspect the"
               + " affected region.";
       case CHECK_NOT_POSSIBLE ->
-          "The command finished and the world was read, but Studio cannot check the receipts"
+          "The command finished and the world was read, but Studio can’t check the receipts"
               + " itself. Open Check a receipt to do it.";
     };
   }

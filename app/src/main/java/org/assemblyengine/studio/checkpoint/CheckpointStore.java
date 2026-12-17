@@ -580,7 +580,7 @@ public final class CheckpointStore {
   /// The pre-restore copy could not be published. This restore has made no site writes.
   public static final class BackupFailed extends IOException {
     private BackupFailed(IOException cause) {
-      super("Studio could not save a copy before restoring.", cause);
+      super("Studio couldn’t save a copy before restoring.", cause);
     }
   }
 

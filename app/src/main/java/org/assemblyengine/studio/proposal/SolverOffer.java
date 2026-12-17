@@ -61,7 +61,7 @@ public record SolverOffer(
   public record Request(
       String job, String component, JobClient.Binding binding, JobClient.Result result) {
     void supported() throws IOException {
-      require(result != null, "Studio cannot read the whole job result. No files were changed.");
+      require(result != null, "Studio can’t read the whole job result. No files were changed.");
       require(
           result.outcome() == JobClient.Outcome.DONE
               && result.refused().isEmpty()
@@ -72,7 +72,7 @@ public record SolverOffer(
           (changes.size() == 1
                   || changes.size() == 2 && changes.get(1) instanceof WorkspaceEdit.SolverStore)
               && changes.getFirst() instanceof WorkspaceEdit.SolvedFile,
-          "Studio cannot save this result as one change.");
+          "Studio can’t save this result as one change.");
     }
 
     SolverOffer bind(Path site) throws IOException {

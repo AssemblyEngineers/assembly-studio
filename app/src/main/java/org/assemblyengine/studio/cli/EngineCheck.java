@@ -77,7 +77,7 @@ public final class EngineCheck {
                 null);
         case ProcessRunner.IoFailure failed ->
             problem(
-                version, "Studio could not read the program’s answer.", failed.cause().toString());
+                version, "Studio couldn’t read the program’s answer.", failed.cause().toString());
         case ProcessRunner.LimitExceeded ignored ->
             problem(version, "The program printed far more than a help text.", null);
         case ProcessRunner.InvalidUtf8 ignored ->

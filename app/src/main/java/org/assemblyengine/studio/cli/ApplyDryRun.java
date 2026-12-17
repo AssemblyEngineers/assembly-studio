@@ -108,7 +108,7 @@ public final class ApplyDryRun {
             case ApplyDryRunEvents.Failure failure when connectionFailure != null ->
                 connectionMessage(failure, server, connectionFailure);
             case ApplyDryRunEvents.Failure ignored -> "The dry run failed.";
-            default -> "Studio could not read the dry run result.";
+            default -> "Studio couldn’t read the dry run result.";
           });
     }
 

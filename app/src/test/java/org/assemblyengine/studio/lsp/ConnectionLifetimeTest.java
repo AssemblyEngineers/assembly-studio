@@ -62,7 +62,7 @@ class ConnectionLifetimeTest {
 
   private ControlledServe launched() throws InterruptedException {
     var serve = launched.poll(WAIT.toNanos(), TimeUnit.NANOSECONDS);
-    if (serve == null) throw new AssertionError("Studio did not start an engine process");
+    if (serve == null) throw new AssertionError("Studio didn’t start an engine process");
     return serve;
   }
 

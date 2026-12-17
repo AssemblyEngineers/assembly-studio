@@ -108,7 +108,7 @@ public final class FormatSession {
       ownership.end();
       unlock();
       completed.accept(
-          new Admission(null, "Studio could not prepare to format the site.", failure.toString()));
+          new Admission(null, "Studio couldn’t prepare to format the site.", failure.toString()));
     }
   }
 
@@ -140,7 +140,7 @@ public final class FormatSession {
           }
         }
     } catch (IOException | RuntimeException e) {
-      error = "Studio could not find an open site’s folder. Reopen the site before trying again.";
+      error = "Studio couldn’t find an open site’s folder. Reopen the site before trying again.";
       details = e.toString();
     }
     var acquired = lease;
@@ -172,7 +172,7 @@ public final class FormatSession {
         completed.accept(
             new Admission(
                 null,
-                "Studio could not prepare the open design files for formatting.",
+                "Studio couldn’t prepare the open design files for formatting.",
                 e.toString()));
         return;
       }

@@ -35,7 +35,7 @@ final class Streamed {
     }
     var pathError = CommandSupport.validatePaths(invocation);
     if (pathError != null) {
-      return new EngineOutcome.NotRun<>("Studio cannot run this command: " + pathError);
+      return new EngineOutcome.NotRun<>("Studio can’t run this command: " + pathError);
     }
     var result = runner.run(invocation, listener);
     if (result.lifecycle().releaseBlocked()) {

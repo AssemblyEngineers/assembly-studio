@@ -272,7 +272,7 @@ final class SceneAssets implements AutoCloseable {
         new Write(
             Setting.ARCHIVE,
             () -> store.save(picked.path()),
-            "Studio could not save the asset archive for this site."));
+            "Studio couldn’t save the asset archive for this site."));
   }
 
   private void nextChoice() {
@@ -288,7 +288,7 @@ final class SceneAssets implements AutoCloseable {
         new Write(
             Setting.ARCHIVE,
             store::clear,
-            "Studio could not remove the saved asset archive for this site."));
+            "Studio couldn’t remove the saved asset archive for this site."));
     publish();
   }
 
@@ -303,7 +303,7 @@ final class SceneAssets implements AutoCloseable {
         new Write(
             Setting.HINT,
             store::dismissHint,
-            "Studio could not save your choice to hide this hint."));
+            "Studio couldn’t save your choice to hide this hint."));
   }
 
   /// Cancel the preview's wait without undoing a choice already accepted by the settings queue.
@@ -461,7 +461,7 @@ final class SceneAssets implements AutoCloseable {
         reads.execute(task);
         deadline.start();
       } catch (RejectedExecutionException refused) {
-        SwingUtilities.invokeLater(() -> fail("Studio could not start the archive check."));
+        SwingUtilities.invokeLater(() -> fail("Studio couldn’t start the archive check."));
       }
     }
 

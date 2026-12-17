@@ -119,7 +119,7 @@ final class ExampleAttempt {
       var message = failure instanceof IOException ? failure.getMessage() : null;
       var refusal =
           message == null || message.isBlank()
-              ? "Studio could not add the example. Open the site to continue."
+              ? "Studio couldn’t add the example. Open the site to continue."
               : message;
       deliver(() -> finish(refusal, Choice.NONE), changed);
     }
@@ -180,7 +180,7 @@ final class ExampleAttempt {
 
   private static IOException unreadableGround(IOException failure) {
     return new IOException(
-        "Studio could not check the fetched world snapshot and block list."
+        "Studio couldn’t check the fetched world snapshot and block list."
             + " Open the site to check the fetch before adding a design.",
         failure);
   }

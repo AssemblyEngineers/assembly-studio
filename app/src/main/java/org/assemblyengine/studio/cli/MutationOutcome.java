@@ -157,7 +157,7 @@ public final class MutationOutcome {
         switch (status) {
           case REVIEW_REFUSED -> "Local review refused the run; no process was launched.";
           case TERMINATION_UNCONFIRMED ->
-              "Studio could not confirm that the command had stopped when it collected the result. If it is still running, stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
+              "Studio couldn’t confirm that the command had stopped when it collected the result. If it is still running, stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
           case STARTUP_FAILURE -> "Process startup did not complete; outcome is unknown.";
           case REPORTED_SUCCESS ->
               "The engine reported completion. This report does not prove the world’s current state. Fetch a world snapshot and check the receipt.";
@@ -171,7 +171,7 @@ public final class MutationOutcome {
           case DRAIN_TIMEOUT -> "Process output could not be fully collected; outcome is unknown.";
           case IO_FAILURE -> "Process output could not be fully read; outcome is unknown.";
           case UNKNOWN ->
-              "Studio could not determine the result. Check and stop the command and its child processes before trying again. Its output does not prove what changed in the world.";
+              "Studio couldn’t determine the result. Check and stop the command and its child processes before trying again. Its output does not prove what changed in the world.";
         };
     return new Result(status, completeness, summary, events);
   }

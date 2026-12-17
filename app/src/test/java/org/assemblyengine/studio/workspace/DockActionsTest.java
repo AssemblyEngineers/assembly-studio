@@ -571,7 +571,7 @@ class DockActionsTest {
         StudioTheme.install(theme);
         result.set(
             DockActions.layoutProblem(
-                "Could not save the layout for this site.",
+                "Studio couldn’t save the layout for this site.",
                 new IOException("/private/site/layout.xml: permission denied"),
                 DockActions.SAVE_LAYOUT,
                 "Retry",

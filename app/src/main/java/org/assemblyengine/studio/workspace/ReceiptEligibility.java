@@ -58,8 +58,8 @@ final class ReceiptEligibility {
       case UNVERIFIED -> null;
       case ABSENT -> "The receipt file is missing.";
       case MALFORMED -> "The receipt file is not valid. It does not record a verified result.";
-      case UNSUPPORTED -> "This receipt uses a format Studio cannot read.";
-      case REFUSED -> "Studio did not open this receipt.";
+      case UNSUPPORTED -> "This receipt uses a format Studio can’t read.";
+      case REFUSED -> "Studio didn’t open this receipt.";
       default -> "Studio couldn’t read this receipt.";
     };
   }

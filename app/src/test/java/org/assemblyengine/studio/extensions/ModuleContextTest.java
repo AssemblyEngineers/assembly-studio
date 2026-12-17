@@ -1012,13 +1012,13 @@ class ModuleContextTest {
                   else files.readBytes(path, 64);
                 });
         assertEquals(
-            "Studio cannot read " + path + ". Check the folder’s permissions.",
+            "Studio can’t read " + path + ". Check the folder’s permissions.",
             failure.getMessage());
         assertNull(failure.getCause(), "The underlying file exception contains the absolute path");
       }
       var textFailure = assertThrows(IOException.class, () -> files.readText(file));
       assertEquals(
-          "Studio cannot read " + file + ". Check the folder’s permissions.",
+          "Studio can’t read " + file + ". Check the folder’s permissions.",
           textFailure.getMessage());
     } finally {
       Files.setPosixFilePermissions(store, permissions);

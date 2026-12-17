@@ -11,10 +11,10 @@ enum PlanDesignMatch {
   NEWER_FILES(
       false, "A design input file has a newer date than this plan. Its contents may have changed."),
   CHANGED(false, "Saved design inputs differ from those used by this plan."),
-  UNCONFIRMED(false, "Create plan finished, but Studio could not confirm its saved design inputs."),
-  UNREADABLE(false, "Studio could not read all the saved inputs used by this plan."),
+  UNCONFIRMED(false, "Create plan finished, but Studio couldn’t confirm its saved design inputs."),
+  UNREADABLE(false, "Studio couldn’t read all the saved inputs used by this plan."),
   CHECKING(false, "Studio is checking this plan against the saved design."),
-  UNKNOWN(false, "Studio could not check this plan against the saved design.");
+  UNKNOWN(false, "Studio couldn’t check this plan against the saved design.");
 
   private final boolean current;
   private final String note;

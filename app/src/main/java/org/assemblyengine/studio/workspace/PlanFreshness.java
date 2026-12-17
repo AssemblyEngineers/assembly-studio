@@ -16,7 +16,7 @@ record PlanFreshness(
   static final String PLAN_IS_CURRENT = PlanDesignMatch.CONFIRMED.note() + " " + WORLD_INPUTS_MATCH;
   static final String PLAN_DATES_CURRENT = PlanDesignMatch.DATES.note() + " " + WORLD_INPUTS_MATCH;
   private static final String SITE_INPUTS_UNCERTAIN =
-      "Studio cannot confirm both the world snapshot and the block list in use.";
+      "Studio can’t confirm both the world snapshot and the block list in use.";
   private static final String CHOOSE_SITE_INPUTS =
       SITE_INPUTS_UNCERTAIN
           + " Use "

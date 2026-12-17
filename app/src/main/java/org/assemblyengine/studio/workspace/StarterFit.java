@@ -129,7 +129,7 @@ final class StarterFit {
     // The first uncertainty still explains the refusal if neither checked alternative fits.
     if (firstUnverified != null) throw firstUnverified.refusal();
     throw new IOException(
-        "Studio could not fit the example in the checked spots. "
+        "Studio couldn’t fit the example in the checked spots. "
             + problem
             + " Open the site to start without an example.");
   }

@@ -111,7 +111,7 @@ public record WorkspaceEdit(List<Change> changes) {
         continue;
       }
       if (change.containsKey("kind"))
-        throw new IllegalArgumentException("Studio cannot apply this kind of file change.");
+        throw new IllegalArgumentException("Studio can’t apply this kind of file change.");
       var edits = new ArrayList<TextEdit>();
       for (Object edit : Wire.array(change, "edits"))
         edits.add(

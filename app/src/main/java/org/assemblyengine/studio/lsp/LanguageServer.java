@@ -89,7 +89,7 @@ public interface LanguageServer extends AutoCloseable {
   /// The operation was not sent because its connection was already replaced.
   final class EngineRestartedException extends IllegalStateException {
     public EngineRestartedException() {
-      super("The engine restarted, so Studio did not send this.");
+      super("The engine restarted, so Studio didn’t send this.");
     }
   }
 

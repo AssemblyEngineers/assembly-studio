@@ -1349,7 +1349,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
           .whenCompleteAsync(
               (ignored, error) -> {
                 if (!disposed && error != null)
-                  owner.status("Studio could not save the sidebar labels.");
+                  owner.status("Studio couldn’t save the sidebar labels.");
               },
               SwingUtilities::invokeLater);
   }

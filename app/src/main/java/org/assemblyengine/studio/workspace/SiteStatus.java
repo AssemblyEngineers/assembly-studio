@@ -50,7 +50,7 @@ record SiteStatus(Kind kind, String text, boolean offersNewFile) {
       case STOPPED, UNAVAILABLE ->
           plain(
               Kind.ENGINE_OFF,
-              "No elements to list. The engine is not running, so Studio cannot read the design.");
+              "No elements to list. The engine is not running, so Studio can’t read the design.");
       // The engine pauses for stale elements, which a stopped check and findings both cause.
       case PAUSED -> paused(stop, hasFindings);
       case READY -> plain(Kind.NO_ELEMENTS, "The design has no elements yet.");

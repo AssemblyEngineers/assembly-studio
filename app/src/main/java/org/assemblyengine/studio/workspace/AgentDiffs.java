@@ -77,7 +77,7 @@ final class AgentDiffs {
           try {
             lines = compare.apply(change);
           } catch (RuntimeException | Error failed) {
-            lines = AgentToolText.uncompared(change, "Studio could not compare this.");
+            lines = AgentToolText.uncompared(change, "Studio couldn’t compare this.");
           }
           var result = lines;
           SwingUtilities.invokeLater(() -> finish(change, result));

@@ -98,7 +98,7 @@ final class DeskLayouts {
         .whenComplete((result, error) ->
             SwingUtilities.invokeLater(() -> {
               if (disposed || ticket != request || version != desk.revision()) return;
-              if (error != null) status.accept("Studio could not read the layout for this site.");
+              if (error != null) status.accept("Studio couldn’t read the layout for this site.");
               else use.accept(result);
             }));
   }
@@ -131,7 +131,7 @@ final class DeskLayouts {
       }
       loadedLast = true;
     } catch (IllegalArgumentException failure) {
-      status.accept("Studio could not restore that layout. Try Reset layout.");
+      status.accept("Studio couldn’t restore that layout. Try Reset layout.");
     }
   }
 
@@ -139,7 +139,7 @@ final class DeskLayouts {
     try {
       desk.applySnapshot(decode(data), false);
     } catch (IOException | IllegalArgumentException failure) {
-      status.accept("Studio could not restore that layout. Try Reset layout.");
+      status.accept("Studio couldn’t restore that layout. Try Reset layout.");
     }
   }
 
@@ -204,7 +204,7 @@ final class DeskLayouts {
                       status.accept(
                           failure == null
                               ? "Saved layout " + name + "."
-                              : "Studio could not save this layout.");
+                              : "Studio couldn’t save this layout.");
                   },
                   SwingUtilities::invokeLater);
         });

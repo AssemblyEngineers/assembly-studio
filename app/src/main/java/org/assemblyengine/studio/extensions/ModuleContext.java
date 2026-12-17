@@ -1237,7 +1237,7 @@ public final class ModuleContext implements StudioContext {
   private static IOException storeAccessFailure(Path path, AccessDeniedException denied) {
     if (!solverStore(path)) return denied;
     String relative = path.toString().replace(path.getFileSystem().getSeparator(), "/");
-    return new IOException("Studio cannot read " + relative + ". Check the folder’s permissions.");
+    return new IOException("Studio can’t read " + relative + ". Check the folder’s permissions.");
   }
 
   private String readUtf8(Path target, String file, int maxChars) throws IOException {

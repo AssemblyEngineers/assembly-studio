@@ -730,13 +730,13 @@ public final class LocalCommandRuns {
       }
       var summary =
           unexpected
-              ? "Studio could not collect the command result; local effects are uncertain. "
+              ? "Studio couldn’t collect the command result; local effects are uncertain. "
                   + "Inspect local files before retrying. "
-              : "Studio could not collect the command result: ";
+              : "Studio couldn’t collect the command result: ";
       var detail =
           unexpected
-              ? "Studio could not read the command result. Some files may already have changed."
-              : "Studio could not read the command result.";
+              ? "Studio couldn’t read the command result. Some files may already have changed."
+              : "Studio couldn’t read the command result.";
       return new CommandReport(
           summary + failure, "", "", ProcessRunner.Lifecycle.unknown(), null, detail);
     }

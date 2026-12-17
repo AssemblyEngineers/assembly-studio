@@ -171,7 +171,7 @@ class SiteServersTest {
     Files.writeString(file, "not json");
     var unreadable = ServerChoices.initial(site, null, state).problem();
     assertEquals(ServerChoices.Trouble.UNREADABLE, unreadable.kind());
-    assertEquals("Studio could not read the servers file " + file + ".", unreadable.message());
+    assertEquals("Studio couldn’t read the servers file " + file + ".", unreadable.message());
   }
 
   @Test

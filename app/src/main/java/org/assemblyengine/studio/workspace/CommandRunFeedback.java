@@ -49,7 +49,7 @@ final class CommandRunFeedback {
           ? "Updating open editors. The result will appear when this finishes."
           : "Running. The result will appear when the command finishes.";
     if (entry.reconciliationBlocked())
-      return "The command finished, but Studio could not update open editors. Check the files and reopen the site before running another command.";
+      return "The command finished, but Studio couldn’t update open editors. Check the files and reopen the site before running another command.";
     if (entry.releaseBlocked())
       return "The command may still be running. Check and stop it and its child processes before trying again. "
           + (entry.followingTermination()

@@ -161,8 +161,8 @@ final class RecoveryPanel extends DialogScaffold {
   private void showSavedCommands(
       List<MutationRecovery> saved, boolean readFailed, boolean saveFailed) {
     var text = new StringBuilder();
-    if (saveFailed) text.append("Studio could not save some uncertain commands.\n\n");
-    if (readFailed) text.append("Studio could not read saved uncertain commands.");
+    if (saveFailed) text.append("Studio couldn’t save some uncertain commands.\n\n");
+    if (readFailed) text.append("Studio couldn’t read saved uncertain commands.");
     else if (saved.isEmpty()) text.append("No earlier uncertain commands are saved for this site.");
     else
       for (var command : saved.reversed()) {
@@ -205,14 +205,14 @@ final class RecoveryPanel extends DialogScaffold {
       case REPORTED_FAULT -> "The engine reported a fault.";
       case REPORTED_REFUSAL -> "The engine reported a refusal after recording stages.";
       case REPORTED_SUCCESS ->
-          "The engine reported completion. Studio could not confirm it against saved receipts.";
+          "The engine reported completion. Studio couldn’t confirm it against saved receipts.";
       case TERMINATION_UNCONFIRMED ->
           "Studio later confirmed that the command and its tracked child processes had stopped.";
       case INTERRUPTED -> "The command was interrupted.";
       case LIMITED -> "Studio reached the output limit.";
       case INVALID_UTF8 -> "The output contained invalid text.";
-      case DRAIN_TIMEOUT -> "Studio could not collect all the output in time.";
-      case IO_FAILURE -> "Studio could not read all the output.";
+      case DRAIN_TIMEOUT -> "Studio couldn’t collect all the output in time.";
+      case IO_FAILURE -> "Studio couldn’t read all the output.";
       case UNKNOWN, REVIEW_REFUSED, STARTUP_FAILURE -> "";
     };
   }

@@ -77,7 +77,7 @@ final class ControlledServe extends Process {
         }
       }
       long left = deadline - System.nanoTime();
-      if (left <= 0) throw new AssertionError("Studio did not send " + expected + ": " + received);
+      if (left <= 0) throw new AssertionError("Studio didn’t send " + expected + ": " + received);
       TimeUnit.NANOSECONDS.timedWait(this, left);
     }
   }
@@ -92,7 +92,7 @@ final class ControlledServe extends Process {
         if (method.equals(received.get(i).get("method"))) return received.remove(i);
       if (done.getAsBoolean()) return null;
       long left = deadline - System.nanoTime();
-      if (left <= 0) throw new AssertionError("Studio did not send " + method + ": " + received);
+      if (left <= 0) throw new AssertionError("Studio didn’t send " + method + ": " + received);
       TimeUnit.NANOSECONDS.timedWait(this, left);
     }
   }
@@ -122,7 +122,7 @@ final class ControlledServe extends Process {
         return taken;
       }
       long left = deadline - System.nanoTime();
-      if (left <= 0) throw new AssertionError("Studio did not send " + method + " after " + marker);
+      if (left <= 0) throw new AssertionError("Studio didn’t send " + method + " after " + marker);
       TimeUnit.NANOSECONDS.timedWait(this, left);
     }
   }

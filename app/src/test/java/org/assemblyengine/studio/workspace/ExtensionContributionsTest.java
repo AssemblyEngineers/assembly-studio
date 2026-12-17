@@ -117,7 +117,7 @@ class ExtensionContributionsTest {
                     return reason == null || !reason.startsWith("Loading solve options");
                   })),
           () ->
-              "Studio did not finish loading solve options. Engine: "
+              "Studio didn’t finish loading solve options. Engine: "
                   + language.state()
                   + ", solvers: "
                   + solvers);

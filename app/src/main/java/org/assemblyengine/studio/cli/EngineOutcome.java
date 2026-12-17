@@ -39,7 +39,7 @@ public sealed interface EngineOutcome<T> {
 
     /// The outcome stays unknown even if Studio confirms termination later.
     public static <T> NotRun<T> terminationUnconfirmed() {
-      return new NotRun<>("Studio could not confirm the command’s outcome.");
+      return new NotRun<>("Studio couldn’t confirm the command’s outcome.");
     }
   }
 

@@ -243,6 +243,6 @@ record ServerChoices(
         file,
         List.of(),
         "",
-        new Problem(Trouble.UNREADABLE, "Studio could not read the servers file " + file + "."));
+        new Problem(Trouble.UNREADABLE, "Studio couldn’t read the servers file " + file + "."));
   }
 }

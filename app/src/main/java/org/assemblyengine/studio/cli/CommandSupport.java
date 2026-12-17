@@ -116,7 +116,7 @@ final class CommandSupport {
                         ? "The main process exited. "
                         : "The main process may still be running. ")
                     + switch (lifecycle.descendants()) {
-                      case NONE_OBSERVED -> "Studio did not find child processes. ";
+                      case NONE_OBSERVED -> "Studio didn’t find child processes. ";
                       case OBSERVED_EXITED -> "The child processes Studio found have exited. ";
                       case OBSERVED_ALIVE_OR_UNKNOWN -> "Child processes may still be running. ";
                       case NOT_APPLICABLE -> "";
@@ -174,7 +174,7 @@ final class CommandSupport {
     String headline;
     if (result instanceof ProcessRunner.IoFailure failure) {
       summary = "I/O failure: " + message(failure.cause());
-      headline = "Studio could not read the command output.";
+      headline = "Studio couldn’t read the command output.";
     } else if (result instanceof ProcessRunner.LimitExceeded) {
       summary = "Output limit exceeded; captured output is incomplete.";
       headline = "The command produced more output than Studio can keep.";
@@ -187,7 +187,7 @@ final class CommandSupport {
               + ", raw stderr base64="
               + java.util.Base64.getEncoder().encodeToString(evidence.stderr())
               + ".";
-      headline = "Studio could not read the command output.";
+      headline = "Studio couldn’t read the command output.";
     } else if (result instanceof ProcessRunner.Cancelled) {
       summary = "Cancelled; captured output may be incomplete.";
       headline = "The command was cancelled.";
@@ -196,7 +196,7 @@ final class CommandSupport {
       headline = "Studio stopped waiting for the command output.";
     } else {
       summary = "Invalid: unsupported process result.";
-      headline = "Studio could not read the command result.";
+      headline = "Studio couldn’t read the command result.";
     }
     return new CommandReport(
         summary + exitSuffix(evidence.exitCode()),

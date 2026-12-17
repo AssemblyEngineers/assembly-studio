@@ -35,7 +35,7 @@ record FollowUpReads(List<Invocation> invocations, String note) {
     var engine = current.filter(e -> e.executable().equals(frozen.executable()));
     if (engine.isEmpty())
       return none(
-          "The engine changed since this review, so Studio cannot read the world afterwards.");
+          "The engine changed since this review, so Studio can’t read the world afterwards.");
     if (region == null)
       return none(
           "No world region is saved for this site, so fetch the world afterwards to see the"

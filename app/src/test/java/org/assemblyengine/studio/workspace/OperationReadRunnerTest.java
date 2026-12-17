@@ -965,7 +965,7 @@ final class OperationReadRunnerTest {
           "unreadable checkpoint");
       assertEquals("Open Plan", onEdt(() -> view.statusBar().actionLabel("view.plan")));
       assertEquals(
-          "Studio could not read saved verification progress.",
+          "Studio couldn’t read saved verification progress.",
           onEdt(() -> view.unavailableReason(VERIFY)));
       assertTrue(
           attemptClose(view, ClosePath.SITE_REPLACEMENT, message -> fail("Unexpected save prompt"))

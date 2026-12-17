@@ -193,7 +193,7 @@ class LanguageServerNotificationsTest {
     var failure = assertThrows(ExecutionException.class, () -> delayed.get(5, TimeUnit.SECONDS));
     var restarted =
         assertInstanceOf(LanguageServer.EngineRestartedException.class, failure.getCause());
-    assertEquals("The engine restarted, so Studio did not send this.", restarted.getMessage());
+    assertEquals("The engine restarted, so Studio didn’t send this.", restarted.getMessage());
     long replacement = server.connectionGeneration();
     assertEquals(0L, server.request("test/count", Map.of(), replacement).get(5, TimeUnit.SECONDS));
     assertEquals(1L, server.request("test/record", Map.of(), replacement).get(5, TimeUnit.SECONDS));

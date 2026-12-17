@@ -367,7 +367,7 @@ final class DockActions {
                 } else {
                   showLayoutProblem(
                       "Save layout",
-                      "Could not save the layout for this site.",
+                      "Studio couldn’t save the layout for this site.",
                       failure,
                       SAVE_LAYOUT,
                       "Retry");
@@ -376,7 +376,11 @@ final class DockActions {
               SwingUtilities::invokeLater);
     } catch (IOException failure) {
       showLayoutProblem(
-          "Save layout", "Could not save the layout for this site.", failure, SAVE_LAYOUT, "Retry");
+          "Save layout",
+          "Studio couldn’t save the layout for this site.",
+          failure,
+          SAVE_LAYOUT,
+          "Retry");
     }
   }
 
@@ -401,7 +405,7 @@ final class DockActions {
               if (failure != null) {
                 showLayoutProblem(
                     "Restore saved layout",
-                    "Could not read the saved layout for this site.",
+                    "Studio couldn’t read the saved layout for this site.",
                     failure,
                     SAVE_LAYOUT,
                     "Save layout");
@@ -414,7 +418,7 @@ final class DockActions {
               } catch (IOException invalid) {
                 showLayoutProblem(
                     "Restore saved layout",
-                    "Could not restore the saved layout.",
+                    "Studio couldn’t restore the saved layout.",
                     invalid,
                     SAVE_LAYOUT,
                     "Save layout");

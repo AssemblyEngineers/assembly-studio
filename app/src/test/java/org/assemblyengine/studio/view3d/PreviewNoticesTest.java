@@ -231,7 +231,7 @@ class PreviewNoticesTest {
           assertEquals(1, dismissals.get());
           assertFalse(notices.hasNotice());
 
-          String failed = "Could not check the asset archive.";
+          String failed = "Studio couldn’t check the asset archive.";
           notices.banner(failed, choose, id, choices::incrementAndGet, "Invalid archive");
           fixture.refresh(false);
           assertAssetWords(banner, status, action, 250, "Archive error", "Choose…");

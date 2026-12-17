@@ -397,7 +397,7 @@ final class SceneMarks {
     pane.clearNoticeAction(SHOW_PLAN);
     pane.showPreviewProblem(PLAN_PROBLEM, null);
     if (failed == null) return;
-    String message = "Could not show cells for plan " + failed.plan() + ".";
+    String message = "Studio couldn’t show cells for plan " + failed.plan() + ".";
     var load = planLoad;
     if (load != null && load.retryable) {
       pane.showPreviewProblem(

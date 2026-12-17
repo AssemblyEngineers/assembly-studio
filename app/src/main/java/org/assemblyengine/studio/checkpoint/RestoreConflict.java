@@ -18,7 +18,7 @@ public final class RestoreConflict extends IOException {
   RestoreConflict(
       String path, Checkpoint source, Restoration completed, long backup, IOException cause) {
     super(
-        "The restore stopped because Studio could not verify the reviewed version of " + path + ".",
+        "The restore stopped because Studio couldn’t verify the reviewed version of " + path + ".",
         cause);
     this.path = Objects.requireNonNull(path);
     this.source = source;

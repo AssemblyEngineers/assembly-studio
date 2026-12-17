@@ -46,7 +46,7 @@ final class OperationNotices {
     if (checkpoint.failed()) {
       status.problem(
           "verification-save",
-          "Studio could not save verification progress. Check that Studio’s settings folder is writable.",
+          "Studio couldn’t save verification progress. Check that Studio’s settings folder is writable.",
           "status.retry",
           "Retry saving progress",
           () -> verification.retrySave(checkpoint));

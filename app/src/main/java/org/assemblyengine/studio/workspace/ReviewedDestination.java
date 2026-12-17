@@ -57,7 +57,7 @@ record ReviewedDestination(Path file, Identity identity) {
       }
       return new Inspection.Found(of(file, server));
     } catch (ServerConfiguration.ReadException | SecurityException failure) {
-      return new Inspection.Problem("Studio could not verify the server in " + file + ".");
+      return new Inspection.Problem("Studio couldn’t verify the server in " + file + ".");
     }
   }
 

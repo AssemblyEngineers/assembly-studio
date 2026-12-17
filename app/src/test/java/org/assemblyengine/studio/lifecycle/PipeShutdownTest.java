@@ -60,7 +60,7 @@ class PipeShutdownTest {
       child = ProcessHandle.of(Long.parseLong(pids[1])).orElse(null);
       descendant = ProcessHandle.of(Long.parseLong(pids[2])).orElseThrow();
       if (mode.equals("term")) assertTrue(jvm.toHandle().destroy());
-      assertTrue(jvm.waitFor(seconds, TimeUnit.SECONDS), "Studio did not exit within the bound");
+      assertTrue(jvm.waitFor(seconds, TimeUnit.SECONDS), "Studio didn’t exit within the bound");
       assertEquals(expected, jvm.exitValue());
       if (child != null) {
         child.onExit().get(5, TimeUnit.SECONDS);

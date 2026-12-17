@@ -81,7 +81,7 @@ class RealStaleReviewTest {
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
       while (!edt(() -> statusText(view)).contains(CLOSED)) {
         if (System.nanoTime() > deadline)
-          fail("Studio did not say the review was closed: " + edt(() -> statusText(view)));
+          fail("Studio didn’t say the review was closed: " + edt(() -> statusText(view)));
         Thread.sleep(20);
       }
       assertEquals(pristine, Files.readString(grade), "nothing remembered was written");

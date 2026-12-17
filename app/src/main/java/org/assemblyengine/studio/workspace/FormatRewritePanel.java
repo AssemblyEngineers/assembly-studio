@@ -124,7 +124,7 @@ final class FormatRewritePanel extends LocalCommandPanel {
   private static PreparationProblem cleanupFailed(PreparationProblem problem, Throwable failure) {
     return new PreparationProblem(
         problem.message()
-            + " Studio could not update open editors. Check the files and reopen the site before"
+            + " Studio couldn’t update open editors. Check the files and reopen the site before"
             + " running another command.",
         problem.detail() == null ? failure.toString() : problem.detail() + "\n" + failure);
   }

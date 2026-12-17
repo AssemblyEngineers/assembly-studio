@@ -151,7 +151,7 @@ class PackagedExampleTest {
             .start();
     if (!process.waitFor(40, TimeUnit.SECONDS)) {
       process.destroyForcibly().waitFor();
-      throw new AssertionError("Studio did not exit.\n" + Files.readString(log));
+      throw new AssertionError("Studio didn’t exit.\n" + Files.readString(log));
     }
     assertEquals(0, process.exitValue(), Files.readString(log));
     try (var files = Files.list(scratch)) {

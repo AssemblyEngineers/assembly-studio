@@ -1007,7 +1007,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       SwingUtilities.invokeLater(() -> {
         if (!closed) {
           loading = false;
-          emptyTitle.setText("Could not read annotations");
+          emptyTitle.setText("Studio couldn’t read annotations");
           empty.setText("Check the annotations file.");
           empty.setToolTipText(Annotations.file(site.root()).toString());
           emptyAction = "annotations.refresh";

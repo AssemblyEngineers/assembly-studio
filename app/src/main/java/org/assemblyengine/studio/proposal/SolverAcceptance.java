@@ -107,7 +107,7 @@ public final class SolverAcceptance {
       throw invalid;
     } catch (IOException failure) {
       throw new IOException(
-          "Studio cannot open " + LOCK + ". Check the file’s permissions.", failure);
+          "Studio can’t open " + LOCK + ". Check the file’s permissions.", failure);
     }
   }
 
@@ -134,8 +134,8 @@ public final class SolverAcceptance {
   }
 
   enum Check {
-    PENDING_JOURNAL("Studio could not finish restoring the earlier solve."),
-    UNSUPPORTED("Studio cannot save these changes together."),
+    PENDING_JOURNAL("Studio couldn’t finish restoring the earlier solve."),
+    UNSUPPORTED("Studio can’t save these changes together."),
     RETIRED("This solve is no longer open for review."),
     INVALID_SOURCE("A file or folder is not where the solve expected it."),
     VERSION_MODIFIED("The design file was opened, closed or edited after the solve."),
@@ -781,7 +781,7 @@ public final class SolverAcceptance {
       retire();
     } catch (IOException | RuntimeException invalid) {
       throw new IOException(
-          "Studio could not restore the earlier solve. "
+          "Studio couldn’t restore the earlier solve. "
               + "Keep the pending files and check their permissions.",
           invalid);
     }

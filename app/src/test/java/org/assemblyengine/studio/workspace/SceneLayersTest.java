@@ -181,7 +181,7 @@ class SceneLayersTest {
       assertNotNull(source[0].plan().state().failure());
       var labels = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() -> collect(pane[0], labels));
-      assertTrue(String.join(" ", labels).contains("Could not show cells for plan"));
+      assertTrue(String.join(" ", labels).contains("Studio couldn’t show cells for plan"));
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         marks[0].close();

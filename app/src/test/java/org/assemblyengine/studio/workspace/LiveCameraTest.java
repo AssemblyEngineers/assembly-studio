@@ -1115,7 +1115,7 @@ class LiveCameraTest {
       await(
           () -> edt(view::selectedPlanId) != null && edt(view::selectedElementForTest) == null,
           () ->
-              "Studio did not select the agent’s plan alone: "
+              "Studio didn’t select the agent’s plan alone: "
                   + edt(view::selectedPlanId)
                   + " / "
                   + edt(view::selectedElementForTest));

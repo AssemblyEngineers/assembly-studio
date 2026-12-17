@@ -97,7 +97,7 @@ final class ArchiveSelection {
             : Decision.renderOnly(archive, "The 3D view needs a regular, nonempty archive.");
       }
     } catch (IOException | RuntimeException unreadable) {
-      return Decision.refuse("Studio could not read this file as an asset archive.");
+      return Decision.refuse("Studio couldn’t read this file as an asset archive.");
     }
   }
 
@@ -121,7 +121,7 @@ final class ArchiveSelection {
           archive, "The 3D view needs a readable block list to use this archive.");
     if (archive.game() == null)
       return Decision.renderOnly(
-          archive, "Studio could not read the game version from this archive.");
+          archive, "Studio couldn’t read the game version from this archive.");
     if (previewGame.equals(archive.game())) return Decision.shared(archive);
     if (planGame != null && planGame.equals(archive.game()))
       return Decision.renderOnly(archive, "The 3D view uses game version " + previewGame + ".");

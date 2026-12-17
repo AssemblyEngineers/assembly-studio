@@ -535,8 +535,8 @@ final class LocalScene implements AutoCloseable {
     boolean world = from != null && hasQuads(from.streamer.meshes());
     boolean design = from != null && from.streamer.designCells() != DesignCells.NONE;
     return switch (stage) {
-      case ARCHIVE -> "Studio could not read the asset settings for the preview.";
-      case EXTENT -> "Studio could not prepare the site preview.";
+      case ARCHIVE -> "Studio couldn’t read the asset settings for the preview.";
+      case EXTENT -> "Studio couldn’t prepare the site preview.";
       case DESIGN -> designFailureMessage(world);
       case WORLD ->
           world
@@ -1466,7 +1466,7 @@ final class LocalScene implements AutoCloseable {
       pane.assetHint(true, this::requestArchive, this::requestDismissAssetHint);
     } else if (next.problem() != null) {
       pane.noticeAction(
-          "Could not check the asset archive.",
+          "Studio couldn’t check the asset archive.",
           "Choose asset archive…",
           CHOOSE_ARCHIVE,
           this::requestArchive,

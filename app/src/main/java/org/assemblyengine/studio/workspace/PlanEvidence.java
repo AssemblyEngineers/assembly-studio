@@ -154,8 +154,8 @@ record PlanEvidence(
     return switch (result.status()) {
       case ABSENT -> "The plan file is missing.";
       case MALFORMED -> "The saved plan is not valid.";
-      case UNSUPPORTED -> "This plan uses a format Studio cannot read.";
-      case REFUSED -> "Studio did not open this plan.";
+      case UNSUPPORTED -> "This plan uses a format Studio can’t read.";
+      case REFUSED -> "Studio didn’t open this plan.";
       default -> "Studio couldn’t read this plan.";
     };
   }

@@ -2017,7 +2017,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void recordedPreviewFailed(Throwable failure, Runnable retry) {
     view3d.showPreviewProgress(
         new PreviewProgress(
-            "Could not load the recorded preview.", 0, 0, failure.toString(), null, retry));
+            "Studio couldn’t load the recorded preview.", 0, 0, failure.toString(), null, retry));
   }
 
   /// The engine of this window, which every command runs with.

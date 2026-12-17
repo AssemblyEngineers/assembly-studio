@@ -51,7 +51,7 @@ public record Engine(Path executable) {
     try {
       return new Engine(file.toRealPath());
     } catch (IOException unreadable) {
-      throw new IllegalArgumentException("Studio cannot read " + file + ".");
+      throw new IllegalArgumentException("Studio can’t read " + file + ".");
     }
   }
 

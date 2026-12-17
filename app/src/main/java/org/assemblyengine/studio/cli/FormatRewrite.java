@@ -82,7 +82,7 @@ public final class FormatRewrite {
           case FmtEvents.IoFailure ignored ->
               "Formatting stopped at a design file. Some files may have changed.";
           case FmtEvents.EngineFailure ignored -> "Formatting failed. Some files may have changed.";
-          default -> "Studio could not read the formatting result. Some files may have changed.";
+          default -> "Studio couldn’t read the formatting result. Some files may have changed.";
         });
   }
 

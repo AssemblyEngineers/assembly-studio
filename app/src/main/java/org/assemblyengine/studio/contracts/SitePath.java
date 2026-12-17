@@ -21,7 +21,7 @@ public final class SitePath {
 
     public ReadFailure(Path path, boolean folder, Throwable cause) {
       super(
-          "Studio cannot read " + (path.toString().isEmpty() ? "the site folder" : path) + ".",
+          "Studio can’t read " + (path.toString().isEmpty() ? "the site folder" : path) + ".",
           cause);
       this.path = path;
       this.folder = folder;

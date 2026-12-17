@@ -95,7 +95,7 @@ final class SiteOperationVerification {
   }
 
   String unavailableReason() {
-    if (!closed && unreadable) return "Studio could not read saved verification progress.";
+    if (!closed && unreadable) return "Studio couldn’t read saved verification progress.";
     return followThrough.unavailableReason();
   }
 

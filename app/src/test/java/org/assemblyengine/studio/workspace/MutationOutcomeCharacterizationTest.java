@@ -256,7 +256,7 @@ class MutationOutcomeCharacterizationTest {
             CONSISTENT);
     assertTrue(shown.banner().contains("Apply stopped before it finished"), shown.banner());
     assertTrue(shown.summary().contains("Some cells may already have changed"), shown.summary());
-    assertTrue(shown.details().contains("Studio could not determine the result."), shown.details());
+    assertTrue(shown.details().contains("Studio couldn’t determine the result."), shown.details());
   }
 
   @Test

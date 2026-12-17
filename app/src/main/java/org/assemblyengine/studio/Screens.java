@@ -374,7 +374,7 @@ public final class Screens {
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("A command is preparing or may still be running.")
             .intro(
-                "Check the command and stop it if it is running before quitting. If Studio cannot stop it, stop the process and its children. The output does not prove what changed in the world.");
+                "Check the command and stop it if it is running before quitting. If Studio can’t stop it, stop the process and its children. The output does not prove what changed in the world.");
     if (owner != null && owner.getContentPane() instanceof WorkspaceView view) {
       boolean worldCommand =
           owner.getRootPane().getClientProperty(WORKSPACE_SITE) instanceof Path site

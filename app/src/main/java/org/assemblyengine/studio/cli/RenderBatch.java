@@ -165,7 +165,7 @@ public final class RenderBatch {
     } catch (Throwable e) {
       var report =
           new CommandReport(
-              "Studio could not collect the render result. Files may have changed and the command may still be running. Check and stop it and its child processes before trying again. "
+              "Studio couldn’t collect the render result. Files may have changed and the command may still be running. Check and stop it and its child processes before trying again. "
                   + e.getClass().getSimpleName(),
               "",
               "",
