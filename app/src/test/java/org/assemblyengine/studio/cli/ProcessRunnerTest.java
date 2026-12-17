@@ -427,11 +427,20 @@ class ProcessRunnerTest {
           }
         };
     var runner = new ProcessRunner(1000, builder -> process, TimeUnit.MILLISECONDS.toNanos(100));
-    var result = runner.run(fixture("exit"));
+    var result =
+        assertInstanceOf(ProcessRunner.TooManyProcesses.class, runner.run(fixture("exit")));
+    assertEquals(ProcessRunner.DESCENDANT_LIMIT, result.limit());
     assertTrue(result.lifecycle().releaseBlocked());
     assertEquals(
         ProcessRunner.Descendants.OBSERVED_ALIVE_OR_UNKNOWN, result.lifecycle().descendants());
     assertTrue(maxConsumed.get() <= ProcessRunner.DESCENDANT_LIMIT + 1);
+    var report =
+        CommandSupport.report(
+            result, (stdout, exit) -> new CommandReport("reported success", stdout, ""));
+    assertTrue(report.summary().contains("Studio stopped the command"), report.summary());
+    assertTrue(report.summary().contains("The command may still be running"), report.summary());
+    assertFalse(report.summary().contains("reported success"));
+    assertFalse(report.summary().contains("exit 137"), report.summary());
   }
 
   @Test

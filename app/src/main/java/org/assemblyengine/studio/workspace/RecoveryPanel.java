@@ -213,6 +213,8 @@ final class RecoveryPanel extends DialogScaffold {
       case INVALID_UTF8 -> "The output contained invalid text.";
       case DRAIN_TIMEOUT -> "Studio couldn’t collect all the output in time.";
       case IO_FAILURE -> "Studio couldn’t read all the output.";
+      case TOO_MANY_PROCESSES ->
+          "Studio stopped the command because it started too many processes.";
       case UNKNOWN, REVIEW_REFUSED, STARTUP_FAILURE -> "";
     };
   }
@@ -246,6 +248,7 @@ final class RecoveryPanel extends DialogScaffold {
       case INVALID_UTF8 -> "Invalid output; outcome unknown";
       case DRAIN_TIMEOUT -> "Output drain timed out; outcome unknown";
       case IO_FAILURE -> "Output read failed; outcome unknown";
+      case TOO_MANY_PROCESSES -> "Stopped by Studio (too many processes); outcome unknown";
       case UNKNOWN -> "Outcome unknown";
     };
   }

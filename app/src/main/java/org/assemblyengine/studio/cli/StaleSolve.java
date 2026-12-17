@@ -90,6 +90,9 @@ public final class StaleSolve {
           new StaleSolveEvents.Failed(
               "Studio couldn’t start the engine: " + failure.cause().getMessage());
       case ProcessRunner.Cancelled stopped -> stopped(stopped);
+      case ProcessRunner.TooManyProcesses ignored ->
+          new StaleSolveEvents.Failed(
+              "Studio stopped the engine because it started too many processes.");
       default ->
           new StaleSolveEvents.Invalid(
               "the engine’s output could not be read: "

@@ -22,6 +22,8 @@ public final class MutationOutcome {
     INVALID_UTF8,
     DRAIN_TIMEOUT,
     IO_FAILURE,
+    /// Studio stopped the command because it started too many processes.
+    TOO_MANY_PROCESSES,
     UNKNOWN
   }
 
@@ -79,6 +81,7 @@ public final class MutationOutcome {
       case ProcessRunner.LimitExceeded ignored -> Status.LIMITED;
       case ProcessRunner.DrainTimeout ignored -> Status.DRAIN_TIMEOUT;
       case ProcessRunner.IoFailure ignored -> Status.IO_FAILURE;
+      case ProcessRunner.TooManyProcesses ignored -> Status.TOO_MANY_PROCESSES;
       default -> Status.UNKNOWN;
     };
   }
@@ -170,6 +173,8 @@ public final class MutationOutcome {
           case INVALID_UTF8 -> "Process output contained invalid UTF-8; outcome is unknown.";
           case DRAIN_TIMEOUT -> "Process output could not be fully collected; outcome is unknown.";
           case IO_FAILURE -> "Process output could not be fully read; outcome is unknown.";
+          case TOO_MANY_PROCESSES ->
+              "Studio stopped the command because it started too many processes. Some world changes may already have happened; outcome is unknown.";
           case UNKNOWN ->
               "Studio couldn’t determine the result. Check and stop the command and its child processes before trying again. Its output does not prove what changed in the world.";
         };

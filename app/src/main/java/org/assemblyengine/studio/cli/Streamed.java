@@ -65,6 +65,10 @@ final class Streamed {
       case ProcessRunner.LimitExceeded limit -> {
         return new EngineOutcome.NotRun<>("The command wrote more output than Studio keeps.");
       }
+      case ProcessRunner.TooManyProcesses stopped -> {
+        return new EngineOutcome.NotRun<>(
+            "Studio stopped the command because it started too many processes.");
+      }
       default -> {
         return new EngineOutcome.NotRun<>("The command did not finish cleanly.");
       }
