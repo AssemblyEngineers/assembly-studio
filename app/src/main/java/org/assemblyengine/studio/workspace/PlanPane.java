@@ -255,6 +255,7 @@ public final class PlanPane extends StudioPanel {
   /// Says what a plan of the current design would change next, and refreshes the history actions.
   void lead(PlanLead.State state) {
     lead.show(state);
+    showPlanCreation();
     historyActions.setVisible(records.isVisible());
     var reason = actions == null ? null : actions.unavailableReason("plan.compare");
     compare.setEnabled(reason == null);
@@ -727,8 +728,12 @@ public final class PlanPane extends StudioPanel {
       againRow.setVisible(offerAgain);
       againRow.revalidate();
     }
+    // The lead keeps its step in one place as plans come and go, so it is not offered twice.
     create.setVisible(
-        actions != null && !closed && (actions.demo() || actions.primaryCommand("plan.again")));
+        actions != null
+            && !closed
+            && (actions.demo()
+                || actions.primaryCommand("plan.again") && !lead.offers("plan.again")));
     create.setText(actions != null && actions.demo() ? "Open site…" : "Create plan…");
   }
 

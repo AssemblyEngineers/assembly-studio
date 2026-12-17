@@ -74,6 +74,11 @@ final class PlanLead extends StudioPanel {
     step.getAccessibleContext().setAccessibleDescription(reason);
   }
 
+  /// Whether the lead shows a button for `action`, pressable or not.
+  boolean offers(String action) {
+    return isVisible() && step.isVisible() && action.equals(this.action);
+  }
+
   String sentence() {
     return sentence.getText();
   }

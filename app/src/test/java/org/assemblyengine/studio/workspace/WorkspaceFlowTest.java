@@ -232,6 +232,8 @@ class WorkspaceFlowTest {
         assertEquals("Apply asks for a server. None is chosen for this site.", lead.destination());
         assertEquals("Create plan…", lead.step().getText());
         assertTrue(lead.step().isEnabled());
+        assertFalse(
+            find(view.planPane(), "selectedPlanCreate").isVisible(), "one Create plan button");
         // Compare, beside the history, says why it waits in text a reader can reach.
         var compare = find(view.planPane(), "planHistoryCompare");
         assertFalse(compare.isEnabled());
