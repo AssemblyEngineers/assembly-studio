@@ -4,15 +4,20 @@ import java.awt.Component;
 import java.awt.event.MouseEvent;
 import javax.swing.SwingUtilities;
 
-/// Decides which layer of the 3D pane receives each pointer event, and keeps an element pick that
-/// ends mid-gesture from handing that gesture's release to the next layer.
+/// Decides which layer of the 3D pane receives each pointer event, and keeps a left-button gesture
+/// with the layer that took its press.
 ///
-/// An element pick outranks a drawing tool, and a tool outranks the shape handles and outlines. The
-/// ranking is decided per event. The one gesture that is latched is a left press made while a pick
-/// was active: its release and click stay with the pick even if the pick ended in between, so the
-/// click that finishes a pick cannot also place a drawing point. A press made with no pick active
-/// clears the latch, so a pick that begins before the release owns the release only. Only the event
-/// thread asks.
+/// An element pick outranks a drawing tool, and a tool outranks the shape handles and outlines.
+/// Between gestures the ranking is decided per event. A left press latches its owner, and the
+/// drags, the release and the click of that gesture go to the same owner even if a pick, a tool
+/// session or a tool's job begins or ends while the button is down; the change takes effect at the
+/// next press. Without the latch a grip that took the press would never see its release and its
+/// drag would neither commit nor end, and the click that finishes a pick could also place a drawing
+/// point.
+///
+/// One exception keeps a pick modal: a pick that begins during a gesture takes that gesture's
+/// release and click, and keeps them after the pick ends, so the click cannot reach the layer
+/// below. Only the event thread asks.
 final class PointerOwnership {
   /// Who receives an event first.
   enum Owner {
@@ -24,10 +29,40 @@ final class PointerOwnership {
 
   // The component whose press began a gesture that belongs to the pick.
   private Component pickGesture;
+  // The component whose left press began the gesture in progress, and the layer that took it. Both
+  // are null between gestures.
+  private Component gesture;
+  private Owner gestureOwner;
 
+  /// Who receives `event`. The answer advances the latch, so ask once per event.
   Owner ownerOf(MouseEvent event, boolean picking, boolean toolSession) {
-    if (pickOwns(event, picking)) return Owner.ELEMENT_PICK;
-    return toolSession ? Owner.TOOL_SESSION : Owner.SHAPES;
+    if (pickOwns(event, picking)) {
+      if (event.getID() == MouseEvent.MOUSE_PRESSED) gesture = null;
+      return Owner.ELEMENT_PICK;
+    }
+    var ranked = toolSession ? Owner.TOOL_SESSION : Owner.SHAPES;
+    if (!SwingUtilities.isLeftMouseButton(event)) return latched(event, ranked);
+    return switch (event.getID()) {
+      case MouseEvent.MOUSE_PRESSED -> {
+        gesture = event.getComponent();
+        gestureOwner = ranked;
+        yield ranked;
+      }
+      case MouseEvent.MOUSE_DRAGGED, MouseEvent.MOUSE_RELEASED -> latched(event, ranked);
+      case MouseEvent.MOUSE_CLICKED -> {
+        var owner = latched(event, ranked);
+        gesture = null;
+        yield owner;
+      }
+      default -> ranked;
+    };
+  }
+
+  // A drag with another button held still belongs to the left gesture in progress. A move with no
+  // button down means that gesture ended without a click.
+  private Owner latched(MouseEvent event, Owner ranked) {
+    if (event.getID() == MouseEvent.MOUSE_MOVED) gesture = null;
+    return gesture != null && gesture == event.getComponent() ? gestureOwner : ranked;
   }
 
   /// Whether the pick owns `event`. The release can finish a pick before Swing sends the click that

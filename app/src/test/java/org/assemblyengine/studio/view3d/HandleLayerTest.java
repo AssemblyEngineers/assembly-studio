@@ -610,7 +610,7 @@ class HandleLayerTest {
     });
   }
 
-  private static HandleLayer recordingBoxGrips(View3dPane pane, List<MemberValue> changes) {
+  static HandleLayer recordingBoxGrips(View3dPane pane, List<MemberValue> changes) {
     var layer =
         new HandleLayer(
             pane,
@@ -625,7 +625,7 @@ class HandleLayerTest {
     return layer;
   }
 
-  private static MemberValue.BoxValue boxWithMax(long x, long y, long z) {
+  static MemberValue.BoxValue boxWithMax(long x, long y, long z) {
     return new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(x, y, z)));
   }
 
@@ -1137,7 +1137,7 @@ class HandleLayerTest {
     });
   }
 
-  private static View3dPane pane() {
+  static View3dPane pane() {
     var pane =
         new View3dPane(
             new TestScene(),
@@ -1161,7 +1161,7 @@ class HandleLayerTest {
     pane.dispatchEvent(new MouseEvent(pane, id, 0, modifiers, x, y, 1, false, MouseEvent.BUTTON1));
   }
 
-  private static void pointer(Component view, int id, int[] at, int button, int modifiers) {
+  static void pointer(Component view, int id, int[] at, int button, int modifiers) {
     view.dispatchEvent(
         new MouseEvent(view, id, 0, modifiers, at[0], at[1], button == 0 ? 0 : 1, false, button));
   }
