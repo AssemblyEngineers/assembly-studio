@@ -2737,7 +2737,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     syncDesignState();
     refreshPlanMetadata();
+    refreshPlanLead();
     notifyCommandAvailability();
+  }
+
+  /// The Plan pane leads with the current design: what its next plan would change, where Apply
+  /// would send it, and the step that moves it on.
+  private void refreshPlanLead() {
+    if (site.isDemo()) {
+      planPane.lead(PlanLead.State.NONE);
+      return;
+    }
+    var current = currentDesignPlan();
+    var step =
+        current.nextAction() != null
+            ? current.nextAction()
+            : toolbarCommands().stream().findFirst().orElse(null);
+    planPane.lead(new PlanLead.State(current.text(), configuredServer(), step));
   }
 
   private void notifyCommandAvailability() {
