@@ -64,6 +64,27 @@ class EditorWorkspaceEditTest {
     }
   }
 
+  @Test
+  void aFixForAClosedTabNamesTheFileItCouldNotUse() throws Exception {
+    var root = directory.toRealPath();
+    Files.writeString(root.resolve(OPEN), "alpha beta\n");
+    var editor =
+        StandaloneEditorFixture.open(
+            root, OPEN, new SessionOperations(), versionedServer(new AtomicInteger(EDIT_VERSION)));
+    try {
+      var told = new CompletableFuture<WorkspaceEditApplier.Outcome>();
+      var target = new EditorPanel.FindingFixTarget(CLOSED, "other\n", null, 1, null);
+      SwingUtilities.invokeAndWait(
+          () -> editor.panel().applyWorkspaceEdit(null, target, () -> true, told::complete));
+      var refused =
+          assertInstanceOf(WorkspaceEditApplier.Refused.class, told.get(5, TimeUnit.SECONDS));
+      assertEquals(
+          "other.ae isn’t open and ready for this fix. Open it and try again.", refused.message());
+    } finally {
+      editor.close();
+    }
+  }
+
   private static void assertFiles(
       StandaloneEditorFixture editor, Path root, String buffer, String closedText)
       throws Exception {

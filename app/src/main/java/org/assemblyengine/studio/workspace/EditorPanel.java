@@ -999,7 +999,9 @@ final class EditorPanel extends ToolWindow {
     var tab = openTab(target.file());
     if (!canEdit(tab) || target.version() == null || !active.getAsBoolean()) {
       done.accept(
-          new WorkspaceEditApplier.Refused("The design file is no longer ready for this fix."));
+          new WorkspaceEditApplier.Refused(
+              target.file().toString().replace('\\', '/')
+                  + " isn’t open and ready for this fix. Open it and try again."));
       return;
     }
     BooleanSupplier verified =
