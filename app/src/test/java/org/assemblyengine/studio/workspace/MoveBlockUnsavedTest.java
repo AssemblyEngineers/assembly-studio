@@ -389,6 +389,7 @@ class MoveBlockUnsavedTest {
     var notesFile = Files.writeString(root.resolve(notes), TARGET);
     var site =
         DemoSiteFixture.localWithFakeLanguage(root.toRealPath(), lsp, List.of(SOURCE, notes));
+    var standIns = new StandIns();
     var view =
         onEdt(() -> {
           panel.dispose();
@@ -402,7 +403,11 @@ class MoveBlockUnsavedTest {
                   null,
                   runs,
                   new LocalCommandRuns(runs.ownership()),
-                  operations);
+                  operations,
+                  LanguageStartup::forWorkspace,
+                  null,
+                  answeredInFileDialogs(standIns.prompts()),
+                  standIns.deliveries());
           workspace.stopWatchingSiteForTest();
           panel = workspace.editorPanel();
           return workspace;
@@ -413,14 +418,14 @@ class MoveBlockUnsavedTest {
       assertTrue(onEdt(panel::closeCurrent));
       var parked = undoMoveWithSourceRedo();
       assertEquals(ORIGINAL, Files.readString(root.resolve(SOURCE)));
-      SwingUtilities.invokeAndWait(() ->
-          view.fileDialogDisplayForTest((title, _) -> fail("Unexpected close prompt: " + title)));
+      SwingUtilities.invokeAndWait(
+          () -> standIns.fileDialog.set((title, _) -> fail("Unexpected close prompt: " + title)));
       assertTrue(requestClose(view));
 
       open(notes);
       SwingUtilities.invokeAndWait(() -> {
         panel.selectedEditor().area().append(NEWER);
-        view.fileDialogDisplayForTest((title, dialog) -> {
+        standIns.fileDialog.set((title, dialog) -> {
           assertEquals("Close site", title);
           assertEquals("Save all", dialog.primaryButton().getText());
           dialog.primaryButton().doClick(0);
@@ -581,5 +586,23 @@ class MoveBlockUnsavedTest {
                   case "closeDocument" -> versions.remove(args[0].toString());
                   default -> method.invoke(offline, args);
                 });
+  }
+
+  /// The test's answers with none about closing the site or a failed save, so the window asks about
+  /// both in the file dialog the test answers.
+  private static WorkspacePrompts answeredInFileDialogs(WorkspacePrompts given) {
+    return new WorkspacePrompts(
+        null,
+        given.reloadUnsaved(),
+        given.saveConflict(),
+        given.verificationClose(),
+        given.followUpRead(),
+        given.moveBlock(),
+        given.newDesignFile(),
+        given.newDesignFileDialog(),
+        given.renameDialog(),
+        given.fileDialog(),
+        null,
+        given.reloadFailure());
   }
 }

@@ -66,6 +66,7 @@ class ArtifactDispatchTest {
   private static final String DIFFERENT_SNAPSHOT =
       "This plan was made from a different world snapshot than the site uses now.";
   @TempDir Path directory;
+  private final StandIns standIns = new StandIns();
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -266,8 +267,8 @@ class ArtifactDispatchTest {
       var selected =
           onEdt(() -> {
             view.stopWatchingSiteForTest();
-            view.catalogDeliveryForTest(catalogs::add);
-            view.detailDeliveryForTest(details::add);
+            standIns.catalog.set(catalogs::add);
+            standIns.detail.set(details::add);
             view.previewSlice().getActionMap().get("RIGHT").actionPerformed(null);
             var cell = view.previewSlice().selectedPlanCell();
             assertNotNull(cell);
@@ -386,7 +387,7 @@ class ArtifactDispatchTest {
       var catalogs = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.catalogDeliveryForTest(catalogs::add);
+        standIns.catalog.set(catalogs::add);
         view.siteMemory().update(state -> state.withServer("sandbox"));
       });
       copyTree(
@@ -429,7 +430,7 @@ class ArtifactDispatchTest {
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.detailDeliveryForTest(details::add);
+        standIns.detail.set(details::add);
       });
       var plans = site.resolve(".ae/plans");
       var manifest = plans.resolve(empty).resolve("manifest.json");
@@ -556,7 +557,7 @@ class ArtifactDispatchTest {
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.detailDeliveryForTest(details::add);
+        standIns.detail.set(details::add);
         view.selectStoredPlan(BOX);
         view.selectStoredPlan(empty);
       });
@@ -583,7 +584,7 @@ class ArtifactDispatchTest {
       var details = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.detailDeliveryForTest(details::add);
+        standIns.detail.set(details::add);
         view.selectStoredPlan(empty);
       });
       var replaced = completedRead(details);
@@ -623,8 +624,8 @@ class ArtifactDispatchTest {
       var catalogs = new LinkedBlockingQueue<Runnable>();
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.detailDeliveryForTest(details::add);
-        view.catalogDeliveryForTest(catalogs::add);
+        standIns.detail.set(details::add);
+        standIns.catalog.set(catalogs::add);
         view.openReceipt(ROLLBACK);
         view.refreshArtifacts();
       });
@@ -658,8 +659,8 @@ class ArtifactDispatchTest {
       awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
-        view.detailDeliveryForTest(details::add);
-        view.catalogDeliveryForTest(catalogs::add);
+        standIns.detail.set(details::add);
+        standIns.catalog.set(catalogs::add);
         view.selectStoredPlan(empty);
       });
     } finally {
@@ -717,7 +718,9 @@ class ArtifactDispatchTest {
           new LocalCommandRuns(runs.ownership()),
           new SessionOperations(),
           LanguageStartup::forWorkspace,
-          WorkspaceEngine.fixed(new Engine(directory.resolve("ae"))));
+          WorkspaceEngine.fixed(new Engine(directory.resolve("ae"))),
+          standIns.prompts(),
+          standIns.deliveries());
     });
   }
 

@@ -32,10 +32,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
-import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
@@ -152,6 +150,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private final DemoSite site;
   private final RecordedSite recording;
+  private final LayoutStore layoutStore;
   private Path lastElementDesignFile;
   private final WorkspaceEngineIssues engineIssues;
   private final StudioPreferences preferences;
@@ -161,7 +160,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteMemory memory;
   private final WorkspacePresentation presentation;
   private final RememberedSelection rememberedSelection;
-  private final LayoutStore layoutStore;
 
   private final Forms forms;
   // The engine every command of this window runs with. A demo site has none and looks for none.
@@ -197,10 +195,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final Selections selections;
 
   private JDialog languageDialog;
-  private final DocumentDialogs dialogs = new DocumentDialogs(this);
+  private final DocumentDialogs dialogs;
   private final DocumentActions documents;
   private final WorkspaceClosing closing;
-  private IntSupplier closeDecision;
   private final SiteFileMonitor files;
   private final SiteArtifactReads artifactReads;
   private final ElementDiscovery elementDiscovery;
@@ -382,7 +379,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         operations,
         LanguageStartup::forWorkspace,
         null,
-        siteMemory);
+        prepareSiteMemory(preferences, site, siteMemory),
+        WorkspacePrompts.DIALOGS,
+        WorkspaceDeliveries.IMMEDIATE);
   }
 
   /// @param startups builds what starts the language service, which a test replaces with one over
@@ -411,7 +410,39 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         operations,
         startups,
         engines,
-        null);
+        WorkspacePrompts.DIALOGS,
+        WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  /// @param prompts a test's answers to what the window asks, in place of its dialogs
+  /// @param deliveries where a test runs what the window's reads publish
+  WorkspaceView(
+      DemoSite site,
+      Consumer<Path> openSite,
+      Consumer<Theme> changeTheme,
+      Runnable appQuit,
+      StudioPreferences preferences,
+      MutationRuns mutationRuns,
+      LocalCommandRuns localCommandRuns,
+      SessionOperations operations,
+      LanguageStartup.Factory startups,
+      WorkspaceEngine engines,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries) {
+    this(
+        site,
+        openSite,
+        changeTheme,
+        appQuit,
+        preferences,
+        mutationRuns,
+        localCommandRuns,
+        operations,
+        startups,
+        engines,
+        prepareSiteMemory(preferences, site, null),
+        prompts,
+        deliveries);
   }
 
   private WorkspaceView(
@@ -425,8 +456,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SessionOperations operations,
       LanguageStartup.Factory startups,
       WorkspaceEngine engines,
-      SiteMemory.Prepared siteMemory) {
+      SiteMemory.Prepared siteMemory,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries) {
     super(new BorderLayout());
+    dialogs = new DocumentDialogs(this, prompts);
     try {
       this.operations = Objects.requireNonNull(operations);
       this.formatSession = operations.formatSession(mutationRuns.ownership());
@@ -440,22 +474,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       recording = site.recording().orElse(null);
       layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
       this.files = new SiteFileMonitor(site);
-      this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
+      this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns, deliveries);
       elementDiscovery = new ElementDiscovery(site.root());
       this.lsp = site.lsp();
       pendingSolves = new PendingSolves(lsp);
       solves = createElementSolves();
       tasks = createTasksPopover();
-      var prepared = prepareSiteMemory(siteMemory);
-      memory = openMemory(prepared);
+      memory = openMemory(siteMemory);
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
       inputs = new SiteInputs(lsp, startup, site.root());
-      runs = createRuns();
+      runs = createRuns(prompts.followUpRead());
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
       editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
-      documents = createDocumentActions();
+      documents = createDocumentActions(prompts, deliveries.reloadAfterSave());
       closing = createClosing();
       configureEditorActions();
       engineStage = new EngineState(site, lsp, startup, this.engines, this::localScene);
@@ -475,7 +508,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       localScene = createLocalScene(worldScene);
       inspector = createInspector();
       rememberedSelection = createRememberedSelection();
-      presentation = createPresentation(prepared);
+      presentation = createPresentation(siteMemory);
       handles = createDesignHandles();
       tools = bindDrawingFiles(createDrawingTools());
       shapeDrawing = createShapeDrawing();
@@ -485,7 +518,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       selectionReveal = connectInspectorMessagesAndSelection();
       proposals = createReview();
       agent = createAgent(mode());
-      designFileWorkflow = createDesignFiles();
+      designFileWorkflow = createDesignFiles(prompts);
       dock = createDock();
       findingNavigation = createFindingNavigation();
       findingFixes = createFindingFixes();
@@ -493,7 +526,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       selections = createSelections();
-      editing = createEditing();
+      editing = createEditing(prompts.renameDialog());
       siteCommands = createSiteCommands();
       forms = createForms();
       toolbar = createToolbar(mode());
@@ -542,13 +575,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// together.
   private record Editing(DesignReplay replay, ElementRenameWorkflow rename) {}
 
-  private Editing createEditing() {
+  private Editing createEditing(Consumer<DialogScaffold> renameDialog) {
     var replay =
         new DesignReplay(
             editor, annotations, inspector, messages, status, this::refreshCommandAvailability);
     var rename =
         new ElementRenameWorkflow(
-            site, selection, editor, proposals, this::agentWriting, operations);
+            site, selection, editor, proposals, this::agentWriting, operations, renameDialog);
     return new Editing(replay, rename);
   }
 
@@ -831,7 +864,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Built after the review and the agent, whose work a new file must not join.
-  private DesignFileWorkflow createDesignFiles() {
+  private DesignFileWorkflow createDesignFiles(WorkspacePrompts prompts) {
     var workflow =
         new DesignFileWorkflow(
             site,
@@ -843,7 +876,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             status,
             this,
             view3d::surface,
-            new DesignFileCoordination());
+            new DesignFileCoordination(),
+            prompts);
     if (!site.isDemo())
       messages.onNewDesignFile(
           workflow::moveToNew, file -> site.designFiles().contains(file), workflow::moveToExisting);
@@ -910,8 +944,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.verifyCoverage();
   }
 
-  private DocumentActions createDocumentActions() {
-    return new DocumentActions(site.root(), editor, dialogs, problems, status, this::run);
+  private DocumentActions createDocumentActions(
+      WorkspacePrompts prompts, Consumer<Runnable> reloadAfterSave) {
+    return new DocumentActions(
+        site.root(), editor, dialogs, problems, status, this::run, prompts, reloadAfterSave);
   }
 
   private WorkspaceClosing createClosing() {
@@ -945,7 +981,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         serverStatus.control());
   }
 
-  private SiteMemory.Prepared prepareSiteMemory(SiteMemory.Prepared prepared) {
+  /// What the site remembers, read before the window opens, or null where nothing is remembered.
+  private static SiteMemory.Prepared prepareSiteMemory(
+      StudioPreferences preferences, DemoSite site, SiteMemory.Prepared prepared) {
     if (preferences == null || site.isDemo()) return null;
     return prepared == null
         ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
@@ -1424,10 +1462,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     messages.onShowFinding(this::showFindingInPreview);
     messages.onSnapshotWorld(
         this::siteSnapshotWorld,
-        () ->
-            canFetchForTest != null
-                ? canFetchForTest.getAsBoolean()
-                : unavailableReason("server.fetch-world") == null,
+        () -> unavailableReason("server.fetch-world") == null,
         () -> run("server.fetch-world"));
     inspector.onMemberWritten(this::memberWritten);
     inspector.onHeldSubjectChanged(() -> {
@@ -1661,14 +1696,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void stopWatchingSiteForTest() {
     files.stopWatching();
-  }
-
-  void catalogDeliveryForTest(Consumer<Runnable> delivery) {
-    artifactReads.catalogDeliveryForTest(delivery);
-  }
-
-  void detailDeliveryForTest(Consumer<Runnable> delivery) {
-    artifactReads.detailDeliveryForTest(delivery);
   }
 
   private void artifactWatchFailed(Exception failure) {
@@ -1925,18 +1952,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     selections.source().goTo(element);
   }
 
-  void moveBlockAskForTest(DesignFileWorkflow.MoveAsk ask) {
-    designFileWorkflow.moveAskForTest(ask);
-  }
-
-  void newDesignFileAskForTest(DesignFileWorkflow.CreateAsk ask) {
-    designFileWorkflow.createAskForTest(ask);
-  }
-
-  void newDesignFileShowForTest(Consumer<DialogScaffold> display) {
-    designFileWorkflow.creationDisplayForTest(display);
-  }
-
   void askNewDesignFile(
       String suggested,
       Supplier<String> blocked,
@@ -1966,10 +1981,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// is taken before the Agent pane reports a running turn, until its files reach Review.
   private boolean agentWriting() {
     return proposals != null && proposals.agentOwnsDisk() || agent != null && agent.turnRunning();
-  }
-
-  void renameDisplayForTest(Consumer<DialogScaffold> display) {
-    editing.rename().displayForTest(display);
   }
 
   /// The file and 1-based line of the editor's caret, such as `plots/yard.ae:2`.
@@ -2840,7 +2851,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// What became of the world after the site's own world snapshot was fetched, by the rule the Plan
   /// pane uses for a plan made from it, or null while its tick is still being read.
   private PlanHistory.World siteSnapshotWorld() {
-    if (siteSnapshotWorldForTest != null) return siteSnapshotWorldForTest.get();
     return savedArtifacts.siteWorld(inputs.used());
   }
 
@@ -2848,22 +2858,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return memory == null ? null : memory.state().server();
   }
 
-  private Supplier<PlanHistory.World> siteSnapshotWorldForTest;
-  private BooleanSupplier canFetchForTest;
-
-  /// Stands in for receipts and a world snapshot on disk, and for a server to fetch from.
-  void siteSnapshotWorldForTest(Supplier<PlanHistory.World> world, BooleanSupplier fetch) {
-    siteSnapshotWorldForTest = world;
-    canFetchForTest = fetch;
-    messages.refresh();
+  /// The Inspector's and preview's messages about the selected element.
+  DesignMessages designMessages() {
+    return messages;
   }
 
   LocalCommandRuns commandRuns() {
     return localCommandRuns;
-  }
-
-  void confirmFollowReadsForTest(Predicate<String> confirm) {
-    runs.check().confirmForTest(confirm);
   }
 
   /// The owners of what follows a finished command. Only the window holds them together.
@@ -2879,9 +2880,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private Runs createRuns() {
+  private Runs createRuns(Predicate<String> followUpRead) {
     var verification = createOperationVerification();
-    var check = new OperationVerificationCommand(verification, !site.isDemo());
+    var check = new OperationVerificationCommand(verification, !site.isDemo(), followUpRead);
     var notices = new OperationNotices(status, verification, siteActions, this::run);
     var following =
         new CommandRunFollowing(site.root(), localCommandRuns, mutationRuns, new RunUpdates());
@@ -4108,7 +4109,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private int decideClose(String title) {
-    if (closeDecision != null) return closeDecision.getAsInt();
     return dialogs.askCloseSite(title, site.root(), editor.dirtyFiles(), closing.unsavedKit());
   }
 
@@ -4184,27 +4184,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
     return DocumentDialogs.unsavedChoice(message, saveLabel, choose);
-  }
-
-  void closeDecisionForTest(IntSupplier decision) {
-    closeDecision = decision;
-  }
-
-  void fileDialogDisplayForTest(BiConsumer<String, DialogScaffold> display) {
-    dialogs.fileDialogDisplayForTest(display);
-  }
-
-  void verificationCloseDecisionForTest(
-      Function<String, DocumentDialogs.VerificationClose> decision) {
-    dialogs.verificationCloseDecisionForTest(decision);
-  }
-
-  void saveFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    documents.saveFailureReporterForTest(reporter);
-  }
-
-  void reloadFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    documents.reloadFailureReporterForTest(reporter);
   }
 
   public void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
@@ -4460,16 +4439,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     files.discoverWith(discovery, finished);
   }
 
-  void reloadTestHooks(ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
-    documents.reloadTestHooks(decision, afterSave);
-  }
-
   int decideConflict(Path path) {
     return documents.decideConflict(path);
-  }
-
-  void conflictTestHook(ToIntFunction<Path> decision) {
-    documents.conflictTestHook(decision);
   }
 
   private String lastGoToLine = "";

@@ -392,7 +392,23 @@ class WorkspaceAvailabilityTest {
     return views[0];
   }
 
+  private static WorkspaceView openWithoutEngine(DemoSite site, StandIns standIns)
+      throws Exception {
+    var views = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> views[0] = openWithoutEngineNow(site, standIns));
+    return views[0];
+  }
+
   private static WorkspaceView openWithoutEngineNow(DemoSite site) {
+    return openWithoutEngineNow(site, WorkspacePrompts.DIALOGS, WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  private static WorkspaceView openWithoutEngineNow(DemoSite site, StandIns standIns) {
+    return openWithoutEngineNow(site, standIns.prompts(), standIns.deliveries());
+  }
+
+  private static WorkspaceView openWithoutEngineNow(
+      DemoSite site, WorkspacePrompts prompts, WorkspaceDeliveries deliveries) {
     StudioTheme.install(Theme.DARK);
     var runs = new MutationRuns();
     return new WorkspaceView(
@@ -405,7 +421,9 @@ class WorkspaceAvailabilityTest {
         new LocalCommandRuns(runs.ownership()),
         new SessionOperations(),
         LanguageStartup::forWorkspace,
-        WorkspaceEngine.none());
+        WorkspaceEngine.none(),
+        prompts,
+        deliveries);
   }
 
   private static void assertLocalActions(WorkspaceView view) {
@@ -500,9 +518,10 @@ class WorkspaceAvailabilityTest {
     Files.writeString(root.resolve("site.ae"), "site = {}\n");
     var held = new LinkedBlockingQueue<Runnable>();
     var views = new WorkspaceView[1];
+    var standIns = new StandIns();
     SwingUtilities.invokeAndWait(() -> {
-      views[0] = openWithoutEngineNow(DemoSite.openLocal(root));
-      views[0].catalogDeliveryForTest(held::add);
+      views[0] = openWithoutEngineNow(DemoSite.openLocal(root), standIns);
+      standIns.catalog.set(held::add);
       // Supersede any read the window started before it could be held.
       views[0].refreshArtifacts();
     });
@@ -535,12 +554,13 @@ class WorkspaceAvailabilityTest {
   @Test
   void renderIsOfferedForASelectedPlanTheListDoesNotShowYet() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site = {}\n");
-    var view = openWithoutEngine(DemoSite.openLocal(root));
+    var standIns = new StandIns();
+    var view = openWithoutEngine(DemoSite.openLocal(root), standIns);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
         assertNotNull(view.unavailableReason("plan.render"));
-        view.catalogDeliveryForTest(held -> {});
+        standIns.catalog.set(held -> {});
 
         view.selectStoredPlan("just-created");
 

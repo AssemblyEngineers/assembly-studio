@@ -1,0 +1,43 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
+import org.assemblyengine.studio.ui.DialogScaffold;
+
+/// What a window asks the person and waits for. In Studio every answer is null and the owner of the
+/// question shows its dialog. A test without a display gives the answer in its place.
+///
+/// @param closeSite whether to save before the site closes: 0 saves, 1 discards, 2 cancels
+/// @param reloadUnsaved whether to save a file's edits before reloading it, in the same order
+/// @param saveConflict what to do with a file that changed on disk under unsaved edits
+/// @param verificationClose whether to close when verification progress could not be saved
+/// @param followUpRead whether to run the world reads a completed operation still owes
+/// @param moveBlock where to move a block a finding names
+/// @param newDesignFile the name of a new design file
+/// @param newDesignFileDialog shows the dialog that creates a design file or an example
+/// @param renameDialog shows the dialog that renames an element
+/// @param fileDialog shows a question about the site's files, under its title
+/// @param saveFailure reports a file that could not be saved
+/// @param reloadFailure reports a file that could not be reloaded
+record WorkspacePrompts(
+    IntSupplier closeSite,
+    ToIntFunction<Path> reloadUnsaved,
+    ToIntFunction<Path> saveConflict,
+    Function<String, DocumentDialogs.VerificationClose> verificationClose,
+    Predicate<String> followUpRead,
+    DesignFileWorkflow.MoveAsk moveBlock,
+    DesignFileWorkflow.CreateAsk newDesignFile,
+    Consumer<DialogScaffold> newDesignFileDialog,
+    Consumer<DialogScaffold> renameDialog,
+    BiConsumer<String, DialogScaffold> fileDialog,
+    Consumer<EditorPanel.SaveOutcome> saveFailure,
+    Consumer<EditorPanel.SaveOutcome> reloadFailure) {
+  /// Every question is asked in a dialog.
+  static final WorkspacePrompts DIALOGS =
+      new WorkspacePrompts(null, null, null, null, null, null, null, null, null, null, null, null);
+}

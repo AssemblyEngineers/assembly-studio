@@ -40,8 +40,9 @@ class TabLabelAndCloseTextTest {
     var root = Path.of("/work/rail-yard");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var dialogs = new DocumentDialogs(null);
-      dialogs.fileDialogDisplayForTest((title, dialog) -> {
+      var standIns = new StandIns();
+      var dialogs = new DocumentDialogs(null, standIns.prompts());
+      standIns.fileDialog.set((title, dialog) -> {
         assertEquals("Close site", title);
         assertEquals("/work/rail-yard", text(dialog, "documentSitePath"));
         assertEquals("plots/post.ae\nplatform.ae", text(dialog, "unsavedPaths"));
@@ -54,7 +55,7 @@ class TabLabelAndCloseTextTest {
               root,
               List.of(root.resolve("plots/post.ae"), Path.of("platform.ae")),
               false));
-      dialogs.fileDialogDisplayForTest((_, dialog) -> {
+      standIns.fileDialog.set((_, dialog) -> {
         assertEquals("/work/rail-yard", text(dialog, "documentSitePath"));
         assertEquals("A kit has unsaved painting.", text(dialog, "unsavedKitPainting"));
         assertNull(ExtensionUiFixture.named(dialog, "unsavedPaths"));

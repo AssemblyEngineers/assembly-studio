@@ -55,6 +55,7 @@ class ExploreGuidanceTest {
   private static final String BLOCKED = "extension.fixture.action.blocked";
 
   @TempDir Path directory;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void aSearchWithNoMatchesSaysSoWithoutBlamingAnExtension() throws Exception {
@@ -159,7 +160,7 @@ class ExploreGuidanceTest {
     var asked = new ArrayList<String>();
     try {
       onEdt(() -> {
-        owner.newDesignFileAskForTest((suggested, blocked, io, created) -> asked.add(suggested));
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> asked.add(suggested));
         owner
             .siteActions()
             .register(
@@ -330,8 +331,21 @@ class ExploreGuidanceTest {
       var previous = WorkspaceView.hostFactory;
       StudioDesk.install();
       try {
+        var mutations = new MutationRuns();
         var view =
-            new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+            new WorkspaceView(
+                DemoSite.openLocal(site),
+                path -> {},
+                theme -> {},
+                null,
+                preferences,
+                mutations,
+                new LocalCommandRuns(mutations.ownership()),
+                new SessionOperations(),
+                LanguageStartup::forWorkspace,
+                null,
+                standIns.prompts(),
+                standIns.deliveries());
         view.run("studio.explore");
         return view;
       } finally {

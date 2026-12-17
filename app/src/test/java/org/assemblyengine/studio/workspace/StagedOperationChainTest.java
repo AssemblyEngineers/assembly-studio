@@ -77,6 +77,7 @@ class StagedOperationChainTest {
   private StudioPreferences preferences;
   private DemoSite site;
   private WorkspaceView view;
+  private final StandIns standIns = new StandIns();
   private final MutationRuns runs = new MutationRuns();
   private final List<Map<String, Object>> comparisonQueries = new ArrayList<>();
   private final List<List<String>> applyChecks = new ArrayList<>();
@@ -107,13 +108,14 @@ class StagedOperationChainTest {
               new LocalCommandRuns(runs.ownership()),
               new SessionOperations(),
               LanguageStartup::forWorkspace,
-              fixture.engines);
+              fixture.engines,
+              standIns.prompts(),
+              standIns.deliveries());
         });
     awaitLoaded(view);
     awaitState(() -> EngineReadiness.accepts(site.lsp().state()), "the synthetic engine");
     SwingUtilities.invokeAndWait(() ->
-        view.confirmFollowReadsForTest(
-            command -> fail("Unexpected second confirmation: " + command)));
+        standIns.followUpRead.set(command -> fail("Unexpected second confirmation: " + command)));
   }
 
   @AfterEach
@@ -245,7 +247,7 @@ class StagedOperationChainTest {
     var reviewedReads = preview(fetchArguments());
     var confirmations = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(command -> {
+      standIns.followUpRead.set(command -> {
         assertTrue(command.endsWith(reviewedReads), command);
         assertEquals(1, confirmations.incrementAndGet());
         return true;

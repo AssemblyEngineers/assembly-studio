@@ -51,17 +51,24 @@ final class SiteArtifactReads implements AutoCloseable {
   private final DemoSite site;
   private final LocalCommandRuns local;
   private final MutationRuns mutations;
-  private final LatestRead catalog = new LatestRead();
-  private final LatestRead details = new LatestRead();
+  private final LatestRead catalog;
+  private final LatestRead details;
   private final LatestRead tick = new LatestRead();
   private long generation;
   private boolean readingPlan;
   private String tickSelector;
 
-  SiteArtifactReads(DemoSite site, LocalCommandRuns local, MutationRuns mutations) {
+  /// @param deliveries publishes each finished catalog and detail read
+  SiteArtifactReads(
+      DemoSite site,
+      LocalCommandRuns local,
+      MutationRuns mutations,
+      WorkspaceDeliveries deliveries) {
     this.site = site;
     this.local = local;
     this.mutations = mutations;
+    catalog = new LatestRead(deliveries.catalog());
+    details = new LatestRead(deliveries.detail());
   }
 
   long generation() {
@@ -70,14 +77,6 @@ final class SiteArtifactReads implements AutoCloseable {
 
   boolean scanning() {
     return catalog.pending();
-  }
-
-  void catalogDeliveryForTest(Consumer<Runnable> delivery) {
-    catalog.deliveryForTest(delivery);
-  }
-
-  void detailDeliveryForTest(Consumer<Runnable> delivery) {
-    details.deliveryForTest(delivery);
   }
 
   void tickDeliveryForTest(Consumer<Runnable> delivery) {

@@ -18,11 +18,13 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -62,7 +64,16 @@ class EmptyPlanDeskTest {
       Path.of("app/src/test/resources/contracts/plan-directory/adopt-all-in-place");
   private static final String DISMISS = "statusRecovery";
   private static final String IN_PLACE = "nothing_written";
+
+  /// Each window's answers to what it asks, kept until the window is gone.
+  private static final Map<WorkspaceView, StandIns> STAND_INS =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
   @TempDir Path temporary;
+
+  private static StandIns standIns(WorkspaceView view) {
+    return STAND_INS.get(view);
+  }
 
   @Test
   void alreadyInPlaceSurvivesDelayedCatalogAnotherPlanAndReopening() throws Exception {
@@ -72,7 +83,7 @@ class EmptyPlanDeskTest {
     var view = site.open();
     try {
       var catalogs = new LinkedBlockingQueue<Runnable>();
-      edt(() -> view.catalogDeliveryForTest(catalogs::add));
+      edt(() -> standIns(view).catalog.set(catalogs::add));
       site.createPlan(view, site.publish(plan, List.of(finding("footing", IN_PLACE))));
       await(
           () -> plan.id().equals(view.planPane().selectedPlanId()),
@@ -218,7 +229,7 @@ class EmptyPlanDeskTest {
     var publication = catalogs.poll(10, TimeUnit.SECONDS);
     assertNotNull(publication);
     edt(() -> {
-      view.catalogDeliveryForTest(Runnable::run);
+      standIns(view).catalog.set(Runnable::run);
       publication.run();
       catalogs.forEach(Runnable::run);
     });
@@ -407,6 +418,7 @@ class EmptyPlanDeskTest {
     WorkspaceView open() throws Exception {
       var preferences = new StudioPreferences(settings);
       var site = DeskSiteFixture.local(root, language());
+      var standIns = new StandIns();
       var view =
           edt(() -> {
             StudioTheme.install(Theme.LIGHT);
@@ -424,11 +436,14 @@ class EmptyPlanDeskTest {
                   new LocalCommandRuns(mutations.ownership()),
                   new SessionOperations(),
                   LanguageStartup::forWorkspace,
-                  WorkspaceEngine.fixed(new Engine(root.resolve("ae"))));
+                  WorkspaceEngine.fixed(new Engine(root.resolve("ae"))),
+                  standIns.prompts(),
+                  standIns.deliveries());
             } finally {
               WorkspaceView.hostFactory = original;
             }
           });
+      STAND_INS.put(view, standIns);
       await(() -> !view.loading() && view.hasPlanInputs(), "the local workspace");
       edt(view::stopWatchingSiteForTest);
       return view;

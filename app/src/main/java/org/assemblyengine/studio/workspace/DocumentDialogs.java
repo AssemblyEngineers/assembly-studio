@@ -3,10 +3,12 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 import java.util.stream.Collectors;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -60,15 +62,22 @@ final class DocumentDialogs {
   }
 
   private final Component parent;
-  private BiConsumer<String, DialogScaffold> fileDialogDisplay;
-  private Function<String, VerificationClose> verificationCloseDecision;
+  private final BiConsumer<String, DialogScaffold> fileDialogDisplay;
+  private final Function<String, VerificationClose> verificationClose;
+  private final IntSupplier closeSite;
 
-  DocumentDialogs(Component parent) {
+  /// @param prompts a test's answers, where it gives them in place of a dialog
+  DocumentDialogs(Component parent, WorkspacePrompts prompts) {
     this.parent = parent;
-    fileDialogDisplay = (title, dialog) -> dialog.showModal(parent, title);
+    fileDialogDisplay =
+        Objects.requireNonNullElse(
+            prompts.fileDialog(), (title, dialog) -> dialog.showModal(parent, title));
+    verificationClose = prompts.verificationClose();
+    closeSite = prompts.closeSite();
   }
 
   int askCloseSite(String title, Path root, List<Path> dirty, boolean kits) {
+    if (closeSite != null) return closeSite.getAsInt();
     // The path distinguishes open sites that share the same folder name.
     var details =
         Ui.stack(DialogScaffold.gap(), pathText("Site path", "documentSitePath", root.toString()));
@@ -103,10 +112,6 @@ final class DocumentDialogs {
     fileDialogDisplay.accept(title, dialog);
   }
 
-  void fileDialogDisplayForTest(BiConsumer<String, DialogScaffold> display) {
-    fileDialogDisplay = display;
-  }
-
   boolean askDiscardParkedDrafts(String title, Path root, List<Path> drafts) {
     var paths =
         drafts.stream().map(file -> shownPath(root, file)).collect(Collectors.joining("\n"));
@@ -135,7 +140,7 @@ final class DocumentDialogs {
   VerificationClose askVerificationClose(
       String title, String closeLabel, Path root, OperationFollowThrough.State state) {
     String message = verificationCloseQuestion(root, OperationFollowThrough.pending(state));
-    if (verificationCloseDecision != null) return verificationCloseDecision.apply(message);
+    if (verificationClose != null) return verificationClose.apply(message);
     var answer = new VerificationClose[] {VerificationClose.CANCEL};
     verificationCloseChoice(message, closeLabel, decision -> answer[0] = decision)
         .showModal(parent, title);
@@ -160,10 +165,6 @@ final class DocumentDialogs {
         choice ->
             decide.accept(
                 choice == 0 ? VerificationClose.CLOSE_WITHOUT_PROGRESS : VerificationClose.RETRY));
-  }
-
-  void verificationCloseDecisionForTest(Function<String, VerificationClose> decision) {
-    verificationCloseDecision = decision;
   }
 
   /// Asks about a kit's unsaved painting before its extension turns off: 0 saves and 1 doesn't.

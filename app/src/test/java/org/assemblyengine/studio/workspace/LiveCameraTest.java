@@ -50,6 +50,7 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -138,7 +139,8 @@ class LiveCameraTest {
     }
   }
 
-  private record Earthwork(WorkspaceView view, Focus window, LanguageServerSession engine) {
+  private record Earthwork(
+      WorkspaceView view, Focus window, LanguageServerSession engine, StandIns standIns) {
     void close() throws Exception {
       try {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -207,12 +209,26 @@ class LiveCameraTest {
     var site = fixture.site();
     var model = DemoSite.openLocal(site);
     var window = new Focus();
+    var standIns = new StandIns();
     var view =
         edt(() -> {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
+          var mutations = new MutationRuns();
           var workspace =
-              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
+              new WorkspaceView(
+                  model,
+                  path -> {},
+                  t -> {},
+                  null,
+                  fixture.preferences(),
+                  mutations,
+                  new LocalCommandRuns(mutations.ownership()),
+                  new SessionOperations(),
+                  LanguageStartup::forWorkspace,
+                  null,
+                  standIns.prompts(),
+                  standIns.deliveries());
           workspace.elementInspector().focusRequest(window::grant);
           made.accept(workspace);
           return workspace;
@@ -234,7 +250,7 @@ class LiveCameraTest {
           .get(60, TimeUnit.SECONDS);
     }
     await(() -> opened.test(engine));
-    return new Earthwork(view, window, engine);
+    return new Earthwork(view, window, engine, standIns);
   }
 
   private Earthwork open(Theme theme) throws Exception {
@@ -1168,18 +1184,20 @@ class LiveCameraTest {
     layoutWindow(view);
     await(() -> edt(view.view3dPane()::cameraFramed));
     SwingUtilities.invokeAndWait(() -> {
-      view.moveBlockAskForTest((request, blocked, io, mover) ->
-          NewDesignFileDialog.moveScaffold(
-                  fixture.site(),
-                  request.suggested(),
-                  request.existing(),
-                  request.unsaved(),
-                  request.problem(),
-                  blocked,
-                  io,
-                  mover)
-              .primaryButton()
-              .doClick());
+      live.standIns()
+          .moveBlock
+          .set((request, blocked, io, mover) ->
+              NewDesignFileDialog.moveScaffold(
+                      fixture.site(),
+                      request.suggested(),
+                      request.existing(),
+                      request.unsaved(),
+                      request.problem(),
+                      blocked,
+                      io,
+                      mover)
+                  .primaryButton()
+                  .doClick());
       view.editorPanel().open(Path.of("site.ae"));
     });
     await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));

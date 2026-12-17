@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -45,6 +46,9 @@ final class DesignFileWorkflow {
   private final BiFunction<Long, Long, Integer> surface;
   private final Coordination coordination;
   private final LanguageServer lsp;
+  private final MoveAsk moveAsk;
+  private final CreateAsk createAsk;
+  private final Consumer<DialogScaffold> creationDisplay;
   private DialogScaffold open;
   private boolean closed;
 
@@ -53,6 +57,7 @@ final class DesignFileWorkflow {
   /// @param savedFiles reads the site's saved files again once a file is listed
   /// @param parent what the prompts open over
   /// @param surface the world's surface height at a column, which an example design is placed on
+  /// @param prompts a test's answers, where it gives them in place of a dialog
   DesignFileWorkflow(
       DemoSite site,
       EditorPanel editor,
@@ -63,7 +68,8 @@ final class DesignFileWorkflow {
       StatusBar status,
       Component parent,
       BiFunction<Long, Long, Integer> surface,
-      Coordination coordination) {
+      Coordination coordination,
+      WorkspacePrompts prompts) {
     this.site = site;
     this.editor = editor;
     this.tree = tree;
@@ -75,6 +81,11 @@ final class DesignFileWorkflow {
     this.surface = surface;
     this.coordination = coordination;
     lsp = site.lsp();
+    moveAsk = Objects.requireNonNullElse(prompts.moveBlock(), this::showMove);
+    createAsk = Objects.requireNonNullElse(prompts.newDesignFile(), this::askForName);
+    creationDisplay =
+        Objects.requireNonNullElse(
+            prompts.newDesignFileDialog(), prompt -> prompt.showModal(parent, "New design file"));
   }
 
   String creationUnavailableReason() {
@@ -266,7 +277,6 @@ final class DesignFileWorkflow {
 
   record MoveBlockRequest(String suggested, Path existing, String unsaved, String problem) {}
 
-  /// The workspace tests can answer the prompts without opening a native window.
   interface MoveAsk {
     void ask(
         MoveBlockRequest request,
@@ -282,10 +292,6 @@ final class DesignFileWorkflow {
         NewDesignFileDialog.Io io,
         Consumer<Path> created);
   }
-
-  private MoveAsk moveAsk = this::showMove;
-  private CreateAsk createAsk = this::askForName;
-  private Consumer<DialogScaffold> creationDisplay;
 
   private void showMove(
       MoveBlockRequest request,
@@ -316,22 +322,6 @@ final class DesignFileWorkflow {
   }
 
   private void showCreation(DialogScaffold dialog) {
-    show(
-        dialog,
-        creationDisplay == null
-            ? prompt -> prompt.showModal(parent, "New design file")
-            : creationDisplay);
-  }
-
-  void moveAskForTest(MoveAsk ask) {
-    moveAsk = ask;
-  }
-
-  void createAskForTest(CreateAsk ask) {
-    createAsk = ask;
-  }
-
-  void creationDisplayForTest(Consumer<DialogScaffold> display) {
-    creationDisplay = display;
+    show(dialog, creationDisplay);
   }
 }

@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.shell.WelcomeClose;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
 /// window is built, so nothing here needs a display.
 class WelcomeWithDirtySiteTest {
   @TempDir Path directory;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void cancelingQuitKeepsTheTextTheDirtyStateTheUndoHistoryAndWelcomeOpen() throws Exception {
@@ -41,7 +43,21 @@ class WelcomeWithDirtySiteTest {
     var opened = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var workspace = new WorkspaceView(site);
+      var mutations = new MutationRuns();
+      var workspace =
+          new WorkspaceView(
+              site,
+              path -> {},
+              StudioTheme::switchTo,
+              null,
+              null,
+              mutations,
+              new LocalCommandRuns(mutations.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              null,
+              standIns.prompts(),
+              standIns.deliveries());
       view.set(workspace);
       var editor = find(workspace, EditorPanel.class);
       workspace.onStateChanged(() -> {
@@ -59,7 +75,7 @@ class WelcomeWithDirtySiteTest {
         area.setCaretPosition(3);
         assertTrue(editor.dirty());
         // The prompt answers Cancel.
-        workspace.closeDecisionForTest(() -> 2);
+        standIns.closeSite.set(() -> 2);
 
         var welcomeOpen = new AtomicBoolean(true);
         var committed = new AtomicBoolean();

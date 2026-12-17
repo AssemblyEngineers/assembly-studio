@@ -89,28 +89,30 @@ final class InitialReadRetryTest {
         """
             .formatted(FIRST, snapshot, FIRST, PLAN));
     var offline = fixture.root.resolve("servers-offline.json");
-    var first = open();
+    var firstStandIns = new StandIns();
+    var first = open(firstStandIns);
     try {
       Files.move(fixture.config, offline);
       // Start where the verified mutation hands off to the workspace.
       SwingUtilities.invokeAndWait(() -> first.operationCompleted(operation, !deferred, 1));
-      if (deferred) confirm(first, operation, true);
+      if (deferred) confirm(first, firstStandIns, operation, true);
       assertOutage(first, operation);
     } finally {
       close(first);
     }
 
-    var reopened = open();
+    var reopenedStandIns = new StandIns();
+    var reopened = open(reopenedStandIns);
     try {
       awaitState(() -> reopened.unavailableReason(VERIFY) == null, "restored read retry");
       assertRetry(reopened, operation);
-      confirm(reopened, operation, true);
+      confirm(reopened, reopenedStandIns, operation, true);
       assertOutage(reopened, operation);
 
       Files.move(offline, fixture.config);
-      confirm(reopened, operation, false);
+      confirm(reopened, reopenedStandIns, operation, false);
       assertRetry(reopened, operation);
-      confirm(reopened, operation, true);
+      confirm(reopened, reopenedStandIns, operation, true);
       assertFinished(reopened, operation, snapshot);
     } finally {
       close(reopened);
@@ -128,14 +130,15 @@ final class InitialReadRetryTest {
     var original = Files.move(fixture.config, fixture.root.resolve("original.json"));
     if (symbolicLink) Files.createSymbolicLink(fixture.config, original);
     else Files.writeString(fixture.config, Files.readString(original) + "\n");
-    var view = open();
+    var standIns = new StandIns();
+    var view = open(standIns);
     try {
       SwingUtilities.invokeAndWait(() -> view.operationCompleted(operation, true, 1));
       awaitState(() -> view.statusBar().message().contains(reason), reason);
       Files.delete(fixture.config);
       Files.move(original, fixture.config);
       SwingUtilities.invokeAndWait(() -> {
-        view.confirmFollowReadsForTest(text -> fail("The retired read must stay unavailable"));
+        standIns.followUpRead.set(text -> fail("The retired read must stay unavailable"));
         view.run(VERIFY);
       });
       assertNotNull(onEdt(() -> view.unavailableReason(VERIFY)));
@@ -168,11 +171,11 @@ final class InitialReadRetryTest {
         .formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
   }
 
-  private static void confirm(WorkspaceView view, Operation operation, boolean answer)
-      throws Exception {
+  private static void confirm(
+      WorkspaceView view, StandIns standIns, Operation operation, boolean answer) throws Exception {
     var prompt = new CompletableFuture<String>();
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(text -> {
+      standIns.followUpRead.set(text -> {
         prompt.complete(text);
         return answer;
       });
@@ -249,7 +252,7 @@ final class InitialReadRetryTest {
     return PendingOperationStore.load(checkpoint, fixture.site).get(5, TimeUnit.SECONDS);
   }
 
-  private WorkspaceView open() throws Exception {
+  private WorkspaceView open(StandIns standIns) throws Exception {
     var site = DemoSite.openLocal(fixture.site, new ManualEngineTimer().timers());
     var mutations = new MutationRuns();
     var view =
@@ -265,7 +268,9 @@ final class InitialReadRetryTest {
               new LocalCommandRuns(mutations.ownership()),
               new SessionOperations(),
               LanguageStartup::forWorkspace,
-              fixture.engines);
+              fixture.engines,
+              standIns.prompts(),
+              standIns.deliveries());
         });
     try {
       awaitLoaded(view);

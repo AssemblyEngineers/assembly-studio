@@ -35,6 +35,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.findings.Findings;
@@ -329,7 +330,7 @@ class FindingSurfacesTest {
     try (var surface = new Surface(theme, "", false)) {
       var asked = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() ->
-          surface.view.moveBlockAskForTest(
+          surface.standIns.moveBlock.set(
               (request, blocked, io, mover) -> asked.add(request.suggested())));
       surface.language.diagnostics =
           List.of(
@@ -549,7 +550,11 @@ class FindingSurfacesTest {
       var world =
           new AtomicReference<>(new PlanHistory.World(PlanHistory.World.Kind.CHANGED, rollback));
       edt(() -> {
-        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        surface
+            .view
+            .designMessages()
+            .onSnapshotWorld(world::get, () -> true, () -> surface.view.run("server.fetch-world"));
+        surface.view.designMessages().refresh();
         return null;
       });
       surface.select("sample");
@@ -596,7 +601,11 @@ class FindingSurfacesTest {
       // Once the site uses a snapshot fetched after the Roll back, the engine's word stands.
       world.set(new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null));
       edt(() -> {
-        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        surface
+            .view
+            .designMessages()
+            .onSnapshotWorld(world::get, () -> true, () -> surface.view.run("server.fetch-world"));
+        surface.view.designMessages().refresh();
         return null;
       });
       surface.await(() ->
@@ -615,8 +624,14 @@ class FindingSurfacesTest {
   void theEngineSilenceAboutCellsMakesNoClaimAboutTheWorld(Theme theme) throws Exception {
     try (var surface = new Surface(theme, "", true)) {
       edt(() -> {
-        surface.view.siteSnapshotWorldForTest(
-            () -> new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null), () -> true);
+        surface
+            .view
+            .designMessages()
+            .onSnapshotWorld(
+                () -> new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null),
+                () -> true,
+                () -> surface.view.run("server.fetch-world"));
+        surface.view.designMessages().refresh();
         return null;
       });
       surface.language.current = true;
@@ -700,7 +715,11 @@ class FindingSurfacesTest {
     try (var surface = new Surface(Theme.DARK, "", true)) {
       var world = new AtomicReference<PlanHistory.World>(PlanHistory.World.UNKNOWN);
       edt(() -> {
-        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        surface
+            .view
+            .designMessages()
+            .onSnapshotWorld(world::get, () -> true, () -> surface.view.run("server.fetch-world"));
+        surface.view.designMessages().refresh();
         return null;
       });
       surface.select("sample");
@@ -735,7 +754,11 @@ class FindingSurfacesTest {
       // While the snapshot's tick is still being read, nothing is said of the cells.
       world.set(null);
       edt(() -> {
-        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        surface
+            .view
+            .designMessages()
+            .onSnapshotWorld(world::get, () -> true, () -> surface.view.run("server.fetch-world"));
+        surface.view.designMessages().refresh();
         return null;
       });
       surface.await(() -> named(surface.problems(), "designMessage") == null);
@@ -903,6 +926,7 @@ class FindingSurfacesTest {
 
   private final class Surface implements AutoCloseable {
     final Language language;
+    final StandIns standIns = new StandIns();
     WorkspaceView view;
     EditorPanel editor;
 
@@ -925,7 +949,21 @@ class FindingSurfacesTest {
               root, language.server, List.of(Path.of("site.ae"), Path.of("piece.ae")));
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        view = new WorkspaceView(site);
+        var mutations = new MutationRuns();
+        view =
+            new WorkspaceView(
+                site,
+                path -> {},
+                StudioTheme::switchTo,
+                null,
+                null,
+                mutations,
+                new LocalCommandRuns(mutations.ownership()),
+                new SessionOperations(),
+                LanguageStartup::forWorkspace,
+                null,
+                standIns.prompts(),
+                standIns.deliveries());
         view.setSize(WINDOW);
         editor = view.editorPanel();
       });

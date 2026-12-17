@@ -52,7 +52,8 @@ class WorkspaceCommandSitesTest {
     var second = site("second");
     awaitCompletion(submit(second, "renderGeneration", WorkspaceCommandSitesTest::earlierFinding));
     var firstWindow = workspace(first);
-    var secondWindow = workspace(second);
+    var secondStandIns = new StandIns();
+    var secondWindow = workspace(second, secondStandIns);
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var reads = new LinkedBlockingQueue<Path>();
@@ -60,7 +61,7 @@ class WorkspaceCommandSitesTest {
     try {
       awaitLoaded(firstWindow);
       awaitLoaded(secondWindow);
-      watchCatalogReads(secondWindow, second, reads);
+      watchCatalogReads(secondWindow, secondStandIns, second, reads);
       var detail = onEdt(() -> focusFinding(secondWindow, focus));
       var running =
           submit(
@@ -95,7 +96,8 @@ class WorkspaceCommandSitesTest {
     var root = site("first");
     var other = site("second");
     var alias = alias(root);
-    var window = workspace(root);
+    var standIns = new StandIns();
+    var window = workspace(root, standIns);
     var reads = new LinkedBlockingQueue<Path>();
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
@@ -108,7 +110,7 @@ class WorkspaceCommandSitesTest {
             });
     try {
       awaitLoaded(window);
-      watchCatalogReads(window, root, reads);
+      watchCatalogReads(window, standIns, root, reads);
       var command =
           submit(
               alias,
@@ -144,16 +146,17 @@ class WorkspaceCommandSitesTest {
   }
 
   private static void watchCatalogReads(
-      WorkspaceView window, Path site, LinkedBlockingQueue<Path> reads) throws Exception {
+      WorkspaceView window, StandIns standIns, Path site, LinkedBlockingQueue<Path> reads)
+      throws Exception {
     var catalog = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
-      window.catalogDeliveryForTest(catalog::add);
+      standIns.catalog.set(catalog::add);
       window.refreshArtifacts();
     });
     var publish = catalog.poll(5, TimeUnit.SECONDS);
     assertNotNull(publish, "Initial catalog did not finish");
     SwingUtilities.invokeAndWait(() -> {
-      window.catalogDeliveryForTest(Runnable::run);
+      standIns.catalog.set(Runnable::run);
       publish.run();
       window.fileDiscoveryForTest(
           () -> {
@@ -222,6 +225,30 @@ class WorkspaceCommandSitesTest {
       StudioTheme.install(Theme.DARK);
       var window =
           new WorkspaceView(local, path -> {}, theme -> {}, null, null, mutations, commands);
+      // With the watcher stopped, command-triggered catalog reads are observable as they start.
+      window.stopWatchingSiteForTest();
+      return window;
+    });
+  }
+
+  private WorkspaceView workspace(Path site, StandIns standIns) throws Exception {
+    var local = DemoSite.openLocal(site);
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var window =
+          new WorkspaceView(
+              local,
+              path -> {},
+              theme -> {},
+              null,
+              null,
+              mutations,
+              commands,
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              null,
+              standIns.prompts(),
+              standIns.deliveries());
       // With the watcher stopped, command-triggered catalog reads are observable as they start.
       window.stopWatchingSiteForTest();
       return window;

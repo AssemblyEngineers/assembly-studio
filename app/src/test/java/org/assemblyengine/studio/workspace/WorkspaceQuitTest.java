@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -37,6 +38,7 @@ import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -61,12 +63,13 @@ class WorkspaceQuitTest {
   @Test
   void discardAppliesOnlyToTheRevisionNamedByThePrompt() throws Exception {
     Files.writeString(directory.resolve("site.ae"), "original");
-    var view = workspace();
+    var standIns = new StandIns();
+    var view = workspace(standIns);
     try {
       SwingUtilities.invokeAndWait(() -> {
         var document = area(view.editorPanel());
         document.setText("prompted edits");
-        view.closeDecisionForTest(() -> {
+        standIns.closeSite.set(() -> {
           // A modal prompt runs a nested event loop, so other callbacks can still edit.
           document.setText("newer edits");
           return 1;
@@ -85,16 +88,18 @@ class WorkspaceQuitTest {
   @Test
   void cancellationPreservesBothDirtyWorkspacesAndLateEditsCancelCommit() throws Exception {
     Files.writeString(directory.resolve("site.ae"), "original");
-    var first = workspace();
-    var second = workspace();
+    var firstStandIns = new StandIns();
+    var first = workspace(firstStandIns);
+    var secondStandIns = new StandIns();
+    var second = workspace(secondStandIns);
     try {
       SwingUtilities.invokeAndWait(() -> {
         var firstEditor = find(first, EditorPanel.class);
         var secondEditor = find(second, EditorPanel.class);
         area(firstEditor).setText("first edits");
         area(secondEditor).setText("second edits");
-        first.closeDecisionForTest(() -> 1);
-        second.closeDecisionForTest(() -> 2);
+        firstStandIns.closeSite.set(() -> 1);
+        secondStandIns.closeSite.set(() -> 2);
         var coordinator = new QuitCoordinator();
         var closed = new AtomicBoolean();
         var cancelled = new AtomicBoolean();
@@ -109,7 +114,7 @@ class WorkspaceQuitTest {
         assertTrue(secondEditor.dirty());
 
         cancelled.set(false);
-        second.closeDecisionForTest(() -> {
+        secondStandIns.closeSite.set(() -> {
           area(firstEditor).setText("newer edits");
           return 1;
         });
@@ -133,8 +138,10 @@ class WorkspaceQuitTest {
     var secondSite = Files.createDirectory(directory.resolve("second"));
     Files.writeString(firstSite.resolve("site.ae"), "first original");
     Files.writeString(secondSite.resolve("site.ae"), "second original");
-    var first = workspace(firstSite);
-    var second = workspace(secondSite);
+    var firstStandIns = new StandIns();
+    var first = workspace(firstSite, firstStandIns);
+    var secondStandIns = new StandIns();
+    var second = workspace(secondSite, secondStandIns);
     try {
       var kit = openKit(first, firstSite, new TestKitFormat()).editor();
       var before = Files.readString(kit.file());
@@ -142,9 +149,9 @@ class WorkspaceQuitTest {
         kit.chooseFill("leg");
         kit.paintCell();
         assertTrue(kit.changed());
-        first.closeDecisionForTest(() -> 1);
+        firstStandIns.closeSite.set(() -> 1);
         area(find(second, EditorPanel.class)).setText("second edits");
-        second.closeDecisionForTest(() -> {
+        secondStandIns.closeSite.set(() -> {
           kit.moveTo(1, 0);
           kit.paintCell();
           return 1;
@@ -170,7 +177,7 @@ class WorkspaceQuitTest {
         assertEquals("leg", kit.kit().sections().getFirst().cells().get(1));
 
         cancelled.set(false);
-        second.closeDecisionForTest(() -> 1);
+        secondStandIns.closeSite.set(() -> 1);
         coordinator.requestQuit(() -> completed.set(true), () -> cancelled.set(true));
 
         assertFalse(cancelled.get());
@@ -190,14 +197,15 @@ class WorkspaceQuitTest {
   @ValueSource(booleans = {false, true})
   void editingADesignDuringKitSaveCancelsTheClose(boolean quit) throws Exception {
     var design = Files.writeString(directory.resolve("site.ae"), "original");
-    var view = workspace();
+    var standIns = new StandIns();
+    var view = workspace(standIns);
     var closed = new CompletableFuture<Boolean>();
     try {
       var kit = openKit(view, directory, new TestKitFormat());
       var before = Files.readString(kit.editor().file());
       SwingUtilities.invokeAndWait(() -> {
         paint(kit.editor());
-        view.closeDecisionForTest(() -> 0);
+        standIns.closeSite.set(() -> 0);
         synchronized (kit.document()) {
           requestClose(view, quit, closed);
           assertTrue(kit.editor().saving(), "Save all has reached the kit write");
@@ -332,7 +340,8 @@ class WorkspaceQuitTest {
     var secondPath = Path.of("other.ae");
     var firstFile = Files.writeString(directory.resolve(firstPath), "first original");
     var secondFile = Files.writeString(directory.resolve(secondPath), "second original");
-    var view = workspace();
+    var standIns = new StandIns();
+    var view = workspace(standIns);
     var panel = view.editorPanel();
     var opened = new CountDownLatch(1);
     var writes = new LinkedBlockingQueue<Runnable>();
@@ -354,8 +363,8 @@ class WorkspaceQuitTest {
         area(panel).setText("approved second edit");
         panel.saveDeliveryForTest(writes::add);
         panel.reloadDeliveryForTest(reloads::add);
-        view.closeDecisionForTest(() -> 0);
-        view.conflictTestHook(path -> {
+        standIns.closeSite.set(() -> 0);
+        standIns.saveConflict.set(path -> {
           assertEquals(firstPath, path);
           return firstSave == FirstSave.RELOAD ? 1 : 0;
         });
@@ -412,8 +421,13 @@ class WorkspaceQuitTest {
       Files.writeString(west.resolve(path), "original");
     }
 
-    var first = workspace(east);
-    var second = workspace(west);
+    var firstStandIns = new StandIns();
+    var first =
+        workspace(east, answeredInFileDialogs(firstStandIns.prompts()), firstStandIns.deliveries());
+    var secondStandIns = new StandIns();
+    var second =
+        workspace(
+            west, answeredInFileDialogs(secondStandIns.prompts()), secondStandIns.deliveries());
     try {
       editFilesForQuit(first, List.of(siteFile));
       editFilesForQuit(second, paths);
@@ -430,13 +444,13 @@ class WorkspaceQuitTest {
       SwingUtilities.invokeAndWait(() -> {
         coordinator.register(done -> first.prepareQuit(done, commits::incrementAndGet));
         coordinator.register(done -> second.prepareQuit(done, commits::incrementAndGet));
-        first.fileDialogDisplayForTest((title, prompt) -> {
+        firstStandIns.fileDialog.set((title, prompt) -> {
           assertEquals("Quit Assembly Studio", title);
           firstPrompts.add(prompt);
           assertInstanceOf(JButton.class, ExtensionUiFixture.named(prompt, "messageOption0"))
               .doClick(0);
         });
-        second.fileDialogDisplayForTest((title, dialog) -> {
+        secondStandIns.fileDialog.set((title, dialog) -> {
           if (title.equals("Save all")) {
             reports.add(dialog);
             dialog.closeButton().doClick(0);
@@ -614,7 +628,8 @@ class WorkspaceQuitTest {
     Path secondFile = directory.resolve("other.ae");
     Files.writeString(firstFile, "first original");
     Files.writeString(secondFile, "second original");
-    var view = workspace();
+    var standIns = new StandIns();
+    var view = workspace(standIns);
     var panel = find(view, EditorPanel.class);
     var secondOpened = new CountDownLatch(1);
     var firstPrepared = new AtomicReference<QuitCoordinator.PreparedClose>();
@@ -637,8 +652,8 @@ class WorkspaceQuitTest {
       Files.createDirectory(secondFile);
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("second edits");
-        view.closeDecisionForTest(() -> 0);
-        view.saveFailureReporterForTest(failures::add);
+        standIns.closeSite.set(() -> 0);
+        standIns.saveFailure.set(failures::add);
         view.prepareQuit(
             prepared -> {
               firstPrepared.set(prepared);
@@ -694,7 +709,8 @@ class WorkspaceQuitTest {
     Files.writeString(directory.resolve("site.ae"), "first original");
     Files.writeString(secondFile, "second original");
     Files.writeString(target, "elsewhere");
-    var view = workspace();
+    var standIns = new StandIns();
+    var view = workspace(standIns);
     var panel = find(view, EditorPanel.class);
     var secondOpened = new CountDownLatch(1);
     var failures = new LinkedBlockingQueue<EditorPanel.SaveOutcome>();
@@ -712,8 +728,8 @@ class WorkspaceQuitTest {
       Files.createSymbolicLink(secondFile, target);
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("second edits");
-        view.closeDecisionForTest(() -> 0);
-        view.saveFailureReporterForTest(failures::add);
+        standIns.closeSite.set(() -> 0);
+        standIns.saveFailure.set(failures::add);
         view.prepareQuit(prepared -> {}, () -> committed.set(true));
       });
 
@@ -755,13 +771,50 @@ class WorkspaceQuitTest {
     return workspace(directory);
   }
 
+  private WorkspaceView workspace(StandIns standIns) throws Exception {
+    return workspace(directory, standIns);
+  }
+
   private WorkspaceView workspace(Path siteDirectory) throws Exception {
+    return workspace(siteDirectory, WorkspaceView::new);
+  }
+
+  private WorkspaceView workspace(Path siteDirectory, StandIns standIns) throws Exception {
+    return workspace(siteDirectory, standIns.prompts(), standIns.deliveries());
+  }
+
+  private WorkspaceView workspace(
+      Path siteDirectory, WorkspacePrompts prompts, WorkspaceDeliveries deliveries)
+      throws Exception {
+    return workspace(
+        siteDirectory,
+        site -> {
+          var mutations = new MutationRuns();
+          return new WorkspaceView(
+              site,
+              path -> {},
+              StudioTheme::switchTo,
+              null,
+              null,
+              mutations,
+              new LocalCommandRuns(mutations.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              null,
+              prompts,
+              deliveries);
+        });
+  }
+
+  /// Builds the window on the event thread and waits until its editor shows the site's file.
+  private WorkspaceView workspace(Path siteDirectory, Function<DemoSite, WorkspaceView> build)
+      throws Exception {
     var site = DemoSite.openLocal(siteDirectory);
     var ref = new AtomicReference<WorkspaceView>();
     var opened = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var view = new WorkspaceView(site);
+      var view = build.apply(site);
       ref.set(view);
       var editor = find(view, EditorPanel.class);
       view.onStateChanged(() -> {
@@ -787,5 +840,23 @@ class WorkspaceQuitTest {
       }
     }
     return null;
+  }
+
+  /// The test's answers with none about closing the site or a failed save, so the window asks about
+  /// both in the file dialog the test answers.
+  private static WorkspacePrompts answeredInFileDialogs(WorkspacePrompts given) {
+    return new WorkspacePrompts(
+        null,
+        given.reloadUnsaved(),
+        given.saveConflict(),
+        given.verificationClose(),
+        given.followUpRead(),
+        given.moveBlock(),
+        given.newDesignFile(),
+        given.newDesignFileDialog(),
+        given.renameDialog(),
+        given.fileDialog(),
+        null,
+        given.reloadFailure());
   }
 }

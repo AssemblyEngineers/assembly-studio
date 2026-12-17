@@ -24,7 +24,12 @@ final class ExtensionUiFixture {
   private ExtensionUiFixture() {}
 
   static Open open(Path temporary, Theme theme) throws Exception {
-    return open(temporary, theme, null);
+    return open(temporary, theme, (Path) null);
+  }
+
+  /// Opens the window with a test's answers to what it asks, in place of its dialogs.
+  static Open open(Path temporary, Theme theme, StandIns standIns) throws Exception {
+    return open(temporary, theme, null, null, standIns.prompts(), standIns.deliveries());
   }
 
   static Open open(Path temporary, Theme theme, Path earthworksComponent) throws Exception {
@@ -32,6 +37,23 @@ final class ExtensionUiFixture {
   }
 
   static Open open(Path temporary, Theme theme, Path earthworksComponent, Path engine)
+      throws Exception {
+    return open(
+        temporary,
+        theme,
+        earthworksComponent,
+        engine,
+        WorkspacePrompts.DIALOGS,
+        WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  private static Open open(
+      Path temporary,
+      Theme theme,
+      Path earthworksComponent,
+      Path engine,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
       throws Exception {
     Path site = copySite(temporary.resolve("site"));
     if (earthworksComponent != null) {
@@ -67,7 +89,9 @@ final class ExtensionUiFixture {
               new LocalCommandRuns(runs.ownership()),
               new SessionOperations(),
               LanguageStartup::forWorkspace,
-              engine == null ? WorkspaceEngine.none() : null);
+              engine == null ? WorkspaceEngine.none() : null,
+              prompts,
+              deliveries);
         });
     edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
     return new Open(model, view);

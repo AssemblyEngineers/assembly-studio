@@ -33,7 +33,7 @@ final class ElementRenameWorkflow {
   private final SessionOperations operations;
   private RenameDialog open;
   private boolean closed;
-  private Consumer<DialogScaffold> testDisplay;
+  private final Consumer<DialogScaffold> display;
 
   ElementRenameWorkflow(
       DemoSite site,
@@ -41,7 +41,8 @@ final class ElementRenameWorkflow {
       EditorPanel editor,
       ProposalController review,
       BooleanSupplier agentWriting,
-      SessionOperations operations) {
+      SessionOperations operations,
+      Consumer<DialogScaffold> display) {
     this.site = site;
     this.lsp = site.lsp();
     this.selection = selection;
@@ -49,6 +50,7 @@ final class ElementRenameWorkflow {
     this.review = review;
     this.agentWriting = agentWriting;
     this.operations = operations;
+    this.display = display;
   }
 
   String unavailableReason() {
@@ -90,16 +92,12 @@ final class ElementRenameWorkflow {
     open = prompt;
     prompt.observe();
     try {
-      if (testDisplay == null) prompt.showModal(parent, "Rename element");
-      else testDisplay.accept(prompt);
+      if (display == null) prompt.showModal(parent, "Rename element");
+      else display.accept(prompt);
     } catch (RuntimeException failure) {
       prompt.retire();
       throw failure;
     }
-  }
-
-  void displayForTest(Consumer<DialogScaffold> display) {
-    testDisplay = display;
   }
 
   void close() {

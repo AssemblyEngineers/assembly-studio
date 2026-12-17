@@ -63,6 +63,30 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     });
   }
 
+  /// Opens the window with a test's answers to what it asks, in place of its dialogs.
+  WorkspaceView open(
+      Theme theme, DemoSite model, Path launcher, SessionOperations operations, StandIns standIns)
+      throws Exception {
+    if (!launcher.equals(executable())) preferences.setEnginePath(launcher);
+    return onEdt(() -> {
+      StudioTheme.install(theme);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          model,
+          path -> {},
+          changedTheme -> {},
+          null,
+          preferences,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          operations,
+          LanguageStartup::forWorkspace,
+          null,
+          standIns.prompts(),
+          standIns.deliveries());
+    });
+  }
+
   void selectStoredInputs(LanguageServerSession engine) throws Exception {
     EngineWaits.awaitResponsive(engine, 60);
     savedInputs().select(engine);

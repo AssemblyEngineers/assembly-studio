@@ -303,7 +303,9 @@ class RecoveryPanelTest {
     var site = review.site();
     try (var process = new LateProcess(false)) {
       var runs = MutationTestRuns.create(() -> observe(process.runner()), Duration.ofSeconds(10));
-      var view = workspaceWithoutWatcher(site, runs);
+      var standIns = new StandIns();
+      var view =
+          workspaceWithoutWatcher(site, null, runs, standIns.prompts(), standIns.deliveries());
       var catalogs = new LinkedBlockingQueue<Runnable>();
       var handoffs = new LinkedBlockingQueue<Runnable>();
       var delivered = new LinkedBlockingQueue<MutationRuns.Run>();
@@ -311,7 +313,7 @@ class RecoveryPanelTest {
       var unsubscribe = runs.onCompletion(site, completed::add);
       try {
         WorkspaceTestSupport.awaitLoaded(view);
-        SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(catalogs::add));
+        SwingUtilities.invokeAndWait(() -> standIns.catalog.set(catalogs::add));
         var run = runs.submit(review, handoffs::add, delivered::add);
         var original = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
         var evidence = run.evidence().orElseThrow();
@@ -379,6 +381,17 @@ class RecoveryPanelTest {
 
   private static WorkspaceView workspaceWithoutWatcher(
       Path site, StudioPreferences preferences, MutationRuns runs) throws Exception {
+    return workspaceWithoutWatcher(
+        site, preferences, runs, WorkspacePrompts.DIALOGS, WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  private static WorkspaceView workspaceWithoutWatcher(
+      Path site,
+      StudioPreferences preferences,
+      MutationRuns runs,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
+      throws Exception {
     var local = DemoSite.openLocal(site);
     return onEdt(() -> {
       var workspace =
@@ -392,7 +405,9 @@ class RecoveryPanelTest {
               new LocalCommandRuns(runs.ownership()),
               new SessionOperations(),
               LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+              WorkspaceEngine.none(),
+              prompts,
+              deliveries);
       workspace.stopWatchingSiteForTest();
       return workspace;
     });

@@ -90,6 +90,7 @@ class StagedOperationTest {
   private static final String RECEIPT_GAP = "Roll back is unavailable. Receipt sequence has a gap.";
   @TempDir Path temporary;
   private StagedOperationFixture fixture;
+  private final StandIns standIns = new StandIns();
 
   @BeforeEach
   void prepare() throws Exception {
@@ -193,7 +194,7 @@ class StagedOperationTest {
       SwingUtilities.invokeAndWait(() -> {
         var offered = checkButton(panel);
         var operation = view.operationCheck().offer(run).state().operation();
-        view.confirmFollowReadsForTest(command -> {
+        standIns.followUpRead.set(command -> {
           confirmations.incrementAndGet();
           switch (retirement) {
             case SETTLEMENT -> view.operationCompleted(operation, false, run.settlementOrder() + 1);
@@ -223,7 +224,7 @@ class StagedOperationTest {
     SwingUtilities.invokeAndWait(() -> {
       var prompts = new ArrayList<String>();
       var history = picker(panel, "mutationHistory");
-      view.confirmFollowReadsForTest(command -> {
+      standIns.followUpRead.set(command -> {
         prompts.add(command);
         history.setSelectedIndex(0);
         assertNoCheckButton(panel);
@@ -265,7 +266,7 @@ class StagedOperationTest {
       var original = Files.readString(fixture.config);
       var retired = new AtomicReference<JButton>();
       SwingUtilities.invokeAndWait(() -> {
-        view.confirmFollowReadsForTest(command -> {
+        standIns.followUpRead.set(command -> {
           try {
             Files.writeString(fixture.config, original + "\n");
           } catch (IOException failure) {
@@ -281,7 +282,7 @@ class StagedOperationTest {
           "the reviewed servers file was replaced");
       SwingUtilities.invokeAndWait(() -> {
         assertNoCheckButton(panel);
-        view.confirmFollowReadsForTest(command -> fail("The retired check must stay unavailable"));
+        standIns.followUpRead.set(command -> fail("The retired check must stay unavailable"));
         deliverClick(retired.get());
       });
       assertTrue(fixtureArgumentsEmpty());
@@ -432,9 +433,9 @@ class StagedOperationTest {
     assertEquals(List.of(receipt), evidence.newReceipts());
   }
 
-  private static void assertLatestApplyRead(WorkspaceView view) {
+  private void assertLatestApplyRead(WorkspaceView view) {
     var confirmation = new AtomicReference<String>();
-    view.confirmFollowReadsForTest(command -> {
+    standIns.followUpRead.set(command -> {
       confirmation.set(command);
       return false;
     });
@@ -461,7 +462,7 @@ class StagedOperationTest {
         """
             .formatted(SECOND, refreshed.manifestDigest(), plan.id()));
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(command -> true);
+      standIns.followUpRead.set(command -> true);
       checkButton(panel).doClick(0);
     });
     awaitState(
@@ -922,7 +923,7 @@ class StagedOperationTest {
     var before = fixture.arguments();
     var refreshed = fixture.allowRefresh();
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(command -> {
+      standIns.followUpRead.set(command -> {
         reviewed.set(command);
         return false;
       });
@@ -934,7 +935,7 @@ class StagedOperationTest {
     assertTrue(reviewed.get().contains("fetch registry"));
     assertEquals(before, fixture.arguments());
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(command -> command.equals(reviewed.get()));
+      standIns.followUpRead.set(command -> command.equals(reviewed.get()));
       view.statusBar().runAction("operation.verify");
     });
     awaitState(
@@ -1022,14 +1023,14 @@ class StagedOperationTest {
     }
   }
 
-  private static void openReceiptDuringCatalogPublication(WorkspaceView view, String receipt)
+  private void openReceiptDuringCatalogPublication(WorkspaceView view, String receipt)
       throws Exception {
     var catalogs = new LinkedBlockingQueue<Runnable>();
     var details = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
       view.stopWatchingSiteForTest();
-      view.catalogDeliveryForTest(catalogs::add);
-      view.detailDeliveryForTest(details::add);
+      standIns.catalog.set(catalogs::add);
+      standIns.detail.set(details::add);
       view.refreshArtifacts();
     });
     var catalog = completedRead(catalogs);
@@ -1041,8 +1042,8 @@ class StagedOperationTest {
           view.onAvailabilityChanged(() -> menuRefusal.set(view.unavailableReason("server.check")));
       catalog.run();
       assertVisibleReceipt(view, receipt);
-      view.catalogDeliveryForTest(Runnable::run);
-      view.detailDeliveryForTest(Runnable::run);
+      standIns.catalog.set(Runnable::run);
+      standIns.detail.set(Runnable::run);
       explicitRead.run();
       // A later delivery cannot account for the refusal from the completed explicit read.
       assertEquals(
@@ -1174,7 +1175,9 @@ class StagedOperationTest {
           new LocalCommandRuns(mutations.ownership()),
           new SessionOperations(),
           LanguageStartup::forWorkspace,
-          fixture.engines);
+          fixture.engines,
+          standIns.prompts(),
+          standIns.deliveries());
     });
   }
 
