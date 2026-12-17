@@ -597,10 +597,22 @@ class RunPaneTest {
       try {
         assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
         assertFalse(((JButton) find(pane, "runClear")).isEnabled());
+        assertTrue(
+            textIn(pane).contains("An Apply or Roll back has its receipt in the Plan pane."),
+            "the empty state says where an Apply or Roll back is recorded: " + textIn(pane));
       } finally {
         pane.close();
       }
     });
+  }
+
+  private static String textIn(Component root) {
+    var text = new StringBuilder();
+    if (root instanceof javax.swing.text.JTextComponent area) text.append(area.getText());
+    if (root instanceof javax.swing.JLabel label) text.append(label.getText());
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) text.append(' ').append(textIn(child));
+    return text.toString().replaceAll("\\s+", " ");
   }
 
   @Test

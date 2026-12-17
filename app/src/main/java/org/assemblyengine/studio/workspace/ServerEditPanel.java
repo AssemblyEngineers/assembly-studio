@@ -536,7 +536,7 @@ final class ServerEditPanel extends DialogScaffold {
               cause instanceof ServersFile.ChangedException
                       || cause instanceof ServersFile.WriteException
                   ? cause.getMessage()
-                  : "Studio could not save the servers file.";
+                  : "Studio couldn’t save the servers file.";
           String detail =
               cause instanceof IOException io && io.getCause() != null
                   ? io.getCause().getMessage()
@@ -609,9 +609,9 @@ final class ServerEditPanel extends DialogScaffold {
           review();
         } catch (InterruptedException interrupted) {
           Thread.currentThread().interrupt();
-          refreshFailed(confirming, "Studio could not finish reading the servers file.");
+          refreshFailed(confirming, "Studio couldn’t finish reading the servers file.");
         } catch (ExecutionException unreadable) {
-          refreshFailed(confirming, "Studio could not read the current servers file.");
+          refreshFailed(confirming, "Studio couldn’t read the current servers file.");
         }
       }
     }.execute();

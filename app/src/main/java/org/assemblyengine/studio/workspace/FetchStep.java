@@ -166,8 +166,11 @@ final class FetchStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !journey.running() && (shown != null || journey.destination == null);
+  public String blocker() {
+    if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
+    return shown == null && journey.destination != null
+        ? "Choose an engine to see the command."
+        : null;
   }
 
   @Override
@@ -378,7 +381,7 @@ final class FetchStep implements WizardStep {
       report.notes.add("site.ae now has the dimension and the bounds of the region.");
       return true;
     } catch (IOException | RuntimeException failure) {
-      report.failed("Studio could not update site.ae with the fetched region.", failure);
+      report.failed("Studio couldn’t update site.ae with the fetched region.", failure);
       return false;
     }
   }
@@ -414,7 +417,7 @@ final class FetchStep implements WizardStep {
       journey.games.remember(journey.info.game(), archive);
       report.notes.add("The asset archive is remembered for this site.");
     } catch (IOException | RuntimeException failure) {
-      report.failed("Studio could not save the fetch settings for this site.", failure);
+      report.failed("Studio couldn’t save the fetch settings for this site.", failure);
     }
   }
 

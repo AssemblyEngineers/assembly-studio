@@ -85,7 +85,9 @@ class ServerConfigurationPanelTest {
       list(panel.get()).setSelectedIndex(1);
       assertTrue(button(panel.get(), "Remember").isEnabled());
       button(panel.get(), "Load").doClick();
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
     });
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
@@ -100,7 +102,9 @@ class ServerConfigurationPanelTest {
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertNull(list(panel.get()).getSelectedValue());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(file.toString());
       button(panel.get(), "Load").doClick();
     });
@@ -114,7 +118,9 @@ class ServerConfigurationPanelTest {
             .contains("no longer"));
     SwingUtilities.invokeAndWait(() -> {
       assertNull(list(panel.get()).getSelectedValue());
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       list(panel.get()).setSelectedIndex(0);
     });
     Files.delete(file);
@@ -122,14 +128,18 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("could not load the servers file"));
+            .contains("couldn’t load the servers file"));
     SwingUtilities.invokeAndWait(() -> {
       assertNull(list(panel.get()).getSelectedValue());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(temporary.resolve("other.json").toString());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       panel.get().close();
     });
   }
@@ -154,7 +164,9 @@ class ServerConfigurationPanelTest {
       assertTrue(details.contains("25565"));
       assertTrue(details.contains("/site"));
       assertFalse(details.contains("secret-token"));
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       field(panel.get()).setText(temporary.resolve("other").toString());
       assertEquals(0, list(panel.get()).getModel().getSize());
       assertTrue(((JTextArea) find(panel.get(), "serverConfigurationDetails")).getText().isEmpty());
@@ -204,7 +216,7 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("Could not save"));
+            .contains("couldn’t save"));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(
           ((JTextArea) find(panel.get(), "serverConfigurationSaved")).getText().contains("old"));
@@ -254,7 +266,7 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("Could not save"));
+            .contains("couldn’t save"));
     assertEquals(java.util.List.of(), used);
     fail.set(false);
     SwingUtilities.invokeAndWait(() -> button(panel.get(), "Remember").doClick());
@@ -344,7 +356,7 @@ class ServerConfigurationPanelTest {
       answers.get(4).accept(SiteServerChoice.Outcome.NOT_CHECKED);
       assertEquals(
           isDefault
-              + " This site’s server is unchanged, because Studio could not check where "
+              + " This site’s server is unchanged, because Studio couldn’t check where "
               + real
               + " is. Choose Use this server to try again.",
           status(panel.get()),
@@ -648,7 +660,7 @@ class ServerConfigurationPanelTest {
     recover(panel, file, ServerChoices.Trouble.UNREADABLE, null);
     waitFor(() -> find(panel, "serverConfigurationReadDetails") != null);
     SwingUtilities.invokeAndWait(() -> {
-      assertTrue(status(panel).startsWith("Studio could not load the servers file."));
+      assertTrue(status(panel).startsWith("Studio couldn’t load the servers file."));
       assertEquals(file.toString(), field(panel).getText());
       assertEquals(java.util.List.of(), edits);
       panel.close();
@@ -707,7 +719,9 @@ class ServerConfigurationPanelTest {
                   empty, "old")));
       assertEquals(empty.toString(), field(panel.get()).getText());
       assertEquals(0, list(panel.get()).getModel().getSize());
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       assertSame(button(panel.get(), "Load"), panel.get().defaultButton());
       assertFalse(list(panel.get()).getParent().getParent().getParent().isVisible());
       assertTrue(
@@ -727,7 +741,7 @@ class ServerConfigurationPanelTest {
     waitFor(() ->
         ((JTextArea) find(panel.get(), "serverConfigurationStatus"))
             .getText()
-            .contains("could not load the servers file"));
+            .contains("couldn’t load the servers file"));
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(button(panel.get(), "Load").isEnabled());
       assertEquals("Retry", button(panel.get(), "Load").getText());
@@ -749,7 +763,9 @@ class ServerConfigurationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Load", button(panel.get(), "Load").getText());
       assertNull(find(panel.get(), "serverConfigurationReadDetails"));
-      assertFalse(button(panel.get(), "Remember").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) button(panel.get(), "Remember")));
       panel.get().close();
     });
   }
@@ -765,7 +781,10 @@ class ServerConfigurationPanelTest {
       panel.set(new ServerConfigurationPanel(null));
       field(panel.get()).setText(file.toString());
       for (var name : java.util.List.of("AddServer", "EditServer", "AddSite"))
-        assertFalse(find(panel.get(), "serverConfiguration" + name).isEnabled(), name);
+        assertTrue(
+            org.assemblyengine.studio.ui.Buttons.isBlocked(
+                (javax.swing.AbstractButton) find(panel.get(), "serverConfiguration" + name)),
+            name);
       panel.get().edit(ServerEditPanel.Mode.EDIT_SERVER);
       assertEquals(
           "Load a configuration file first.",
@@ -775,8 +794,12 @@ class ServerConfigurationPanelTest {
     waitFor(() -> list(panel.get()).getModel().getSize() == 1);
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(find(panel.get(), "serverConfigurationAddServer").isEnabled());
-      assertFalse(find(panel.get(), "serverConfigurationEditServer").isEnabled());
-      assertFalse(find(panel.get(), "serverConfigurationAddSite").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationEditServer")));
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationAddSite")));
       panel.get().edit(ServerEditPanel.Mode.ADD_SITE);
       assertEquals(
           "Select a server first.",
@@ -785,7 +808,9 @@ class ServerConfigurationPanelTest {
       assertTrue(find(panel.get(), "serverConfigurationEditServer").isEnabled());
       assertTrue(find(panel.get(), "serverConfigurationAddSite").isEnabled());
       field(panel.get()).setText(temporary.resolve("other.json").toString());
-      assertFalse(find(panel.get(), "serverConfigurationAddServer").isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked(
+              (javax.swing.AbstractButton) find(panel.get(), "serverConfigurationAddServer")));
       panel.get().close();
     });
     assertEquals(

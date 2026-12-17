@@ -246,11 +246,18 @@ public final class ListRows {
       var ellipsis = "…";
       for (int end = value.length(); end > 0; ) {
         end = value.lastIndexOf(' ', end - 1);
-        if (end <= 0) return metrics.stringWidth(ellipsis) <= width ? ellipsis : "";
+        if (end <= 0) break;
         var candidate = value.substring(0, end) + ellipsis;
         if (metrics.stringWidth(candidate) <= width) return candidate;
       }
-      return ellipsis;
+      // Not even the first word fits, so cut inside it: a title of one long word must still show
+      // how it begins, not an ellipsis alone.
+      for (int end = value.offsetByCodePoints(value.length(), -1); end > 0; ) {
+        var candidate = value.substring(0, end).stripTrailing() + ellipsis;
+        if (metrics.stringWidth(candidate) <= width) return candidate;
+        end = value.offsetByCodePoints(end, -1);
+      }
+      return metrics.stringWidth(ellipsis) <= width ? ellipsis : "";
     }
 
     @Override

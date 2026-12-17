@@ -355,7 +355,7 @@ class ServerEditPanelTest {
             plan -> {
               if (attempts.incrementAndGet() == 1)
                 throw new IOException(
-                    "Studio could not save the servers file.",
+                    "Studio couldn’t save the servers file.",
                     new IOException("AccessDeniedException"));
               plan.write();
             });
@@ -453,7 +453,7 @@ class ServerEditPanelTest {
                 () -> written.set(true),
                 plan -> {
                   throw new IOException(
-                      "Studio could not save the servers file.",
+                      "Studio couldn’t save the servers file.",
                       new IOException("AccessDeniedException"));
                 });
           });

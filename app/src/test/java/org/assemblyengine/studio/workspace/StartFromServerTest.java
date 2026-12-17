@@ -140,6 +140,34 @@ class StartFromServerTest {
     assertTrue(h.closed);
   }
 
+  /// A step that cannot go on yet keeps its button where a keyboard user reaches it, says why, and
+  /// does nothing when it is pressed.
+  @Test
+  void aStepThatCannotGoOnSaysWhyOnItsButton() throws Exception {
+    var h = start();
+    StartHarness.onEdt(() -> h.list("startServers").clearSelection());
+    assertBlocked(h, "Choose a server in the list.");
+    StartHarness.onEdt(() -> h.find(JButton.class, "startNext").doClick());
+    assertEquals(0, h.step(), "a blocked button does not go on");
+    StartHarness.onEdt(() -> h.list("startServers").setSelectedIndex(0));
+    assertTrue(h.enabled("startNext"));
+    h.goTo(2);
+    assertBlocked(h, "Run ae info to list the server’s dimensions.");
+    h.goTo(3);
+    h.set("startRegionCountX", "many");
+    assertBlocked(h, h.text("startRegionProblem"));
+  }
+
+  private static void assertBlocked(StartHarness h, String reason) throws Exception {
+    StartHarness.onEdt(() -> {
+      var next = h.find(JButton.class, "startNext");
+      assertTrue(next.isEnabled() && next.isFocusable(), "a keyboard user reaches it");
+      assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(next), "it does not act");
+      assertEquals(reason, next.getAccessibleContext().getAccessibleDescription());
+    });
+    assertFalse(h.enabled("startNext"));
+  }
+
   private void selectServerAndConfirmSite(StartHarness h) throws Exception {
     var before = Files.readString(h.servers);
     // Step 1: the servers file is the one in Studio's folder, and the server it lists is chosen.
@@ -871,7 +899,7 @@ class StartFromServerTest {
     h.chosenFile = Files.writeString(temp.resolve("not-an-archive.zip"), "zip");
     h.click("startAssetsChoose");
     h.await("unreadable archive", () -> !h.shown("startAssetsProblem").isEmpty());
-    assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
+    assertTrue(h.text("startAssetsProblem").contains("couldn’t read the game version"));
     assertNull(h.journey.archive);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));
@@ -907,7 +935,10 @@ class StartFromServerTest {
       assertTrue(cancel.isVisible() && cancel.isEnabled() && cancel.isFocusable());
       assertEquals("Cancel archive check", cancel.getAccessibleContext().getAccessibleName());
       assertEquals("Checking replacement.zip…", h.shown("startAssetsStatus"));
-      assertFalse(h.wizard.primaryButton().isEnabled());
+      assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(h.wizard.primaryButton()));
+      assertEquals(
+          "Wait for the archive check to finish.",
+          h.wizard.primaryButton().getAccessibleContext().getAccessibleDescription());
       pressSpace(cancel);
       assertFalse(cancel.isVisible());
       assertEquals(remembered, h.journey.archive);
@@ -999,7 +1030,7 @@ class StartFromServerTest {
     h.set("startAssetsClient", jar.toString());
     h.click("startRunAssets");
     h.await("unreadable build result", () -> !h.shown("startAssetsProblem").isEmpty());
-    assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
+    assertTrue(h.text("startAssetsProblem").contains("couldn’t read the game version"));
     assertNull(h.journey.archive);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));

@@ -184,7 +184,7 @@ final class ServerStep implements WizardStep {
 
   private void showFailure(ServerConfiguration.ReadException unreadable) {
     problem.setText(
-        "Studio cannot use this servers file: "
+        "Studio couldn’t use this servers file: "
             + explainReadFailure(unreadable.reason())
             + " Choose another.");
     journey.changed.run();
@@ -233,8 +233,9 @@ final class ServerStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return journey.serversFile != null && list.getSelectedValue() != null;
+  public String blocker() {
+    if (journey.serversFile == null) return "Choose a servers file Studio can read.";
+    return list.getSelectedValue() == null ? "Choose a server in the list." : null;
   }
 
   @Override

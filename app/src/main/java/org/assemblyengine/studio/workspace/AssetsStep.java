@@ -361,7 +361,7 @@ final class AssetsStep implements WizardStep {
               .map(version ->
                   "This archive is for game version " + version + ". Choose one for " + game + ".")
               .orElse(
-                  "Studio could not read the game version from this asset archive."
+                  "Studio couldn’t read the game version from this asset archive."
                       + " Choose a compatible archive or build one."));
     }
     endCheck();
@@ -416,7 +416,7 @@ final class AssetsStep implements WizardStep {
               journey.engine, journey.siteFolder, game, jar, draftOutput.path(), folder);
       shown = new ReviewedBuild(invocation, draftOutput);
     } catch (IllegalArgumentException invalid) {
-      command.show("Studio could not prepare an asset build command for this site.", "");
+      command.show("Studio couldn’t prepare an asset build command for this site.", "");
       return;
     }
     var exact = CommandConfirmation.commands(List.of(shown.invocation()));
@@ -449,7 +449,7 @@ final class AssetsStep implements WizardStep {
       output.reserve();
     } catch (IOException | SecurityException unwritable) {
       return new EngineOutcome.NotRun<>(
-          "Studio could not make the folder for the archive.", unwritable.toString());
+          "Studio couldn’t make the folder for the archive.", unwritable.toString());
     }
     var outcome = build.run(reviewed.invocation(), listener);
     // A NotRun outcome can include an unconfirmed stop, so leave its unpublished output alone.
@@ -501,11 +501,10 @@ final class AssetsStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !journey.closed()
-        && !journey.running()
-        && check == null
-        && buildState == BuildState.IDLE;
+  public String blocker() {
+    if (check != null) return "Wait for the archive check to finish.";
+    if (buildState != BuildState.IDLE) return "Wait for the archive build to finish.";
+    return journey.running() ? StartFromServer.WAIT_FOR_COMMAND : null;
   }
 
   @Override
@@ -517,7 +516,7 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public void next() {
-    if (!ready()) return;
+    if (journey.closed() || !ready()) return;
     if (choice != Choice.SELECTED) continueWithoutTextures();
     else finishChoice();
   }

@@ -383,4 +383,73 @@ class DialogScaffoldTest {
     }
     return found;
   }
+
+  /// A dialog that shows why its primary action is blocked, as Apply and Roll back do.
+  private static final class Blockable extends DialogScaffold {
+    final Prose reason = Prose.small("", "text-secondary");
+
+    Blockable(Width width) {
+      super(width, Risk.WORLD_OR_SERVER);
+      heading("Apply the plan to the server");
+      body(FormLayout.form().field("Server", new JTextField("sandbox")));
+      secondary(Buttons.secondary("Edit inputs"), Buttons.secondary("Apply dry run"));
+      closeLabel("Cancel");
+      primary("Apply");
+      buttonNote(reason);
+    }
+  }
+
+  /// A form dialog, such as New design file or Move block, is a scaffold it fills, not a subclass.
+  @ParameterizedTest
+  @EnumSource(DialogScaffold.Width.class)
+  void aFormsRefusalBelowTheButtonsNeverMovesThem(DialogScaffold.Width width) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var form = new DialogScaffold(width, DialogScaffold.Risk.ORDINARY).heading("Name the file");
+      form.body(FormLayout.form().field("Name", new JTextField("plots/post.ae")));
+      var create = form.primary("Create");
+      var refusal = Prose.small("", "danger-text");
+      refusal.setVisible(false);
+      form.buttonNote(refusal);
+      Layouts.settle(form);
+      var clear = Layouts.in(form, create);
+      refusal.setText(
+          "A design file named plots/post.ae is already in this site. Choose another name, or"
+              + " open that file from the Files pane and change it there instead of making a"
+              + " new one beside it.");
+      refusal.setVisible(true);
+      Layouts.settle(form);
+      assertTrue(refusal.getHeight() > 0, "the refusal shows");
+      assertEquals(clear, Layouts.in(form, create), "Create stays put");
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(DialogScaffold.Width.class)
+  void aReasonThatComesOrGoesNeverMovesTheButtons(DialogScaffold.Width width) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var dialog = new Blockable(width);
+      dialog.reason.setVisible(false);
+      Layouts.settle(dialog);
+      var clear = Layouts.in(dialog, dialog.primaryButton());
+      var cancel = Layouts.in(dialog, dialog.closeButton());
+      dialog.reason.setText(
+          "Studio can’t apply this plan while the server “a-very-long-server-name-for-the-north-"
+              + "survey-site” is still reading the world. Wait for the read to finish, or stop it"
+              + " in Tasks, then review the command again. The plan and the server stay as you chose"
+              + " them, and nothing has been sent to the world yet.");
+      dialog.reason.setVisible(true);
+      Layouts.settle(dialog);
+      assertTrue(
+          dialog.reason.getHeight()
+              > 2 * dialog.reason.getFontMetrics(dialog.reason.getFont()).getHeight(),
+          "the reason wraps: " + dialog.reason.getBounds());
+      assertEquals(clear, Layouts.in(dialog, dialog.primaryButton()), "Apply stays put");
+      assertEquals(cancel, Layouts.in(dialog, dialog.closeButton()), "Cancel stays put");
+      dialog.reason.setVisible(false);
+      Layouts.settle(dialog);
+      assertEquals(clear, Layouts.in(dialog, dialog.primaryButton()), "Apply stays put");
+    });
+  }
 }

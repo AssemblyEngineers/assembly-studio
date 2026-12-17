@@ -1595,7 +1595,7 @@ final class DockingHost extends StudioPanel implements DockHost {
           .saveLayoutToOutputStream(bytes, docking.getDockingState().getApplicationLayout());
       return new LayoutStore.Layout(bytes.toByteArray());
     } catch (javax.xml.stream.XMLStreamException | RuntimeException failure) {
-      throw new IOException("Studio could not capture this site’s layout.", failure);
+      throw new IOException("Studio couldn’t capture this site’s layout.", failure);
     }
   }
 

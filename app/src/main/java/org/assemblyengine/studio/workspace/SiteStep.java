@@ -245,10 +245,16 @@ final class SiteStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !busy
-        && !journey.running()
-        && (journey.siteCreated || validatedSite != null && journey.serversFile != null);
+  public String blocker() {
+    if (busy) return "Finish the changes to the servers file first.";
+    if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
+    if (journey.siteCreated) return null;
+    if (journey.serversFile == null) return "Go back and choose the server again.";
+    if (validatedSite != null) return null;
+    if (checking) return "Checking the folder and the name…";
+    // The first problem is the one shown first under the fields.
+    var shown = problem.getText().lines().findFirst().orElse("");
+    return shown.isBlank() ? "Choose a folder and a name for the site." : shown;
   }
 
   @Override
@@ -385,7 +391,7 @@ final class SiteStep implements WizardStep {
     } catch (ServerConfiguration.ReadException unreadable) {
       var message =
           afterWrite
-              ? "Studio updated the servers file but could not read it back."
+              ? "Studio updated the servers file but couldn’t read it back."
               : "Studio can no longer read " + path + ".";
       return new ServersRead(null, message, unreadable.toString());
     }
@@ -407,7 +413,7 @@ final class SiteStep implements WizardStep {
     } catch (SiteFile.UnverifiableFolderException failure) {
       siteCreationFailed = true;
       outcome.setText(
-          "Studio could not verify the site folder on this drive, so it did not write site.ae."
+          "Studio couldn’t verify the site folder on this drive, so it did not write site.ae."
               + " Choose a folder on another local drive.");
       StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
       journey.changed.run();
@@ -415,7 +421,7 @@ final class SiteStep implements WizardStep {
     } catch (IOException failure) {
       siteCreationFailed = true;
       outcome.setText(
-          "Studio could not create "
+          "Studio couldn’t create "
               + site
               + ". The servers file already lists this folder. Check that Studio can create it.");
       StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());

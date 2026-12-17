@@ -628,7 +628,7 @@ final class Journey {
         }
         result = launch(work);
       } catch (IOException | RuntimeException failure) {
-        result = new EngineOutcome.NotRun<>("The command could not start.", failure.toString());
+        result = new EngineOutcome.NotRun<>("The command couldn’t start.", failure.toString());
       }
       var completed = result;
       SwingUtilities.invokeLater(() -> returned(completed));

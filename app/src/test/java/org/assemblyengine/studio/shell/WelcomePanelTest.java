@@ -134,7 +134,8 @@ final class WelcomePanelTest {
       assertSame(button(panel, "openSiteFolder"), panel.initialFocus());
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(choose));
       var server = button(panel, "startFromServer");
-      assertFalse(server.isEnabled());
+      assertTrue(
+          org.assemblyengine.studio.ui.Buttons.isBlocked((javax.swing.AbstractButton) server));
       assertEquals(NO_ENGINE, server.getToolTipText());
       assertEquals(NO_ENGINE, server.getAccessibleContext().getAccessibleDescription());
       assertTrue(

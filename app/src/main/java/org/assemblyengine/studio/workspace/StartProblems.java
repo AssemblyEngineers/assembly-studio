@@ -32,12 +32,12 @@ final class StartProblems {
       case EngineOutcome.NotRun<?> notRun -> notRun.problem();
       case EngineOutcome.Stopped<?> stopped -> stopped.problem();
       case EngineOutcome.Invalid<?> invalid ->
-          "Studio could not read what the command printed, so it cannot tell how it went.";
+          "Studio couldn’t read what the command printed, so it can’t tell how it went.";
       case EngineOutcome.Failed<?> failed ->
           failed.message().contains("ConnectException")
-              ? "Studio could not reach the server. Check that the server is running and that the"
+              ? "Studio couldn’t reach the server. Check that the server is running and that the"
                   + " port in servers.json is the one the sync mod listens on."
-              : "The command could not finish.";
+              : "The command couldn’t finish.";
       case EngineOutcome.Refused<?> refused ->
           refused.findings().stream()
               .map(finding -> hint(finding.code(), finding.cause()))

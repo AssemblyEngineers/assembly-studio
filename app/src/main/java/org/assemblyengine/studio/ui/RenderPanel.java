@@ -550,9 +550,9 @@ public final class RenderPanel extends StudioPanel {
                 case ABSENT, UNVERIFIED -> null;
                 case PENDING -> "The saved renders are not ready to open.";
                 case PARTIAL -> "Some saved render files are missing.";
-                case MALFORMED -> "The saved render list is invalid.";
+                case MALFORMED -> "Studio couldn’t read the saved render list.";
                 case UNSUPPORTED -> "Studio does not recognize this saved render format.";
-                case REFUSED, UNREADABLE -> "Could not load saved renders.";
+                case REFUSED, UNREADABLE -> "Studio couldn’t load the saved renders.";
               };
           if (issue != null) {
             loadFailed(issue, result.reason(), this::refresh);
@@ -581,7 +581,9 @@ public final class RenderPanel extends StudioPanel {
             requestedImage = null;
           }
         },
-        failure -> loadFailed("Could not load saved renders.", failure.toString(), this::refresh));
+        failure ->
+            loadFailed(
+                "Studio couldn’t load the saved renders.", failure.toString(), this::refresh));
     return completion;
   }
 
@@ -672,12 +674,13 @@ public final class RenderPanel extends StudioPanel {
                   + "\nUnknown cells near render bounds: "
                   + rendered.counts().unknownMargin();
           if (result.image() == null)
-            loadFailed("Could not open this render image.", metadata, this::selectImage);
+            loadFailed("Studio couldn’t open this render image.", metadata, this::selectImage);
           else text(metadata);
           completion.complete(null);
         },
         failure ->
-            loadFailed("Could not open this render image.", failure.toString(), this::selectImage));
+            loadFailed(
+                "Studio couldn’t open this render image.", failure.toString(), this::selectImage));
   }
 
   private static String coordinates(RenderInspection.Position p) {
@@ -792,7 +795,7 @@ public final class RenderPanel extends StudioPanel {
       output.copy();
     });
     new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
-        .heading("Studio could not show the saved render.")
+        .heading("Studio couldn’t show the saved render.")
         .body(new JScrollPane(output))
         .secondary(copy)
         .showModal(this, "Render load details");

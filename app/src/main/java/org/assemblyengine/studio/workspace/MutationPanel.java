@@ -49,7 +49,6 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.MutationAdmission.Activity;
 import org.assemblyengine.studio.workspace.MutationAdmission.Refusal;
 import org.assemblyengine.studio.workspace.MutationAdmission.ReviewInputs;
@@ -389,9 +388,8 @@ final class MutationPanel extends DialogScaffold {
             .full(followUp)
             .full(followNote)
             .full(history.disclosure()));
-    acknowledgement(
-        Ui.column(
-            org.assemblyengine.studio.theme.StudioTheme.px("space-4"), acknowledge, buttonReason));
+    acknowledgement(acknowledge);
+    buttonNote(buttonReason);
   }
 
   private void configureDryRun() {
@@ -964,7 +962,6 @@ final class MutationPanel extends DialogScaffold {
     acknowledge.setEnabled(admission.review() == null);
     say(buttonReason, blocker == null ? "" : blocker);
     buttonReason.setVisible(blocker != null);
-    buttonReason.getParent().setVisible(blocker != null || confirming);
     var button = confirming ? submit : inputs ? review : null;
     if (primaryButton() != button) primary(button);
   }

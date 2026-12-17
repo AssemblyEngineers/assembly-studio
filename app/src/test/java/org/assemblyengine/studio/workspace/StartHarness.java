@@ -200,7 +200,7 @@ final class StartHarness {
   void click(String name) throws Exception {
     onEdt(() -> {
       var button = find(AbstractButton.class, name);
-      assertTrue(button.isEnabled(), name + " is enabled");
+      assertTrue(pressable(button), name + " is enabled");
       button.doClick();
     });
     await("the server file check", () -> !journey.checkingServer());
@@ -212,8 +212,13 @@ final class StartHarness {
     return onEdt(() -> find(AbstractButton.class, "startNext").getText());
   }
 
+  /// Whether the button can be pressed now: enabled, and not blocked for a reason.
   boolean enabled(String name) throws Exception {
-    return onEdt(() -> find(AbstractButton.class, name).isEnabled());
+    return onEdt(() -> pressable(find(AbstractButton.class, name)));
+  }
+
+  static boolean pressable(AbstractButton button) {
+    return button.isEnabled() && !org.assemblyengine.studio.ui.Buttons.isBlocked(button);
   }
 
   String text(String name) throws Exception {

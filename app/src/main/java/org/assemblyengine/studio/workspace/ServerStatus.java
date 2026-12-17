@@ -332,7 +332,7 @@ final class ServerStatus {
             exit == null
                 ? "Start the engine to check designs and update the preview."
                 : exit.status() < 0
-                    ? "Studio could not start the engine."
+                    ? "Studio couldn’t start the engine."
                     : "The engine process exited. Restart it to resume design checks.");
     var details =
         exit == null || exit.status() < 0
