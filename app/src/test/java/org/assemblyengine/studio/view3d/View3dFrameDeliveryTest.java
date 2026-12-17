@@ -96,6 +96,30 @@ class View3dFrameDeliveryTest {
     }
   }
 
+  @Test
+  void closingWhileUpdatingDropsTheHeldFrameAndALateOne() throws Exception {
+    var delivery = openPane();
+    var pane = delivery.pane();
+    var held = frame(pane, false);
+    var late = frame(pane, false);
+    try {
+      delivery.sink().frame(frame(pane, false));
+      SwingUtilities.invokeAndWait(() -> {
+        pane.updating(true);
+      });
+      delivery.sink().frame(held);
+      SwingUtilities.invokeAndWait(pane::close);
+      delivery.sink().frame(late);
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(pane.hasFrame());
+        assertNull(delivery.mailbox().take());
+        assertTrue(delivery.recycled().containsAll(List.of(held, late)));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
   private record Delivery(
       View3dPane pane, FrameMailbox mailbox, RenderThread.Sink sink, List<Frame> recycled) {}
 
