@@ -512,7 +512,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private FindingNavigation createFindingNavigation() {
     var arrival =
-        new FindingArrival(editor, lsp, status, marks, dock, inline, selection, this::actionWindow);
+        new FindingArrival(
+            editor,
+            lsp,
+            status,
+            marks,
+            dock,
+            inline,
+            selection,
+            this::returnToDesign,
+            this::actionWindow);
     return new FindingNavigation(editor, lsp, findings, this::workPlace, arrival);
   }
 
@@ -652,7 +661,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void choosing() {
       rememberedSelection.supersede();
-      if (preview.isPlanShowing()) clearInspectedPlan();
+      returnToDesign();
     }
 
     @Override
@@ -697,7 +706,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             inspector,
             view3d,
             preview,
-            plans.display()::leavePlan,
+            this::returnToDesign,
             status);
     var inPreview =
         new PreviewSelection(
@@ -710,6 +719,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             shapeNavigation,
             () -> dock.focusPane("inspector"),
             source::reveal,
+            this::returnToDesign,
             this);
     return new Selections(source, inPreview, addresses);
   }
@@ -1375,11 +1385,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
+    tools.onDrawingOpened(this::returnToDesign);
     tools.workspaceSelection(selection);
     tools.onSelectElement((element, position) -> {
       var file = Path.of(element.file().orElseThrow());
       editor.open(
           file, Math.toIntExact(position.line() + 1), Math.toIntExact(position.character() + 1));
+      returnToDesign();
       selection.select(element.id(), file, ElementSelection.Origin.PICKED);
     });
     if (localScene != null) {
@@ -2223,7 +2235,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public void revealProposalOverlay(View3dPane.ProposalSlices slices) {
       if (disposed) return;
       dock.showPane("camera");
-      if (preview.isPlanShowing()) clearInspectedPlan();
+      returnToDesign();
       view3d.revealProposalOverlay(slices);
     }
 
@@ -3055,6 +3067,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return findings;
   }
 
+  /// Returns the preview from a saved plan to the design. Every deliberate pick in the design calls
+  /// this first, so the Inspector and the preview never describe two different things.
+  private void returnToDesign() {
+    if (preview.isPlanShowing()) clearInspectedPlan();
+  }
+
   void clearInspectedPlan() {
     plans.display().leavePlan();
   }
@@ -3626,7 +3644,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor
         .editorElementAtAction()
         .ifPresent(element -> {
-          if (preview.isPlanShowing()) clearInspectedPlan();
+          returnToDesign();
           if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
             view3d.setMode(ViewMode.SCENE);
           selection.select(element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED);

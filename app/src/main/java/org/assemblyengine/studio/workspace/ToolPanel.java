@@ -130,6 +130,7 @@ final class ToolPanel {
   private Component focusBeforeDrawing;
 
   private boolean drawingOpen;
+  private Runnable drawingOpened = () -> {};
   private boolean focusReturnPending;
   private Window activationWindow;
   private final WindowFocusListener drawingActivation =
@@ -277,14 +278,7 @@ final class ToolPanel {
   }
 
   private void updateDrawingLifetime() {
-    boolean open = session.tool() != null || session.hostDraft() != null;
-    if (drawingOpen && !open) {
-      moveFocusOffDrawingOrigin();
-      focusReturnPending = true;
-      clearDrawingActivation();
-    }
-    drawingOpen = open;
-    if (focusReturnPending && !open) returnFocus();
+    followDrawingOpen(session.tool() != null || session.hostDraft() != null);
     if (session.tool() == null && !session.canRetry()) moduleToolOwner = null;
     var notice = session.notice();
     if (session.session() != null
@@ -294,6 +288,19 @@ final class ToolPanel {
     if (session.placement() == null || session.busy() || !drawingEditor.matchesStep()) {
       drawingEditor.close();
     }
+  }
+
+  /// Says when a drawing opens, and gives focus back once it has closed.
+  private void followDrawingOpen(boolean open) {
+    if (drawingOpen && !open) {
+      moveFocusOffDrawingOrigin();
+      focusReturnPending = true;
+      clearDrawingActivation();
+    }
+    boolean opened = open && !drawingOpen;
+    drawingOpen = open;
+    if (opened) drawingOpened.run();
+    if (focusReturnPending && !open) returnFocus();
   }
 
   private void updateGestureEditors() {
@@ -839,6 +846,11 @@ final class ToolPanel {
 
   void onStateChanged(Runnable listener) {
     changed = listener;
+  }
+
+  /// Runs once each time a drawing opens, whichever tool or form opened it.
+  void onDrawingOpened(Runnable listener) {
+    drawingOpened = listener;
   }
 
   void externalJobs(BooleanSupplier running, Runnable cancel) {

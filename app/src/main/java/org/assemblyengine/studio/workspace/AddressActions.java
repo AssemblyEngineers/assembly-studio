@@ -23,6 +23,7 @@ final class AddressActions {
   private final ShapeNavigation navigation;
   private final Runnable focusInspector;
   private final Consumer<String> revealSource;
+  private final Runnable leavePlan;
   private final ActionContext actions;
   private Request waiting;
   private boolean closed;
@@ -30,6 +31,7 @@ final class AddressActions {
   /// @param navigation whose pending reveal an action at an address replaces
   /// @param focusInspector brings the Inspector forward, for Go to setting
   /// @param revealSource shows the element's source when its address has no row to go to
+  /// @param leavePlan returns the preview to the design when it shows a plan
   /// @param actions runs the action once its shape is selected, and is the source that selection
   ///   reports, which is none of the panes
   AddressActions(
@@ -39,6 +41,7 @@ final class AddressActions {
       ShapeNavigation navigation,
       Runnable focusInspector,
       Consumer<String> revealSource,
+      Runnable leavePlan,
       ActionContext actions) {
     this.selection = selection;
     this.inspector = inspector;
@@ -46,6 +49,7 @@ final class AddressActions {
     this.navigation = navigation;
     this.focusInspector = focusInspector;
     this.revealSource = revealSource;
+    this.leavePlan = leavePlan;
     this.actions = actions;
     selection.onChange(name -> {
       if (waiting != null && !waiting.address().element().equals(name)) waiting = null;
@@ -57,6 +61,7 @@ final class AddressActions {
     navigation.supersedeReveal();
     var request = new Request(address, id);
     waiting = null;
+    leavePlan.run();
     selection.select(address.element(), null, ElementSelection.Origin.PICKED);
     if (address.part() == null) {
       if (id.equals(DesignMessages.GO_TO_SETTING)) revealSource.accept(address.element());

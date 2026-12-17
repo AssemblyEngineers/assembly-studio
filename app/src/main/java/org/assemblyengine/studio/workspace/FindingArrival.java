@@ -29,11 +29,13 @@ final class FindingArrival {
   private final DockHost dock;
   private final InlineFindings inline;
   private final ElementSelection selection;
+  private final Runnable leavePlan;
   private final Supplier<Window> window;
 
   /// Each part is one thing a jump updates, so the list is as long as what a jump changes.
   ///
   /// @param marks the preview's finding marks, told which finding's source was opened
+  /// @param leavePlan returns the preview to the design when it shows a plan
   /// @param window the window that holds the editor, or null while it is not in one
   FindingArrival(
       EditorPanel editor,
@@ -43,6 +45,7 @@ final class FindingArrival {
       DockHost dock,
       InlineFindings inline,
       ElementSelection selection,
+      Runnable leavePlan,
       Supplier<Window> window) {
     this.editor = editor;
     this.lsp = lsp;
@@ -51,6 +54,7 @@ final class FindingArrival {
     this.dock = dock;
     this.inline = inline;
     this.selection = selection;
+    this.leavePlan = leavePlan;
     this.window = window;
   }
 
@@ -82,9 +86,10 @@ final class FindingArrival {
     // Opening a finding is a pick, so a held Inspector moves to the element it is in.
     editor
         .editorElementAtAction()
-        .ifPresent(element ->
-            selection.select(
-                element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED));
+        .ifPresent(element -> {
+          leavePlan.run();
+          selection.select(element.name(), Path.of(element.path()), ElementSelection.Origin.PICKED);
+        });
     if (holder != null && !holder.isFocused()) {
       // A source link in a floating pane must return keyboard focus across windows.
       holder.toFront();

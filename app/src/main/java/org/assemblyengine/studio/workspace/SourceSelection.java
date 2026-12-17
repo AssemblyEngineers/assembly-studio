@@ -37,7 +37,7 @@ final class SourceSelection {
   /// @param tree finds the declaration under the caret when the engine names no element there
   /// @param preview whether the preview shows a plan, in which case the caret and the preview
   ///   select nothing
-  /// @param leavePlan returns the preview from a plan to the design
+  /// @param leavePlan returns the preview to the design when it shows a plan
   /// @param status says when an element cannot be found in its design file
   SourceSelection(
       EditorPanel editor,
@@ -99,7 +99,7 @@ final class SourceSelection {
       return;
     }
     remembered.supersede();
-    if (preview.isPlanShowing()) leavePlan.run();
+    leavePlan.run();
     // This choice owns the source read, so publish it before the editor captures its origin.
     selection.select(element.name(), location.file(), ElementSelection.Origin.PICKED);
     editor.reveal(element, location);
@@ -109,7 +109,7 @@ final class SourceSelection {
   void pickInTree(SiteTree.Declaration declaration) {
     remembered.supersede();
     editor.open(declaration.file(), declaration.first() + 1, 1);
-    if (preview.isPlanShowing()) leavePlan.run();
+    leavePlan.run();
     selection.select(declaration.name(), declaration.file(), ElementSelection.Origin.PICKED);
     inspector.showElementTab();
   }
