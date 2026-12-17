@@ -262,7 +262,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// @param evenInside whether to bring an element closer even if it fits in the current frame
   private void frameSelection(SliceSource.Extent box, boolean evenInside) {
     var framing = sceneProjection().frameClipped(box, StudioTheme.px("space-8"), evenInside);
-    if (framing != null) moveTo(framing);
+    if (framing != null) goToPlace(framing);
   }
 
   /// Frames a finding with the same surrounding context as a selected shape.
@@ -274,7 +274,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var fitted =
         new SceneProjection(pose.camera(), w, h, area)
             .frameCentered(ViewSelection.withContext(bounds), StudioTheme.px("space-8"));
-    if (fitted != null) moveTo(fitted);
+    if (fitted != null) goToPlace(fitted);
   }
 
   private SceneProjection sceneProjection() {
@@ -1314,7 +1314,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void frameReview(double[] low, double[] high) {
     var pair = comparison;
     if (pair != null) pair.frame(low, high);
-    else moveTo(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
+    else goToPlace(Camera.framing(low, high, pose.camera().yaw(), pose.camera().pitch()));
   }
 
   public boolean comparisonDrawn() {
@@ -1564,10 +1564,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     framing.offerHome(suggestion, ground, authored, framingView());
   }
 
-  /// Moves the camera to `next` as a move by the user, as Go to coordinates does.
+  /// Sets the camera by code, not by a choice of place: an opening or whole-design fit, a restore,
+  /// an extension's camera. The camera is the builder's from now on, but Top and Side do not open
+  /// on it. A move whose purpose is a particular place goes through [#goToPlace].
   public void moveTo(Camera next) {
     framing.builderMoved();
     place(next, null);
+  }
+
+  /// Moves the camera because the builder asked to see a particular place: Show in view, going to a
+  /// finding or a changed element. Top and Side open on this place at their next switch.
+  public void goToPlace(Camera next) {
+    navigated = true;
+    moveTo(next);
   }
 
   private void setCamera(Camera next) {
@@ -2051,6 +2060,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (mode == ViewMode.SCENE && getWidth() > 0) framing.leftMeasurableScene();
     var from = mode;
     mode = next;
+    if (next != ViewMode.PLAN && next != ViewMode.ELEVATION) slices.cancelPendingPlace();
     pointer.modeChanged(next);
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
     boolean focusInView =
@@ -2085,14 +2095,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void carryPlaceIntoSlice(ViewMode from) {
     boolean carry = navigated && from == ViewMode.SCENE && !slices.isPlanShowing();
     navigated = false;
-    if (!carry) return;
-    layoutSlices();
-    slices.showPlace(PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
-  }
-
-  private void layoutSlices() {
-    center.doLayout();
-    slices.doLayout();
+    if (carry)
+      slices.showPlaceWhenSized(
+          PlaceHandoff.Place.at(pose.camera()), PlaceHandoff.halfExtent(pose.camera()));
   }
 
   // The schematic view switches between Top and Side on its own key.

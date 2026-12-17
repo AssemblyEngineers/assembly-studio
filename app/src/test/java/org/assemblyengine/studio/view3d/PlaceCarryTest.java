@@ -187,4 +187,48 @@ class PlaceCarryTest {
       onEdt(pane::close);
     }
   }
+
+  @Test
+  void goingToAPlaceIsAChoiceOfPlaceAndAFitIsNot() throws Exception {
+    var pane = pane();
+    try {
+      onEdt(() -> {
+        pane.goToPlace(new Camera(150, 80.5, 40, 0, Math.toRadians(40), 50));
+        pane.setMode(ViewMode.PLAN);
+        layoutAll(pane);
+        assertEquals(80, pane.slicePane().view().layerY(), "Show in view style move carries");
+        pane.setMode(ViewMode.SCENE);
+        pane.moveTo(new Camera(150, 70.5, 40, 0, Math.toRadians(40), 50));
+        pane.setMode(ViewMode.PLAN);
+        layoutAll(pane);
+        assertEquals(80, pane.slicePane().view().layerY(), "an automatic move does not");
+      });
+    } finally {
+      onEdt(pane::close);
+    }
+  }
+
+  @Test
+  void aSliceThatWasNeverLaidOutWaitsForItsSizeInsteadOfFittingAtZero() throws Exception {
+    var holder = new View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      holder[0] = new View3dPane(new TestScene(), text -> {});
+      holder[0].useSlices(new Slab());
+      holder[0].goToPlace(new Camera(150, 72.5, 40, 0, Math.toRadians(40), 50));
+      holder[0].setMode(ViewMode.PLAN);
+    });
+    try {
+      onEdt(() -> {
+        holder[0].setSize(900, 600);
+        layoutAll(holder[0]);
+        var view = holder[0].slicePane().view();
+        assertEquals(72, view.layerY());
+        var bounds = view.drawingBounds();
+        var middle = view.placementCell(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        assertTrue(Math.abs(middle.x() - 150) <= 3, "x was " + middle.x());
+      });
+    } finally {
+      onEdt(holder[0]::close);
+    }
+  }
 }

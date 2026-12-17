@@ -789,6 +789,40 @@ final class SlicePane extends StudioPanel {
     else refresh(true);
   }
 
+  /// Shows `place` once the view has a size to fit it in. A view that was never laid out would fit
+  /// at zero, so the place waits for its first real size and is dropped if the builder leaves.
+  void showPlaceWhenSized(PlaceHandoff.Place place, int half) {
+    pendingPlace = new PendingPlace(place, half);
+    arrivePlace();
+  }
+
+  /// Layout is the moment a view first has a size, and it runs on the event thread before paint.
+  @Override
+  public void doLayout() {
+    super.doLayout();
+    arrivePlace();
+  }
+
+  void cancelPendingPlace() {
+    pendingPlace = null;
+  }
+
+  private boolean sized() {
+    var drawing = view.drawingBounds();
+    return drawing.width > 0 && drawing.height > 0;
+  }
+
+  private void arrivePlace() {
+    var pending = pendingPlace;
+    if (pending == null || !sized()) return;
+    pendingPlace = null;
+    showPlace(pending.place(), pending.half());
+  }
+
+  private record PendingPlace(PlaceHandoff.Place place, int half) {}
+
+  private PendingPlace pendingPlace;
+
   /// Shows `place` at its cut with `half` blocks on each side, as a switch from 3D asks.
   void showPlace(PlaceHandoff.Place place, int half) {
     if (planShowing) return;

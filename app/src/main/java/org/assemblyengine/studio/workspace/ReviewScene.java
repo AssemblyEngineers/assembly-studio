@@ -249,7 +249,7 @@ final class ReviewScene {
     }
     if (!any) return false;
     var base = pane.camera();
-    pane.moveTo(
+    pane.goToPlace(
         new Camera(
             (minX + maxX) / 2.0,
             (minY + maxY) / 2.0,
