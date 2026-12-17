@@ -767,7 +767,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of saved plans and receipts. Only the window holds them together.
   private record Plans(
-      PlanConfirmations confirmations, PlanStanding standing, SavedPlanDisplay display) {}
+      PlanConfirmations confirmations,
+      PlanStanding standing,
+      SavedPlanDisplay display,
+      SavedFileRefresh savedFiles) {}
 
   private Plans createPlans() {
     var detail = new SavedArtifactSelection();
@@ -813,7 +816,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             receiptSummary,
             problems,
             new PlanDetailUpdates());
-    return new Plans(confirmations, standing, display);
+    var savedFiles =
+        new SavedFileRefresh(
+            site,
+            artifactReads,
+            savedArtifacts,
+            confirmations,
+            memory,
+            inputs,
+            files,
+            problems,
+            new SavedFileUpdates());
+    return new Plans(confirmations, standing, display, savedFiles);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -1333,7 +1347,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
     files.watch(
         proposals::designFileChanged,
-        this::invalidatePlanInputs,
+        paths -> plans.savedFiles().invalidate(paths),
         this::siteFilesChanged,
         this::artifactWatchFailed);
     refreshArtifacts();
@@ -1852,7 +1866,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     if (disposed) return;
-    followUsedSnapshot();
+    plans.savedFiles().followUsedSnapshot();
     selectionReveal.selectionChanged();
     // Notes on a renamed or removed element are labelled as soon as the design says so.
     annotations.elementsChanged();
@@ -1917,6 +1931,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     public void receiptShown() {
       notifyCommandAvailability();
       stateChanged.run();
+    }
+  }
+
+  /// What the window updates as the saved-file catalog changes.
+  private final class SavedFileUpdates implements SavedFileRefresh.Updates {
+    @Override
+    public void reading() {
+      if (extensions != null && lsp instanceof LanguageServerSession session)
+        session.designChanged();
+    }
+
+    @Override
+    public void published(
+        SiteArtifactReads.Catalog state, SavedArtifactCatalog.Published published) {
+      catalogPublished(state, published);
+    }
+
+    @Override
+    public void availabilityChanged() {
+      refreshCommandAvailability();
+    }
+
+    @Override
+    public void tickRead() {
+      messages.refresh();
+      refreshCommandAvailability();
+    }
+
+    @Override
+    public void stateChanged() {
+      WorkspaceView.this.stateChanged.run();
     }
   }
 
@@ -2824,7 +2869,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     var paths = change.paths();
     // A read in flight may have discovered a manifest the published catalog has not seen.
-    if (invalidatePlanInputs(paths.isEmpty() ? null : paths) || artifactReads.scanning())
+    if (plans.savedFiles().invalidate(paths.isEmpty() ? null : paths) || artifactReads.scanning())
       refreshArtifacts();
     var form = commandForms.mutation();
     if (form == null) return;
@@ -2835,70 +2880,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private boolean invalidatePlanInputs(List<Path> paths) {
-    if (disposed) return false;
-    var affected = savedArtifacts.affectedDesigns(site.root(), paths);
-    if (affected.isEmpty()) return false;
-    artifactReads.cancelCatalog();
-    if (savedArtifacts.checkingDesign(affected)) refreshCommandAvailability();
-    return true;
-  }
-
   /// Stands in for opening Apply, which needs a window.
   void mutationFormForTest(MutationPanel form) {
     commandForms.mutationForTest(form);
   }
 
   void refreshArtifacts() {
-    if (!SwingUtilities.isEventDispatchThread()) {
-      SwingUtilities.invokeLater(this::refreshArtifacts);
-      return;
-    }
-    if (disposed) return;
-    if (extensions != null && lsp instanceof LanguageServerSession session) session.designChanged();
-    artifactReads.refresh(
-        plans.confirmations().active(),
-        memory == null ? SiteState.empty() : memory.state(),
-        inputs.used().snapshot(),
-        files.discovery(),
-        state -> {
-          publishArtifacts(state);
-          stateChanged.run();
-        },
-        failure -> {
-          savedArtifacts.readFailed();
-          refreshCommandAvailability();
-          showWorkspaceProblem(
-              "refresh-artifacts",
-              "Refresh saved site files",
-              "Studio couldn’t update this site’s saved files and available commands.",
-              failure,
-              this::refreshArtifacts);
-          stateChanged.run();
-        });
+    plans.savedFiles().refresh();
   }
 
-  private void publishArtifacts(SiteArtifactReads.Catalog state) {
-    var published =
-        savedArtifacts.publish(state, configuredServer(), plans.confirmations().active());
-    if (published == null) {
-      refreshArtifacts();
-      return;
-    }
-    artifactReads.clearSnapshotTick();
+  /// Every pane that shows the saved files follows a published catalog, in this order.
+  private void catalogPublished(
+      SiteArtifactReads.Catalog state, SavedArtifactCatalog.Published published) {
     planPane.refreshPlanRows();
-    if (memory != null) {
-      var keep = state.remember();
-      if (!keep.equals(memory.state().dates())) memory.update(saved -> saved.withDates(keep));
-    }
+    plans.savedFiles().rememberDates(state);
     if (published.expiredResult() != null) status.clearResult(published.expiredResult());
-    status.clearProblem("refresh-artifacts");
+    status.clearProblem(SavedFileRefresh.PROBLEM);
     var bounds = state.bounds().map(b -> new Span(b.min(), b.max())).orElse(null);
     tools.layer().siteBounds(bounds);
     view3d.siteBounds(bounds);
     inspector.setSiteBounds(bounds);
     updateToolbarSnapshot();
-    followUsedSnapshot();
+    plans.savedFiles().followUsedSnapshot();
     // The Inspector says what the site's snapshot can, which a new receipt changes.
     if (messages != null) messages.refresh();
     refreshArtifactViews(state);
@@ -2940,23 +2943,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String configuredServer() {
     return memory == null ? null : memory.state().server();
-  }
-
-  /// Reads the tick of a world snapshot the engine has come to use, so the Inspector can tell
-  /// whether a run came after it. Only that file is read: the site's other files have not changed.
-  private void followUsedSnapshot() {
-    if (site.isDemo()) return;
-    artifactReads.snapshotTick(
-        savedArtifacts.unreadSnapshot(inputs.used().snapshot()),
-        (selector, facts) -> {
-          if (disposed) return;
-          if (selector.equals(inputs.used().snapshot())) {
-            savedArtifacts.recordTick(selector, facts);
-            messages.refresh();
-            refreshCommandAvailability();
-            stateChanged.run();
-          } else followUsedSnapshot();
-        });
   }
 
   private Supplier<PlanHistory.World> siteSnapshotWorldForTest;
@@ -4884,6 +4870,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(findingNavigation, () -> findingNavigation.close()),
             extensionManagement::close,
             built(plans, () -> plans.display().close()),
+            built(plans, () -> plans.savedFiles().close()),
             built(operationVerification, () -> operationVerification.close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
