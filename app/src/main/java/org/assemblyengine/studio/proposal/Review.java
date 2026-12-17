@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.proposal;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -233,6 +235,11 @@ public record Review(
           after == null
               ? "deleted"
               : Proposal.digest(after.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    /// Whether the site still holds the bytes this row showed. A removed file must still be absent.
+    public boolean savedIn(Path site) throws IOException {
+      return Proposal.savedDigest(site.resolve(path)).equals(digest);
     }
   }
 

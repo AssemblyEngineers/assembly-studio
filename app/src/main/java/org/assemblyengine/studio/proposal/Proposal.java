@@ -912,8 +912,7 @@ public final class Proposal {
       throw new StaleReview("Review the extension store with the whole checkpoint.");
     if (live.stream()
             .noneMatch(change -> change.path().equals(file.path()) && change.kind() == file.kind())
-        || !reviewedDigest(site.resolve(file.path())).equals(file.digest()))
-      throw keepChanged(file);
+        || !savedDigest(site.resolve(file.path())).equals(file.digest())) throw keepChanged(file);
     // Invalidation is a separate refresh write. Both directions commit exactly one ledger entry.
     return live;
   }
@@ -973,15 +972,15 @@ public final class Proposal {
     // An external editor can change either the bytes we copied or the bytes still on disk.
     // Both must agree with what the reviewer saw before the restore can run.
     for (var file : expected) {
-      String actual = reviewedDigest(site.resolve(file.path()));
-      String archived = reviewedDigest(savedFiles.resolve(file.path()));
+      String actual = savedDigest(site.resolve(file.path()));
+      String archived = savedDigest(savedFiles.resolve(file.path()));
       if (!actual.equals(file.digest()) || !archived.equals(file.digest()))
         throw new IOException("The file changed before restore: " + file.path());
     }
     return saved;
   }
 
-  private static String reviewedDigest(Path path) throws IOException {
+  static String savedDigest(Path path) throws IOException {
     return Files.notExists(path) ? "deleted" : digest(Files.readAllBytes(path));
   }
 

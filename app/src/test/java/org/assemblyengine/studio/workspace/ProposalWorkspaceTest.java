@@ -432,7 +432,7 @@ class ProposalWorkspaceTest {
     assertEquals(kept, read("gate.ae"));
     assertEquals(kept + (reopenTab ? "" : later), ui(editor::currentText));
     assertEquals(
-        "The editor version of gate.ae changed. Review the file again.",
+        "gate.ae changed in the editor after you decided. Nothing was kept. Review the file again.",
         ui(() -> view.statusBar().message()));
   }
 
@@ -1467,7 +1467,12 @@ class ProposalWorkspaceTest {
     if (!file.equals("gate.ae")) assertEquals(proposed, read("gate.ae"));
     assertTrue(ui(controller::isOpen));
     assertTrue(ui(() -> controller.proposal().decidedFiles().isEmpty()));
-    assertTrue(statusText().contains("Studio couldn’t restore these files."), statusText());
+    // A file the comparison showed is named. A file outside it widens the scope the store refuses.
+    var told =
+        file.equals("gate.ae")
+            ? "gate.ae changed on disk after Review showed it. Nothing was undone."
+            : "Studio couldn’t restore these files.";
+    assertTrue(statusText().contains(told), statusText());
   }
 
   @Test
@@ -1510,7 +1515,7 @@ class ProposalWorkspaceTest {
       answer.complete(true);
     }
 
-    until(() -> statusText().contains("Studio couldn’t restore these files."));
+    until(() -> statusText().contains("Review changed after you decided. Nothing was undone."));
     assertEquals(later, read("gate.ae"));
     assertTrue(ui(controller::isOpen));
     assertTrue(ui(() -> view.editorPanel().comparing()));
