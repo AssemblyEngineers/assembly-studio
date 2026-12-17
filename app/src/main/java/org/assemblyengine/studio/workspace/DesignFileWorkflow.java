@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -19,25 +21,60 @@ final class DesignFileWorkflow {
   private static final Pattern BLOCK_HEAD =
       Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
 
-  private final WorkspaceView workspace;
+  /// What the window answers and follows for design files, since the agent and the readers of the
+  /// site's files are its to coordinate.
+  interface Coordination {
+    /// Whether the agent is writing the site, so a new file would count as its change.
+    boolean agentWriting();
+
+    /// Studio wrote the site's files, which every reader of them hears at once.
+    void written(SiteDiskChange change);
+
+    /// A moved block's element is in another file, which the preview may already show.
+    void elementMoved();
+  }
+
   private final DemoSite site;
+  private final EditorPanel editor;
   private final SiteTree tree;
   private final ElementDiscovery elements;
-  private final EditorPanel editor;
-  private final LanguageServer lsp;
+  private final ProposalController proposals;
+  private final SavedFileRefresh savedFiles;
   private final StatusBar status;
+  private final Component parent;
+  private final BiFunction<Long, Long, Integer> surface;
+  private final Coordination coordination;
+  private final LanguageServer lsp;
   private DialogScaffold open;
   private boolean closed;
 
+  /// @param elements where a moved block's element is noted as new in its file
+  /// @param proposals the review, which a new file must not join while it is open
+  /// @param savedFiles reads the site's saved files again once a file is listed
+  /// @param parent what the prompts open over
+  /// @param surface the world's surface height at a column, which an example design is placed on
   DesignFileWorkflow(
-      WorkspaceView workspace, DemoSite site, SiteTree tree, ElementDiscovery elements) {
-    this.workspace = workspace;
+      DemoSite site,
+      EditorPanel editor,
+      SiteTree tree,
+      ElementDiscovery elements,
+      ProposalController proposals,
+      SavedFileRefresh savedFiles,
+      StatusBar status,
+      Component parent,
+      BiFunction<Long, Long, Integer> surface,
+      Coordination coordination) {
     this.site = site;
+    this.editor = editor;
     this.tree = tree;
     this.elements = elements;
-    editor = workspace.editorPanel();
+    this.proposals = proposals;
+    this.savedFiles = savedFiles;
+    this.status = status;
+    this.parent = parent;
+    this.surface = surface;
+    this.coordination = coordination;
     lsp = site.lsp();
-    status = workspace.statusBar();
   }
 
   String creationUnavailableReason() {
@@ -49,11 +86,9 @@ final class DesignFileWorkflow {
 
   private String creationContextUnavailableReason() {
     // A file that appears during a turn or an open review would be counted as the agent's change.
-    if (workspace.agentWriting())
+    if (coordination.agentWriting())
       return "Wait for the agent to finish before creating a design file.";
-    var proposals = workspace.proposals();
-    if (proposals != null && proposals.isOpen())
-      return "Finish the open review before creating a design file.";
+    if (proposals.isOpen()) return "Finish the open review before creating a design file.";
     return null;
   }
 
@@ -80,7 +115,7 @@ final class DesignFileWorkflow {
             site.root(),
             this::creationUnavailableReason,
             editor::siteIo,
-            bounds -> ExampleDesign.text(bounds, workspace.view3dPane()::surface),
+            bounds -> ExampleDesign.text(bounds, surface),
             this::created,
             this::leftOnDisk));
   }
@@ -162,13 +197,13 @@ final class DesignFileWorkflow {
       status.message(partial.message());
     done.accept(outcome);
     editor.open(file);
-    if (destination.createsFile()) workspace.refreshArtifacts();
+    if (destination.createsFile()) savedFiles.refresh();
   }
 
   private void noteMovedElement(String name, Path file) {
     elements.moved(name, file);
     // The engine may have reported the destination already while keeping its last good check.
-    workspace.noteNewElements();
+    coordination.elementMoved();
   }
 
   /// The engine may not report an element for the rejected block, so read its declaration.
@@ -186,17 +221,17 @@ final class DesignFileWorkflow {
     if (closed) return;
     list(file);
     editor.open(file);
-    workspace.refreshArtifacts();
+    savedFiles.refresh();
   }
 
   private void leftOnDisk(Path file) {
     if (closed) return;
     list(file);
-    workspace.refreshArtifacts();
+    savedFiles.refresh();
   }
 
   private void list(Path file) {
-    workspace.reviewedSiteChanged(new SiteDiskChange.Written(List.of(file)));
+    coordination.written(new SiteDiskChange.Written(List.of(file)));
     // List before opening the tab, even if a previously started scan missed the new file.
     site.addDesignFile(file);
     tree.refresh();
@@ -267,7 +302,7 @@ final class DesignFileWorkflow {
             blocked,
             io,
             mover);
-    show(dialog, prompt -> prompt.showModal(workspace, "Move block"));
+    show(dialog, prompt -> prompt.showModal(parent, "Move block"));
   }
 
   void askForName(
@@ -284,7 +319,7 @@ final class DesignFileWorkflow {
     show(
         dialog,
         creationDisplay == null
-            ? prompt -> prompt.showModal(workspace, "New design file")
+            ? prompt -> prompt.showModal(parent, "New design file")
             : creationDisplay);
   }
 

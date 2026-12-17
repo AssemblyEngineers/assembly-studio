@@ -447,7 +447,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       configureEditorActions();
       engineStage = new EngineState(site, lsp, startup, this.engines, this::localScene);
       tree = createSiteTree(mode());
-      designFileWorkflow = new DesignFileWorkflow(this, site, tree, elementDiscovery);
       findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
       preview = new PreviewData(lsp, site.isDemo());
       var worldScene = new SwitchingScene(null);
@@ -473,6 +472,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       selectionReveal = connectInspectorMessagesAndSelection();
       proposals = createReview();
       agent = createAgent(mode());
+      designFileWorkflow = createDesignFiles();
       dock = createDock();
       findingNavigation = createFindingNavigation();
       findingFixes = createFindingFixes();
@@ -781,6 +781,44 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void openResult(LocalCommandRuns.Entry run) {
       commandResultAction(run);
+    }
+  }
+
+  /// Built after the review and the agent, whose work a new file must not join.
+  private DesignFileWorkflow createDesignFiles() {
+    var workflow =
+        new DesignFileWorkflow(
+            site,
+            editor,
+            tree,
+            elementDiscovery,
+            proposals,
+            plans.savedFiles(),
+            status,
+            this,
+            view3d::surface,
+            new DesignFileCoordination());
+    if (!site.isDemo())
+      messages.onNewDesignFile(
+          workflow::moveToNew, file -> site.designFiles().contains(file), workflow::moveToExisting);
+    return workflow;
+  }
+
+  /// What the window answers and follows for the design file workflow.
+  private final class DesignFileCoordination implements DesignFileWorkflow.Coordination {
+    @Override
+    public boolean agentWriting() {
+      return WorkspaceView.this.agentWriting();
+    }
+
+    @Override
+    public void written(SiteDiskChange change) {
+      reviewedSiteChanged(change);
+    }
+
+    @Override
+    public void elementMoved() {
+      noteNewElements();
     }
   }
 
@@ -1349,11 +1387,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 ? canFetchForTest.getAsBoolean()
                 : unavailableReason("server.fetch-world") == null,
         () -> run("server.fetch-world"));
-    if (!site.isDemo())
-      messages.onNewDesignFile(
-          designFileWorkflow::moveToNew,
-          file -> site.designFiles().contains(file),
-          designFileWorkflow::moveToExisting);
     inspector.onMemberWritten(this::memberWritten);
     inspector.onHeldSubjectChanged(() -> {
       clearHeldSubject();
