@@ -280,12 +280,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
   private final WorkspaceLayout workspaceLayout;
-  private JDialog standalonePlanDialog;
   private PlanComparisonBrowser comparison;
-  private JDialog formatCheckDialog;
-  private JDialog formatRewriteDialog;
-  private JDialog serversDialog;
-  private JDialog recoveryDialog;
+  // Closed in this order with the site, each with what runs in it.
+  private final CommandWindows commandWindows = new CommandWindows();
+  private final CommandWindows.Slot<JDialog> recoveryDialog =
+      commandWindows.dialog(dialog -> ((RecoveryPanel) dialog.getContentPane()).close());
+  private final CommandWindows.Slot<JDialog> serversDialog =
+      commandWindows.dialog(dialog -> ((ServerConfigurationPanel) dialog.getContentPane()).close());
+  private final CommandWindows.Slot<JDialog> formatCheckDialog =
+      commandWindows.dialog(dialog -> ((FormatCheckPanel) dialog.getContentPane()).close());
+  private final CommandWindows.Slot<JDialog> formatRewriteDialog =
+      commandWindows.dialog(dialog -> ((FormatRewritePanel) dialog.getContentPane()).close());
+  private final CommandWindows.Slot<JDialog> standalonePlanDialog =
+      commandWindows.dialog(dialog -> ((PlanBrowser) dialog.getContentPane()).close());
   private JDialog elementDialog;
 
   public WorkspaceView(DemoSite site) {
@@ -4146,12 +4153,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void choosePlan() {
-    if (standalonePlanDialog != null && standalonePlanDialog.isDisplayable()) {
-      standalonePlanDialog.toFront();
-      return;
-    }
-    standalonePlanDialog = PlanBrowser.chooseDirectory(this);
-    if (standalonePlanDialog != null) ArtifactBrowser.attachActions(standalonePlanDialog, this);
+    standalonePlanDialog.show(
+        () -> PlanBrowser.chooseDirectory(this),
+        dialog -> ArtifactBrowser.attachActions(dialog, this));
   }
 
   private void showRecentSites() {
@@ -4210,22 +4214,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void checkFormatting() {
-    if (formatCheckDialog != null && formatCheckDialog.isDisplayable()) {
-      formatCheckDialog.toFront();
-      return;
-    }
-    formatCheckDialog = FormatCheckPanel.show(this, site.root(), localCommandRuns, engines);
-    LocalCommandPanel.attachActions(formatCheckDialog, this);
+    formatCheckDialog.show(
+        () -> FormatCheckPanel.show(this, site.root(), localCommandRuns, engines),
+        dialog -> LocalCommandPanel.attachActions(dialog, this));
   }
 
   private void rewriteFormatting() {
-    if (formatRewriteDialog != null && formatRewriteDialog.isDisplayable()) {
-      formatRewriteDialog.toFront();
-      return;
-    }
-    formatRewriteDialog =
-        FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines);
-    LocalCommandPanel.attachActions(formatRewriteDialog, this);
+    formatRewriteDialog.show(
+        () -> FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines),
+        dialog -> LocalCommandPanel.attachActions(dialog, this));
   }
 
   private void bindNavigation() {
@@ -4715,22 +4712,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind(
         id,
         () -> {
-          openServers();
-          ServerConfigurationPanel.of(serversDialog).edit(mode);
+          var servers = openServers();
+          if (servers != null) ServerConfigurationPanel.of(servers).edit(mode);
         },
         () -> site.isDemo() ? "Changing servers.json requires a local site." : null);
   }
 
-  private void openServers() {
-    if (serversDialog != null && serversDialog.isDisplayable()) serversDialog.toFront();
-    else
-      serversDialog =
-          ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer);
+  private JDialog openServers() {
+    return serversDialog.show(
+        () -> ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer),
+        dialog -> {});
   }
 
   private void openRecovery() {
-    if (recoveryDialog != null && recoveryDialog.isDisplayable()) recoveryDialog.toFront();
-    else recoveryDialog = RecoveryPanel.show(this, site.root(), mutationRuns);
+    recoveryDialog.show(() -> RecoveryPanel.show(this, site.root(), mutationRuns), dialog -> {});
   }
 
   private String worldChangeReason(MutationReview.Mode mode) {
@@ -4848,8 +4843,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             : "servers.add-server";
     if (unavailableReason(action) != null) return;
     run("server.servers");
-    if (serversDialog == null) return;
-    ServerConfigurationPanel.of(serversDialog)
+    var servers = serversDialog.window();
+    if (servers == null) return;
+    ServerConfigurationPanel.of(servers)
         .recover(request, site.root(), preferences == null ? null : preferences.directory());
   }
 
@@ -5234,26 +5230,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void closeCommandDialogs() {
     if (commandForms != null) commandForms.close();
-    if (recoveryDialog != null) {
-      ((RecoveryPanel) recoveryDialog.getContentPane()).close();
-      recoveryDialog.dispose();
-    }
-    if (serversDialog != null) {
-      ((ServerConfigurationPanel) serversDialog.getContentPane()).close();
-      serversDialog.dispose();
-    }
-    if (formatCheckDialog != null) {
-      ((FormatCheckPanel) formatCheckDialog.getContentPane()).close();
-      formatCheckDialog.dispose();
-    }
-    if (formatRewriteDialog != null) {
-      ((FormatRewritePanel) formatRewriteDialog.getContentPane()).close();
-      formatRewriteDialog.dispose();
-    }
-    if (standalonePlanDialog != null) {
-      ((PlanBrowser) standalonePlanDialog.getContentPane()).close();
-      standalonePlanDialog.dispose();
-    }
+    commandWindows.close();
     if (comparison != null) {
       comparison.close();
       if (comparison.dialog() != null) comparison.dialog().dispose();
