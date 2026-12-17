@@ -26,11 +26,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -78,6 +80,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanStagingWorkspaceTest {
+  /// Each window's answers to what it asks, kept until the window is gone.
+  private static final Map<WorkspaceView, StandIns> STAND_INS =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static StandIns standIns(WorkspaceView view) {
+    return STAND_INS.get(view);
+  }
+
   private enum RepeatHandoff {
     SAVE,
     DEFAULTS,
@@ -522,7 +532,7 @@ class PlanStagingWorkspaceTest {
       var selectionEvents = new AtomicInteger();
       var visibleDataEvents = new AtomicInteger();
       SwingUtilities.invokeAndWait(() -> {
-        view.catalogDeliveryForTest(delivery::add);
+        standIns(view).catalog.set(delivery::add);
         planRows(view).addListSelectionListener(event -> selectionEvents.incrementAndGet());
         planRows(view)
             .getAccessibleContext()
@@ -584,7 +594,7 @@ class PlanStagingWorkspaceTest {
       var date = FileTime.from(Instant.now().plusSeconds(120));
       Files.setLastModifiedTime(manifest, date);
       var delivery = new LinkedBlockingQueue<Runnable>();
-      SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(delivery::add));
+      SwingUtilities.invokeAndWait(() -> standIns(view).catalog.set(delivery::add));
       rescan(view, delivery);
       openPlanRow(view, previous);
       openPlanRow(view, preferred);
@@ -651,7 +661,7 @@ class PlanStagingWorkspaceTest {
     assertEquals(original.version(), onEdt(() -> displayedVersion(view, id)));
     var details = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
-      view.detailDeliveryForTest(details::add);
+      standIns(view).detail.set(details::add);
       view.selectStoredPlan(id);
       assertTrue(view.toolbarCommands().contains(CommandFlow.APPLY));
       assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
@@ -1307,22 +1317,21 @@ class PlanStagingWorkspaceTest {
     WorkspaceView open(Theme theme, Supplier<List<LanguageServer.Diagnostic>> findings)
         throws Exception {
       var model = localModel(root, snapshot, registry, findings);
+      var standIns = new StandIns();
       var view =
           onEdt(() -> {
             StudioTheme.install(theme);
             var mutations = new MutationRuns();
-            return new WorkspaceView(
-                model,
-                path -> {},
-                changed -> {},
-                null,
-                preferences,
-                mutations,
-                new LocalCommandRuns(mutations.ownership()),
-                new SessionOperations(),
-                LanguageStartup::forWorkspace,
-                WorkspaceEngine.fixed(new Engine(root.resolve("ae"))));
+            return WorkspaceView.of(model)
+                .changeTheme(changed -> {})
+                .preferences(preferences)
+                .mutationRuns(mutations)
+                .engine(WorkspaceEngine.fixed(new Engine(root.resolve("ae"))))
+                .prompts(standIns.prompts())
+                .deliveries(standIns.deliveries())
+                .build();
           });
+      STAND_INS.put(view, standIns);
       awaitLoaded(view);
       SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
       return view;

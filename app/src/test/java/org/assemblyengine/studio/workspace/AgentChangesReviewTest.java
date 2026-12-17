@@ -140,7 +140,11 @@ class AgentChangesReviewTest {
   private void openWindow(Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view = new WorkspaceView(DemoSite.openLocal(site), path -> {}, next -> {}, null, preferences);
+      view =
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(next -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.proposals().confirmationForTest((plan, unsaved) -> true);

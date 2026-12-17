@@ -171,17 +171,11 @@ final class EngineSurfaceScreenshotTest {
       var root = DemoSite.openLocal(site);
       var runs = new org.assemblyengine.studio.cli.MutationRuns();
       view[0] =
-          new WorkspaceView(
-              root,
-              ignored -> {},
-              ignored -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(root)
+              .changeTheme(ignored -> {})
+              .mutationRuns(runs)
+              .engine(WorkspaceEngine.none())
+              .build();
     });
     try {
       WorkspaceTestSupport.awaitLoaded(view[0]);

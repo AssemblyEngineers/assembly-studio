@@ -308,7 +308,7 @@ class SlowEngineWorkspaceTest {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(model, path -> {}, selection -> {}, null, prefs);
+          return WorkspaceView.of(model).changeTheme(selection -> {}).preferences(prefs).build();
         });
     return new Workspace(view, (LanguageServerSession) model.lsp(), site);
   }

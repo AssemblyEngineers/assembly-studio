@@ -36,17 +36,11 @@ class WorkspaceEngineAvailabilityTest {
       var engines = WorkspaceEngine.none();
       var runs = new MutationRuns();
       var view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines);
+          WorkspaceView.of(site)
+              .changeTheme(theme -> {})
+              .mutationRuns(runs)
+              .engine(engines)
+              .build();
       try {
         var toolbar = new WorkspaceToolbar("Site", WorkspaceToolbar.Mode.LOCAL, view);
         var apply = button(toolbar, "workspaceApply");

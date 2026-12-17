@@ -92,7 +92,7 @@ final class PlanWorkflow {
 
   private final LanguageServer language;
   private final PendingSolves pendingSolves;
-  private final EditorPanel editor;
+  private final DesignDocuments editor;
   private final SiteInputs inputs;
   private final PlanStanding standing;
   private final SolveCommands solves;
@@ -120,7 +120,7 @@ final class PlanWorkflow {
   PlanWorkflow(
       LanguageServer language,
       PendingSolves pendingSolves,
-      EditorPanel editor,
+      DesignDocuments editor,
       SiteInputs inputs,
       PlanStanding standing,
       SolveCommands solves,
@@ -149,6 +149,11 @@ final class PlanWorkflow {
     if (pendingSolves.any()) return PlanDecision.Next.SOLVE;
     refusal = standing.freshness().createRefusal(editor.hasUnsavedDesignFiles(), inputs.trusted());
     return refusal == null ? PlanDecision.Next.PROCEED : new PlanDecision.Refused(refusal);
+  }
+
+  void bind(CommandBindings commands) {
+    commands.bind("plan.again", this::create, this::unavailableReason);
+    commands.bind("plan.repeat", this::repeat, this::unavailableReason);
   }
 
   /// Why Create plan and Repeat are unavailable, or null.

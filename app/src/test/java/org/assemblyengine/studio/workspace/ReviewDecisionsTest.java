@@ -64,8 +64,10 @@ class ReviewDecisionsTest {
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
           var workspace =
-              new WorkspaceView(
-                  DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+              WorkspaceView.of(DemoSite.openLocal(site))
+                  .changeTheme(theme -> {})
+                  .preferences(preferences)
+                  .build();
           workspace.proposals().noticeForTest(text -> {});
           return workspace;
         });

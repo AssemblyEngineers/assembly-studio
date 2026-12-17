@@ -79,6 +79,7 @@ class ChangedOnDiskRealWorkspaceTest {
   private Path site;
   private LanguageServerSession engine;
   private SessionOperations operations;
+  private final StandIns standIns = new StandIns();
 
   /// Releasing the grip before the watcher reports the change still checks the file before writing.
   /// A refused drag leaves the outside change in the tab and on disk.
@@ -333,7 +334,7 @@ class ChangedOnDiskRealWorkspaceTest {
     var asked = new CompletableFuture<DialogScaffold>();
     var answered = new AtomicInteger(-1);
     SwingUtilities.invokeAndWait(() -> {
-      view.conflictTestHook(path -> {
+      standIns.saveConflict.set(path -> {
         var dialog = WorkspaceView.saveConflictChoice(path, answered::set);
         // Return as the sheet's window delivers it, with focus on the last answer.
         dialog.answerReturn(
@@ -764,7 +765,7 @@ class ChangedOnDiskRealWorkspaceTest {
     var model = DemoSite.openLocal(site);
     engine = (LanguageServerSession) model.lsp();
     operations = new SessionOperations();
-    var view = fixture.open(theme, model, fixture.executable(), operations);
+    var view = fixture.open(theme, model, fixture.executable(), operations, standIns);
     try {
       SwingUtilities.invokeAndWait(() -> {
         view.setSize(SIZE);
@@ -803,7 +804,7 @@ class ChangedOnDiskRealWorkspaceTest {
     var asked = new CompletableFuture<Path>();
     var count = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      view.conflictTestHook(path -> {
+      standIns.saveConflict.set(path -> {
         count.incrementAndGet();
         asked.complete(path);
         return answer;

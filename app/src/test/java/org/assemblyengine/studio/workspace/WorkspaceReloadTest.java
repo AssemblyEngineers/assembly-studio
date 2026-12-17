@@ -50,6 +50,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class WorkspaceReloadTest {
   @TempDir Path directory;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void reloadPromptsOnlyWhenTheCurrentTabIsDirty() throws Exception {
@@ -105,7 +106,7 @@ class WorkspaceReloadTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         panel.saveDeliveryForTest(deliveries::add);
-        view.closeDecisionForTest(() -> 0);
+        standIns.closeSite.set(() -> 0);
         area(panel).setText("first edit");
         view.requestClose(() -> closed.set(true), () -> cancelled.set(true));
       });
@@ -342,7 +343,7 @@ class WorkspaceReloadTest {
         area(panel).setText("remaining edit");
         assertTrue(panel.selectPath(unrelated));
         panel.saveDeliveryForTest(deliveries::add);
-        view.conflictTestHook(file -> 0);
+        standIns.saveConflict.set(file -> 0);
         view.run("file.save-all");
       });
       var conflict = deliveries.poll(5, TimeUnit.SECONDS);
@@ -436,13 +437,13 @@ class WorkspaceReloadTest {
         area(panel).setText("my edits");
         panel.saveDeliveryForTest(saveDeliveries::add);
         panel.reloadDeliveryForTest(reloadDeliveries::add);
-        view.closeDecisionForTest(() -> 0);
-        view.conflictTestHook(path -> 1);
-        view.saveFailureReporterForTest(outcome -> {
+        standIns.closeSite.set(() -> 0);
+        standIns.saveConflict.set(path -> 1);
+        standIns.saveFailure.set(outcome -> {
           saveFailure.set(outcome);
           failed.countDown();
         });
-        view.reloadFailureReporterForTest(outcome -> {
+        standIns.reloadFailure.set(outcome -> {
           reloadFailure.set(outcome);
           failed.countDown();
         });
@@ -489,8 +490,8 @@ class WorkspaceReloadTest {
         area(panel).setText("my edits");
         panel.saveDeliveryForTest(saveDeliveries::add);
         panel.reloadDeliveryForTest(reloadDeliveries::add);
-        view.closeDecisionForTest(() -> 0);
-        view.conflictTestHook(path -> 1);
+        standIns.closeSite.set(() -> 0);
+        standIns.saveConflict.set(path -> 1);
         view.requestClose(() -> closed.set(true), () -> cancelled.set(true));
       });
 
@@ -639,12 +640,11 @@ class WorkspaceReloadTest {
         assertEquals("other", area(panel).getText());
         assertNull(view.unavailableReason("status.retry"));
         var prompted = new AtomicReference<Path>();
-        view.reloadTestHooks(
-            path -> {
-              prompted.set(path);
-              return 2;
-            },
-            Runnable::run);
+        standIns.reloadUnsaved.set(path -> {
+          prompted.set(path);
+          return 2;
+        });
+        standIns.reloadAfterSave.set(Runnable::run);
         view.run("status.retry");
         assertEquals(Path.of("site.ae"), prompted.get());
         assertEquals("my edits", area(panel).getText());
@@ -700,7 +700,8 @@ class WorkspaceReloadTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("kept");
-        view.reloadTestHooks(path -> 2, Runnable::run);
+        standIns.reloadUnsaved.set(path -> 2);
+        standIns.reloadAfterSave.set(Runnable::run);
         view.run("file.reload");
         assertEquals("kept", area(panel).getText());
         assertTrue(panel.currentDirty());
@@ -710,7 +711,8 @@ class WorkspaceReloadTest {
         panel.onStateChanged(() -> {
           if (!panel.isBusy()) done.countDown();
         });
-        view.reloadTestHooks(path -> 1, Runnable::run);
+        standIns.reloadUnsaved.set(path -> 1);
+        standIns.reloadAfterSave.set(Runnable::run);
         view.run("file.reload");
       });
       assertTrue(done.await(5, TimeUnit.SECONDS));
@@ -720,12 +722,11 @@ class WorkspaceReloadTest {
       });
       var saved = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
-        view.reloadTestHooks(
-            path -> 0,
-            continuation -> {
-              saved.countDown();
-              continuation.run();
-            });
+        standIns.reloadUnsaved.set(path -> 0);
+        standIns.reloadAfterSave.set(continuation -> {
+          saved.countDown();
+          continuation.run();
+        });
         view.run("file.reload");
       });
       assertTrue(saved.await(5, TimeUnit.SECONDS));
@@ -759,12 +760,11 @@ class WorkspaceReloadTest {
       var saved = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
         area(panel).setText("first edit");
-        view.reloadTestHooks(
-            path -> 0,
-            continuation -> {
-              captured.set(continuation);
-              saved.countDown();
-            });
+        standIns.reloadUnsaved.set(path -> 0);
+        standIns.reloadAfterSave.set(continuation -> {
+          captured.set(continuation);
+          saved.countDown();
+        });
         view.run("file.reload");
       });
       assertTrue(saved.await(5, TimeUnit.SECONDS));
@@ -786,12 +786,11 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> panel.selectPath(Path.of("site.ae")));
       var second = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
-        view.reloadTestHooks(
-            path -> 0,
-            continuation -> {
-              captured.set(continuation);
-              second.countDown();
-            });
+        standIns.reloadUnsaved.set(path -> 0);
+        standIns.reloadAfterSave.set(continuation -> {
+          captured.set(continuation);
+          second.countDown();
+        });
         view.run("file.reload");
       });
       assertTrue(second.await(5, TimeUnit.SECONDS));
@@ -818,7 +817,7 @@ class WorkspaceReloadTest {
       Files.writeString(file, "external");
       var decided = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
-        view.conflictTestHook(path -> {
+        standIns.saveConflict.set(path -> {
           area(panel).setText("newer edit");
           decided.countDown();
           return 1;
@@ -861,7 +860,7 @@ class WorkspaceReloadTest {
       Files.writeString(file, "external");
       var decided = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
-        view.conflictTestHook(path -> {
+        standIns.saveConflict.set(path -> {
           panel.selectPath(Path.of("other.ae"));
           decided.countDown();
           return 0;
@@ -902,13 +901,13 @@ class WorkspaceReloadTest {
       Files.writeString(file, "version A");
       SwingUtilities.invokeAndWait(() -> {
         panel.saveDeliveryForTest(deliveries::add);
-        view.conflictTestHook(path -> {
+        standIns.saveConflict.set(path -> {
           prompts.add(path);
           assertDoesNotThrow(() -> Files.writeString(file, "version B"));
           return 0;
         });
         if (closing) {
-          view.closeDecisionForTest(() -> 0);
+          standIns.closeSite.set(() -> 0);
           view.requestClose(() -> closeResult.set(true), () -> closeResult.set(false));
         } else {
           view.run("file.save");
@@ -1028,7 +1027,7 @@ class WorkspaceReloadTest {
       Files.writeString(file, first);
       SwingUtilities.invokeAndWait(() -> {
         assertFalse(editor.currentChangedOnDisk());
-        view.conflictTestHook(WorkspaceReloadTest::chooseCompare);
+        standIns.saveConflict.set(WorkspaceReloadTest::chooseCompare);
         view.run("file.save");
       });
       awaitState(editor::comparing, "the comparison opened from Save");
@@ -1040,7 +1039,7 @@ class WorkspaceReloadTest {
 
       if (nextChoice == DocumentDialogs.Conflict.OVERWRITE) {
         SwingUtilities.invokeAndWait(() -> {
-          view.conflictTestHook(path -> 0);
+          standIns.saveConflict.set(path -> 0);
           view.run("file.save");
         });
         awaitState(() -> !editor.currentDirty(), "the approved overwrite");
@@ -1052,7 +1051,7 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> {
         pressComparisonEscape(editor);
         assertSelectedDraft(editor, draft);
-        view.conflictTestHook(path -> {
+        standIns.saveConflict.set(path -> {
           assertDoesNotThrow(() -> Files.writeString(file, second));
           return nextChoice == DocumentDialogs.Conflict.COMPARE ? chooseCompare(path) : 1;
         });
@@ -1083,7 +1082,7 @@ class WorkspaceReloadTest {
       SwingUtilities.invokeAndWait(() -> {
         view.stopWatchingSiteForTest();
         setSelectedDraft(editor, draft);
-        view.conflictTestHook(WorkspaceReloadTest::chooseCompare);
+        standIns.saveConflict.set(WorkspaceReloadTest::chooseCompare);
       });
       Files.write(file, invalidUtf8);
       SwingUtilities.invokeAndWait(() -> view.run("file.save"));
@@ -1386,15 +1385,12 @@ class WorkspaceReloadTest {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
       var view =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              operations);
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .operations(operations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       ref.set(view);
       var editor = find(view, EditorPanel.class);
       view.onStateChanged(() -> {

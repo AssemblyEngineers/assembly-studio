@@ -487,7 +487,11 @@ class LocalCommandRunsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       opened.complete(
-          new WorkspaceView(demo, ignored -> {}, ignored -> {}, null, null, mutation, local));
+          WorkspaceView.of(demo)
+              .changeTheme(ignored -> {})
+              .mutationRuns(mutation)
+              .commandRuns(local)
+              .build());
     });
     var view = opened.join();
     WorkspaceTestSupport.awaitLoaded(view);

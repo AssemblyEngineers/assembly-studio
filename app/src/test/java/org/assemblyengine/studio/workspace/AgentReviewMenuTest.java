@@ -365,17 +365,11 @@ class AgentReviewMenuTest {
           StudioTheme.install(Theme.DARK);
           var runs = new MutationRuns();
           var workspace =
-              new WorkspaceView(
-                  DemoSite.openLocal(site),
-                  path -> {},
-                  StudioTheme::switchTo,
-                  null,
-                  preferences,
-                  runs,
-                  new LocalCommandRuns(runs.ownership()),
-                  new SessionOperations(),
-                  LanguageStartup::forWorkspace,
-                  WorkspaceEngine.none());
+              WorkspaceView.of(DemoSite.openLocal(site))
+                  .preferences(preferences)
+                  .mutationRuns(runs)
+                  .engine(WorkspaceEngine.none())
+                  .build();
           workspace.stopWatchingSiteForTest();
           return workspace;
         });

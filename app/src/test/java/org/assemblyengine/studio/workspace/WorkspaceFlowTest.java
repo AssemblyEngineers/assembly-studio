@@ -96,17 +96,11 @@ class WorkspaceFlowTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       created.set(
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .mutationRuns(runs)
+              .engine(engines)
+              .build());
       engines.use(new Engine(site.resolve("ae")));
     });
     return created.get();
@@ -195,17 +189,11 @@ class WorkspaceFlowTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       created.set(
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .mutationRuns(runs)
+              .engine(engines)
+              .build());
       engines.use(new Engine(site.resolve("ae")));
     });
     var view = created.get();
@@ -692,17 +680,11 @@ class WorkspaceFlowTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       created.set(
-          new WorkspaceView(
-              local,
-              path -> {},
-              picked -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
+          WorkspaceView.of(local)
+              .changeTheme(picked -> {})
+              .mutationRuns(runs)
+              .engine(engines)
+              .build());
       if (chosen) engines.use(new Engine(site.resolve("ae")));
     });
     return created.get();
@@ -860,17 +842,11 @@ class WorkspaceFlowTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       created.set(
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .mutationRuns(runs)
+              .engine(engines)
+              .build());
       engines.use(new Engine(site.resolve("ae")));
     });
     var view = created.get();

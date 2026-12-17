@@ -19,12 +19,22 @@ final class OperationVerificationCommand {
 
   private final SiteOperationVerification verification;
   private final boolean localSite;
-  private BiPredicate<Component, String> confirm =
-      (parent, text) -> Messages.confirm(parent, Actions.get(ID).name(), text, "Read world");
+  private final BiPredicate<Component, String> confirm;
 
-  OperationVerificationCommand(SiteOperationVerification verification, boolean localSite) {
+  /// @param answer a test's answer to whether the owed reads should run, or null to ask in a dialog
+  OperationVerificationCommand(
+      SiteOperationVerification verification, boolean localSite, Predicate<String> answer) {
     this.verification = verification;
     this.localSite = localSite;
+    confirm =
+        answer == null
+            ? (parent, text) -> Messages.confirm(parent, Actions.get(ID).name(), text, "Read world")
+            : (parent, text) -> answer.test(text);
+  }
+
+  /// Binds the check of the last world change, whose confirmation opens over `parent`.
+  void bind(CommandBindings commands, Component parent) {
+    commands.bind(ID, () -> run(parent), this::unavailableReason);
   }
 
   String unavailableReason() {
@@ -82,9 +92,5 @@ final class OperationVerificationCommand {
                 + CommandConfirmation.commands(reads))) return;
     // A modal prompt can deliver a new settlement or retire the displayed result before consent.
     if (eligible(state, target)) verification.resume(state);
-  }
-
-  void confirmForTest(Predicate<String> answer) {
-    confirm = (parent, text) -> answer.test(text);
   }
 }

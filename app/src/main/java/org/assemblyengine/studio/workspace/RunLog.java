@@ -427,6 +427,15 @@ public final class RunLog {
     changed();
   }
 
+  void bind(CommandBindings commands) {
+    commands.bind(
+        "run.cancel", this::cancelSelected, () -> cancellable() ? null : "No command is running.");
+    commands.bind(
+        "run.clear-finished",
+        this::clearFinished,
+        () -> hasFinished() ? null : "No finished runs to clear.");
+  }
+
   /// Whether the selected run can be cancelled.
   public boolean cancellable() {
     return selected != null && selected.cancellable();

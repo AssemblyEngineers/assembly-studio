@@ -50,9 +50,7 @@ class SiteStateRestoreTest {
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      view[0] =
-          new WorkspaceView(
-              DemoSite.openLocal(root), ignored -> {}, StudioTheme::switchTo, null, with);
+      view[0] = WorkspaceView.of(DemoSite.openLocal(root)).preferences(with).build();
       view[0].view3dPane().setSize(800, 520);
     });
     // The restore runs once the window is built.
@@ -124,8 +122,10 @@ class SiteStateRestoreTest {
         onEventThread(() -> {
           StudioTheme.install(Theme.DARK);
           var view =
-              new WorkspaceView(
-                  DemoSite.openLocal(root), path -> {}, theme -> {}, null, preferences);
+              WorkspaceView.of(DemoSite.openLocal(root))
+                  .changeTheme(theme -> {})
+                  .preferences(preferences)
+                  .build();
           assertTrue(view.editorPanel().restoring());
           view.editorPanel().open(Path.of("plots/yard.ae"), 3, 2);
           return view;
@@ -417,12 +417,9 @@ class SiteStateRestoreTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       demo[0] =
-          new WorkspaceView(
-              DemoSite.open(Path.of("..", "demo", "sites", "neotrains-east")),
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences);
+          WorkspaceView.of(DemoSite.open(Path.of("..", "demo", "sites", "neotrains-east")))
+              .preferences(preferences)
+              .build();
     });
     flush();
     SwingUtilities.invokeAndWait(

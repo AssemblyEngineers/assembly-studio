@@ -46,6 +46,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -72,6 +73,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class AnnotationsPanelTest {
   @TempDir Path root;
+  private final StandIns standIns = new StandIns();
   private WorkspaceView view;
   private AnnotationsPanel panel;
 
@@ -87,7 +89,13 @@ class AnnotationsPanelTest {
   private void open(DemoSite site, Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view = new WorkspaceView(site);
+      var mutations = new MutationRuns();
+      view =
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       panel = find(view, AnnotationsPanel.class);
       assertNotNull(panel);
     });
@@ -389,7 +397,7 @@ class AnnotationsPanelTest {
     var prompt = new AtomicReference<DialogScaffold>();
     SwingUtilities.invokeAndWait(() -> {
       view.selectElementForTest("awning");
-      view.renameDisplayForTest(prompt::set);
+      standIns.renameDialog.set(prompt::set);
       assertNull(view.unavailableReason(ElementRenameWorkflow.ACTION));
       view.run(ElementRenameWorkflow.ACTION);
       find(prompt.get(), JTextField.class).setText("shelter");
@@ -1087,7 +1095,7 @@ class AnnotationsPanelTest {
     var preferences = fixture.preferences(root.resolve("state"));
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+      view = WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
       panel = find(view, AnnotationsPanel.class);
     });
     WorkspaceTestSupport.awaitLoaded(view);

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -12,7 +13,23 @@ record EngineCommands(
     WorkspaceEngine engines,
     boolean demo,
     Supplier<LanguageConnectionPanel> settings) {
-  void bind(CommandBindings commands, Runnable restart) {
+  /// Binds the engine's commands. `chooseEngine` opens the engine settings, and `openConnection`
+  /// opens the connection settings on a saved-file input, or on none for null.
+  void bind(
+      CommandBindings commands,
+      Runnable restart,
+      Runnable chooseEngine,
+      Consumer<LanguageConnectionPanel.Input> openConnection) {
+    commands.bind("language.choose-engine", chooseEngine, this::demoReason);
+    commands.bind("engine.connection", () -> openConnection.accept(null), this::demoReason);
+    commands.bind(
+        "engine.change-snapshot",
+        () -> openConnection.accept(LanguageConnectionPanel.Input.WORLD_SNAPSHOT),
+        this::inputReason);
+    commands.bind(
+        "engine.change-block-list",
+        () -> openConnection.accept(LanguageConnectionPanel.Input.BLOCK_LIST),
+        this::inputReason);
     commands.bind("language.restart", restart, this::languageRestartReason);
     commands.bind(
         "language.start",

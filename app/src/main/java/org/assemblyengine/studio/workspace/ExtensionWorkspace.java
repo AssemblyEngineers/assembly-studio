@@ -53,7 +53,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private final ExtensionSession session;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
   private final ExtensionPresentation presentation;
-  private final WorkspaceView owner;
+  private final ExtensionHost host;
   private final LanguageServer language;
   private final ElementSelection selection;
   private final WorkspaceSolverCatalog solvers;
@@ -98,13 +98,13 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       Path preferencesDirectory,
       ElementSelection selection,
       LanguageServer lsp,
-      WorkspaceView owner) {
-    this.owner = owner;
+      ExtensionHost host) {
+    this.host = host;
     this.language = lsp;
     this.selection = selection;
-    solvers = new WorkspaceSolverCatalog(lsp, owner::refreshExtensionAvailability);
-    view = owner.view3dPane();
-    presentation = new ExtensionPresentation(owner, selection, lsp);
+    solvers = new WorkspaceSolverCatalog(lsp, host::refreshAvailability);
+    view = host.view();
+    presentation = new ExtensionPresentation(host, selection, lsp);
     var selected = selection.forExtension(lsp);
     camera = new ExtensionCamera(view);
     session =
@@ -112,12 +112,12 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
             site,
             preferencesDirectory,
             new ModuleHost(site, selected),
-            (name, fingerprint) -> ask(owner, name, fingerprint),
+            (name, fingerprint) -> ask(host.window(), name, fingerprint),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
     // Mounting contributions can refresh the toolbar before the session publishes the module.
-    session.onAvailabilityChanged(owner::refreshExtensionAvailability);
+    session.onAvailabilityChanged(host::refreshAvailability);
     unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::connectionChanged));
   }
 
@@ -142,37 +142,37 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
           new ExtensionJobs(
               componentId,
               language,
-              owner.editorPanel(),
-              owner.runLog(),
-              owner.proposals().previews(),
-              owner::status,
+              host.editor(),
+              host.runLog(),
+              host.review().previews(),
+              host.commands()::status,
               problem -> jobNotice(componentId, problem),
-              owner.proposals()::offerJob,
-              owner::refreshExtensionAvailability);
+              host.review()::offerJob,
+              host::refreshAvailability);
       var edit =
           new ExtensionEdits(
               componentId,
               site,
               language,
-              owner.editorPanel(),
-              owner.proposals(),
-              owner::applyDesignEdit,
-              toolId -> owner.activeToolOwnership(componentId, toolId),
+              host.editor(),
+              host.review(),
+              host::applyDesignEdit,
+              toolId -> host.activeToolOwnership(componentId, toolId),
               ExtensionWorkspace.this::report);
       jobs.put(componentId, job);
       var services =
           new ModuleContext.Services(
               componentId,
               language,
-              owner.editorPanel()::openDesignText,
+              host.editor()::openDesignText,
               moduleJobs(componentId, job),
               edit,
-              tool -> owner.registerAuthoringTool(componentId, tool),
-              owner.proposals()::registerCheckpointStore,
-              owner::appliedReceipt,
-              owner::openExtensionReceipt,
+              tool -> host.registerAuthoringTool(componentId, tool),
+              host.review()::registerCheckpointStore,
+              host::appliedReceipt,
+              host::openReceipt,
               ExtensionWorkspace.this::pickElement,
-              shapeServices(owner, componentId, selected, language),
+              shapeServices(host, componentId, selected, language),
               () -> closeServices(componentId, job, edit));
       return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
     }
@@ -202,7 +202,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
           jobNotice(componentId, new Notice(sentence, null));
           throw new ExtensionCalls.Refusal(sentence);
         }
-        return owner.startExtensionJob(job, request);
+        return host.startJob(job, request);
       }
 
       @Override
@@ -230,19 +230,16 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       jobNotice(componentId, null);
       job.close();
       jobs.remove(componentId);
-      owner.refreshExtensionAvailability();
+      host.refreshAvailability();
     }
   }
 
   static ModuleContext.ShapeServices shapeServices(
-      WorkspaceView owner,
-      String component,
-      Workspace.Selection selected,
-      LanguageServer language) {
+      ExtensionHost host, String component, Workspace.Selection selected, LanguageServer language) {
     return new ModuleContext.ShapeServices(
         tool -> shapeToolUnavailable(tool, selected, language),
-        tool -> owner.startShapeTool(tool.member()),
-        address -> owner.elementInspector().levelSettings(component, address.element()));
+        tool -> host.startShapeTool(tool.member()),
+        address -> host.inspector().levelSettings(component, address.element()));
   }
 
   static Optional<String> shapeToolUnavailable(
@@ -314,22 +311,23 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     var rows = new ArrayList<>(loadNotices);
     rows.addAll(jobNotices.values());
     if (extensionProblem != null) rows.add(extensionProblem);
-    owner.extensionNotices(rows);
+    host.showNotices(rows);
   }
 
   private JComponent noticeRow(String name, Notice problem) {
     String id = problem.actionId();
-    if (id == null || owner.unavailableReason(id) != null) return noticeRow(name, problem, null);
+    if (id == null || host.commands().unavailableReason(id) != null)
+      return noticeRow(name, problem, null);
     long generation = language.connectionGeneration();
     return noticeRow(
         name,
         problem,
         () -> {
-          if (owner.unavailableReason(id) != null
+          if (host.commands().unavailableReason(id) != null
               || (id.equals("language.disconnect")
                   && generation != language.connectionGeneration())) return;
           if (problem.action() != null) problem.action().run();
-          if (problem.action() == null || id.equals("view.runs")) owner.run(id);
+          if (problem.action() == null || id.equals("view.runs")) host.commands().run(id);
         });
   }
 
@@ -414,7 +412,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
 
   private String missingSolveReason(SolveControl control, boolean hasStanding) {
     String current = selection.current();
-    boolean loading = owner.solveElementLoading();
+    boolean loading = host.solveElementLoading();
     if (current != null && !loading) solvers.refresh();
     var selected = selectedElement(current);
     var options = solvers.current();
@@ -424,12 +422,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       if (options != null && !declaresSolver(options, selected)) return noSolver(selected);
     }
     return missingSolveReason(
-        owner.solveEngine(),
-        current,
-        loading ? null : selected,
-        options,
-        pendingCatalog(),
-        control);
+        host.solveEngine(), current, loading ? null : selected, options, pendingCatalog(), control);
   }
 
   static String missingSolveReason(
@@ -498,12 +491,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     // this declaration.
     if (options != null && !declaresSolver(options, element)) return noSolver(element);
     return missingSolveReason(
-        owner.solveEngine(),
-        element.name(),
-        element,
-        options,
-        pendingCatalog(),
-        SolveControl.SOLVE);
+        host.solveEngine(), element.name(), element, options, pendingCatalog(), SolveControl.SOLVE);
   }
 
   private PendingCatalog pendingCatalog() {
@@ -587,7 +575,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   /// listeners. The checked declaration supplies the scope for those observations.
   private Map<String, SolveState> currentSolveMembers(Target target) {
     if (target == null) return Map.of();
-    var selected = owner.elementInspector().currentMembers();
+    var selected = host.inspector().currentMembers();
     if (selected == null || selected.members().solved().isEmpty()) return Map.of();
     var declaration = target.declaration();
     var key = declaration.key();
@@ -726,7 +714,8 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     if (status.undoAction().isEmpty()
         && (blocked == null
             || detail.isPresent()
-            || owner.unavailableReason(WORKSPACE_UNDO) == null)) undo = Optional.of(WORKSPACE_UNDO);
+            || host.commands().unavailableReason(WORKSPACE_UNDO) == null))
+      undo = Optional.of(WORKSPACE_UNDO);
     return new Contributions.SolveStatus(
         status.element(), standing, Optional.ofNullable(action), detail, undo);
   }

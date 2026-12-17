@@ -248,7 +248,10 @@ class StudioDeskPersistenceTest {
       WorkspaceView.hostFactory = (panes, view) -> new StudioDesk(panes, view, reads::add);
       try {
         var view =
-            new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+            WorkspaceView.of(DemoSite.openLocal(site))
+                .changeTheme(theme -> {})
+                .preferences(preferences)
+                .build();
         view.setSize(1440, 900);
         layout(view);
         return new DeskWindow(view, (StudioDesk) view.dockHost(), reads.removeFirst());

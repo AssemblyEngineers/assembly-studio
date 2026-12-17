@@ -104,7 +104,7 @@ class RealProposalTest {
     preferences.setSiteTrust(local.root(), false);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      var view = new WorkspaceView(local, path -> {}, theme -> {}, null, preferences);
+      var view = WorkspaceView.of(local).changeTheme(theme -> {}).preferences(preferences).build();
       view.proposals().confirmationForTest((plan, unsaved) -> true);
       view.proposals().noticeForTest(text -> {});
       return view;

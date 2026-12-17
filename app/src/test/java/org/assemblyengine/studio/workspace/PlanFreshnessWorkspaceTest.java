@@ -155,7 +155,8 @@ class PlanFreshnessWorkspaceTest {
     var site = fixture.site();
     var earlier = solution(site);
     var model = DemoSite.openLocal(site);
-    var view = fixture.open(theme, model);
+    var standIns = new StandIns();
+    var view = fixture.open(theme, model, fixture.executable(), new SessionOperations(), standIns);
     var engine = (LanguageServerSession) model.lsp();
     String plan;
     try {
@@ -168,14 +169,14 @@ class PlanFreshnessWorkspaceTest {
       renderPlan(view, site, plan);
       awaitCurrent(view, plan);
 
-      checkUndoWhileReading(view, engine, plan, theme);
+      checkUndoWhileReading(view, standIns, engine, plan, theme);
       earlier.assertRestored(site);
       assertArrayEquals(
           source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
       assertUndoStatus(view, plan, theme);
       assertApplySetup(view, fixture, engine, plan, theme);
 
-      checkRedoWhileReading(view, engine, plan, theme);
+      checkRedoWhileReading(view, standIns, engine, plan, theme);
       accepted.assertRestored(site);
       assertArrayEquals(
           source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
@@ -193,12 +194,13 @@ class PlanFreshnessWorkspaceTest {
   }
 
   private static void checkUndoWhileReading(
-      WorkspaceView view, LanguageServerSession engine, String plan, Theme theme) throws Exception {
+      WorkspaceView view, StandIns standIns, LanguageServerSession engine, String plan, Theme theme)
+      throws Exception {
     var catalogs = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
       // History must invalidate the plan on its own, even when there is no file watcher.
       view.stopWatchingSiteForTest();
-      view.catalogDeliveryForTest(catalogs::add);
+      standIns.catalog.set(catalogs::add);
       ((AbstractButton) named(view.planPane(), "planDetailsDisclosure")).doClick(0);
       view.refreshArtifacts();
     });
@@ -220,9 +222,10 @@ class PlanFreshnessWorkspaceTest {
   }
 
   private static void checkRedoWhileReading(
-      WorkspaceView view, LanguageServerSession engine, String plan, Theme theme) throws Exception {
+      WorkspaceView view, StandIns standIns, LanguageServerSession engine, String plan, Theme theme)
+      throws Exception {
     var catalogs = new LinkedBlockingQueue<Runnable>();
-    SwingUtilities.invokeAndWait(() -> view.catalogDeliveryForTest(catalogs::add));
+    SwingUtilities.invokeAndWait(() -> standIns.catalog.set(catalogs::add));
     runWhenAvailable(view, "edit.redo-workspace-edit");
     var afterRedo = nextCatalog(catalogs);
     awaitState(() -> !needsSolve(engine), "Redo to restore the solved design", 60);
@@ -231,7 +234,7 @@ class PlanFreshnessWorkspaceTest {
       assertEquals(PlanDesignMatch.CHECKING.note(), view.currentDesignPlan().text());
       screenshot(view, theme, "redo-pending");
       afterRedo.run();
-      view.catalogDeliveryForTest(Runnable::run);
+      standIns.catalog.set(Runnable::run);
       return null;
     });
     awaitCurrent(view, plan);

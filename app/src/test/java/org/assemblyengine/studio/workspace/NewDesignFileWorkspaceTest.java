@@ -21,6 +21,7 @@ import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordingLocalSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -33,12 +34,23 @@ class NewDesignFileWorkspaceTest {
   private static final String ID = "file.new-design";
   private static final String EXAMPLE = "file.add-example-design";
   @TempDir Path root;
+  private final StandIns standIns = new StandIns();
 
   private WorkspaceView open(DemoSite site) throws Exception {
+    return open(site, standIns.prompts());
+  }
+
+  private WorkspaceView open(DemoSite site, WorkspacePrompts prompts) throws Exception {
     var view = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      view[0] = new WorkspaceView(site);
+      var mutations = new MutationRuns();
+      view[0] =
+          WorkspaceView.of(site)
+              .mutationRuns(mutations)
+              .prompts(prompts)
+              .deliveries(standIns.deliveries())
+              .build();
     });
     WorkspaceTestSupport.awaitLoaded(view[0]);
     return view[0];
@@ -67,7 +79,7 @@ class NewDesignFileWorkspaceTest {
       var suggestions = new ArrayList<String>();
       SwingUtilities.invokeAndWait(() -> {
         assertNull(view.unavailableReason(ID));
-        view.newDesignFileAskForTest(typing(site.root(), "platform", suggestions));
+        standIns.newDesignFile.set(typing(site.root(), "platform", suggestions));
         view.run(ID);
         // The row is there at once, before any scan of the folder or event from its watcher.
         assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
@@ -92,7 +104,7 @@ class NewDesignFileWorkspaceTest {
 
       // A folder in the name gets its own row, again without a refresh.
       SwingUtilities.invokeAndWait(() -> {
-        view.newDesignFileAskForTest(typing(site.root(), "plots/east.ae", suggestions));
+        standIns.newDesignFile.set(typing(site.root(), "plots/east.ae", suggestions));
         view.run(ID);
         assertTrue(rows(view).containsAll(List.of("plots", "east.ae")));
       });
@@ -117,7 +129,7 @@ class NewDesignFileWorkspaceTest {
       var threads = new java.util.concurrent.CopyOnWriteArrayList<String>();
       var opened = new java.util.concurrent.CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
-        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> {
           var watched =
               new NewDesignFileDialog.Io() {
                 @Override
@@ -162,7 +174,7 @@ class NewDesignFileWorkspaceTest {
     var file = Path.of("plots/floor.ae");
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.newDesignFileShowForTest(dialog -> {
+        standIns.newDesignFileDialog.set(dialog -> {
           assertEquals("example.ae", field(dialog).getText());
           field(dialog).setText(file.toString());
           dialog.primaryButton().doClick();
@@ -213,7 +225,7 @@ class NewDesignFileWorkspaceTest {
       var before = recording.reports();
       SwingUtilities.invokeAndWait(() -> {
         String place = view.caretPlace();
-        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> {
           var dialog =
               NewDesignFileDialog.createScaffold(
                   site.root(),
@@ -226,7 +238,7 @@ class NewDesignFileWorkspaceTest {
           dialog.closeButton().doClick();
         });
         view.run(ID);
-        view.newDesignFileAskForTest(typing(site.root(), "platform", new ArrayList<>()));
+        standIns.newDesignFile.set(typing(site.root(), "platform", new ArrayList<>()));
         view.run(ID);
         assertEquals(place, view.caretPlace());
         assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
@@ -248,12 +260,29 @@ class NewDesignFileWorkspaceTest {
   void askingAgainWhileTheDialogIsOpenOpensNoSecondOne() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site demo {}\n");
     var site = DemoSite.openLocal(root);
-    var view = open(site);
+    // With no answer about the name, the window shows its own dialog, which the test answers.
+    var given = standIns.prompts();
+    var view =
+        open(
+            site,
+            new WorkspacePrompts(
+                given.closeSite(),
+                given.reloadUnsaved(),
+                given.saveConflict(),
+                given.verificationClose(),
+                given.followUpRead(),
+                given.moveBlock(),
+                null,
+                given.newDesignFileDialog(),
+                given.renameDialog(),
+                given.fileDialog(),
+                given.saveFailure(),
+                given.reloadFailure()));
     try {
       SwingUtilities.invokeAndWait(() -> {
         // Kept open, as a dialog is while its builder reads a finding that offers the command.
         var shown = new ArrayList<DialogScaffold>();
-        view.newDesignFileShowForTest(shown::add);
+        standIns.newDesignFileDialog.set(shown::add);
         view.run(ID);
         assertEquals(1, shown.size());
         view.run(EXAMPLE);
@@ -297,9 +326,9 @@ class NewDesignFileWorkspaceTest {
                 deliveries.add(() -> done.accept(result));
               }
             };
-        view.newDesignFileAskForTest((suggested, blocked, io, created) ->
+        standIns.newDesignFile.set((suggested, blocked, io, created) ->
             view.askNewDesignFile(suggested, blocked, refusing, created));
-        view.newDesignFileShowForTest(dialog -> {
+        standIns.newDesignFileDialog.set(dialog -> {
           field(dialog).setText("platform");
           dialog.primaryButton().doClick();
           dialog.closeButton().doClick();
@@ -331,8 +360,7 @@ class NewDesignFileWorkspaceTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         var suggestions = new ArrayList<String>();
-        view.newDesignFileAskForTest(
-            (suggested, blocked, io, created) -> suggestions.add(suggested));
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> suggestions.add(suggested));
         var jtree = find(view, JTree.class);
         var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
         for (var key :
@@ -383,8 +411,7 @@ class NewDesignFileWorkspaceTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         var suggestions = new ArrayList<String>();
-        view.newDesignFileAskForTest(
-            (suggested, blocked, io, created) -> suggestions.add(suggested));
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> suggestions.add(suggested));
         var jtree = find(view, JTree.class);
         var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
         var shown = new ArrayList<JPopupMenu>();
@@ -437,7 +464,7 @@ class NewDesignFileWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals("Creating a design file requires a local site.", view.unavailableReason(ID));
         var asked = new ArrayList<String>();
-        view.newDesignFileAskForTest((suggested, blocked, io, created) -> asked.add(suggested));
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> asked.add(suggested));
         view.run(ID);
         assertTrue(asked.isEmpty());
         var jtree = find(view, JTree.class);

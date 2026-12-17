@@ -3118,17 +3118,11 @@ class AgentPanelTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          local,
-          path -> {},
-          StudioTheme::switchTo,
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          new SessionOperations(),
-          LanguageStartup::forWorkspace,
-          WorkspaceEngine.fixed(new Engine(engine)));
+      return WorkspaceView.of(local)
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .engine(WorkspaceEngine.fixed(new Engine(engine)))
+          .build();
     });
   }
 

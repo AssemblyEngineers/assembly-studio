@@ -27,6 +27,7 @@ class SiteArtifactReadsTest {
   private final List<String> shown = new ArrayList<>();
   private final CompletableFuture<String> result = new CompletableFuture<>();
   private DemoSite site;
+  private final StandIns standIns = new StandIns();
   private SiteArtifactReads reads;
 
   @BeforeEach
@@ -34,7 +35,9 @@ class SiteArtifactReadsTest {
     Files.writeString(root.resolve("site.ae"), "site = {}\n");
     site = DemoSite.openLocal(root);
     var mutations = new MutationRuns();
-    reads = new SiteArtifactReads(site, new LocalCommandRuns(mutations.ownership()), mutations);
+    reads =
+        new SiteArtifactReads(
+            site, new LocalCommandRuns(mutations.ownership()), mutations, standIns.deliveries());
   }
 
   @AfterEach
@@ -92,7 +95,7 @@ class SiteArtifactReadsTest {
   void aCompletedCatalogCannotPublishAfterClose() throws Exception {
     var ready = new LinkedBlockingQueue<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
-      reads.catalogDeliveryForTest(ready::add);
+      standIns.catalog.set(ready::add);
       reads.refresh(
           null,
           SiteState.empty(),

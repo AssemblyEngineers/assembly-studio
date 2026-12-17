@@ -350,7 +350,10 @@ class SolveOwnershipLiveTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, ignored -> {}, null, preferences);
+          return WorkspaceView.of(model)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       openElement(view, model.lsp(), PIERS, PIER);
@@ -551,7 +554,7 @@ class SolveOwnershipLiveTest {
       view.reveal(name);
     });
     awaitSource(view, engine, name, false);
-    awaitState(() -> !view.solveElementLoading(), "members for " + name, 20);
+    awaitState(() -> !view.extensionHost().solveElementLoading(), "members for " + name, 20);
   }
 
   private static void replace(WorkspaceView view, String from, String to) throws Exception {

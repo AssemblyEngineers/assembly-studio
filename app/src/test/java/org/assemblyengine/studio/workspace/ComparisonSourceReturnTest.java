@@ -52,7 +52,10 @@ class ComparisonSourceReturnTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(Theme.HIGH_CONTRAST);
-          return new WorkspaceView(DemoSite.openLocal(site), p -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(t -> {})
+              .preferences(preferences)
+              .build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);

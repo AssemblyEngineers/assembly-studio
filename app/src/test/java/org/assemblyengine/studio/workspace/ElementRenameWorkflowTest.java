@@ -18,6 +18,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
@@ -42,6 +43,7 @@ class ElementRenameWorkflowTest {
   private LanguageServer lsp;
   private Path design;
   private DialogScaffold prompt;
+  private final StandIns standIns = new StandIns();
 
   @BeforeEach
   void openSite() throws Exception {
@@ -53,8 +55,16 @@ class ElementRenameWorkflowTest {
     view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          var workspace = new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
-          workspace.renameDisplayForTest(dialog -> prompt = dialog);
+          var mutations = new MutationRuns();
+          var workspace =
+              WorkspaceView.of(site)
+                  .changeTheme(theme -> {})
+                  .preferences(preferences)
+                  .mutationRuns(mutations)
+                  .prompts(standIns.prompts())
+                  .deliveries(standIns.deliveries())
+                  .build();
+          standIns.renameDialog.set(dialog -> prompt = dialog);
           return workspace;
         });
     WorkspaceTestSupport.awaitLoaded(view);

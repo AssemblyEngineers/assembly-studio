@@ -206,16 +206,7 @@ class HorizontalPathGripIntegrationTest {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var mutations = new MutationRuns();
-      var view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              StudioTheme::switchTo,
-              null,
-              null,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              operations);
+      var view = WorkspaceView.of(site).mutationRuns(mutations).operations(operations).build();
       view.setSize(1440, 900);
       layout(view);
       return view;

@@ -123,17 +123,11 @@ class AgentCollaborationReviewTest {
   private WorkspaceView workspace(StudioPreferences preferences) throws IOException {
     StudioTheme.install(Theme.DARK);
     var runs = new MutationRuns();
-    return new WorkspaceView(
-        DemoSite.openLocal(site),
-        path -> {},
-        StudioTheme::switchTo,
-        null,
-        preferences,
-        runs,
-        new LocalCommandRuns(runs.ownership()),
-        new SessionOperations(),
-        LanguageStartup::forWorkspace,
-        WorkspaceEngine.none());
+    return WorkspaceView.of(DemoSite.openLocal(site))
+        .preferences(preferences)
+        .mutationRuns(runs)
+        .engine(WorkspaceEngine.none())
+        .build();
   }
 
   private void recordTurn(Path script, StudioPreferences preferences) throws Exception {

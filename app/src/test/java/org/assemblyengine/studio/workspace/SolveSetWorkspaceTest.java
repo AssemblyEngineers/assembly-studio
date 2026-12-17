@@ -63,17 +63,13 @@ class SolveSetWorkspaceTest {
       var runs = new MutationRuns();
       operations = new SessionOperations();
       view =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              nextTheme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations,
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(nextTheme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .operations(operations)
+              .engine(WorkspaceEngine.none())
+              .build();
       view.proposals().noticeForTest(text -> {});
       view.proposals().confirmationForTest((plan, unsaved) -> true);
       view.proposals().staleSolveForTest(invocation -> this.runs.remove());

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 class SessionOperationsTest {
   @TempDir Path root;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void checkpointAdmissionWaitsForTheFormatOwnerAndThenHoldsTheSiteUntilPublished()
@@ -121,7 +122,8 @@ class SessionOperationsTest {
   @Test
   void saveForCloseWaitsForTheWorkerEvenWhenTheDeliveryHasArrived() throws Exception {
     var registry = new SessionOperations();
-    var view = workspace(root, registry, new MutationRuns());
+    var view =
+        workspace(root, registry, new MutationRuns(), standIns.prompts(), standIns.deliveries());
     var delivery = new CompletableFuture<Runnable>();
     var release = new CompletableFuture<Void>();
     var closed = new CompletableFuture<Boolean>();
@@ -129,7 +131,7 @@ class SessionOperationsTest {
       SwingUtilities.invokeAndWait(() -> {
         var panel = view.editorPanel();
         find(panel, RSyntaxTextArea.class).setText("approved edit");
-        view.closeDecisionForTest(() -> 0);
+        standIns.closeSite.set(() -> 0);
         panel.saveDeliveryForTest(callback -> {
           delivery.complete(callback);
           release.join();
@@ -157,21 +159,30 @@ class SessionOperationsTest {
 
   private static WorkspaceView workspace(Path root, SessionOperations registry, MutationRuns runs)
       throws Exception {
+    return workspace(root, registry, runs, WorkspacePrompts.DIALOGS, WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  private static WorkspaceView workspace(
+      Path root,
+      SessionOperations registry,
+      MutationRuns runs,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
+      throws Exception {
     Files.writeString(root.resolve("site.ae"), "original");
     var site = DemoSite.openLocal(root);
     var view =
         ExtensionUiFixture.edt(() -> {
           StudioTheme.install(Theme.DARK);
           var opened =
-              new WorkspaceView(
-                  site,
-                  ignored -> {},
-                  ignored -> {},
-                  () -> {},
-                  null,
-                  runs,
-                  new LocalCommandRuns(runs.ownership()),
-                  registry);
+              WorkspaceView.of(site)
+                  .changeTheme(ignored -> {})
+                  .onQuit(() -> {})
+                  .mutationRuns(runs)
+                  .operations(registry)
+                  .prompts(prompts)
+                  .deliveries(deliveries)
+                  .build();
           opened.stopWatchingSiteForTest();
           return opened;
         });
@@ -294,15 +305,14 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view[0] =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              () -> {},
-              null,
-              mutationRuns,
-              new LocalCommandRuns(mutationRuns.ownership()),
-              registry);
+          WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .onQuit(() -> {})
+              .mutationRuns(mutationRuns)
+              .operations(registry)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       editor[0] = find(view[0], EditorPanel.class);
       view[0].onStateChanged(() -> {
         if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
@@ -313,7 +323,7 @@ class SessionOperationsTest {
     awaitIdle(registry);
     SwingUtilities.invokeAndWait(() -> {
       find(editor[0], RSyntaxTextArea.class).setText("new contents");
-      view[0].closeDecisionForTest(() -> 0);
+      standIns.closeSite.set(() -> 0);
       editor[0].saveDeliveryForTest(delivery -> {
         callback.set(delivery);
         entered.countDown();
@@ -365,15 +375,14 @@ class SessionOperationsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view[0] =
-          new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              () -> {},
-              null,
-              mutationRuns,
-              new LocalCommandRuns(mutationRuns.ownership()),
-              registry);
+          WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .onQuit(() -> {})
+              .mutationRuns(mutationRuns)
+              .operations(registry)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       editor[0] = find(view[0], EditorPanel.class);
       view[0].onStateChanged(() -> {
         if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
@@ -384,7 +393,7 @@ class SessionOperationsTest {
     awaitIdle(registry);
     SwingUtilities.invokeAndWait(() -> {
       find(editor[0], RSyntaxTextArea.class).setText("new contents");
-      view[0].closeDecisionForTest(() -> 0);
+      standIns.closeSite.set(() -> 0);
       var quit = new org.assemblyengine.studio.lifecycle.QuitCoordinator();
       quit.register(done ->
           done.accept(

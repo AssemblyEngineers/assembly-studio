@@ -234,16 +234,7 @@ class TypedHandlesIntegrationTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var runs = new MutationRuns();
-        view =
-            new WorkspaceView(
-                site,
-                path -> {},
-                StudioTheme::switchTo,
-                null,
-                null,
-                runs,
-                new LocalCommandRuns(runs.ownership()),
-                operations);
+        view = WorkspaceView.of(site).mutationRuns(runs).operations(operations).build();
         editor = view.editorPanel();
       });
       WorkspaceTestSupport.awaitLoaded(view);

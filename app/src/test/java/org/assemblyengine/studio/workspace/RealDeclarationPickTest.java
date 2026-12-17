@@ -301,7 +301,7 @@ class RealDeclarationPickTest {
     preferences.setEnginePath(engine);
     return edt(() -> {
       StudioTheme.install(Theme.DARK);
-      return new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
+      return WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
     });
   }
 

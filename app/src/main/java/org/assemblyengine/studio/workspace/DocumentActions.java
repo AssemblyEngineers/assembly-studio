@@ -19,26 +19,40 @@ final class DocumentActions implements AutoCloseable {
   private final WorkspaceProblems problems;
   private final StatusBar status;
   private final Consumer<String> run;
+  private final ToIntFunction<Path> reloadDecision;
+  private final ToIntFunction<Path> conflictDecision;
+  private final BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter;
+  private final Consumer<EditorPanel.SaveOutcome> reloadFailureReporter;
+  private final Consumer<Runnable> reloadSaveContinuation;
   private boolean disposed;
-  private ToIntFunction<Path> reloadDecision = this::askReloadDecision;
-  private ToIntFunction<Path> conflictDecision;
-  private BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter = this::showSaveFailure;
-  private Consumer<EditorPanel.SaveOutcome> reloadFailureReporter = this::showReloadFailure;
-  private Consumer<Runnable> reloadSaveContinuation = Runnable::run;
 
+  /// @param prompts a test's answers, where it gives them in place of a dialog
+  /// @param reloadAfterSave continues a reload once the save it asked for has finished
   DocumentActions(
       Path root,
       EditorPanel editor,
       DocumentDialogs dialogs,
       WorkspaceProblems problems,
       StatusBar status,
-      Consumer<String> run) {
+      Consumer<String> run,
+      WorkspacePrompts prompts,
+      Consumer<Runnable> reloadAfterSave) {
     this.root = root;
     this.editor = editor;
     this.dialogs = dialogs;
     this.problems = problems;
     this.status = status;
     this.run = run;
+    reloadDecision = Objects.requireNonNullElse(prompts.reloadUnsaved(), this::askReloadDecision);
+    conflictDecision = prompts.saveConflict();
+    var saveFailure = prompts.saveFailure();
+    saveFailureReporter =
+        saveFailure == null
+            ? this::showSaveFailure
+            : (outcome, batch) -> saveFailure.accept(outcome);
+    reloadFailureReporter =
+        Objects.requireNonNullElse(prompts.reloadFailure(), this::showReloadFailure);
+    reloadSaveContinuation = reloadAfterSave;
   }
 
   @Override
@@ -105,11 +119,6 @@ final class DocumentActions implements AutoCloseable {
         "Reload file", "Save changes before reloading " + target + "?", "Save");
   }
 
-  void reloadTestHooks(ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
-    reloadDecision = decision;
-    reloadSaveContinuation = afterSave;
-  }
-
   /// Asks what to do with a local file that changed on disk under unsaved edits.
   int decideConflict(Path path) {
     return decideConflict(path, false);
@@ -119,10 +128,6 @@ final class DocumentActions implements AutoCloseable {
     return conflictDecision == null
         ? dialogs.askConflictDecision(path, canCompareText)
         : conflictDecision.applyAsInt(path);
-  }
-
-  void conflictTestHook(ToIntFunction<Path> decision) {
-    conflictDecision = decision;
   }
 
   private boolean reloadTargetCurrent(Path target, long generation) {
@@ -449,13 +454,5 @@ final class DocumentActions implements AutoCloseable {
         "status.retry",
         "Retry",
         () -> retryFileAction("file.reload", outcome.path()));
-  }
-
-  void saveFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    saveFailureReporter = (outcome, batch) -> reporter.accept(outcome);
-  }
-
-  void reloadFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    reloadFailureReporter = reporter;
   }
 }

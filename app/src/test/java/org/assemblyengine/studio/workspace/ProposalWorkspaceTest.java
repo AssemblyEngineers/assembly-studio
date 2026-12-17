@@ -51,6 +51,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
@@ -103,6 +104,10 @@ class ProposalWorkspaceTest {
   private Path site;
   private StudioPreferences preferences;
   private WorkspaceView view;
+
+  /// What the window `openWindow` last opened is told, in place of its dialogs.
+  private StandIns standIns;
+
   private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
 
   @BeforeEach
@@ -121,10 +126,18 @@ class ProposalWorkspaceTest {
   }
 
   private void openWindow() throws Exception {
+    standIns = new StandIns();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
+      var mutations = new MutationRuns();
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.view3dPane().setSize(800, 520);
@@ -2272,7 +2285,7 @@ class ProposalWorkspaceTest {
 
     var closePrompt = new AtomicReference<DialogScaffold>();
     SwingUtilities.invokeAndWait(() ->
-        view.fileDialogDisplayForTest((title, dialog) -> {
+        standIns.fileDialog.set((title, dialog) -> {
           assertEquals("Close site", title);
           assertEquals("Discard these drafts and close?", dialog.headingText());
           assertEquals(
@@ -2313,7 +2326,7 @@ class ProposalWorkspaceTest {
     run("edit.undo-workspace-edit");
     until(() -> reason("edit.redo-workspace-edit") == null);
     SwingUtilities.invokeAndWait(() ->
-        view.fileDialogDisplayForTest((_, dialog) -> {
+        standIns.fileDialog.set((_, dialog) -> {
           assertEquals("Discard and close", dialog.primaryButton().getText());
           dialog.primaryButton().doClick(0);
         }));
@@ -2343,7 +2356,7 @@ class ProposalWorkspaceTest {
     undoKeepWithTyping();
 
     SwingUtilities.invokeAndWait(() ->
-        view.fileDialogDisplayForTest((_, _) -> {
+        standIns.fileDialog.set((_, _) -> {
           throw new AssertionError("Undo left no file with parked typing.");
         }));
     assertTrue(requestCloseSite());
@@ -2364,10 +2377,18 @@ class ProposalWorkspaceTest {
     String otherSource = "site other {\n  language = 1\n}\n";
     Files.writeString(otherRoot.resolve("site.ae"), otherSource);
     preferences.setSiteTrust(otherRoot, false);
+    var otherStandIns = new StandIns();
     var other =
-        ui(() ->
-            new WorkspaceView(
-                DemoSite.openLocal(otherRoot), path -> {}, theme -> {}, null, preferences));
+        ui(() -> {
+          var mutations = new MutationRuns();
+          return WorkspaceView.of(DemoSite.openLocal(otherRoot))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(otherStandIns.prompts())
+              .deliveries(otherStandIns.deliveries())
+              .build();
+        });
     try {
       WorkspaceTestSupport.awaitLoaded(other);
       var otherEditor = other.editorPanel();
@@ -2386,11 +2407,11 @@ class ProposalWorkspaceTest {
                 Runnable::run,
                 Runnable::run,
                 expired -> () -> {});
-        view.fileDialogDisplayForTest((title, dialog) -> {
+        standIns.fileDialog.set((title, dialog) -> {
           assertEquals("Quit Assembly Studio", title);
           dialog.primaryButton().doClick(0);
         });
-        other.closeDecisionForTest(() -> replaceDraft ? 1 : 2);
+        otherStandIns.closeSite.set(() -> replaceDraft ? 1 : 2);
         quit.register(done -> view.prepareQuit(done, () -> committed.add(view)));
         quit.register(done ->
             decideOther.complete(() -> other.prepareQuit(done, () -> committed.add(other))));
@@ -2574,7 +2595,7 @@ class ProposalWorkspaceTest {
 
     var prompted = new AtomicReference<Path>();
     SwingUtilities.invokeAndWait(() ->
-        view.conflictTestHook(path -> {
+        standIns.saveConflict.set(path -> {
           prompted.set(path);
           return -1;
         }));
@@ -3332,7 +3353,10 @@ class ProposalWorkspaceTest {
     var addition = "# typed during startup\n";
     SwingUtilities.invokeAndWait(() -> {
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().holdWorkerForTest(release);
       view.proposals().noticeForTest(message -> recovered.complete(null));
       view.stopWatchingSiteForTest();
@@ -3370,7 +3394,10 @@ class ProposalWorkspaceTest {
     var told = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       view.proposals().noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
@@ -3389,7 +3416,10 @@ class ProposalWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
       // Before the first event runs, which opens the proposal.
       view.proposals().noticeForTest(told::add);
     });

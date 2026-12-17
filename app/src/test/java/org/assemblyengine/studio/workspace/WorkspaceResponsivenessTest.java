@@ -94,7 +94,8 @@ class WorkspaceResponsivenessTest {
         StudioTheme.install(Theme.DARK);
       });
       var view =
-          edt(() -> new WorkspaceView(model, ignored -> {}, ignored -> {}, null, preferences));
+          edt(() ->
+              WorkspaceView.of(model).changeTheme(ignored -> {}).preferences(preferences).build());
       return new BenchmarkWorkspace(site, view, engine);
     } catch (Exception | Error failure) {
       onEdt(() -> EdtBenchmark.observe(null));

@@ -176,7 +176,7 @@ class EditorElementRevealTest {
     var view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(site, ignored -> {}, ignored -> {}, null, preferences);
+          return WorkspaceView.of(site).changeTheme(ignored -> {}).preferences(preferences).build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);

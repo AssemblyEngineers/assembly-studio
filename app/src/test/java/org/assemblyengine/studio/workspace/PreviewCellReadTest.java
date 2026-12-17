@@ -228,7 +228,7 @@ class PreviewCellReadTest {
     var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      return new WorkspaceView(model, path -> {}, theme -> {}, null, preferences);
+      return WorkspaceView.of(model).changeTheme(theme -> {}).preferences(preferences).build();
     });
   }
 

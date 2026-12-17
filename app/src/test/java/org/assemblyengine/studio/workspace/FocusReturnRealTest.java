@@ -997,7 +997,10 @@ class FocusReturnRealTest {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
           var workspace =
-              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
+              WorkspaceView.of(model)
+                  .changeTheme(t -> {})
+                  .preferences(fixture.preferences())
+                  .build();
           window.window = workspace;
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);

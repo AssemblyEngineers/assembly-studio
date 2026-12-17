@@ -69,7 +69,7 @@ class SceneArchiveIntegrationTest {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
+          return WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);

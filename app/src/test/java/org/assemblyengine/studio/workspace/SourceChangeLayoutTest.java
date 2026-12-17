@@ -131,7 +131,10 @@ class SourceChangeLayoutTest {
     view =
         onEdt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(site, path -> {}, selected -> {}, null, preferences);
+          return WorkspaceView.of(site)
+              .changeTheme(selected -> {})
+              .preferences(preferences)
+              .build();
         });
     WorkspaceTestSupport.awaitLoaded(view);
     awaitState(() -> DESIGN.equals(view.editorPanel().currentFile()), "the recorded design tab");

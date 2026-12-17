@@ -54,6 +54,7 @@ class FrozenReviewSiteChangeTest {
   private Path site;
   private StudioPreferences preferences;
   private MutationRuns runs;
+  private final StandIns standIns = new StandIns();
 
   @BeforeEach
   void aPlannedSite() throws Exception {
@@ -463,7 +464,7 @@ class FrozenReviewSiteChangeTest {
     var panel = reviewed(view);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> {
           var asked =
               NewDesignFileDialog.createScaffold(
                   site, suggested, blocked, NewDesignFileDialogTest.INLINE, created, file -> {});
@@ -575,7 +576,13 @@ class FrozenReviewSiteChangeTest {
     var recording = RecordingLocalSite.open(site);
     var result = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
-      var view = new WorkspaceView(recording.site());
+      var mutations = new MutationRuns();
+      var view =
+          WorkspaceView.of(recording.site())
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       // These cases check the writer's publication without eventual help from the watcher.
       view.stopWatchingSiteForTest();
       result.set(view);

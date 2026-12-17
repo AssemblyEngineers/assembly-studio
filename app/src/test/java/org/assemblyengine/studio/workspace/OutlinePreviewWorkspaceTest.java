@@ -202,7 +202,7 @@ class OutlinePreviewWorkspaceTest {
     preferences.setEnginePath(engine);
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
-      return new WorkspaceView(site, file -> {}, theme -> {}, null, preferences);
+      return WorkspaceView.of(site).changeTheme(theme -> {}).preferences(preferences).build();
     });
   }
 

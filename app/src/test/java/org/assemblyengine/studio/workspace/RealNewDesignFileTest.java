@@ -59,6 +59,7 @@ class RealNewDesignFileTest {
   // site.ae as the builder left it: their own edit kept, the block gone.
   private static final String KEPT = "# Built in stone\n" + SITE;
   @TempDir Path root;
+  private final StandIns standIns = new StandIns();
 
   private static final Path SITE_FILE = Path.of("site.ae");
   private static final Path DESIGN_FILE = Path.of("platform.ae");
@@ -169,7 +170,7 @@ class RealNewDesignFileTest {
         20);
     return onEdt(() -> {
       var prompt = new AtomicReference<DialogScaffold>();
-      view.moveBlockAskForTest((request, blocked, io, mover) -> {
+      standIns.moveBlock.set((request, blocked, io, mover) -> {
         assertEquals(DESIGN_FILE, request.existing());
         assertTrue(request.unsaved().startsWith(warning));
         var dialog =
@@ -192,20 +193,18 @@ class RealNewDesignFileTest {
     });
   }
 
-  private static WorkspaceView openWorkspace(DemoSite site, SessionOperations operations)
+  private WorkspaceView openWorkspace(DemoSite site, SessionOperations operations)
       throws Exception {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          site,
-          path -> {},
-          theme -> {},
-          null,
-          null,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          operations);
+      return WorkspaceView.of(site)
+          .changeTheme(theme -> {})
+          .mutationRuns(runs)
+          .operations(operations)
+          .prompts(standIns.prompts())
+          .deliveries(standIns.deliveries())
+          .build();
     });
   }
 
@@ -225,7 +224,7 @@ class RealNewDesignFileTest {
         "the preview's Move block action",
         20);
     SwingUtilities.invokeAndWait(() -> {
-      view.moveBlockAskForTest((request, blocked, io, mover) -> {
+      standIns.moveBlock.set((request, blocked, io, mover) -> {
         assertEquals("platform.ae", request.suggested());
         assertEquals(
             "site.ae has unsaved edits. Moving the block saves both files, so those"

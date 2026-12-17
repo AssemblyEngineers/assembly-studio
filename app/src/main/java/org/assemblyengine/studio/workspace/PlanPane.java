@@ -620,6 +620,39 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     return !closed && !receiptShowing && selectedPlan != null && evidence(selectedPlan).retryRead();
   }
 
+  /// Binds the material count and render commands, which act only while `displayed` says a plan is
+  /// on show.
+  void bind(CommandBindings commands, BooleanSupplier displayed) {
+    commands.bind(
+        "plan.cancel-materials",
+        () -> material().cancel(),
+        () ->
+            displayed.getAsBoolean() && material().canCancel()
+                ? null
+                : "No material count is running.");
+    commands.bind(
+        "plan.retry-materials",
+        () -> material().retry(),
+        () ->
+            displayed.getAsBoolean() && material().canRetry()
+                ? null
+                : "There is no material count to retry.");
+    commands.bind(
+        "plan.retry-renders",
+        this::refreshRenders,
+        () ->
+            displayed.getAsBoolean() && renders().canRetrySavedRenders()
+                ? null
+                : "There are no saved renders to retry.");
+    commands.bind(
+        "plan.stop-render",
+        () -> renders().stopRender(),
+        () ->
+            displayed.getAsBoolean() && renders().canStopRender()
+                ? null
+                : "No render can be stopped for the selected plan.");
+  }
+
   PlanRenders renders() {
     return renders;
   }

@@ -74,8 +74,10 @@ class CheckpointReplayIoTest {
     view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          return WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .build();
         });
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);

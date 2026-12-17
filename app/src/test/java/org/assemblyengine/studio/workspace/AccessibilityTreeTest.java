@@ -65,7 +65,7 @@ class AccessibilityTreeTest {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          return WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
         });
     try {
       sized(view);

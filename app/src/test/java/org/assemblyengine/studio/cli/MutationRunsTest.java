@@ -599,13 +599,11 @@ class MutationRunsTest {
             MutationEvidence::inspect,
             preferences);
     var site = org.assemblyengine.studio.demo.DemoSite.openLocal(review.site());
-    var ref = new AtomicReference<org.assemblyengine.studio.workspace.WorkspaceView>();
+    var ref = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
       org.assemblyengine.studio.theme.StudioTheme.install(
           org.assemblyengine.studio.theme.Theme.DARK);
-      ref.set(
-          new org.assemblyengine.studio.workspace.WorkspaceView(
-              site, path -> {}, theme -> {}, null, null, runs));
+      ref.set(WorkspaceView.of(site).changeTheme(theme -> {}).mutationRuns(runs).build());
     });
     var view = ref.get();
     var closed = new AtomicInteger();
@@ -783,7 +781,7 @@ class MutationRunsTest {
     var opened = new CompletableFuture<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      opened.complete(new WorkspaceView(site, ignored -> {}, ignored -> {}, null, null, runs));
+      opened.complete(WorkspaceView.of(site).changeTheme(ignored -> {}).mutationRuns(runs).build());
     });
     var view = opened.join();
     WorkspaceTestSupport.awaitLoaded(view);

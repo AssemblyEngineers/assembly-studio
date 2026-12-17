@@ -658,18 +658,33 @@ class FileTabsTest {
               new SessionOperations(),
               new UnavailableLanguageServer());
       tabs = (FileTabs) panel.paneHeader();
-      var dialogs = new DocumentDialogs(null);
-      dialogs.fileDialogDisplayForTest((title, dialog) -> {
-        prompts.add(dialog);
-        switch (answer.get()) {
-          case SAVE -> dialog.primaryButton().doClick(0);
-          case DISCARD -> button(dialog, "Discard changes").doClick(0);
-          case CANCEL -> dialog.closeButton().doClick(0);
-        }
-      });
+      var answers =
+          new WorkspacePrompts(
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              (title, dialog) -> {
+                prompts.add(dialog);
+                switch (answer.get()) {
+                  case SAVE -> dialog.primaryButton().doClick(0);
+                  case DISCARD -> button(dialog, "Discard changes").doClick(0);
+                  case CANCEL -> dialog.closeButton().doClick(0);
+                }
+              },
+              null,
+              null);
+      var dialogs = new DocumentDialogs(null, answers);
       var status = new StatusBar();
       var problems = new WorkspaceProblems(panel, status, () -> false);
-      actions = new DocumentActions(root, panel, dialogs, problems, status, id -> {});
+      actions =
+          new DocumentActions(
+              root, panel, dialogs, problems, status, id -> {}, answers, Runnable::run);
       panel.onCloseRequested(actions::closeTab);
       panel.onSelectedFileChanged(published::add);
       return null;

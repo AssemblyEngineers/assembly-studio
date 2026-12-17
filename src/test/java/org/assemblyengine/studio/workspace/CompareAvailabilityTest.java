@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JMenu;
@@ -31,6 +33,7 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.FindActionProbe;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -91,14 +94,15 @@ class CompareAvailabilityTest {
     var plans = site.resolve(".ae/plans");
     copy(BOX, "one-box", plans);
     copy(STAGED, "staged", plans);
-    var view = open(DemoSite.openLocal(site));
+    var standIns = new StandIns();
+    var view = open(DemoSite.openLocal(site), standIns);
     awaitReady(view);
 
     // Find action lists Compare as ready, then the site loses a plan before Enter.
     var find = edt(() -> FindActionProbe.search(view, "Compare plans"));
     assertEquals(COMPARE, edt(find::first));
     var catalogs = new LinkedBlockingQueue<Runnable>();
-    edt(() -> view.catalogDeliveryForTest(catalogs::add));
+    edt(() -> standIns.catalog.set(catalogs::add));
     delete(plans.resolve(STAGED));
     edt(view::refreshArtifacts);
     var read = catalogs.poll(10, TimeUnit.SECONDS);
@@ -108,7 +112,7 @@ class CompareAvailabilityTest {
       assertNull(view.unavailableReason(COMPARE));
       assertTrue(Buttons.acts(compareButton(view)));
       read.run();
-      view.catalogDeliveryForTest(Runnable::run);
+      standIns.catalog.set(Runnable::run);
       find.enter();
       assertNull(view.activeComparison(), "the stale row must not open a comparison");
       assertTrue(view.statusBar().message().startsWith(ONE), view.statusBar().message());
@@ -362,18 +366,43 @@ class CompareAvailabilityTest {
     edt(view::refreshArtifacts);
   }
 
-  private WorkspaceView open(DemoSite site) throws Exception {
-    // Answered before it opens, so a run on a real display is not left with the trust question.
+  /// Answered before the site opens, so a run on a real display is not left with the question.
+  private StudioPreferences untrusted(DemoSite site) throws IOException {
     var preferences =
         new StudioPreferences(directory.resolve("state").resolve("preferences.properties"));
     preferences.setSiteTrust(site.root(), false);
+    return preferences;
+  }
+
+  private WorkspaceView open(DemoSite site) throws Exception {
+    var preferences = untrusted(site);
+    return open(site, opening -> WorkspaceView.of(opening).preferences(preferences).build());
+  }
+
+  private WorkspaceView open(DemoSite site, StandIns standIns) throws Exception {
+    var preferences = untrusted(site);
+    return open(
+        site,
+        opening -> {
+          var mutations = new MutationRuns();
+          return WorkspaceView.of(opening)
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
+        });
+  }
+
+  private WorkspaceView open(DemoSite site, Function<DemoSite, WorkspaceView> build)
+      throws Exception {
     var view =
         edt(() -> {
           StudioTheme.install(Theme.LIGHT);
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
           try {
-            return new WorkspaceView(site, path -> {}, theme -> {}, null, preferences);
+            return build.apply(site);
           } finally {
             WorkspaceView.hostFactory = previous;
           }

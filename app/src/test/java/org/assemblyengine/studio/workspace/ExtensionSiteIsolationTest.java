@@ -133,17 +133,14 @@ class ExtensionSiteIsolationTest {
     var view =
         onEdt(() -> {
           var workspace =
-              new WorkspaceView(
-                  site,
-                  path -> {},
-                  StudioTheme::switchTo,
-                  () -> {},
-                  preferences,
-                  mutations,
-                  commands,
-                  operations,
-                  LanguageStartup::forWorkspace,
-                  WorkspaceEngine.none());
+              WorkspaceView.of(site)
+                  .onQuit(() -> {})
+                  .preferences(preferences)
+                  .mutationRuns(mutations)
+                  .commandRuns(commands)
+                  .operations(operations)
+                  .engine(WorkspaceEngine.none())
+                  .build();
           workspaces.add(workspace);
           return workspace;
         });

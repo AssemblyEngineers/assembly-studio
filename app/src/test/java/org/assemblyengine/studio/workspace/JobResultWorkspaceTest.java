@@ -135,17 +135,13 @@ class JobResultWorkspaceTest {
       var runs = new MutationRuns();
       operations = new SessionOperations();
       view =
-          new WorkspaceView(
-              model,
-              path -> {},
-              nextTheme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations,
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(model)
+              .changeTheme(nextTheme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .operations(operations)
+              .engine(WorkspaceEngine.none())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.proposals().confirmationForTest((plan, unsaved) -> true);
@@ -1366,7 +1362,7 @@ class JobResultWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         var request =
             Jobs.Request.forElement(StoppedSolveEngine.SOLVER, StoppedSolveEngine.ELEMENT);
-        var job = view.startExtensionJob(jobs, request);
+        var job = view.extensionHost().startJob(jobs, request);
         assertNull(solveConfirmation());
         job.follow(update -> {
           if (update.state().equals("stopped")) stopped.complete(null);

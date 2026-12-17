@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -42,6 +43,7 @@ class NewDesignFileGuardTest {
   @TempDir Path temp;
   private Path site;
   private WorkspaceView view;
+  private final StandIns standIns = new StandIns();
   private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
   private final List<Path> created = new ArrayList<>();
   private final List<DialogScaffold> dialogs = new ArrayList<>();
@@ -59,12 +61,19 @@ class NewDesignFileGuardTest {
     preferences.setSiteTrust(site, false);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
+      var mutations = new MutationRuns();
       view =
-          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       // The dialog is kept open, as a builder leaves it open, so a later Create can be pressed.
-      view.newDesignFileAskForTest((suggested, blocked, io, done) -> {
+      standIns.newDesignFile.set((suggested, blocked, io, done) -> {
         var dialog =
             NewDesignFileDialog.createScaffold(
                 site,

@@ -629,17 +629,11 @@ class RunPaneTest {
     var mutations = new MutationRuns();
     var view =
         onEdt(() ->
-            new WorkspaceView(
-                model,
-                path -> {},
-                theme -> {},
-                null,
-                null,
-                mutations,
-                new LocalCommandRuns(mutations.ownership()),
-                new SessionOperations(),
-                LanguageStartup::forWorkspace,
-                WorkspaceEngine.fixed(new Engine(site.resolve("ae")))));
+            WorkspaceView.of(model)
+                .changeTheme(theme -> {})
+                .mutationRuns(mutations)
+                .engine(WorkspaceEngine.fixed(new Engine(site.resolve("ae"))))
+                .build());
     var review = new CompletableFuture<CommandForm>();
     try {
       WorkspaceTestSupport.awaitLoaded(view);

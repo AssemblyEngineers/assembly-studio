@@ -45,17 +45,11 @@ class CommandWindowTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       workspace =
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              ignored -> {},
-              ignored -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+          WorkspaceView.of(DemoSite.openLocal(site))
+              .changeTheme(ignored -> {})
+              .mutationRuns(runs)
+              .engine(WorkspaceEngine.none())
+              .build();
       frame = new JFrame("Command windows");
       frame.setContentPane(workspace);
       frame.setSize(960, 640);

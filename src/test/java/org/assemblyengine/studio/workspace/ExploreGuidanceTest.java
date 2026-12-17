@@ -57,6 +57,7 @@ class ExploreGuidanceTest {
   private static final String BLOCKED = "extension.fixture.action.blocked";
 
   @TempDir Path directory;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void aSearchWithNoMatchesSaysSoWithoutBlamingAnExtension() throws Exception {
@@ -161,7 +162,7 @@ class ExploreGuidanceTest {
     var asked = new ArrayList<String>();
     try {
       onEdt(() -> {
-        owner.newDesignFileAskForTest((suggested, blocked, io, created) -> asked.add(suggested));
+        standIns.newDesignFile.set((suggested, blocked, io, created) -> asked.add(suggested));
         owner
             .siteActions()
             .register(
@@ -300,16 +301,11 @@ class ExploreGuidanceTest {
           try {
             var runs = new MutationRuns();
             var view =
-                new WorkspaceView(
-                    DemoSite.openLocal(site),
-                    ignored -> {},
-                    StudioTheme::switchTo,
-                    () -> {},
-                    preferences,
-                    runs,
-                    new LocalCommandRuns(runs.ownership()),
-                    new SessionOperations(),
-                    (path, session, stored, engines, parent, report) ->
+                WorkspaceView.of(DemoSite.openLocal(site))
+                    .onQuit(() -> {})
+                    .preferences(preferences)
+                    .mutationRuns(runs)
+                    .startups((path, session, stored, engines, parent, report) ->
                         new LanguageStartup(
                             path,
                             session,
@@ -318,8 +314,9 @@ class ExploreGuidanceTest {
                             (p, answer) -> answer.accept(true),
                             Runnable::run,
                             SwingUtilities::invokeLater,
-                            report),
-                    WorkspaceEngine.none());
+                            report))
+                    .engine(WorkspaceEngine.none())
+                    .build();
             view.proposals().holdWorkerForTest(CompletableFuture.completedFuture(null));
             view.run("studio.explore");
             return view;
@@ -343,8 +340,15 @@ class ExploreGuidanceTest {
       var previous = WorkspaceView.hostFactory;
       StudioDesk.install();
       try {
+        var mutations = new MutationRuns();
         var view =
-            new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+            WorkspaceView.of(DemoSite.openLocal(site))
+                .changeTheme(theme -> {})
+                .preferences(preferences)
+                .mutationRuns(mutations)
+                .prompts(standIns.prompts())
+                .deliveries(standIns.deliveries())
+                .build();
         view.run("studio.explore");
         return view;
       } finally {

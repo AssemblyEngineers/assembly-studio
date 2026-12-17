@@ -12,8 +12,17 @@ import javax.swing.SwingWorker;
 /// callback, and an interrupted filesystem read may still return successfully.
 final class LatestRead implements AutoCloseable {
   private SwingWorker<?, ?> current;
-  private Consumer<Runnable> delivery = Runnable::run;
+  private Consumer<Runnable> delivery;
   private boolean closed;
+
+  LatestRead() {
+    this(Runnable::run);
+  }
+
+  /// @param delivery runs each publication of a finished read, on the event thread
+  LatestRead(Consumer<Runnable> delivery) {
+    this.delivery = delivery;
+  }
 
   boolean pending() {
     return current != null;

@@ -54,16 +54,10 @@ class EngineConnectionScreenshotTest {
         onEdt(() -> {
           StudioTheme.install(theme);
           var runs = new MutationRuns();
-          return new WorkspaceView(
-              local,
-              ignored -> {},
-              StudioTheme::switchTo,
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              (path, session, stored, engines, parent, report) ->
+          return WorkspaceView.of(local)
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .startups((path, session, stored, engines, parent, report) ->
                   new LanguageStartup(
                       path,
                       session,
@@ -72,8 +66,9 @@ class EngineConnectionScreenshotTest {
                       (asked, reply) -> fail("a trusted site is not asked"),
                       Runnable::run,
                       SwingUtilities::invokeLater,
-                      report),
-              WorkspaceEngine.fixed(installed));
+                      report))
+              .engine(WorkspaceEngine.fixed(installed))
+              .build();
         });
     LanguageConnectionPanel panel = null;
     try {

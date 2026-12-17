@@ -51,15 +51,31 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     return onEdt(() -> {
       StudioTheme.install(theme);
       var runs = new MutationRuns();
-      return new WorkspaceView(
-          model,
-          path -> {},
-          changedTheme -> {},
-          null,
-          preferences,
-          runs,
-          new LocalCommandRuns(runs.ownership()),
-          operations);
+      return WorkspaceView.of(model)
+          .changeTheme(changedTheme -> {})
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .operations(operations)
+          .build();
+    });
+  }
+
+  /// Opens the window with a test's answers to what it asks, in place of its dialogs.
+  WorkspaceView open(
+      Theme theme, DemoSite model, Path launcher, SessionOperations operations, StandIns standIns)
+      throws Exception {
+    if (!launcher.equals(executable())) preferences.setEnginePath(launcher);
+    return onEdt(() -> {
+      StudioTheme.install(theme);
+      var runs = new MutationRuns();
+      return WorkspaceView.of(model)
+          .changeTheme(changedTheme -> {})
+          .preferences(preferences)
+          .mutationRuns(runs)
+          .operations(operations)
+          .prompts(standIns.prompts())
+          .deliveries(standIns.deliveries())
+          .build();
     });
   }
 

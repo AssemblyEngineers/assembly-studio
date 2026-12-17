@@ -215,7 +215,12 @@ class FindingRepairNavigationTest {
         EarthworksSite.digest(root.resolve(".ae/registry")));
     return edt(() -> {
       StudioTheme.install(theme);
-      var workspace = new WorkspaceView(site, ignored -> {}, ignored -> {}, () -> {}, preferences);
+      var workspace =
+          WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .onQuit(() -> {})
+              .preferences(preferences)
+              .build();
       workspace.setSize(width, height);
       layout(workspace);
       return workspace;

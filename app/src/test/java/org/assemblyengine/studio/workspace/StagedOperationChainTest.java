@@ -77,6 +77,7 @@ class StagedOperationChainTest {
   private StudioPreferences preferences;
   private DemoSite site;
   private WorkspaceView view;
+  private final StandIns standIns = new StandIns();
   private final MutationRuns runs = new MutationRuns();
   private final List<Map<String, Object>> comparisonQueries = new ArrayList<>();
   private final List<List<String>> applyChecks = new ArrayList<>();
@@ -97,23 +98,19 @@ class StagedOperationChainTest {
     view =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              preferences,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              fixture.engines);
+          return WorkspaceView.of(site)
+              .changeTheme(theme -> {})
+              .preferences(preferences)
+              .mutationRuns(runs)
+              .engine(fixture.engines)
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
     awaitLoaded(view);
     awaitState(() -> EngineReadiness.accepts(site.lsp().state()), "the synthetic engine");
     SwingUtilities.invokeAndWait(() ->
-        view.confirmFollowReadsForTest(
-            command -> fail("Unexpected second confirmation: " + command)));
+        standIns.followUpRead.set(command -> fail("Unexpected second confirmation: " + command)));
   }
 
   @AfterEach
@@ -245,7 +242,7 @@ class StagedOperationChainTest {
     var reviewedReads = preview(fetchArguments());
     var confirmations = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(command -> {
+      standIns.followUpRead.set(command -> {
         assertTrue(command.endsWith(reviewedReads), command);
         assertEquals(1, confirmations.incrementAndGet());
         return true;

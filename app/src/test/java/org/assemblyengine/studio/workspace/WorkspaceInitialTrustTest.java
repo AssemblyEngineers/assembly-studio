@@ -131,16 +131,10 @@ class WorkspaceInitialTrustTest {
           StudioTheme.install(Theme.DARK);
           var runs = new MutationRuns();
           var opening =
-              new WorkspaceView(
-                  site,
-                  ignored -> {},
-                  StudioTheme::switchTo,
-                  null,
-                  preferences,
-                  runs,
-                  new LocalCommandRuns(runs.ownership()),
-                  new SessionOperations(),
-                  (path, session, stored, engines, parent, report) ->
+              WorkspaceView.of(site)
+                  .preferences(preferences)
+                  .mutationRuns(runs)
+                  .startups((path, session, stored, engines, parent, report) ->
                       new LanguageStartup(
                           path,
                           session,
@@ -149,8 +143,9 @@ class WorkspaceInitialTrustTest {
                           question,
                           Runnable::run,
                           SwingUtilities::invokeLater,
-                          report),
-                  WorkspaceEngine.none());
+                          report))
+                  .engine(WorkspaceEngine.none())
+                  .build();
           opening.proposals().holdWorkerForTest(releaseCheckpointWorker);
           return opening;
         });

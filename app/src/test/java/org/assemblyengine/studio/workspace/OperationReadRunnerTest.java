@@ -22,10 +22,12 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -153,9 +155,10 @@ final class OperationReadRunnerTest {
     SwingUtilities.invokeAndWait(reopened::restorePending);
     awaitState(() -> reopened.state() != null, "legacy Apply checkpoint");
     var restored = onEdt(reopened::state);
-    var command = new OperationVerificationCommand(reopened, true);
+    var command =
+        new OperationVerificationCommand(
+            reopened, true, text -> fail("The saved check must not ask to read the world"));
     SwingUtilities.invokeAndWait(() -> {
-      command.confirmForTest(text -> fail("The saved check must not ask to read the world"));
       command.run(null);
       reopened.resume(restored);
     });
@@ -631,7 +634,7 @@ final class OperationReadRunnerTest {
     var receipt = StagedOperationFixture.SECOND;
     finishCheck(fixture, receipt, refresh);
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(prompt -> fail("A local Check should need no server read."));
+      standIns(view).followUpRead.set(prompt -> fail("A local Check should need no server read."));
       assertEquals("Check completed operation", view.statusBar().actionLabel(VERIFY));
       view.statusBar().runAction(VERIFY);
     });
@@ -687,13 +690,15 @@ final class OperationReadRunnerTest {
   private static void confirmBlockList(WorkspaceView workspace, Operation operation)
       throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      workspace.confirmFollowReadsForTest(text -> {
-        assertTrue(text.startsWith("Read only the missing block list on main again?"));
-        assertTrue(
-            text.endsWith(CommandConfirmation.commands(List.of(operation.reads().getLast()))));
-        assertFalse(text.contains("fetch snapshot"));
-        return true;
-      });
+      standIns(workspace)
+          .followUpRead
+          .set(text -> {
+            assertTrue(text.startsWith("Read only the missing block list on main again?"));
+            assertTrue(
+                text.endsWith(CommandConfirmation.commands(List.of(operation.reads().getLast()))));
+            assertFalse(text.contains("fetch snapshot"));
+            return true;
+          });
       workspace.run(VERIFY);
     });
   }
@@ -726,9 +731,11 @@ final class OperationReadRunnerTest {
       expectRetry(later, "Rollback comparison is pending");
       assertEquals(List.of(expectedQuery()), comparisonCalls(site));
       SwingUtilities.invokeAndWait(() -> {
-        later.confirmFollowReadsForTest(text -> {
-          throw new AssertionError("Comparison retry asked to confirm a server read");
-        });
+        standIns(later)
+            .followUpRead
+            .set(text -> {
+              throw new AssertionError("Comparison retry asked to confirm a server read");
+            });
         later.run(VERIFY);
       });
       awaitComparisonCalls(site, 2);
@@ -781,13 +788,15 @@ final class OperationReadRunnerTest {
       Files.delete(obstruction);
       Files.delete(file);
       SwingUtilities.invokeAndWait(() -> {
-        view.confirmFollowReadsForTest(text -> {
-          assertTrue(text.contains("Roll back"));
-          assertTrue(text.contains("fetch snapshot"));
-          assertTrue(text.contains("fetch registry"));
-          view.operationCompleted(latest, false, 2);
-          return true;
-        });
+        standIns(view)
+            .followUpRead
+            .set(text -> {
+              assertTrue(text.contains("Roll back"));
+              assertTrue(text.contains("fetch snapshot"));
+              assertTrue(text.contains("fetch registry"));
+              view.operationCompleted(latest, false, 2);
+              return true;
+            });
         view.run(VERIFY);
       });
 
@@ -939,7 +948,7 @@ final class OperationReadRunnerTest {
       WorkspaceView view, Operation latest) throws Exception {
     var answer = new CompletableFuture<Boolean>();
     SwingUtilities.invokeAndWait(() -> {
-      view.verificationCloseDecisionForTest(message -> VerificationClose.CLOSE_WITHOUT_PROGRESS);
+      standIns(view).verificationClose.set(message -> VerificationClose.CLOSE_WITHOUT_PROGRESS);
       var quit = testQuitCoordinator();
       quit.register(done -> view.prepareQuit(done, () -> fail("Quit committed stale approval")));
       quit.register(done -> {
@@ -1042,10 +1051,12 @@ final class OperationReadRunnerTest {
   private static void assertReviewedRollbackRemainsAvailable(WorkspaceView view) throws Exception {
     var reviewed = new CompletableFuture<String>();
     SwingUtilities.invokeAndWait(() -> {
-      view.confirmFollowReadsForTest(text -> {
-        reviewed.complete(text);
-        return false;
-      });
+      standIns(view)
+          .followUpRead
+          .set(text -> {
+            reviewed.complete(text);
+            return false;
+          });
       view.run(VERIFY);
     });
     var text = reviewed.get(5, TimeUnit.SECONDS);
@@ -1109,7 +1120,7 @@ final class OperationReadRunnerTest {
       throws Exception {
     var answer = new CompletableFuture<Boolean>();
     SwingUtilities.invokeAndWait(() -> {
-      view.verificationCloseDecisionForTest(decide);
+      standIns(view).verificationClose.set(decide);
       if (path == ClosePath.QUIT) {
         var quit = testQuitCoordinator();
         quit.register(done -> view.prepareQuit(done, view::dispose));
@@ -1162,24 +1173,31 @@ final class OperationReadRunnerTest {
         DemoSite.openLocal(fixture.site(), clock.timers()), fixture.engine(), preferences);
   }
 
+  /// Each window's answers to what it asks, kept until the window is gone.
+  private static final Map<WorkspaceView, StandIns> STAND_INS =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static StandIns standIns(WorkspaceView view) {
+    return STAND_INS.get(view);
+  }
+
   private static WorkspaceView openWorkspace(
       DemoSite site, Engine engine, StudioPreferences preferences) throws Exception {
     var mutations = new MutationRuns();
+    var standIns = new StandIns();
     var workspace =
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              site,
-              ignored -> {},
-              ignored -> {},
-              null,
-              preferences,
-              mutations,
-              new LocalCommandRuns(mutations.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.fixed(engine));
+          return WorkspaceView.of(site)
+              .changeTheme(ignored -> {})
+              .preferences(preferences)
+              .mutationRuns(mutations)
+              .engine(WorkspaceEngine.fixed(engine))
+              .prompts(standIns.prompts())
+              .deliveries(standIns.deliveries())
+              .build();
         });
+    STAND_INS.put(workspace, standIns);
     try {
       awaitLoaded(workspace);
       awaitState(() -> EngineReadiness.accepts(site.lsp().state()), "engine initialization");

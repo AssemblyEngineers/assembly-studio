@@ -42,6 +42,7 @@ class KitWorkspaceTest {
   private static final String OPEN = "extension.fixture.kits.kit-open";
 
   @TempDir Path temporary;
+  private final StandIns standIns = new StandIns();
 
   @Test
   void closingAnOlderRegistrationLeavesTheSameFormatOffered() throws Exception {
@@ -373,7 +374,7 @@ class KitWorkspaceTest {
 
   @Test
   void aConflictReloadRetiresTheOldPaneBeforeTheSaveContinues() throws Exception {
-    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, standIns);
     var view = opened.view();
     var file = copyKit(opened);
     var relative = opened.site().root().relativize(file);
@@ -401,7 +402,7 @@ class KitWorkspaceTest {
           ExtensionUiFixture.edt(() -> {
             old.chooseFill("leg");
             old.paintCell();
-            view.conflictTestHook(path -> {
+            standIns.saveConflict.set(path -> {
               assertEquals(relative, path);
               return KitEditor.RELOAD;
             });
@@ -429,7 +430,7 @@ class KitWorkspaceTest {
             assertTrue(SwingUtilities.isDescendingFrom(editor, replacement.component()));
             assertEquals("surface", editor.kit().sections().getFirst().cell(0, 0));
             assertFalse(editor.changed());
-            view.conflictTestHook(path -> {
+            standIns.saveConflict.set(path -> {
               throw new AssertionError("Reload must use the disk version");
             });
             editor.chooseFill("leg");
@@ -570,7 +571,7 @@ class KitWorkspaceTest {
 
   @Test
   void closingTheSiteAsksAboutUnsavedPaintAndSavesItFirst() throws Exception {
-    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, standIns);
     var view = opened.view();
     var kit = copyKit(opened);
     var before = Files.readString(kit);
@@ -580,7 +581,7 @@ class KitWorkspaceTest {
     try {
       openAndPaint(view, extra);
       ExtensionUiFixture.edt(() -> {
-        view.closeDecisionForTest(() -> {
+        standIns.closeSite.set(() -> {
           asked[0]++;
           return 0;
         });

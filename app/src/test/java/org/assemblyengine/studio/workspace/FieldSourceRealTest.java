@@ -132,7 +132,8 @@ class FieldSourceRealTest {
         edt(() -> {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
-          var workspace = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          var workspace =
+              WorkspaceView.of(model).changeTheme(t -> {}).preferences(preferences).build();
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
