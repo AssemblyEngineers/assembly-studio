@@ -32,7 +32,8 @@ final class PreviewLoading {
   }
 
   void graphicsFailed(String diagnostic) {
-    graphics = new PreviewProgress("Studio couldn’t start 3D graphics.", 0, 0, diagnostic, null, null);
+    graphics =
+        new PreviewProgress("Studio couldn’t start 3D graphics.", 0, 0, diagnostic, null, null);
   }
 
   void sliceFailed(ViewMode mode, Throwable cause, Runnable retry) {

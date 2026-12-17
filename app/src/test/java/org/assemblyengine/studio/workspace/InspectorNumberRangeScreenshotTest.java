@@ -33,6 +33,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.CoordinateField;
 import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.ui.kit.NumberField;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -148,8 +149,23 @@ final class InspectorNumberRangeScreenshotTest {
     assertTrue(input.getToolTipText().contains("1 to 2147483647"));
     assertFitsInDock(input);
     assertFitsInDock(hint);
+    assertRefusalMatchesHint(input);
     var height = inspector.currentMembers().members().presentation().get("height");
     assertHelpFits(inspector, height.description().orElseThrow());
+  }
+
+  /// The hint names only the real bound, so the refusal must not name the storage limit instead.
+  private static void assertRefusalMatchesHint(JFormattedTextField input) {
+    var number = (NumberField) input.getClientProperty("studio.numberField");
+    input.setText("0");
+    input.postActionEvent();
+    try {
+      assertEquals("Enter at least 1.", number.invalidMessage());
+    } finally {
+      number.restore();
+    }
+    assertEquals("1", input.getText());
+    assertNull(number.invalidMessage());
   }
 
   private static void assertHelpFits(ElementInspector inspector, String text) {
