@@ -676,7 +676,11 @@ class DockAreaTest {
       pinAt(view[0], 2200, 983, false, "at every width");
       SwingUtilities.invokeAndWait(() -> view[0].pinInspector(true));
       pinAt(view[0], 1440, 900, true, "a chosen pin stays where a task pane still fits");
-      pinAt(view[0], 1100, 700, false, "but not where it would squeeze the work");
+      placeAt(view[0], 1100, 700, false, "but not where it would squeeze the work");
+      SwingUtilities.invokeAndWait(() ->
+          assertTrue(
+              view[0].isActionSelected("view.pin-inspector"),
+              "the menu still shows the choice while the pin waits for room"));
       SwingUtilities.invokeAndWait(() -> {
         var inspector = findType(view[0], ElementInspector.class);
         assertTrue(inspector != null, "the same Inspector moves; no second one is made");
@@ -688,12 +692,18 @@ class DockAreaTest {
 
   private static void pinAt(WorkspaceView view, int width, int height, boolean pinned, String why)
       throws Exception {
+    placeAt(view, width, height, pinned, why);
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(pinned, view.isActionSelected("view.pin-inspector"), why));
+  }
+
+  private static void placeAt(WorkspaceView view, int width, int height, boolean pinned, String why)
+      throws Exception {
     SwingUtilities.invokeAndWait(() -> layoutWorkspace(view, width, height));
     // The resize arrives as a component event, after the layout.
     SwingUtilities.invokeAndWait(() -> {});
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(pinned, view.inspectorPinned(), why + " (" + width + " wide)");
-      assertEquals(pinned, view.isActionSelected("view.pin-inspector"));
     });
   }
 

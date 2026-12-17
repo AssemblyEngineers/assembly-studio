@@ -178,6 +178,12 @@ class StudioDeskLayoutTest {
       resize(owner, 960, 640);
       notifyDeskResized();
       owner.run("view.inspector");
+      // The narrow window moved the pane, but the choice still stands, so the button takes it back.
+      assertFalse(owner.inspectorPinned());
+      pressEnter(pinButton("Unpin", "Unpin Inspector"));
+    });
+    // The pane did not move, so its button changes with the next refresh of the commands.
+    SwingUtilities.invokeAndWait(() -> {
       pressEnter(pinButton("Pin", "Pin Inspector on the right"));
       assertFalse(owner.inspectorPinned());
       assertEquals("inspector", owner.dockHost().selectedTaskPane());

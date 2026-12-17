@@ -1647,8 +1647,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.reveal(element);
   }
 
-  /// Choosing a row browses the design, so the preview keeps its view. Go to asks to see the place,
-  /// and leaves a view that cannot show it.
+  /// Go to asks to see the element's place, so it leaves a view that shows no places.
+  void goToElement(LanguageServer.Element element) {
+    if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
+      view3d.setMode(ViewMode.SCENE);
+    selectTreeElement(element);
+  }
+
+  /// Choosing a row browses the design, so the preview keeps its view.
   private void selectTreeElement(LanguageServer.Element element) {
     var location = ElementLocation.from(element, site.designFiles()).orElse(null);
     if (location == null) {
@@ -2207,9 +2213,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void goToSolvingElement() {
     var owners = solveOwners.owners();
-    if (owners.size() == 1) selectTreeElement(owners.getFirst());
+    if (owners.size() == 1) goToElement(owners.getFirst());
     else if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
-    else elementDialog = ElementNavigator.open(this, owners, this::selectTreeElement, this);
+    else elementDialog = ElementNavigator.open(this, owners, this::goToElement, this);
   }
 
   /// Says what is true of the design to the preview, which makes its sentences from it.
@@ -4308,7 +4314,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             lsp.elements(),
             element -> {
-              if (!disposed) selectTreeElement(element);
+              if (!disposed) goToElement(element);
             },
             this);
   }

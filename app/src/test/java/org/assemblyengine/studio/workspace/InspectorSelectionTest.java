@@ -20,6 +20,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 
@@ -185,6 +186,31 @@ class InspectorSelectionTest {
           var tree = siteTree(view);
           tree.setSelectionPath(SiteTreeTest.path(tree, "element:old_shed"));
           assertEquals("Element", tabs.getTitleAt(tabs.getSelectedIndex()));
+        });
+  }
+
+  @Test
+  void browsingTheTreeKeepsThePreviewModeAndGoToLeavesOneWithoutPlaces() throws Exception {
+    var site = site();
+    inWorkspace(
+        site,
+        view -> {
+          var tree = siteTree(view);
+          for (var mode : List.of(ViewMode.RENDER, ViewMode.PROFILE)) {
+            view.view3dPane().setMode(mode);
+            tree.setSelectionPath(SiteTreeTest.path(tree, "element:old_shed"));
+            assertEquals("old_shed", inspector(view).shownElement());
+            assertEquals(mode, view.view3dPane().mode());
+
+            var deck =
+                site.demoLsp().elements().stream()
+                    .filter(element -> element.name().equals("platform_deck"))
+                    .findFirst()
+                    .orElseThrow();
+            view.goToElement(deck);
+            assertEquals("platform_deck", inspector(view).shownElement());
+            assertEquals(ViewMode.SCENE, view.view3dPane().mode());
+          }
         });
   }
 

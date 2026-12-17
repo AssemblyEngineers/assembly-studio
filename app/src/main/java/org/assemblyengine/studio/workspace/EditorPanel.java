@@ -1669,8 +1669,7 @@ final class EditorPanel extends ToolWindow {
     moveNotice = message;
     moveNoticeSlot.removeAll();
     if (message != null) {
-      var dismiss =
-          Buttons.secondary("Dismiss", Buttons.Height.COMPACT);
+      var dismiss = Buttons.secondary("Dismiss", Buttons.Height.COMPACT);
       dismiss.getAccessibleContext().setAccessibleName(Actions.get(DISMISS_MOVE_NOTICE).name());
       dismiss.putClientProperty("studio.actionId", DISMISS_MOVE_NOTICE);
       dismiss.addActionListener(event -> {
