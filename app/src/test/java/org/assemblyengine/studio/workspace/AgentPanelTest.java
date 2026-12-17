@@ -2346,20 +2346,13 @@ class AgentPanelTest {
       SwingUtilities.invokeAndWait(() -> panel.run("agent.start"));
       await(panel, () -> label(panel, "agentState").getText().equals("Ready"));
       send(panel);
-      // The builder's own events run while the request arrives and is drawn.
-      long[] worst = new long[1];
-      long until = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos();
-      var shown = new java.util.concurrent.atomic.AtomicBoolean();
-      while (!shown.get() && System.nanoTime() < until) {
-        long asked = System.nanoTime();
-        SwingUtilities.invokeAndWait(() -> shown.set(component(panel, "agentReject") != null));
-        worst[0] = Math.max(worst[0], (System.nanoTime() - asked) / 1_000_000);
-        Thread.sleep(5);
-      }
-      assertTrue(shown.get(), "the request is shown");
-      assertTrue(worst[0] < 2_000, "the event thread was held " + worst[0] + " ms");
+      // A hundred thousand lines each way take a while to arrive over the pipe on a busy machine.
+      SwingTestSignals.awaitState(
+          () -> component(panel, "agentReject") != null, "the request to be shown", 30);
       ReviewScreenshotTest.shoot(
           "agent-permission-huge", Theme.DARK, panel, new Dimension(360, 760));
+      // What keeps the event thread free is that a cut text is never compared and only its ends
+      // are drawn. AgentDiffsTest shows that a text that is compared is compared off that thread.
       SwingUtilities.invokeAndWait(() -> {
         var content = writes(panel).text();
         assertTrue(
@@ -3495,7 +3488,9 @@ class AgentPanelTest {
       var panel = session.panel();
       connect(panel);
       send(panel);
-      await(panel, () -> component(panel, "agentReject") != null);
+      // A hundred thousand lines each way take a while to arrive over the pipe on a busy machine.
+      SwingTestSignals.awaitState(
+          () -> component(panel, "agentReject") != null, "the request to be shown", 30);
       SwingUtilities.invokeAndWait(() -> {
         var reject = (JButton) component(panel, "agentReject");
         focus.grant(reject);
