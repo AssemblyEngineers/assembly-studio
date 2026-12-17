@@ -711,11 +711,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The owners of the command forms and of requests to make a plan, which opens its form through
   /// them. Only the window holds them together.
-  private record Forms(FormSlots slots, CommandForms dialogs, PlanWorkflow planning) {
-    /// Ends the plan requests before the forms they open, then every form.
+  private record Forms(
+      FormSlots slots, WorldChangeReview review, CommandForms dialogs, PlanWorkflow planning) {
+    /// Ends the plan requests before the forms they open, then the reads still to arrive, then the
+    /// review, then every form in [CommandForm] order.
     void close() {
       planning.close();
       dialogs.close();
+      slots.closeReads();
+      review.close();
+      slots.close();
     }
   }
 
@@ -727,24 +732,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             status,
             this::inspectedPlanReason,
             plans.display()::open);
+    var review =
+        new WorldChangeReview(
+            slots, site.root(), preferences, mutationRuns, engines, this, this::connectReview);
     var dialogs =
         new CommandForms(
             site,
             preferences,
-            mutationRuns,
             localCommandRuns,
             engines,
             memory,
             inputs,
             localScene,
             plans.standing(),
-            plans.display(),
             plans.confirmed(),
             plans.finished(),
-            savedArtifacts,
             siteCommands.servers(),
-            runs.verification(),
-            runs.check(),
             status,
             slots,
             this,
@@ -763,7 +766,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             dialogs,
             status,
             new PlanCommandAnswers());
-    return new Forms(slots, dialogs, planning);
+    return new Forms(slots, review, dialogs, planning);
+  }
+
+  /// What an Apply or Roll back review reads from the site and where it reports.
+  private void connectReview(MutationPanel panel) {
+    panel.useCommandRuns(localCommandRuns);
+    panel.serverInputs().rememberIn(memory);
+    panel.onServerRecovery(siteCommands.servers()::recover);
+    panel.onOpenReceipt(plans.display()::openReceipt);
+    panel.planConfirmation(plans.standing()::confirmation);
+    panel.planNotice(plans.standing()::applyNotice);
+    // The same date and source label as the receipt list gives.
+    panel.receiptDate(savedArtifacts::date);
+    panel.siteUses(inputs::used);
+    panel.onCompleted(runs.verification()::completed);
+    panel.attachActions(this, runs.check());
   }
 
   /// A submitted Create plan run reaches the plan workflow, which opens its form through the forms.
@@ -2619,7 +2637,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showPlanSnapshot() {
     // Every change of what the site uses comes through here, and an Apply review made before it
     // says what was so then.
-    if (forms.dialogs().mutation() != null) forms.dialogs().mutation().siteInputsMayHaveChanged();
+    if (forms.review().panel() != null) forms.review().panel().siteInputsMayHaveChanged();
     plans.notices().snapshot();
   }
 
@@ -2727,7 +2745,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
     forms.slots().artifactsChanged(paths);
-    var form = forms.dialogs().mutation();
+    var form = forms.review().panel();
     if (form != null) form.siteFilesMayHaveChanged(paths);
     editor.followDisk();
     refreshArtifacts();
@@ -2740,7 +2758,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // A read in flight may have discovered a manifest the published catalog has not seen.
     if (plans.savedFiles().invalidate(paths.isEmpty() ? null : paths) || artifactReads.scanning())
       refreshArtifacts();
-    var form = forms.dialogs().mutation();
+    var form = forms.review().panel();
     if (form == null) return;
     switch (change) {
       case SiteDiskChange.Written written ->
@@ -2751,7 +2769,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Stands in for opening Apply, which needs a window.
   void mutationFormForTest(MutationPanel form) {
-    forms.dialogs().mutationForTest(form);
+    forms.review().panelForTest(form);
   }
 
   void refreshArtifacts() {
@@ -2892,7 +2910,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void ownershipChanged(boolean worldCommandActive) {
       if (!worldCommandActive) status.clearProblem("close-world");
-      var form = forms.dialogs().mutation();
+      var form = forms.review().panel();
       // The review's admission follows ownership even when no catalog refresh is due.
       if (form != null) form.siteFilesMayHaveChanged(List.of());
     }
@@ -3124,8 +3142,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  void configureMutationReview(CommandForms.ReviewOpener opener) {
-    forms.dialogs().reviewOpener(opener);
+  void configureMutationReview(WorldChangeReview.Opener opener) {
+    forms.review().openerForTest(opener);
   }
 
   void configureLocalCommand(BiConsumer<CommandForm, CommandDefaults> opener) {
@@ -3917,7 +3935,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openPlanCommand(CommandForm form, CommandTarget target) {
-    if (form == CommandForm.APPLY) forms.dialogs().reviewTarget(MutationReview.Mode.APPLY, target);
+    if (form == CommandForm.APPLY) forms.review().open(MutationReview.Mode.APPLY, target);
     else forms.dialogs().openTarget(form, target);
   }
 
@@ -3969,12 +3987,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindServerCommands() {
     commands.bindPlan(
         "server.apply",
-        plan -> forms.dialogs().review(MutationReview.Mode.APPLY, plan),
+        plan -> review(MutationReview.Mode.APPLY, plan),
         () -> worldChangeReason(MutationReview.Mode.APPLY),
         (plan, reason) -> plans.standing().applyReason(plan, reason));
     commands.bindReceipt(
         "server.rollback",
-        receipt -> forms.dialogs().review(MutationReview.Mode.ROLLBACK, receipt),
+        receipt -> review(MutationReview.Mode.ROLLBACK, receipt),
         () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
     commands.bindPlan(
         "server.apply-dry-run",
@@ -3993,6 +4011,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::openCheck,
         () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
     siteCommands.servers().bind(commands);
+  }
+
+  /// Opens the review of the plan or receipt `id`, whose target is captured now.
+  private void review(MutationReview.Mode mode, String id) {
+    forms.review().open(mode, commandTarget(WorldChangeReview.form(mode), id));
   }
 
   private void openRecovery() {
@@ -4105,7 +4128,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         running
             ? "A world command is still running, so this site can’t close yet."
             : "Studio can’t close this site until it can confirm the world command has stopped.";
-    var dialog = forms.dialogs().busyReview();
+    var dialog = forms.review().busy();
     if (running && dialog != null) {
       status.problem("close-world", text, "status.retry", "Show running command", dialog::toFront);
     } else {

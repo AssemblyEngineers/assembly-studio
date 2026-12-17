@@ -6,8 +6,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.cli.MutationReview;
-import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -19,15 +17,6 @@ import org.assemblyengine.studio.ui.StatusBar;
 /// A form's target is captured when it opens: a later catalog, selection or snapshot refreshes the
 /// form's choices, but never changes what an open Apply, Roll back or Render acts on.
 final class CommandForms implements AutoCloseable {
-  interface ReviewOpener {
-    Runnable open(
-        Path site,
-        StudioPreferences preferences,
-        MutationRuns runs,
-        MutationReview.Mode mode,
-        String target);
-  }
-
   /// What the window answers about its commands, since their targets and availability are its job.
   interface Commands {
     /// The target `id` names for `form` now, or null for no id.
@@ -45,31 +34,23 @@ final class CommandForms implements AutoCloseable {
 
   private final DemoSite site;
   private final StudioPreferences preferences;
-  private final MutationRuns mutations;
   private final LocalCommandRuns runs;
   private final WorkspaceEngine engines;
   private final SiteMemory memory;
   private final SiteInputs inputs;
   private final LocalScene scene;
   private final PlanStanding standing;
-  private final SavedPlanDisplay display;
   private final ConfirmedPlan confirmed;
   private final FinishedPlans finished;
-  private final SavedArtifactCatalog saved;
   private final ServerCommands servers;
-  private final SiteOperationVerification verification;
-  private final OperationVerificationCommand check;
   private final StatusBar status;
   private final Component parent;
   private final ActionContext actions;
   private final Commands commands;
   private final PlanStarts planStarts;
   private final FormSlots slots;
-  private ReviewOpener opener;
   private BiConsumer<CommandForm, CommandDefaults> localOpener;
   private Function<Path, PlanGenerationPanel> planPanelForTest;
-  private Runnable closeReview = () -> {};
-  private MutationPanel mutation;
   private PlanGenerationPanel.Settings lastSettings;
   private LocalCommandRuns.Entry lastPlan;
   private boolean closed;
@@ -79,28 +60,20 @@ final class CommandForms implements AutoCloseable {
   ///
   /// @param memory the site's remembered state, or null for a site that keeps none
   /// @param scene the local site's world scene, or null for a demo site
-  /// @param saved the published catalog, whose receipt dates a review repeats
-  /// @param verification carries a finished Apply or Roll back through to its check
-  /// @param check the command that checks a finished world change, offered in its review
   /// @param parent what the forms open over
   /// @param actions runs a command as the menus do, and says why one can't run
   CommandForms(
       DemoSite site,
       StudioPreferences preferences,
-      MutationRuns mutations,
       LocalCommandRuns runs,
       WorkspaceEngine engines,
       SiteMemory memory,
       SiteInputs inputs,
       LocalScene scene,
       PlanStanding standing,
-      SavedPlanDisplay display,
       ConfirmedPlan confirmed,
       FinishedPlans finished,
-      SavedArtifactCatalog saved,
       ServerCommands servers,
-      SiteOperationVerification verification,
-      OperationVerificationCommand check,
       StatusBar status,
       FormSlots slots,
       Component parent,
@@ -109,20 +82,15 @@ final class CommandForms implements AutoCloseable {
       PlanStarts planStarts) {
     this.site = site;
     this.preferences = preferences;
-    this.mutations = mutations;
     this.runs = runs;
     this.engines = engines;
     this.memory = memory;
     this.inputs = inputs;
     this.scene = scene;
     this.standing = standing;
-    this.display = display;
     this.confirmed = confirmed;
     this.finished = finished;
-    this.saved = saved;
     this.servers = servers;
-    this.verification = verification;
-    this.check = check;
     this.status = status;
     this.slots = slots;
     this.parent = parent;
@@ -293,82 +261,6 @@ final class CommandForms implements AutoCloseable {
     if (shown != null) ((LocalCommandPanel) shown.content()).refreshSummary();
   }
 
-  void review(MutationReview.Mode mode, String id) {
-    reviewTarget(mode, commands.target(reviewForm(mode), id));
-  }
-
-  void reviewTarget(MutationReview.Mode mode, CommandTarget target) {
-    var busy = busyReview();
-    if (busy != null) {
-      busy.toFront();
-      return;
-    }
-    closeReview.run();
-    closeReview = () -> {};
-    closeReview =
-        opener == null
-            ? openReview(mode, target)
-            : opener.open(
-                site.root(), preferences, mutations, mode, target == null ? null : target.id());
-  }
-
-  private static CommandForm reviewForm(MutationReview.Mode mode) {
-    return mode == MutationReview.Mode.APPLY ? CommandForm.APPLY : CommandForm.ROLLBACK;
-  }
-
-  private Runnable openReview(MutationReview.Mode mode, CommandTarget target) {
-    var form = reviewForm(mode);
-    slots.request(
-        form,
-        target,
-        selection -> {
-          var panel =
-              new MutationPanel(
-                  site.root(), preferences, mutations, mode, engines, MutationReview::capture);
-          connectReview(panel);
-          panel.openSelection(selection);
-          var dialog =
-              panel.show(
-                  parent, mode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
-          mutation = panel;
-          slots.track(
-              form,
-              FormSlots.Shown.of(dialog),
-              () -> {
-                if (mutation == panel) mutation = null;
-              });
-        });
-    return () -> slots.close(form);
-  }
-
-  private void connectReview(MutationPanel panel) {
-    panel.useCommandRuns(runs);
-    panel.serverInputs().rememberIn(memory);
-    panel.onServerRecovery(servers::recover);
-    panel.onOpenReceipt(display::openReceipt);
-    panel.planConfirmation(standing::confirmation);
-    panel.planNotice(standing::applyNotice);
-    // The same date and source label as the receipt list gives.
-    panel.receiptDate(saved::date);
-    panel.siteUses(inputs::used);
-    panel.onCompleted(verification::completed);
-    panel.attachActions(actions, check);
-  }
-
-  FormSlots.Shown busyReview() {
-    if (mutation == null || !mutation.busyDialog()) return null;
-    var apply = slots.shown(CommandForm.APPLY);
-    return apply != null ? apply : slots.shown(CommandForm.ROLLBACK);
-  }
-
-  MutationPanel mutation() {
-    return mutation;
-  }
-
-  void reviewOpener(ReviewOpener opener) {
-    this.opener = opener;
-  }
-
   void localOpener(BiConsumer<CommandForm, CommandDefaults> opener) {
     localOpener = opener;
   }
@@ -377,22 +269,9 @@ final class CommandForms implements AutoCloseable {
     planPanelForTest = factory;
   }
 
-  void mutationForTest(MutationPanel panel) {
-    if (mutation != null && mutation != panel) mutation.close();
-    mutation = panel;
-    connectReview(panel);
-  }
-
+  /// Drops a staged plan's files that arrive from now on. The window closes the slots.
   @Override
   public void close() {
     closed = true;
-    slots.closeReads();
-    closeReview.run();
-    closeReview = () -> {};
-    slots.close();
-    if (mutation != null) {
-      mutation.close();
-      mutation = null;
-    }
   }
 }
