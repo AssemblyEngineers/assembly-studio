@@ -14,6 +14,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
@@ -61,6 +62,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private final JButton solve = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
   private JPopupMenu solvePopup;
+  private SolveChoices solveChoices;
   private Consumer<JPopupMenu> solvePopupDisplay =
       menu -> {
         if (solveMenu.isShowing()) menu.show(solveMenu, 0, solveMenu.getHeight());
@@ -466,7 +468,7 @@ final class WorkspaceToolbar extends StudioPanel {
   ///   offers Cancel solve, as Review does for an Accept that waits for the same check
   /// @param target the element Solve selects and solves while none is selected, or null
   void solveStatus(SolveStatus current, String blocked, boolean waiting, String target) {
-    closeSolveMenu();
+    closeOutdatedSolveMenu();
     solveBlocked = blocked;
     solveStatus = current;
     solveTarget = current == null ? target : null;
@@ -562,11 +564,35 @@ final class WorkspaceToolbar extends StudioPanel {
     solve.getAccessibleContext().setAccessibleName(accessibleName);
   }
 
-  void showSolveMenu(List<StudioAction> actions, Consumer<StudioAction> invoke) {
+  /// What an open Solve options menu offers, and the words it opened with.
+  ///
+  /// @param current whether the solve the menu was opened for is still the one on offer
+  private record SolveChoices(
+      List<StudioAction> actions, BooleanSupplier current, List<String> words) {}
+
+  private List<String> solveWords(List<StudioAction> actions) {
+    return actions.stream()
+        .map(action -> context.actionName(action) + "\n" + context.unavailableReason(action.id()))
+        .toList();
+  }
+
+  /// Closes an open menu whose solve or words have changed. Background refreshes are frequent, and
+  /// one that changes neither must not take the menu from under the pointer.
+  private void closeOutdatedSolveMenu() {
+    var choices = solveChoices;
+    if (solvePopup == null || choices == null) return;
+    if (!choices.current().getAsBoolean() || !choices.words().equals(solveWords(choices.actions())))
+      closeSolveMenu();
+  }
+
+  /// @param current whether the solve these actions belong to is still the one on offer
+  void showSolveMenu(
+      List<StudioAction> actions, BooleanSupplier current, Consumer<StudioAction> invoke) {
     if (actions.isEmpty()) return;
     closeSolveMenu();
     var menu = new JPopupMenu();
     solvePopup = menu;
+    solveChoices = new SolveChoices(actions, current, solveWords(actions));
     menu.addPopupMenuListener(
         new PopupMenuListener() {
           @Override
@@ -611,12 +637,15 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   private void retireSolvePopup(JPopupMenu menu) {
-    if (solvePopup == menu) solvePopup = null;
+    if (solvePopup != menu) return;
+    solvePopup = null;
+    solveChoices = null;
   }
 
   void closeSolveMenu() {
     var menu = solvePopup;
     solvePopup = null;
+    solveChoices = null;
     if (menu != null) menu.setVisible(false);
   }
 

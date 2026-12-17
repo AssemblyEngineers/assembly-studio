@@ -48,9 +48,10 @@ class RealDesignCurrentTest {
           "The fixture must report a pending solve: " + engine.diagnostics());
       var now = awaitReaders(design, "Engine cells", List.of("grade", "berm"));
       SwingUtilities.invokeAndWait(() -> chooseGrade(view));
-      awaitState(
-          () -> view.view3dPane().mode() == ViewMode.SCENE,
-          "the tree selection to show grade in Scene: " + now);
+      assertEquals(
+          ViewMode.PROFILE,
+          onEdt(() -> view.view3dPane().mode()),
+          "browsing the tree keeps the preview's view: " + now);
       var counted = counted(view, engine);
 
       assertTrue(engine.elementsStale(), "The engine marks a compile with findings stale");

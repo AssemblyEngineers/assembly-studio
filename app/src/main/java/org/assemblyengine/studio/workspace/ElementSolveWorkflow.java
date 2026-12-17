@@ -208,9 +208,12 @@ final class ElementSolveWorkflow implements AutoCloseable {
   Report refresh() {
     if (closed) return null;
     var report = selectedReport();
+    var options = resolveOptions(report);
+    // A new report can describe a different solve while reusing the same action IDs, so it always
+    // brings new options. A refresh that finds nothing new keeps the options an open menu borrowed.
+    if (!Objects.equals(report, currentReport) || !sameCommands(options, currentOptions))
+      currentOptions = options;
     currentReport = report;
-    // A new report can describe a different solve while reusing the same action IDs.
-    currentOptions = resolveOptions(report);
     var offer = registeredOffer(report);
     if (offer != null) remembered = offer;
     retireStaleRequest();
@@ -252,6 +255,17 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return commands.isEmpty()
         ? null
         : new Options(report.optionsTarget(), selectionRevision, commands);
+  }
+
+  /// Compares registrations by identity, because a replacement can look the same.
+  private static boolean sameCommands(Options now, Options before) {
+    if (now == null || before == null) return now == before;
+    if (!now.target().equals(before.target())
+        || now.selectionRevision() != before.selectionRevision()
+        || now.actions().size() != before.actions().size()) return false;
+    for (int i = 0; i < now.actions().size(); i++)
+      if (now.actions().get(i) != before.actions().get(i)) return false;
+    return true;
   }
 
   Options options() {

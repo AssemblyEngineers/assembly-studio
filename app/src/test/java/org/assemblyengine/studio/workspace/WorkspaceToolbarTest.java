@@ -269,6 +269,30 @@ class WorkspaceToolbarTest {
   }
 
   @Test
+  void aRefreshClosesSolveOptionsOnlyWhenTheirSolveHasChanged() throws Exception {
+    SwingTestSignals.onEdt(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var toolbar = extensionToolbar(List.of());
+      var shown = new AtomicReference<JPopupMenu>();
+      toolbar.solvePopupDisplayForTest(popup -> {
+        popup.setUI(new BasicPopupMenuUI());
+        popup.setInvoker(toolbar);
+        popup.setVisible(true);
+        shown.set(popup);
+      });
+      var current = new AtomicBoolean(true);
+      var undo = Actions.get("edit.undo-workspace-edit");
+      toolbar.showSolveMenu(List.of(undo), current::get, action -> {});
+      toolbar.solveStatus(null);
+      assertTrue(shown.get().isVisible(), "a background refresh changed nothing in the menu");
+      current.set(false);
+      toolbar.solveStatus(null);
+      assertFalse(shown.get().isVisible());
+      return null;
+    });
+  }
+
+  @Test
   void dismissedSolveOptionsCannotRunOnALaterEvent() throws Exception {
     var invoked = new ArrayList<String>();
     var stale =
@@ -284,7 +308,7 @@ class WorkspaceToolbarTest {
             shown.set(popup);
           });
           var undo = Actions.get("edit.undo-workspace-edit");
-          toolbar.showSolveMenu(List.of(undo), action -> invoked.add(action.id()));
+          toolbar.showSolveMenu(List.of(undo), () -> true, action -> invoked.add(action.id()));
           var popup = shown.get();
           var item = assertInstanceOf(JMenuItem.class, popup.getComponent(0));
           assertTrue(popup.isVisible());

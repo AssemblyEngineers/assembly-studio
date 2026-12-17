@@ -4111,7 +4111,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showSolveOptions() {
     var options = solves.options();
     if (options != null)
-      toolbar.showSolveMenu(options.actions(), action -> runSolveOption(options, action));
+      toolbar.showSolveMenu(
+          options.actions(),
+          () -> options == solves.options(),
+          action -> runSolveOption(options, action));
   }
 
   private void runSolveOption(ElementSolveWorkflow.Options options, StudioAction action) {

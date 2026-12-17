@@ -4,7 +4,9 @@ import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -123,6 +125,27 @@ class ElementSolveWorkflowTest {
       assertEquals(site.optionAction, options.actions().getFirst().id());
       site.boundFile = OTHER;
       assertNull(site.solves.options());
+    });
+  }
+
+  @Test
+  void onlyARefreshWithSomethingNewReplacesTheOptionsAnOpenMenuBorrowed() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.optionAction = "extension.example.action.undo";
+      site.actions.register(SiteAction.of(site.optionAction, "Undo solve", () -> {}));
+      site.selection.select(ELEMENT, DESIGN);
+      site.solves.refresh();
+      var options = site.solves.options();
+      assertNotNull(options);
+      site.solves.refresh();
+      assertSame(options, site.solves.options());
+
+      site.actions.remove(site.optionAction);
+      site.actions.register(SiteAction.of(site.optionAction, "Undo solve", () -> {}));
+      site.solves.refresh();
+      assertNotNull(site.solves.options());
+      assertNotSame(options, site.solves.options(), "the replacement only looks the same");
     });
   }
 

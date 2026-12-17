@@ -10,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Dimension;
 import java.awt.event.ActionEvent;
-import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -61,6 +61,7 @@ class SolveOwnershipLiveTest {
   private static final String GRADE_UNDO = "extension.earthworks.action.undo-grade";
   private static final String HISTORY_UNDO = "edit.undo-workspace-edit";
   private static final Duration WAIT = Duration.ofSeconds(20);
+  private static final int OPENINGS = 3;
 
   @TempDir Path temporary;
 
@@ -92,38 +93,41 @@ class SolveOwnershipLiveTest {
 
   private static void assertPublishedUndo(WorkspaceView view, Theme theme) throws Exception {
     var runs = new AtomicInteger();
-    var opened =
+    var image =
         onEdt(() -> {
           var earthworks = context(view, "earthworks");
-          var undo = gradeUndo(Optional::empty, runs::incrementAndGet);
-          earthworks.action(undo);
-          publishUndo(earthworks, undo.id());
+          earthworks.action(gradeUndo(Optional::empty, runs::incrementAndGet));
+          publishUndo(earthworks, "undo-grade");
           assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
           var popup = keyboardSolveOptions(view);
-          var item = enabledGradeUndo(popup);
-          assertEquals("Undo grade result (earthworks)", item.getText());
-          var image = ReviewScreenshotTest.capture(popup, popup.getPreferredSize(), () -> {});
-          showWithoutScreen(view, popup);
-          return new CapturedPopup(popup, image);
+          assertEquals("Undo grade result (earthworks)", enabledGradeUndo(popup).getText());
+          return ReviewScreenshotTest.capture(popup, popup.getPreferredSize(), () -> {});
         });
-    ReviewScreenshotTest.writeCapture("solve-options", theme, opened.image());
-    SwingUtilities.invokeAndWait(() -> {
-      var popup = opened.popup();
-      assertTrue(popup.isVisible());
-      var item = enabledGradeUndo(popup);
-      MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {popup, item});
-      var activate = item.getActionMap().get("doClick");
-      assertNotNull(activate);
-      activate.actionPerformed(
-          new ActionEvent(item, ActionEvent.ACTION_PERFORMED, item.getActionCommand()));
-      assertFalse(popup.isVisible());
-      assertEquals(1, runs.get());
-      item.doClick(0);
-      assertEquals(1, runs.get());
-    });
+    ReviewScreenshotTest.writeCapture("solve-options", theme, image);
+    // A design check that starts after the menu opens closes it, because the engine cannot confirm
+    // the declaration until the check ends. Open it again, as a person would.
+    for (int opening = 0; opening < OPENINGS; opening++) {
+      var popup = onEdt(() -> openPublishedUndo(view));
+      if (onEdt(() -> popup.isVisible() && chooseGradeUndo(popup, runs))) return;
+      awaitGradeSolve(view);
+    }
+    fail("Solve options closed before a choice " + OPENINGS + " times");
   }
 
-  private record CapturedPopup(JPopupMenu popup, BufferedImage image) {}
+  /// Chooses the item as the keyboard does, in a later event than the one that opened the menu.
+  private static boolean chooseGradeUndo(JPopupMenu popup, AtomicInteger runs) {
+    var item = enabledGradeUndo(popup);
+    MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {popup, item});
+    var activate = item.getActionMap().get("doClick");
+    assertNotNull(activate);
+    activate.actionPerformed(
+        new ActionEvent(item, ActionEvent.ACTION_PERFORMED, item.getActionCommand()));
+    assertFalse(popup.isVisible());
+    assertEquals(1, runs.get());
+    item.doClick(0);
+    assertEquals(1, runs.get());
+    return true;
+  }
 
   @Test
   void anOpenSolvePopupExpiresOnRegistrationSelectionOrConnectionChanges() throws Exception {
