@@ -367,7 +367,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         }
       };
   private final JPanel statusRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
-  private final JPanel overlayShelf = new StudioPanel();
+  private final LegendShelf legendShelf = new LegendShelf();
   private Camera readoutCamera;
   private String readoutText;
   private String footprintStatus;
@@ -412,7 +412,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   static final int POINTER_TRAVEL_PIXELS = PreviewPointer.TRAVEL_PIXELS;
   private final PreviewPointer pointer =
       new PreviewPointer(this::sceneProjection, this::showReadout);
-  private final JLabel legendTooltip = new JLabel();
   private final JLabel pickPromptText = Ui.small("", "text-primary");
   private final JLabel pickInstructionText =
       Ui.small("Point at an element or use arrow keys, then press Enter.", "text-secondary");
@@ -1239,8 +1238,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(renders, RENDER_CARD);
     canvas.add(center, javax.swing.JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
-    legendTooltip.setVisible(false);
-    canvas.add(legendTooltip, javax.swing.JLayeredPane.PALETTE_LAYER);
+    legendShelf.mountTooltipOn(canvas);
     mountElementPickBanner();
     canvas.add(newElementsNotice, javax.swing.JLayeredPane.PALETTE_LAYER);
     add(canvas, BorderLayout.CENTER);
@@ -1331,10 +1329,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     updateBadge.setToolTipText("The engine is checking the design.");
     statusRow.add(updateBadge, BorderLayout.WEST);
     statusRow.add(sceneNumbers, BorderLayout.CENTER);
-    overlayShelf.setOpaque(false);
-    overlayShelf.setName("previewLegendShelf");
-    overlayShelf.setVisible(false);
-    statusRow.add(overlayShelf, BorderLayout.EAST);
+    statusRow.add(legendShelf.shelf(), BorderLayout.EAST);
     var footerReadout = PaneContent.bar(statusRow);
     footerReadout.setBorder(
         Ui.pad(
@@ -3625,8 +3620,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       desired = paintLegend(graphics, scene, slice, key);
       legendNote = extensionOverlays.legendNote();
     } else extensionOverlays.clearChrome(graphics, getSize(), this::repaint);
-    syncLegendTooltip(legendNote);
-    syncLegendShelf(desired);
+    legendShelf.syncNote(legendNote, this, canvas);
+    if (legendShelf.fit(desired)) {
+      revalidate();
+      repaint();
+    }
   }
 
   private Dimension paintLegend(
@@ -3642,8 +3640,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     var floating = overlayObstructions();
     var shelf = new java.awt.Rectangle();
-    if (overlayShelf.isVisible() && statusRow.getParent().isVisible())
-      shelf = SwingUtilities.convertRectangle(statusRow, overlayShelf.getBounds(), this);
+    if (legendShelf.shelf().isVisible() && statusRow.getParent().isVisible())
+      shelf = SwingUtilities.convertRectangle(statusRow, legendShelf.shelf().getBounds(), this);
     return extensionOverlays.paintChrome(
         graphics,
         drawing,
@@ -3666,38 +3664,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       floating.add(SwingUtilities.convertRectangle(canvas, toolInset.getBounds(), this));
     hints.addFloatingBounds(canvas, this, floating);
     return floating;
-  }
-
-  private void syncLegendTooltip(ExtensionOverlayLayer.LegendNote legendNote) {
-    if (legendNote != null) {
-      var hit = SwingUtilities.convertRectangle(this, legendNote.bounds(), canvas);
-      boolean floatingNote = hit.intersects(new java.awt.Rectangle(canvas.getSize()));
-      if (floatingNote) {
-        legendTooltip.setBounds(hit);
-        if (!Objects.equals(legendTooltip.getToolTipText(), legendNote.text()))
-          legendTooltip.setToolTipText(legendNote.text());
-      }
-      legendTooltip.setVisible(floatingNote);
-      setLegendShelfTooltip(floatingNote ? null : legendNote.text());
-    } else {
-      legendTooltip.setVisible(false);
-      setLegendShelfTooltip(null);
-    }
-  }
-
-  private void syncLegendShelf(Dimension desired) {
-    boolean showShelf = desired.width > 0;
-    if (overlayShelf.isVisible() != showShelf
-        || (showShelf && !desired.equals(overlayShelf.getPreferredSize()))) {
-      overlayShelf.setPreferredSize(desired);
-      overlayShelf.setVisible(showShelf);
-      revalidate();
-      repaint();
-    }
-  }
-
-  private void setLegendShelfTooltip(String text) {
-    if (!Objects.equals(overlayShelf.getToolTipText(), text)) overlayShelf.setToolTipText(text);
   }
 
   // ---- pointer, from CameraMouse ----
