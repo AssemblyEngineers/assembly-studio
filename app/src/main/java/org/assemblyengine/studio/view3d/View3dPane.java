@@ -32,7 +32,6 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -127,7 +126,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final SceneSource source;
   private final Consumer<String> status;
   private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame, this::fail);
-  private final AtomicLong sceneRevision = new AtomicLong();
+  private final DisplayedFrame displayed = new DisplayedFrame();
   private final JLabel emptyTitle = Ui.title("No scene yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction = Buttons.secondary("", Buttons.Height.COMPACT);
@@ -540,7 +539,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private int cutLevel = RenderThread.NO_CUT;
   private String lastGoToCoordinates = "";
   private String lastCutHeight = "";
-  private volatile RenderThread.Frame shown;
   private volatile RenderThread thread;
   private volatile boolean closed;
   private volatile String failure;
@@ -1603,7 +1601,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (closed || thread != null || failure != null) return;
     var running = RenderThread.start(source, params(), frameMailbox::attach);
     thread = running;
-    running.sceneChanged(sceneRevision.get());
+    running.sceneChanged(displayed.revision());
   }
 
   /// Closes the pane on the event thread and asks the renderer to release its context. Safe to call
@@ -1636,7 +1634,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var running = thread;
     thread = null;
     if (running != null) running.close();
-    shown = null;
+    displayed.clear();
   }
 
   /// Whether the render thread is running, for tests.
@@ -1666,13 +1664,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Whether the pane has published a frame, including an ordinary empty frame, for tests.
   boolean hasFrame() {
-    return shown != null;
+    return displayed.current() != null;
   }
 
   /// A capture needs the pixels for the pane's current layout and pose. The render mailbox may
   /// contain a newer readback that the event thread has yet to admit.
   boolean hasCurrentSceneFrame() {
-    return sceneAvailableForInput() && hasShownMesh() && shown.params().equals(params());
+    return sceneAvailableForInput() && displayed.wasDrawnWith(params());
   }
 
   /// Whether the opening shows in place of the scene, for tests.
@@ -3918,15 +3916,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean frameMatchesPickInputs() {
-    // The retained pixels can outlive their projection or source. A frame from midway through an
-    // upload cannot authorize queries against the complete live scene either.
-    var frame = shown;
-    return frame != null
-        && !frame.isEmpty()
-        && frame.params().camera().equals(camera)
-        && (frame.params().seeThrough() > 0) == seeThrough
-        && frameMatchesViewport(frame.params())
-        && frame.params().sceneRevision() == sceneRevision.get();
+    double scale = renderScale();
+    return getWidth() > 0
+        && getHeight() > 0
+        && displayed.answersInput(
+            camera,
+            seeThrough,
+            (int) Math.round(getWidth() * scale),
+            (int) Math.round(getHeight() * scale),
+            (float) scale,
+            cutLevel);
   }
 
   private boolean sceneAvailableForInput() {
@@ -3963,7 +3962,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         seeThrough ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
         openingPreview.placement(),
-        sceneRevision.get());
+        displayed.revision());
   }
 
   private void push() {
@@ -3972,7 +3971,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void retireSceneFrame() {
-    long revision = sceneRevision.incrementAndGet();
+    long revision = displayed.retire();
     var running = thread;
     if (running != null) running.sceneChanged(revision);
   }
@@ -3993,8 +3992,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     boolean wasShown = hasShownMesh();
-    frameMailbox.recycle(shown);
-    shown = fresh;
+    frameMailbox.recycle(displayed.show(fresh));
     if (readback == OpeningPreview.Readback.FIRST) {
       showReadout();
       pointer.sceneInputsChanged();
@@ -4027,8 +4025,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean hasShownMesh() {
-    var frame = shown;
-    return frame != null && !frame.isEmpty();
+    return displayed.hasMesh();
   }
 
   private void fail(Throwable cause) {
@@ -4613,6 +4610,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void paintComponent(Graphics graphics) {
     super.paintComponent(graphics);
+    var shown = displayed.current();
     if (mode != ViewMode.SCENE || shown == null || shown.isEmpty()) return;
     var g = (Graphics2D) graphics.create();
     // When a frame is smaller than the pane, as it is for a moment after a resize, pixels are
