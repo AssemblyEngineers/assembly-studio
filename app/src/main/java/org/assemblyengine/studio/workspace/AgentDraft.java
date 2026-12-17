@@ -25,6 +25,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.json.Json;
@@ -44,7 +45,8 @@ import org.assemblyengine.studio.ui.Ui;
 ///
 /// - An attachment keeps the note and the file stamp it had when it was attached. Selecting another
 ///   note, or the note or file changing, never alters it. [#stale] says when what it holds no
-///   longer matches the site, and only [#refresh] or [#remove] resolves that.
+///   longer matches the site, as the draft last read it, and only [#refresh] or [#remove] resolves
+///   that.
 /// - What the pane shows is what [#outgoing] returns, plus the site details every message carries.
 ///
 /// Notes are the one thing a builder attaches by hand. What is selected, the open file and the
@@ -91,6 +93,7 @@ final class AgentDraft {
   private final Supplier<List<Annotation>> notes;
   private final Supplier<String> context;
   private final Runnable changed;
+  private final Function<Path, FileStamp> stamps;
   private final DraftField field = new DraftField();
   private final JScrollPane scroll = new JScrollPane(field);
   private final JPanel box = new StudioPanel(new BorderLayout());
@@ -103,8 +106,14 @@ final class AgentDraft {
   private boolean locked;
   // A note's file changes outside Studio and nothing reports it, so an attachment that names a
   // file is compared with the disk while it is held. Notes report their own changes once watched.
-  private final javax.swing.Timer watch = new javax.swing.Timer(1_000, event -> check());
+  private final javax.swing.Timer watch = new javax.swing.Timer(1_000, event -> poll());
   private Runnable stopNotes;
+  // The disk is read off the event thread, since a network folder can take seconds to answer. One
+  // read runs at a time, and its answer is dropped if the attachments changed or the draft closed
+  // while it ran: it would describe files the draft no longer holds as they were.
+  private boolean reading;
+  private long attachmentsVersion;
+  private boolean closed;
 
   /// @param site the site's folder, where a note's file is looked for
   /// @param notes the notes the site has now
@@ -112,6 +121,17 @@ final class AgentDraft {
   /// @param changed runs when the draft's text or attachments change
   AgentDraft(
       Path site, Supplier<List<Annotation>> notes, Supplier<String> context, Runnable changed) {
+    this(site, notes, context, changed, FileStamp::of);
+  }
+
+  /// @param stamps reads a note's file, which may be slow on a network folder
+  AgentDraft(
+      Path site,
+      Supplier<List<Annotation>> notes,
+      Supplier<String> context,
+      Runnable changed,
+      Function<Path, FileStamp> stamps) {
+    this.stamps = stamps;
     this.site = site;
     this.notes = notes;
     this.context = context;
@@ -220,6 +240,35 @@ final class AgentDraft {
     for (var chip : chips.values()) chip.allow(!locked);
   }
 
+  private void poll() {
+    if (stopNotes == null) check();
+    if (reading) return;
+    var files = new LinkedHashMap<Chip, Path>();
+    for (var chip : chips.values())
+      chip.attached
+          .note()
+          .file()
+          .ifPresent(name -> files.put(chip, site.resolve(name).normalize()));
+    if (files.isEmpty()) return;
+    reading = true;
+    long version = attachmentsVersion;
+    Thread.ofVirtual()
+        .name("agent-draft-files")
+        .start(() -> {
+          var read = new LinkedHashMap<Chip, FileStamp>();
+          try {
+            files.forEach((chip, file) -> read.put(chip, stamps.apply(file)));
+          } finally {
+            SwingUtilities.invokeLater(() -> {
+              reading = false;
+              if (closed || version != attachmentsVersion || read.size() != files.size()) return;
+              read.forEach((chip, stamp) -> chip.onDisk = Optional.of(stamp));
+              check();
+            });
+          }
+        });
+  }
+
   private void check() {
     for (var entry : chips.entrySet())
       if (freshness(entry.getKey()) != entry.getValue().shown) {
@@ -241,12 +290,14 @@ final class AgentDraft {
     boolean poll =
         chips.values().stream()
             .anyMatch(chip -> stopNotes == null || chip.attached.file().isPresent());
-    if (poll) watch.start();
+    if (poll && !closed) watch.start();
     else watch.stop();
   }
 
   /// Stops watching the site.
   void close() {
+    closed = true;
+    attachmentsVersion++;
     watch.stop();
     if (stopNotes != null) stopNotes.run();
     stopNotes = null;
@@ -264,9 +315,10 @@ final class AgentDraft {
   /// Attaches `note`. A note that is already attached is brought up to date, never added twice.
   void attach(Annotation note) {
     var attached = new Attached(note, stampOf(note));
+    attachmentsVersion++;
     var existing = chips.get(note.id());
     if (existing != null) {
-      existing.attached = attached;
+      existing.hold(attached);
     } else {
       var chip = new Chip(attached);
       chips.put(note.id(), chip);
@@ -281,6 +333,7 @@ final class AgentDraft {
   void remove(String id) {
     var chip = chips.remove(id);
     if (chip == null) return;
+    attachmentsVersion++;
     attachments.remove(chip);
     attachments.revalidate();
     attachments.repaint();
@@ -298,16 +351,17 @@ final class AgentDraft {
   void refresh(String id) {
     var chip = chips.get(id);
     if (chip == null) return;
+    attachmentsVersion++;
     notes.get().stream()
         .filter(note -> note.id().equals(id))
         .findFirst()
-        .ifPresent(note -> chip.attached = new Attached(note, stampOf(note)));
+        .ifPresent(note -> chip.hold(new Attached(note, stampOf(note))));
     refresh();
     changed.run();
   }
 
   private Optional<FileStamp> stampOf(Annotation note) {
-    return note.file().map(name -> FileStamp.of(site.resolve(name).normalize()));
+    return note.file().map(name -> stamps.apply(site.resolve(name).normalize()));
   }
 
   Freshness freshness(String id) {
@@ -316,9 +370,7 @@ final class AgentDraft {
     var now = notes.get().stream().filter(note -> note.id().equals(id)).findFirst();
     if (now.isEmpty()) return Freshness.NOTE_REMOVED;
     if (!now.get().equals(chip.attached.note())) return Freshness.NOTE_CHANGED;
-    return stampOf(now.get()).equals(chip.attached.file())
-        ? Freshness.CURRENT
-        : Freshness.FILE_CHANGED;
+    return chip.onDisk.equals(chip.attached.file()) ? Freshness.CURRENT : Freshness.FILE_CHANGED;
   }
 
   /// Why Send must wait, or null: a held note that no longer matches the site is never sent as if
@@ -340,6 +392,7 @@ final class AgentDraft {
 
   /// Drops what a sent message carried. Text typed after it was sent stays.
   void sent(List<AgentTurnLifecycle.Attachment> sent) {
+    attachmentsVersion++;
     for (var attachment : sent) {
       var chip = chips.get(attachment.annotation().id());
       if (chip != null && chip.attached.note().equals(attachment.annotation())) {
@@ -412,6 +465,9 @@ final class AgentDraft {
   /// One attachment: what it is, exactly what will be sent for it, and whether it still holds.
   private final class Chip extends StudioPanel {
     private Attached attached;
+    // The note's file as the draft last read it. It starts as the attached stamp, so a fresh
+    // attachment is current until a read of the disk says otherwise.
+    private Optional<FileStamp> onDisk;
     private final JLabel title = Ui.label("", "text-primary");
     private final Prose words = Prose.small("", "text-secondary");
     private final Prose problem = Prose.small("", "warning-text");
@@ -421,7 +477,7 @@ final class AgentDraft {
 
     Chip(Attached attached) {
       super(new BorderLayout(0, StudioTheme.px("space-2")));
-      this.attached = attached;
+      hold(attached);
       int pad = StudioTheme.px("space-6");
       setName("agentAttachment:" + attached.note().id());
       StudioTheme.bg(this, "surface-selected");
@@ -451,6 +507,11 @@ final class AgentDraft {
 
     private Attached attached() {
       return attached;
+    }
+
+    private void hold(Attached now) {
+      attached = now;
+      onDisk = now.file();
     }
 
     void allow(boolean on) {
