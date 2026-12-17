@@ -63,8 +63,8 @@ class InterfaceGuardTest {
           Map.entry("shell/WelcomePanel.java", List.of("PaneContent")),
           Map.entry("shell/RecentSiteList.java", List.of("EmptyState", "Buttons")),
           Map.entry("shell/StartRoutes.java", List.of("Buttons")),
-          Map.entry(
-              "view3d/View3dPane.java", List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
+          Map.entry("view3d/View3dPane.java", List.of("PaneContent", "EmptyState", "Buttons")),
+          Map.entry("view3d/ModeBar.java", List.of("PaneContent", "Tabs", "Buttons")),
           Map.entry("view3d/SlicePane.java", List.of("PaneContent", "EmptyState", "Buttons")));
 
   @Test
