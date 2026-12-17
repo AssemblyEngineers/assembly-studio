@@ -11,7 +11,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
@@ -73,11 +72,7 @@ final class FormGuidance {
 
   static void addFieldDescription(
       Consumer<JComponent> add, MemberPresentation presentation, ShapeId field) {
-    description(presentation, MemberInputs.suffix(field))
-        .ifPresent(note -> {
-          note.setBorder(Ui.pad(0, StudioTheme.px("space-24"), 0, 0));
-          add.accept(note);
-        });
+    description(presentation, MemberInputs.suffix(field)).ifPresent(add);
   }
 
   /// The same declaration help is available when exploring the form or focusing its editor.

@@ -306,9 +306,7 @@ public final class MemberForm extends StudioPanel {
   private JButton addSetting;
   private Consumer<JButton> headerAction;
 
-  private record Draft(Member member, MemberValue initial) {}
-
-  private Draft draft;
+  private SettingDraft draft;
   private InheritedSettingRequest inheritedRequest;
   private boolean inheritedFocusTransferred;
   private String requestedFocus;
@@ -1565,11 +1563,12 @@ public final class MemberForm extends StudioPanel {
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     line.label().putClientProperty("address", address);
     track(line.label(), m, index, shapeOf(m, index), hint);
-    var row = indented(inactive == null ? line : Ui.column(0, line, note(inactive)));
+    // A record's fields sit in the record's own column, like its box, so labels share one edge.
+    var row = inactive == null ? line : Ui.column(0, line, note(inactive));
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
     add.accept(row);
-    add.accept(refusalRow(address, true));
-    addLevelNote(add, control, binding, true);
+    add.accept(refusalRow(address, false));
+    addLevelNote(add, control, binding, false);
     if (showDescriptionHere) FormGuidance.addFieldDescription(add, fp, address);
   }
 
@@ -2565,7 +2564,7 @@ public final class MemberForm extends StudioPanel {
     if (input != null) ValueControl.accept(input.field, input.text);
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
-    if (isDraft(m)) draft = null;
+    if (isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
     clearError(address);
     ValueControl.refreshDesignUndo(focusTargets.get(m.name()));
     if (input != null && cellBlock(m)) cellControls.blockSaved(input.field);
@@ -2761,9 +2760,10 @@ public final class MemberForm extends StudioPanel {
         new SettingPicker(
             unset,
             presentation,
+            this::settingChoice,
             disclosure,
-            member -> {
-              if (lifetime.isOpen() && picker != null) choose(member);
+            shown -> {
+              if (lifetime.isOpen() && picker != null) choose(shown.member());
             },
             () -> {
               if (!lifetime.isOpen() || picker == null) return;
@@ -2773,35 +2773,61 @@ public final class MemberForm extends StudioPanel {
     body.add(Ui.column(0, picker), BorderLayout.NORTH);
   }
 
+  /// Decides, from the form's current state, what choosing `member` will do. The picker shows this
+  /// value before the choice and `choose` performs exactly it.
+  SettingChoice settingChoice(Member m) {
+    if (cellControls != null && inPlaceOnly(m) && canAddSetting(m))
+      return new SettingChoice.AdoptInPlace(m);
+    if (!siteSettings() && value(m) == null && inherited(p(m), null).isPresent())
+      return new SettingChoice.OverrideInherited(
+          m, p(m).inherits().orElseThrow(), p(m).inheritedValue().orElseThrow());
+    if (visible(m)) return new SettingChoice.RevealExisting(m);
+    if (drawing != null && draws(m) && p(m).defaultValue().isEmpty())
+      return new SettingChoice.StartDrawing(m);
+    return draftChoice(m);
+  }
+
+  private SettingChoice draftChoice(Member m) {
+    var initial = siteSettings() && scalar(m.type()) ? null : p(m).initial(m.type(), m.words());
+    return initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty()
+        ? new SettingChoice.OpenDraft(m)
+        : new SettingChoice.WriteStarting(m, initial);
+  }
+
   private void choose(Member m) {
     if (!canChooseSetting(m)) return;
     var owner = focusOwner();
     selectAddress(new ShapeId(m.name(), -1, null));
-    if (cellControls != null && inPlaceOnly(m) && canAddSetting(m)) {
-      // Adoption has one possible value. Until the print is applied, its absence is authoritative.
-      requestedFocus = m.name();
-      change(m, new MemberValue.TextValue("in_place"), true);
-      return;
+    switch (settingChoice(m)) {
+      case SettingChoice.AdoptInPlace adopt -> {
+        // Adoption has one possible value. Until the print is applied, its absence is
+        // authoritative.
+        requestedFocus = m.name();
+        change(m, new MemberValue.TextValue("in_place"), true);
+      }
+      case SettingChoice.OverrideInherited override ->
+          writeInheritedSetting(m, override.value(), owner);
+      case SettingChoice.RevealExisting reveal -> {
+        render();
+        var target = focusTargets.get(m.name());
+        if (target != null) focusAfterLayout(target);
+      }
+      case SettingChoice.StartDrawing draw -> {
+        requestedFocus = m.name();
+        render();
+        String reason = drawing.addReason(m.name());
+        if (reason == null) drawing.add(m.name());
+        else guidance.show(reason);
+      }
+      case SettingChoice.OpenDraft open -> {
+        requestedFocus = m.name();
+        startDraft(m, null);
+      }
+      case SettingChoice.WriteStarting start -> {
+        requestedFocus = m.name();
+        startDraft(m, start.initial());
+      }
     }
-    if (!siteSettings() && value(m) == null && inherited(p(m), null).isPresent()) {
-      writeInheritedSetting(m, p(m).inheritedValue().orElseThrow(), owner);
-      return;
-    }
-    if (visible(m)) {
-      render();
-      var target = focusTargets.get(m.name());
-      if (target != null) focusAfterLayout(target);
-      return;
-    }
-    requestedFocus = m.name();
-    if (drawing != null && draws(m) && p(m).defaultValue().isEmpty()) {
-      render();
-      String reason = drawing.addReason(m.name());
-      if (reason == null) drawing.add(m.name());
-      else guidance.show(reason);
-      return;
-    }
-    startDraft(m);
   }
 
   private void writeInheritedSetting(Member member, MemberValue value, Component owner) {
@@ -2818,15 +2844,11 @@ public final class MemberForm extends StudioPanel {
     return !disposed && !pending && setUnavailable(member) == null && applies(member);
   }
 
-  private void startDraft(Member member) {
-    var initial =
-        siteSettings() && scalar(member.type())
-            ? null
-            : p(member).initial(member.type(), member.words());
-    draft = new Draft(member, initial);
+  /// Opens the setting. A null `initial` opens an empty field and writes nothing.
+  private void startDraft(Member member, MemberValue initial) {
+    draft = new SettingDraft(member, initial, p(member));
     render();
-    if (initial == null || initial instanceof MemberValue.TextValue text && text.text().isEmpty())
-      focusAfterLayout(focusTargets.get(member.name()));
+    if (initial == null) focusAfterLayout(focusTargets.get(member.name()));
     else change(member, initial, true);
   }
 
@@ -2934,14 +2956,31 @@ public final class MemberForm extends StudioPanel {
   private FormAction cancelDraftChoice(ActionTarget target) {
     if (target == null || !isDraft(target.member())) return null;
     var cancelled = draft;
-    return FormAction.ready(() -> cancelDraft(cancelled)).when(() -> canSet(cancelled.member()));
+    return FormAction.ready(
+            () -> {
+              if (draft == cancelled) endDraft(SettingDraft.Ending.CANCELED);
+            })
+        .when(() -> canSet(cancelled.member()));
   }
 
-  private void cancelDraft(Draft cancelled) {
+  /// The one place a draft ends. Each ending's effect on typed text and focus is stated on
+  /// [SettingDraft].
+  private void endDraft(SettingDraft.Ending ending) {
+    var ended = draft;
     draft = null;
-    inputChanged(cancelled.member(), null);
-    render();
-    if (addSetting != null) focus(addSetting);
+    switch (ending) {
+      case SAVED, ELEMENT_GONE -> {}
+      case CANCELED -> {
+        inputChanged(ended.member(), null);
+        render();
+        if (addSetting != null) focus(addSetting);
+      }
+      case SUPERSEDED ->
+          guidance.show(
+              "The design changed. Studio closed the unsaved "
+                  + p(ended.member()).label()
+                  + " field.");
+    }
   }
 
   private FormAction removeSettingChoice(ActionTarget target, boolean fromSite) {
@@ -3188,12 +3227,19 @@ public final class MemberForm extends StudioPanel {
     var addition = previous.draft;
     if (addition == null || !canEditValues()) return;
     var member = matchingMember(addition.member());
-    // An engine reply that now writes the setting takes precedence over a local addition.
-    if (member != null
-        && value(member) == null
-        && applies(member)
-        && p(member).equals(previous.p(addition.member())))
-      draft = new Draft(member, addition.initial());
+    var carried =
+        addition.carry(
+            member,
+            member == null ? null : p(member),
+            member != null && value(member) == null,
+            member != null && applies(member));
+    switch (carried) {
+      case SettingDraft.Carry.Continues(var next) -> draft = next;
+      case SettingDraft.Carry.Ended(var ending) -> {
+        draft = addition;
+        endDraft(ending);
+      }
+    }
   }
 
   private void restoreActionTarget(MemberForm previous) {

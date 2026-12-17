@@ -541,9 +541,15 @@ public class ElementInspectorTest {
             "AE3005 cause: " + cause);
       }
       viewport.setViewPosition(new Point(0, SCROLLED_Y));
+      var pane = components(inspector, JScrollPane.class).findFirst().orElseThrow();
+      var paneBounds = pane.getBounds();
+      int contentWidth = viewport.getView().getWidth();
       selection.select(STEEP.name());
       layoutTree(inspector);
       assertEquals(new Point(), viewport.getViewPosition());
+      // Choosing another element changes what the form shows, never where the form sits.
+      assertEquals(paneBounds, pane.getBounds(), "The settings area keeps its frame");
+      assertEquals(contentWidth, viewport.getView().getWidth(), "The form keeps its width");
     }
   }
 

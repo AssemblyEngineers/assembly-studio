@@ -108,6 +108,55 @@ final class InspectorKitScreenshotTest {
     });
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void openPickerNamesTheSelectedOutcome(Theme theme) throws Exception {
+    var inspector = new AtomicReference<ElementInspector>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      inspector.set((ElementInspector) ElementInspectorTest.earthworkExample("density"));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = inspector.get();
+      panel.setSize(StudioTheme.px("dock-properties-width"), 900);
+      layout(panel);
+      ((javax.swing.AbstractButton) named(panel, "addSetting")).doClick();
+      var line = (javax.swing.text.JTextComponent) named(panel, "settingOutcome");
+      assertNotNull(line, "The open picker announces what the selected row will do");
+      assertTrue(!line.getText().isBlank());
+      @SuppressWarnings("unchecked")
+      var list = (javax.swing.JList<Object>) named(panel, "unsetSettings");
+      // A list paints its rows through a renderer that headless painting does not lay out, so each
+      // row is laid out and painted here at the list's own cell bounds.
+      screenshot(
+          panel,
+          "inspector-picker",
+          theme,
+          StudioTheme.px("dock-properties-width"),
+          900,
+          graphics -> {
+            var origin = javax.swing.SwingUtilities.convertPoint(list, 0, 0, panel);
+            for (int i = 0; i < list.getModel().getSize(); i++) {
+              var cell = list.getCellBounds(i, i);
+              var row =
+                  (JComponent)
+                      list.getCellRenderer()
+                          .getListCellRendererComponent(
+                              list, list.getModel().getElementAt(i), i, i == 0, false);
+              row.setSize(cell.getSize());
+              layout(row);
+              var copy = (java.awt.Graphics2D) graphics.create();
+              var port = list.getParent().getBounds();
+              copy.clipRect(origin.x, origin.y + list.getVisibleRect().y, port.width, port.height);
+              copy.translate(origin.x + cell.x, origin.y + cell.y);
+              row.paint(copy);
+              copy.dispose();
+            }
+          });
+      panel.dispose();
+    });
+  }
+
   private static WorkspaceClient.SettingValue written(MemberValue value) {
     return new WorkspaceClient.SettingValue(
         Optional.of(value), WorkspaceClient.ValueSource.WRITTEN);
@@ -242,6 +291,16 @@ final class InspectorKitScreenshotTest {
 
   private static void screenshot(
       JComponent component, String name, Theme theme, int width, int height) {
+    screenshot(component, name, theme, width, height, graphics -> {});
+  }
+
+  private static void screenshot(
+      JComponent component,
+      String name,
+      Theme theme,
+      int width,
+      int height,
+      java.util.function.Consumer<java.awt.Graphics2D> overlay) {
     component.setSize(width, height);
     layout(component);
     // Width-aware descriptions need another pass after their field widths settle.
@@ -259,6 +318,7 @@ final class InspectorKitScreenshotTest {
       graphics.setColor(StudioTheme.color("surface-panel"));
       graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
       component.printAll(graphics);
+      overlay.accept(graphics);
     } finally {
       graphics.dispose();
     }
