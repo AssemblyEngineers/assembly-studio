@@ -40,7 +40,7 @@ import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 
 /// Saved plans and their receipts share one selection list and distinct detail views.
-public final class PlanPane extends StudioPanel {
+public final class PlanPane extends StudioPanel implements PlanStanding.Evidence {
   public enum ApplyReceipt {
     NOT_CHECKED("Apply receipts not checked"),
     NOT_FOUND(CommandDefaults.NO_COMPLETED_APPLY),
@@ -492,7 +492,8 @@ public final class PlanPane extends StudioPanel {
   }
 
   /// A catalog choice can use an earlier inspection only if both describe the same manifest.
-  PlanUse catalogUse(String id, String version, boolean reading) {
+  @Override
+  public PlanUse catalogUse(String id, String version, boolean reading) {
     var content = contents.get(id);
     boolean matching = content != null && version != null && version.equals(content.version());
     return new PlanUse(id, matching ? evidence(id, content) : null, reading);
@@ -749,12 +750,14 @@ public final class PlanPane extends StudioPanel {
   }
 
   /// Why Apply can't open for the displayed inspection.
-  String applyReason(String id, String commandReason) {
+  @Override
+  public String applyReason(String id, String commandReason) {
     return decision(id).withCommandReason(commandReason).reason();
   }
 
   /// Use the evidence already matched to this catalog choice for the same Apply decision.
-  String applyReason(PlanUse plan, String commandReason) {
+  @Override
+  public String applyReason(PlanUse plan, String commandReason) {
     var evidence = Objects.requireNonNullElse(plan.inspection(), PlanEvidence.UNREAD);
     return decision(plan.id(), version(plan.id()), evidence)
         .withCommandReason(commandReason)

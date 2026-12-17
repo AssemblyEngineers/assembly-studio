@@ -57,6 +57,12 @@ final class SiteInputs {
     return CommandFlow.Inputs.fromSelectors(used.snapshot(), used.registry());
   }
 
+  /// Whether the builder trusted the site's engine to start. A site with no startup, such as the
+  /// demo, has nothing to trust.
+  boolean trusted() {
+    return startup == null || startup.trusted();
+  }
+
   /// Whether the site uses the stored world snapshot of this digest.
   boolean usesSnapshot(String digest) {
     return digest.equals(used().snapshot());

@@ -134,22 +134,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   PlanFreshness.CurrentDesignPlan currentDesignPlan() {
-    var freshness = planFreshness();
-    boolean dirty = editor.hasUnsavedDesignFiles();
-    var current =
-        freshness.currentDesign(
-            dirty,
-            startup == null || startup.trusted(),
-            pendingSolves.any() ? pendingSolves.nextStep() : null);
-    if (current == null)
-      return freshness.nextDesignPlan(
-          dirty, planPreparationReason(), toolbarCommands().stream().findFirst().orElse(null));
-    if (freshness.facts().design(current.id()) != PlanDesignMatch.CONFIRMED) return current;
-    var plan = catalogPlanUse(freshness, current.id());
-    return PlanEvidence.IN_WORLD.equals(planPane.applyReason(plan, null))
-        ? new PlanFreshness.CurrentDesignPlan(
-            current.id(), PlanEvidence.IN_WORLD + "\n" + current.text(), current.nextAction())
-        : current;
+    return plans.standing().currentDesignPlan();
   }
 
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
@@ -236,7 +221,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ReceiptSummary receiptSummary;
   private final SavedArtifactSelection savedDetail = new SavedArtifactSelection();
   private final SavedArtifactCatalog savedArtifacts = new SavedArtifactCatalog();
-  private final PlanConfirmations confirmations;
+  private final Plans plans;
   private SiteServerChoice serverChoice;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> seenManualFetches = new HashSet<>();
@@ -468,7 +453,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       tasks = createTasksPopover();
       var prepared = prepareSiteMemory(siteMemory);
       memory = openMemory(prepared);
-      confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
       initializeRememberedChoices();
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
@@ -491,6 +475,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       configureSceneView(worldScene);
       planPane = createPlanPane();
       receiptSummary = createReceiptSummary();
+      plans = createPlans();
       annotations = createAnnotations();
       marks = new SceneMarks(view3d, layers);
       conflicts = connectPreviewAndFindings();
@@ -761,7 +746,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     pane.planFindings(
         (id, version) -> savedArtifacts.findings(id, version, localCommandRuns, site.root()));
     pane.world((id, version) -> savedArtifacts.planWorld(id, version, inputs.used()));
-    pane.records.applicable(this::planApplicable);
+    pane.records.applicable(id -> plans.standing().applicable(id));
     pane.records.onSelection(
         id -> selectStoredPlan(id, PlanOpening.IN_PLACE, null), this::openReceipt);
     pane.renders()
@@ -780,6 +765,45 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     pane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
     pane.material().onStateChanged(() -> stateChanged.run());
     return pane;
+  }
+
+  /// The owners of saved plans and receipts. Only the window holds them together.
+  private record Plans(PlanConfirmations confirmations, PlanStanding standing) {}
+
+  private Plans createPlans() {
+    var confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
+    var standing =
+        new PlanStanding(
+            site.root(),
+            savedArtifacts,
+            inputs,
+            pendingSolves,
+            editor::hasUnsavedDesignFiles,
+            savedDetail,
+            artifactReads::readingPlan,
+            planPane,
+            new PlanStanding.Commands() {
+              @Override
+              public String planPreparationReason() {
+                return WorkspaceView.this.planPreparationReason();
+              }
+
+              @Override
+              public String toolbarStep() {
+                return toolbarCommands().stream().findFirst().orElse(null);
+              }
+
+              @Override
+              public String unavailableReason(String id) {
+                return WorkspaceView.this.unavailableReason(id);
+              }
+
+              @Override
+              public String applyBlocked() {
+                return applyCommandReason();
+              }
+            });
+    return new Plans(confirmations, standing);
   }
 
   private ReceiptSummary createReceiptSummary() {
@@ -2059,7 +2083,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private String applyWaitReason(String id) {
     if (!nextCommands().contains(id)) return null;
     var freshness = planFreshness();
-    var plan = catalogPlanUse(freshness, freshness.facts().newestPlan());
+    var plan = plans.standing().catalogUse(freshness, freshness.facts().newestPlan());
     return plan.waitingForRead() ? PlanUse.READING_PLAN : null;
   }
 
@@ -2070,11 +2094,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!id.equals(CommandFlow.PLAN)) return null;
     var source = PlanSource.read(lsp);
     return source.toolbarWait(commandFlow(source.errors()));
-  }
-
-  private PlanUse catalogPlanUse(PlanFreshness freshness, String id) {
-    boolean reading = id != null && id.equals(selectedPlanId()) && artifactReads.readingPlan();
-    return planPane.catalogUse(id, freshness.planVersion(id), reading);
   }
 
   private CommandFlow commandFlow(boolean designErrors) {
@@ -2098,7 +2117,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var next = commandFlow(PlanSource.hasErrors(lsp)).next();
     if (!next.contains(CommandFlow.RENDER)) return next;
     var freshness = planFreshness();
-    var plan = catalogPlanUse(freshness, freshness.facts().newestPlan());
+    var plan = plans.standing().catalogUse(freshness, freshness.facts().newestPlan());
     return next.stream()
         .filter(action ->
             switch (action) {
@@ -2136,7 +2155,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   boolean trustedSite() {
-    return startup == null || startup.trusted();
+    return inputs.trusted();
   }
 
   void solveForPlan(List<String> names) {
@@ -2402,7 +2421,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var plan = freshness.facts().newestPlan();
     var reason = commands.unavailableReason(id);
     var form = id.equals(CommandFlow.APPLY) ? CommandForm.APPLY : CommandForm.RENDER;
-    if (form == CommandForm.APPLY) reason = catalogApplyReason(freshness, plan, reason);
+    if (form == CommandForm.APPLY)
+      reason = plans.standing().catalogApplyReason(freshness, plan, reason);
     if (reason == null) openPlanCommand(form, catalogPlanTarget(freshness, plan));
     return reason;
   }
@@ -2423,46 +2443,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   String planConfirmation(String plan) {
-    return planFreshness().reviewConfirmation(plan);
+    return plans.standing().confirmation(plan);
   }
 
   String planConfirmation(CommandTarget target) {
-    var freshness = planFreshness();
-    return matchesPlanVersion(freshness, target) ? freshness.reviewConfirmation(target.id()) : "";
+    return plans.standing().confirmation(target);
   }
 
   /// Why the plan `plan` is out of date, as its row, summary and render say it, or an empty text.
   String planOutOfDateSentence(String plan) {
-    var outOfDate = planOutOfDate(plan);
-    return outOfDate == null ? "" : outOfDate.sentence();
+    return plans.standing().outOfDateSentence(plan);
   }
 
-  /// An Apply choice can name an inspected generation while the catalog already describes a
-  /// replacement. Only give advice when the comparison belongs to the chosen plan.
   String applyPlanNotice(CommandTarget target) {
-    var freshness = planFreshness();
-    if (!matchesPlanVersion(freshness, target)) return "";
-    boolean dirty = editor.hasUnsavedDesignFiles();
-    var issue = freshness.compare(target.id(), dirty);
-    if (issue == null) return "";
-    return joinPlanNotes(issue.sentence(), applyPlanNextStep(freshness, target.id(), dirty));
-  }
-
-  private boolean matchesPlanVersion(PlanFreshness freshness, CommandTarget target) {
-    if (!target.site().equals(site.root().toAbsolutePath().normalize())) return false;
-    var saved = freshness.plan(target.id());
-    return saved != null
-        && !target.changed(PlanProvenance.fromCatalog(saved).manifestFingerprint());
-  }
-
-  private String applyPlanNextStep(PlanFreshness freshness, String id, boolean dirty) {
-    if (pendingSolves.any()) return pendingSolves.nextStep();
-    if (!dirty && freshness.facts().design(id) == PlanDesignMatch.CHECKING) return "";
-    var current = freshness.currentPlan(dirty);
-    if (current != null && !current.equals(id)) return "Review the current plan in Plans.";
-    var blocked = unavailableReason(CommandFlow.PLAN);
-    if (blocked == null) return "Create a plan for the current design.";
-    return PlanSource.PLAN_NEEDS_ENGINE.equals(blocked) ? blocked : "";
+    return plans.standing().applyNotice(target);
   }
 
   /// The snapshot and block list the site uses, for an Apply review to hold and compare.
@@ -2488,14 +2482,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (pendingSolves.any()) {
       summary =
           new PlanFreshness.SnapshotSummary(
-              joinPlanNotes(summary.text(), pendingSolves.nextStep()), null);
+              PlanStanding.joinNotes(summary.text(), pendingSolves.nextStep()), null);
     }
     var match = freshness.inspectedDesign(recorded.id(), recorded.manifestFingerprint());
     if ((match == PlanDesignMatch.CHANGED || match == PlanDesignMatch.UNCONFIRMED)
-        && planApplicable(recorded.id())) {
+        && plans.standing().applicable(recorded.id())) {
       summary =
           new PlanFreshness.SnapshotSummary(
-              joinPlanNotes(summary.text(), "Apply opens a review for this saved plan."),
+              PlanStanding.joinNotes(summary.text(), "Apply opens a review for this saved plan."),
               summary.action());
     }
     publishPlanSnapshot(summary);
@@ -2511,11 +2505,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.snapshot(summary.text(), action);
   }
 
-  private static String joinPlanNotes(String first, String next) {
-    if (first.isBlank()) return next;
-    return next.isBlank() ? first : first + " " + next;
-  }
-
   AgentPanel agentPanelForTest() {
     return agent;
   }
@@ -2525,28 +2514,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   PlanFreshness planFreshness() {
-    return savedArtifacts.freshness(inputs.used());
-  }
-
-  private PlanOutOfDate planOutOfDate(String id) {
-    return planFreshness().compare(id, editor.hasUnsavedDesignFiles());
-  }
-
-  /// Whether the catalog describes an applicable plan for this row.
-  private boolean planApplicable(String id) {
-    return catalogApplyReason(planFreshness(), id, applyCommandReason()) == null;
-  }
-
-  /// Apply keeps the evidence of the displayed inspection through the handoff to exact review.
-  private String planApplyReason(String plan, String commandReason) {
-    return displayedPlan(plan) != null
-        ? planPane.applyReason(plan, commandReason)
-        : catalogApplyReason(planFreshness(), plan, commandReason);
-  }
-
-  private String catalogApplyReason(PlanFreshness freshness, String id, String commandReason) {
-    var plan = catalogPlanUse(freshness, id);
-    return plan.applyPreflight(planPane.applyReason(plan, commandReason), freshness.catalog());
+    return plans.standing().freshness();
   }
 
   /// Why Apply can't run at all, for any plan, or null.
@@ -2640,11 +2608,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     for (var listener : List.copyOf(availabilityListeners)) listener.run();
   }
 
-  private PlanPane.Metadata planMetadata(PlanProvenance displayed) {
-    return savedArtifacts.metadata(
-        displayed, inputs.used(), editor.hasUnsavedDesignFiles(), this::planApplicable);
-  }
-
   private void refreshSliceNotice() {
     var displayed = preview.displayedPlan();
     if (displayed == null) {
@@ -2679,7 +2642,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.records.showRecords(
         artifacts, savedArtifacts.dates(), subject == null ? null : subject.id());
     var displayed = savedDetail.displayedPlan();
-    if (displayed != null) planPane.updateMetadata(planMetadata(displayed));
+    if (displayed != null) planPane.updateMetadata(plans.standing().metadata(displayed));
     else planPane.records.refreshStatus();
     planPane.setActionAvailability(renderCommandReason(), applyCommandReason());
     var compared = activeComparison();
@@ -2693,7 +2656,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var id = renders.selectedPlanId();
     String changed = null;
     if (id != null && !site.isDemo()) {
-      var outOfDate = planOutOfDate(id);
+      var outOfDate = plans.standing().outOfDate(id);
       changed = outOfDate == null ? null : outOfDate.sentence();
     }
     boolean needsSolve = changed != null && pendingSolves.any();
@@ -2701,7 +2664,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         changed == null
             ? null
             : needsSolve ? pendingSolves.nextStep() : unavailableReason("plan.again");
-    if (needsSolve) changed = joinPlanNotes(changed, wait);
+    if (needsSolve) changed = PlanStanding.joinNotes(changed, wait);
     renders.planOutOfDate(changed, wait);
   }
 
@@ -2780,12 +2743,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void rememberFinishedPlans() {
     for (var entry : localCommandRuns.historyForCanonical(site.root(), "planGeneration"))
-      if (!entry.running()) confirmations.finished(entry.id, entry.planConfirmation());
+      if (!entry.running()) plans.confirmations().finished(entry.id, entry.planConfirmation());
     savePlanConfirmation();
   }
 
   private void savePlanConfirmation() {
-    var active = confirmations.active();
+    var active = plans.confirmations().active();
     if (memory != null && !Objects.equals(active, memory.state().planned()))
       memory.update(state -> state.withPlanned(active));
   }
@@ -2841,7 +2804,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (disposed) return;
     if (extensions != null && lsp instanceof LanguageServerSession session) session.designChanged();
     artifactReads.refresh(
-        confirmations.active(),
+        plans.confirmations().active(),
         memory == null ? SiteState.empty() : memory.state(),
         inputs.used().snapshot(),
         files.discovery(),
@@ -2863,7 +2826,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void publishArtifacts(SiteArtifactReads.Catalog state) {
-    var published = savedArtifacts.publish(state, configuredServer(), confirmations.active());
+    var published =
+        savedArtifacts.publish(state, configuredServer(), plans.confirmations().active());
     if (published == null) {
       refreshArtifacts();
       return;
@@ -2912,7 +2876,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var plan =
         savedDetail.followPlanCatalog(
             preferred,
-            displayedPlan(preferred) != null && catalogPlanUse(freshness, preferred).readWhole(),
+            displayedPlan(preferred) != null
+                && plans.standing().catalogUse(freshness, preferred).readWhole(),
             freshness.planVersion(selectedPlanId()),
             artifactReads.readingPlan());
     if (plan != null) loadPlan(plan, PlanOpening.IN_PLACE, null);
@@ -3462,7 +3427,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void presentPlan(
       SavedArtifactSelection.Plan plan, PlanProvenance inspected, PlanInspection.Result result) {
     var id = inspected.id();
-    planPane.showPlan(id, result, planMetadata(inspected), inspected.modified());
+    planPane.showPlan(id, result, plans.standing().metadata(inspected), inspected.modified());
     if (disposed || !savedDetail.isCurrent(plan)) return;
     view3d.renders().showPlan(id);
     refreshRenderNotice();
@@ -4562,7 +4527,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "server.apply",
         plan -> commandForms.review(MutationReview.Mode.APPLY, plan),
         () -> worldChangeReason(MutationReview.Mode.APPLY),
-        this::planApplyReason);
+        (plan, reason) -> plans.standing().applyReason(plan, reason));
     commands.bindReceipt(
         "server.rollback",
         receipt -> commandForms.review(MutationReview.Mode.ROLLBACK, receipt),
@@ -4663,11 +4628,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void openMatchingPlan(SiteState.Planned confirmation, SiteArtifactReads.PlanDisplay display) {
     if (disposed) return;
-    var previous = confirmations.active();
-    if (!confirmations.choose(confirmation)) return;
+    var previous = plans.confirmations().active();
+    if (!plans.confirmations().choose(confirmation)) return;
     var id = display.plan().manifest().planId();
-    if (previous != confirmations.active()) {
-      savedArtifacts.prefer(confirmations.active());
+    if (previous != plans.confirmations().active()) {
+      savedArtifacts.prefer(plans.confirmations().active());
       savePlanConfirmation();
       // A catalog already reading the previous active choice must not replace this decision.
       if (artifactReads.scanning()) refreshArtifacts();
@@ -4681,9 +4646,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var freshness = planFreshness();
     var target = selection.target();
     if (!target.id().equals(freshness.stagingPlan())) return;
-    var previous = confirmations.active();
-    confirmations.learnOrigin(freshness.exactConfirmation(target), selection.plan());
-    if (previous != confirmations.active()) savedArtifacts.prefer(confirmations.active());
+    var previous = plans.confirmations().active();
+    plans.confirmations().learnOrigin(freshness.exactConfirmation(target), selection.plan());
+    if (previous != plans.confirmations().active())
+      savedArtifacts.prefer(plans.confirmations().active());
     savePlanConfirmation();
   }
 
