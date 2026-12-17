@@ -65,7 +65,6 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.contracts.DesignFiles;
-import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -218,7 +217,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final ReceiptSummary receiptSummary;
   private final SavedArtifactCatalog savedArtifacts = new SavedArtifactCatalog();
   private final Plans plans;
-  private SiteServerChoice serverChoice;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> seenManualFetches = new HashSet<>();
   private final SiteOperationVerification operationVerification;
@@ -238,6 +236,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           this::announceAvailability);
   private final PendingSolves pendingSolves;
   private final ElementSolveWorkflow solves;
+  private final SiteCommands siteCommands;
   private final WorkspaceToolbar toolbar;
   private final AnnotationsPanel annotations;
   // The demo's scene, or null. Closed with the window, since its meshes are direct memory.
@@ -447,7 +446,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       tasks = createTasksPopover();
       var prepared = prepareSiteMemory(siteMemory);
       memory = openMemory(prepared);
-      initializeRememberedChoices();
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
       inputs = new SiteInputs(lsp, startup, site.root());
@@ -494,6 +492,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       previewCommands = new PreviewCommands(view3d, dock, memory);
       drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
       elementRename = createElementRename();
+      siteCommands = createSiteCommands();
       toolbar = createToolbar(mode());
       unsubscribeWorkspace = mountAndObserveWorkspace();
       extensions = createLocalExtensions();
@@ -556,6 +555,30 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private WorkspaceToolbar.Mode mode() {
     return site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
+  }
+
+  /// The owners of the commands that act on the site. Only the window holds them together.
+  private record SiteCommands(ServerCommands servers) {}
+
+  /// Built before the toolbar, which asks about these commands as it is made.
+  private SiteCommands createSiteCommands() {
+    var serverChoice =
+        new SiteServerChoice(
+            memory,
+            site.root(),
+            task -> Thread.ofVirtual().name("studio-use-server").start(task),
+            SwingUtilities::invokeLater);
+    var servers =
+        new ServerCommands(
+            site,
+            exploringSample(),
+            preferences,
+            serverChoice,
+            serversDialog,
+            this,
+            this,
+            this::refreshArtifacts);
+    return new SiteCommands(servers);
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -639,15 +662,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return prepared == null
         ? SiteMemory.prepare(preferences.siteStatesDirectory(), site.root())
         : prepared;
-  }
-
-  private void initializeRememberedChoices() {
-    serverChoice =
-        new SiteServerChoice(
-            memory,
-            site.root(),
-            task -> Thread.ofVirtual().name("studio-use-server").start(task),
-            SwingUtilities::invokeLater);
   }
 
   private WorkspaceEngine resolveWorkspaceEngine(WorkspaceEngine engines) {
@@ -4324,29 +4338,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "server.check",
         this::openCheck,
         () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
-    commands.bind(
-        "server.servers",
-        this::openServers,
-        () -> exploringSample() ? "Server settings require a local site." : null);
-    bindServerEditor("servers.add-server", ServerEditPanel.Mode.ADD_SERVER);
-    bindServerEditor("servers.edit-server", ServerEditPanel.Mode.EDIT_SERVER);
-    bindServerEditor("servers.add-site", ServerEditPanel.Mode.ADD_SITE);
-  }
-
-  private void bindServerEditor(String id, ServerEditPanel.Mode mode) {
-    commands.bind(
-        id,
-        () -> {
-          var servers = openServers();
-          if (servers != null) ServerConfigurationPanel.of(servers).edit(mode);
-        },
-        () -> site.isDemo() ? "Changing servers.json requires a local site." : null);
-  }
-
-  private JDialog openServers() {
-    return serversDialog.show(
-        () -> ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer),
-        dialog -> {});
+    siteCommands.servers().bind(commands);
   }
 
   private void openRecovery() {
@@ -4387,38 +4379,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     plans.confirmed().observeStage(selection);
   }
 
-  /// Opens the Servers window on what a command form could not use. The form offers choosing
-  /// another file itself, so this is only reached to add a server, add the site or see why a file
-  /// does not read.
+  /// Opens the Servers window on what a command form could not use.
   void recoverServerInputs(ServerInputs.Recovery request) {
-    // Seeing why a file does not read changes nothing, so it needs no more than the window does.
-    var action =
-        request.trouble() == ServerChoices.Trouble.UNREADABLE
-            ? "server.servers"
-            : "servers.add-server";
-    if (unavailableReason(action) != null) return;
-    run("server.servers");
-    var servers = serversDialog.window();
-    if (servers == null) return;
-    ServerConfigurationPanel.of(servers)
-        .recover(request, site.root(), preferences == null ? null : preferences.directory());
-  }
-
-  /// "Use this server" in the Servers window is an explicit choice for the site that is open, so
-  /// the site's command forms start with it from now on. The window is answered once the choice has
-  /// been checked and taken, and says nothing of it before.
-  ///
-  /// @param file a file the Servers window has loaded, which it does only for one outside this site
-  private void useServer(
-      Path file, ServerConfiguration.Server server, Consumer<SiteServerChoice.Outcome> answer) {
-    serverChoice.use(
-        file,
-        server.name(),
-        new SiteState.ServerFacts(server.sandbox(), server.port()),
-        outcome -> {
-          if (outcome == SiteServerChoice.Outcome.USED) refreshArtifacts();
-          answer.accept(outcome);
-        });
+    siteCommands.servers().recover(request);
   }
 
   /// The site's remembered state, which a command form reads its server from and writes it to.
