@@ -558,6 +558,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       SolveCommands solve,
       SolveOptions solveOptions,
       SnapshotChoice snapshots,
+      EngineProblems engineProblems,
       ServerCommands servers) {}
 
   /// Built before the toolbar, which asks about these commands as it is made.
@@ -616,7 +617,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
-    return new SiteCommands(solveAvailability, solve, solveOptions, snapshots, servers);
+    var engineProblems =
+        new EngineProblems(
+            engineIssues, status, problems, this, snapshots::choose, this::engineSettingsPanel);
+    return new SiteCommands(
+        solveAvailability, solve, solveOptions, snapshots, engineProblems, servers);
   }
 
   /// The toolbar's world snapshot chip. The toolbar is built after the commands are bound.
@@ -2949,49 +2954,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .control()
           .setToolTipText(serverStatus.control().getAccessibleContext().getAccessibleName());
     refreshEnginePopover(state);
-    refreshEngineProblem();
+    siteCommands.engineProblems().refresh();
     refreshTasks();
     status.setFindings(FindingCount.item(lsp, () -> run("view.findings")));
     fillAgentStatus();
-  }
-
-  private void refreshEngineProblem() {
-    var issue = engineIssues.current();
-    if (issue == null) {
-      status.persistentProblem("engine", null, null, null, null);
-      return;
-    }
-    var problem = issue.problem();
-    if (problem.details() != null) {
-      status.persistentProblem(
-          "engine",
-          problem.headline(),
-          "language.problem-details",
-          "Details",
-          () -> run("language.problem-details"));
-    } else {
-      status.persistentProblem(
-          "engine",
-          problem.headline(),
-          problem.actionId(),
-          problem.actionLabel(),
-          engineIssues.recovery(issue, this, this::chooseSnapshot));
-    }
-  }
-
-  private void showEngineProblemDetails() {
-    var issue = engineIssues.current();
-    if (issue == null || issue.problem().details() == null) return;
-    var problem = issue.problem();
-    var headline =
-        problem.reason() == null ? problem.headline() : problem.headline() + " " + problem.reason();
-    problems.details(
-        "Engine problem details",
-        headline,
-        problem.details(),
-        problem.actionId(),
-        problem.actionLabel(),
-        engineIssues.recovery(issue, this, this::chooseSnapshot));
   }
 
   private LanguageConnectionPanel engineSettingsPanel() {
@@ -3846,15 +3812,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "language.choose-engine",
         () -> showSettings(SettingsDialog.Page.ENGINE),
         connection::demoReason);
-    commands.bind(
-        "language.problem-details", this::showEngineProblemDetails, this::languageProblemReason);
-    commands.bind(
-        SavedInputFailure.RETRY_SELECTION,
-        () -> {
-          var retry = selectionRetry();
-          if (retry != null) retry.run();
-        },
-        () -> selectionRetry() == null ? "No saved-file selection is ready to retry." : null);
+    siteCommands.engineProblems().bind(commands);
     commands.bind(
         "engine.settings",
         () -> showSettings(SettingsDialog.Page.ENGINE),
@@ -3890,20 +3848,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         lsp.exit().orElse(null),
         site.name(),
         engines.searching());
-  }
-
-  private Runnable selectionRetry() {
-    var panel = engineSettingsPanel();
-    if (panel != null && panel.canRetrySelection()) return panel::retrySelection;
-    var file = engineIssues.retrySnapshot();
-    return file == null ? null : () -> chooseSnapshot(file);
-  }
-
-  private String languageProblemReason() {
-    var issue = engineIssues.current();
-    return issue != null && issue.problem().details() != null
-        ? null
-        : "No engine problem has details.";
   }
 
   private void bindSite() {
