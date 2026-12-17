@@ -558,10 +558,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The owners of the commands that act on the site. Only the window holds them together.
-  private record SiteCommands(ServerCommands servers) {}
+  private record SiteCommands(SolveAvailability solveAvailability, ServerCommands servers) {}
 
   /// Built before the toolbar, which asks about these commands as it is made.
   private SiteCommands createSiteCommands() {
+    var solveAvailability =
+        new SolveAvailability(
+            lsp,
+            solves,
+            selection,
+            solveOwners,
+            () -> extensions,
+            this::solveEngine,
+            this::agentWriting);
     var serverChoice =
         new SiteServerChoice(
             memory,
@@ -578,7 +587,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             this,
             this::refreshArtifacts);
-    return new SiteCommands(servers);
+    return new SiteCommands(solveAvailability, servers);
   }
 
   private WorkspaceToolbar createToolbar(WorkspaceToolbar.Mode mode) {
@@ -1111,7 +1120,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                   .orElseGet(List::of));
     }
     tools.externalJobs(this::hasExtensionJobs, this::cancelExtensionJobs);
-    tools.externalJobWaits(this::solveWaitsForCheck);
+    tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
     tools.activeFile(() -> {
       var file = editor.currentFile();
       if (file == null || !DesignFiles.acceptsElements(file)) file = lastElementDesignFile;
@@ -2039,7 +2048,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public String solveUnavailableReason() {
-      var reason = solveBlockedReason(solves.currentReport(), null);
+      var reason = siteCommands.solveAvailability().blockedReason(solves.currentReport(), null);
       return reason == null ? ElementSelection.SELECT_TO_SOLVE : reason;
     }
 
@@ -2390,24 +2399,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var report = solves.refresh();
     var solve = report == null ? null : report.standing();
     var recall = solve == null ? solves.rememberedSolve() : null;
-    String blocked = solveBlockedReason(report, recall);
+    var availability = siteCommands.solveAvailability();
     toolbar.solveStatus(
-        solve, blocked, solveWaitsForCheck(), recall == null ? null : recall.name());
+        solve,
+        availability.blockedReason(report, recall),
+        availability.waitingForCheck(),
+        recall == null ? null : recall.name());
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(
         extensions == null ? Map.of() : extensions.cellRoleNames(selectedComponent()));
-  }
-
-  private String solveBlockedReason(
-      ElementSolveWorkflow.Report report, ElementSolveWorkflow.Recall recall) {
-    if (recall != null) return recall.unavailableReason();
-    if (report == null) return idleSolveReason();
-    var solve = report.standing();
-    if (solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()) {
-      var repair = new DesignState(DesignState.site(lsp, false)).runReason();
-      if (repair.isPresent()) return repair.orElseThrow();
-    }
-    return report.unavailableReason();
   }
 
   private ElementSolveWorkflow createElementSolves() {
@@ -2423,8 +2423,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void startSolveTarget(ElementSolveWorkflow.Intent intent) {
-    if (agentWriting()) {
-      status.message("Wait for the agent turn to finish.");
+    var refusal = siteCommands.solveAvailability().startRefusal();
+    if (refusal != null) {
+      status.message(refusal);
       return;
     }
     rememberedSelection.supersede();
@@ -2502,22 +2503,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return proposals.solveOutOfDateReason(engines.current().isPresent());
   }
 
-  private String lastSolveUnavailable() {
-    var recall = solves.rememberedSolve();
-    if (recall != null && recall.unavailableReason() != null) return recall.unavailableReason();
-    if (recall != null) return agentWriting() ? "Wait for the agent turn to finish." : null;
-    var selected = selection.current();
-    if (selected != null) {
-      var report = solves.currentReport();
-      if (report == null)
-        return extensions == null ? "The engine is not ready." : extensions.missingSolveReason();
-      var reason = solveBlockedReason(report, null);
-      return reason == null ? "Solve runs for the selected element, " + selected + "." : reason;
-    }
-    var reason = idleSolveReason();
-    return reason != null ? reason : "No loaded extension solves this site.";
-  }
-
   boolean solveElementLoading() {
     return inspector.currentMembers() == null;
   }
@@ -2528,20 +2513,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case READY, CHECKING -> ExtensionWorkspace.SolveEngine.READY;
       default -> ExtensionWorkspace.SolveEngine.UNAVAILABLE;
     };
-  }
-
-  /// Keeps the disabled run widget in place while a site with solves waits for its selection or
-  /// engine. A null reason leaves it hidden when the current selection has no solve controls.
-  private String idleSolveReason() {
-    if (extensions == null || !extensions.showsSolveSlot()) return null;
-    if (solveEngine() == ExtensionWorkspace.SolveEngine.STARTING) return "The engine is starting.";
-    var name = selection.current();
-    if (name == null) return ElementSelection.SELECT_TO_SOLVE;
-    var owners = solveOwners.owners();
-    if (!owners.isEmpty())
-      return org.assemblyengine.studio.ui.SolveOwnerText.disabledSolve(
-          name, owners.stream().map(LanguageServer.Element::name).toList());
-    return extensions.missingSolveReason();
   }
 
   /// Loader refusals persist above the workspace instead of disappearing with status messages.
@@ -3724,7 +3695,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindSolve() {
-    commands.bind("solve.last-element", this::solveLastTarget, this::lastSolveUnavailable);
+    commands.bind(
+        "solve.last-element",
+        this::solveLastTarget,
+        siteCommands.solveAvailability()::lastSolveReason);
     commands.bind("solve.out-of-date", this::solveOutOfDate, this::solveOutOfDateUnavailable);
     commands.bind(
         "solve.for-plan",
@@ -3743,7 +3717,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           }
         },
         () ->
-            proposals.staleSolveRunning() || solveWaitsForCheck()
+            proposals.staleSolveRunning() || siteCommands.solveAvailability().waitingForCheck()
                 ? null
                 : "No solve is running or waiting for the design check.");
   }
@@ -3751,10 +3725,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private String solveOptionsReason() {
     if (toolbar == null) return "This workspace is still opening.";
     // A registered command can still explain its own refusal in the menu.
-    if (solves.options() != null) return null;
-    return extensions == null
-        ? "The engine is not ready."
-        : extensions.missingSolveOptionsReason(solves.currentReport() != null);
+    return siteCommands.solveAvailability().missingOptionsReason();
   }
 
   private void showSolveOptions() {
@@ -5001,11 +4972,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   StudioPreferences workspacePreferences() {
     return preferences;
-  }
-
-  /// Whether a solve is held until the design check in flight settles.
-  private boolean solveWaitsForCheck() {
-    return solves.waitingForCheck() || extensions != null && extensions.solveWaitingForCheck();
   }
 
   boolean hasExtensionJobs() {
