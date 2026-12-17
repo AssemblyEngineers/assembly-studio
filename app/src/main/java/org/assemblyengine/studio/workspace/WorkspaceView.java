@@ -1578,6 +1578,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Scene picks follow the same selection path as slice picks.
     if (localScene != null) localScene.bindSelection(selection, this::revealSelectedElement);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
+    // An address action waits only while its element stays selected.
+    selection.onChange(name -> {
+      if (pendingAddressAction != null && !pendingAddressAction.address().element().equals(name))
+        pendingAddressAction = null;
+    });
   }
 
   private void selectElementInPreview(String name) {
