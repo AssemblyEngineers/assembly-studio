@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -19,7 +20,7 @@ import org.junit.jupiter.api.Test;
 
 /// The agent's review at the narrowest the pane goes: each line about the review can be read whole,
 /// by wrapping where it does not fit.
-class ReviewNarrowTextTest {
+class AgentReviewReadingTest {
   @Test
   void theCheckpointLineCanBeReadWholeAtTheNarrowestWidth() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
@@ -68,6 +69,31 @@ class ReviewNarrowTextTest {
         assertTrue(readable(line), "the line is cut off at " + width);
       });
     }
+  }
+
+  @Test
+  void aBlockedKeepSaysWhyInThePane() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+    var why = "Save or close plots/east.ae before you keep the changes.";
+    var pane = ReviewScreenshotTest.pane(why);
+    var review = ReviewPaneTest.demoReview();
+    SwingUtilities.invokeAndWait(() -> {
+      pane.showAgent(review, 2, Map.of(), "", null, false, false);
+      ReviewScreenshotTest.capture(pane, new Dimension(300, 760), () -> {});
+      assertNull(withText(pane, why), "a reason that may last only a moment flashes");
+    });
+    SwingTestSignals.awaitState(
+        () -> {
+          ReviewScreenshotTest.capture(pane, new Dimension(300, 760), () -> {});
+          return withText(pane, why) != null;
+        },
+        "the reason beside the blocked Keep",
+        5);
+    SwingUtilities.invokeAndWait(() -> {
+      ReviewScreenshotTest.capture(pane, new Dimension(300, 760), () -> {});
+      assertTrue(readable(withText(pane, why)), "the reason is cut off at 300");
+    });
+    ReviewScreenshotTest.shootEveryTheme("review-agent-blocked-300", pane, new Dimension(300, 760));
   }
 
   private interface Text {
