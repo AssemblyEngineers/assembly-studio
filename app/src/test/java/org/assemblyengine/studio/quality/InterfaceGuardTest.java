@@ -28,8 +28,10 @@ class InterfaceGuardTest {
           "DateTimeFormatter|SimpleDateFormat|\\bDateFormat\\b|\\.ofPattern\\(|ofLocalized(Date|Time)|%t[YFTBbDRc]|LocalDateTime|ZonedDateTime|\\.atZone\\(");
   private static final Pattern TAB =
       Pattern.compile(
-          "new\\s+JTabbedPane\\s*\\(|extends\\s+JTabbedPane\\b"
+          "new\\s+JTabbedPane\\s*\\("
               + "|TABBED_PANE_(TAB_(TYPE|HEIGHT|INSETS|WIDTH_MODE)|MINIMUM_TAB_WIDTH)");
+  private static final Pattern TAB_SUBCLASS =
+      Pattern.compile("extends\\s+(javax\\.swing\\.)?JTabbedPane\\b");
   private static final Pattern PANEL =
       Pattern.compile(
           "new\\s+(javax\\.swing\\.)?(JPanel|JLayeredPane)\\s*\\("
@@ -57,6 +59,7 @@ class InterfaceGuardTest {
               "workspace/PlanPane.java", List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
           Map.entry("workspace/ReceiptSummary.java", List.of("PaneContent", "Buttons")),
           Map.entry("workspace/EditorPanel.java", List.of("PaneContent", "EmptyState", "Tabs")),
+          Map.entry("workspace/FileTabs.java", List.of("Tabs")),
           Map.entry("shell/WelcomePanel.java", List.of("PaneContent")),
           Map.entry("shell/RecentSiteList.java", List.of("EmptyState", "Buttons")),
           Map.entry("shell/StartRoutes.java", List.of("Buttons")),
@@ -83,6 +86,16 @@ class InterfaceGuardTest {
   @Test
   void tabsAreCreatedAndStyledOnlyByTabs() throws Exception {
     assertEquals(List.of(), violations(TAB, UI + "Tabs.java"));
+  }
+
+  /// The file strip is a subclass because it takes the pointer before Swing selects a tab. Its look
+  /// still comes from Tabs: it may set no tab style of its own, and it must ask for the shared one.
+  @Test
+  void onlyTheFileStripExtendsTheTabbedPane() throws Exception {
+    assertEquals(
+        List.of(),
+        violations(
+            TAB_SUBCLASS, UI + "Tabs.java", "org/assemblyengine/studio/workspace/FileTabs.java"));
   }
 
   @Test
@@ -128,6 +141,7 @@ class InterfaceGuardTest {
           Object d = DateTimeFormatter.ofPattern("d MMM");
           Object e = new JTabbedPane();
           Object f = FlatClientProperties.TABBED_PANE_TAB_WIDTH_MODE;
+          class Strip extends javax.swing.JTabbedPane {}
           Object g = new JPanel(new BorderLayout());
           class Row extends javax.swing.JPanel {}
           Object h = new JLayeredPane();
@@ -142,6 +156,7 @@ class InterfaceGuardTest {
     assertEquals(2, count(BUTTON, dir));
     assertEquals(1, count(DATE, dir));
     assertEquals(2, count(TAB, dir));
+    assertEquals(1, count(TAB_SUBCLASS, dir));
     assertEquals(4, count(PANEL, dir));
     assertTrue(!code("  // JOptionPane here\n  int x;").contains("JOptionPane"));
   }
