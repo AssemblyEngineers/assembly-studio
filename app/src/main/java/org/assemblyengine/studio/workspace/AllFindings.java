@@ -66,10 +66,34 @@ final class AllFindings {
       return live() ? place(finding.diagnostic().displayRange()) : source;
     }
 
+    /// Where the person goes to fix it, or [Route#NONE] when this finding offers no way to.
+    Route route() {
+      if (live() || finding.sourceLocation() != null) return Route.SOURCE;
+      return run != null ? Route.RUN : Route.NONE;
+    }
+
+    /// What says this finding may no longer hold, or null when it is from the current design.
+    String earlierNote() {
+      if (live()) return null;
+      String kind = source.startsWith("Earlier ") ? source.substring("Earlier ".length()) : null;
+      return (kind == null ? "From a saved result" : "From an earlier " + kind)
+          + ". The design may have changed since, so open it to see whether it still applies.";
+    }
+
     String place(SourceRange range) {
       // The site-relative path distinguishes design files with the same name.
       return finding.diagnostic().file() + ":" + (range.line() + 1);
     }
+  }
+
+  /// Where a finding leads. A finding with no route has nothing to fix from here, so the list
+  /// leaves it out.
+  enum Route {
+    /// The design file or the place the engine named.
+    SOURCE,
+    /// The run that reported it.
+    RUN,
+    NONE
   }
 
   record Filter(int sources, String words) {
@@ -126,6 +150,8 @@ final class AllFindings {
   private BooleanSupplier comparingFixes = () -> false;
   private boolean updating;
   private JComponent shownAt;
+  // Where focus was when the pane was last left, which showing it again goes back to.
+  private final FocusMemory memory;
   // The drawer tab the findings live in once a workspace docks them; null keeps the popover.
   private JPanel docked;
   private Runnable reveal;
@@ -164,6 +190,8 @@ final class AllFindings {
     popover = new Popover("findings-popover-width", "findings-popover-height", panel);
     installFiltering();
     installRowActions();
+    memory = new FocusMemory(panel, this::listFocusTarget);
+    memory.track(query, list, filter, reviewFixes, closeFixes);
     refresh();
   }
 
@@ -338,8 +366,11 @@ final class AllFindings {
   private void activate(Row row) {
     if (row == null) return;
     popover.dismiss();
-    if (row.live() || row.finding().sourceLocation() != null) open.accept(row.finding());
-    else if (row.run() != null) showRun.accept(row.run());
+    switch (row.route()) {
+      case SOURCE -> open.accept(row.finding());
+      case RUN -> showRun.accept(row.run());
+      case NONE -> {}
+    }
   }
 
   void refresh() {
@@ -358,7 +389,7 @@ final class AllFindings {
         var batch = entry.batchReport();
         if (batch != null) for (var child : batch.children()) addReport(all, entry, child.report());
       }
-    rows = List.copyOf(all);
+    rows = all.stream().filter(row -> row.route() != Route.NONE).toList();
     filterRows();
     shown.accept(rows.stream().map(Row::finding).toList());
   }
@@ -607,10 +638,18 @@ final class AllFindings {
                   bind(DesignMessage::action),
                   bind(DesignMessage::secondary)));
       panel.addActionFocusListener(revealDetailAction);
+      panel.addActionFocusListener(memory.listener());
       var finding = content.row().finding();
       if (!FindingCopy.unlistedBlock(finding.diagnostic())
           && !message.text().contains(finding.message())) panel.toggleDetails();
       column = Ui.column(StudioTheme.px("space-6"), panel);
+      var earlier = content.row().earlierNote();
+      if (earlier != null) {
+        var note = org.assemblyengine.studio.ui.Prose.small(earlier, "text-secondary");
+        note.setName("findingEarlierNote");
+        note.setAlignmentX(Component.LEFT_ALIGNMENT);
+        column.add(note);
+      }
       if (!finding.cells().isEmpty())
         addAction("scene.show-finding", "Show in view", this::showCells);
       if (content.row().run() != null && message.action() == null)
@@ -645,6 +684,7 @@ final class AllFindings {
       button.setActionCommand(id);
       button.setAlignmentX(Component.LEFT_ALIGNMENT);
       button.addFocusListener(revealDetailAction);
+      button.addFocusListener(memory.listener());
       button.addActionListener(e -> {
         if (detailCard == this) run.run();
       });
@@ -795,6 +835,11 @@ final class AllFindings {
     FocusReturn.request(listFocusTarget());
   }
 
+  /// Where focus goes on coming back to the drawer tab: where it was, or else the list.
+  JComponent returnTarget() {
+    return memory.target();
+  }
+
   JComponent listFocusTarget() {
     return list.getModel().getSize() == 0 ? query : list;
   }
@@ -809,7 +854,7 @@ final class AllFindings {
     if (docked != null) {
       refresh();
       reveal.run();
-      SwingUtilities.invokeLater(() -> listFocusTarget().requestFocusInWindow());
+      SwingUtilities.invokeLater(() -> memory.target().requestFocusInWindow());
       return;
     }
     if (dismissIfOpen(popover.isOpen(), popover::dismiss)) return;
