@@ -77,4 +77,47 @@ class WorkspaceTeardownTest {
             "release the design session"),
         view.get().teardownOrder());
   }
+
+  /// A window whose construction stops partway releases what it had already opened, the language
+  /// session among it, and reports the failure that stopped it.
+  @Test
+  void aWindowThatFailsToOpenReleasesWhatItBuilt() throws Exception {
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    var closes = new ArrayList<String>();
+    var unavailable = new UnavailableLanguageServer();
+    var language =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.READY;
+                      // The window subscribes to the session late in its construction.
+                      case "onChange" -> throw new IllegalStateException("subscription refused");
+                      case "close" -> {
+                        closes.add("language");
+                        yield null;
+                      }
+                      default -> method.invoke(unavailable, args);
+                    });
+    var root = site.toRealPath();
+    var failure = new AtomicReference<Throwable>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      try {
+        new WorkspaceView(
+            DemoSiteFixture.localWithFakeLanguage(root, language, List.of(Path.of("site.ae"))));
+      } catch (RuntimeException expected) {
+        failure.set(expected);
+      }
+    });
+    assertEquals("subscription refused", rootCause(failure.get()).getMessage());
+    assertEquals(List.of("language"), closes);
+  }
+
+  private static Throwable rootCause(Throwable failure) {
+    while (failure.getCause() != null) failure = failure.getCause();
+    return failure;
+  }
 }

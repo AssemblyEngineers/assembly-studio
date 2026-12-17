@@ -263,6 +263,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // The demo's scene, or null. Closed with the window, since its meshes are direct memory.
   private RecordedScene recordedScene;
   private final LayeredScene layers;
+  // The plan and finding layers draw over either scene, so a demo site gets them too.
   private final SceneMarks marks;
   private final ProposalController proposals;
   private final AgentPanel agent;
@@ -439,84 +440,112 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       WorkspaceEngine engines,
       SiteMemory.Prepared siteMemory) {
     super(new BorderLayout());
-    this.operations = Objects.requireNonNull(operations);
-    this.formatSession = operations.formatSession(mutationRuns.ownership());
-    this.localCommandRuns = Objects.requireNonNull(localCommandRuns);
-    this.mutationRuns = Objects.requireNonNull(mutationRuns);
-    this.preferences = preferences;
-    this.openSite = openSite;
-    this.changeTheme = changeTheme;
-    this.appQuit = appQuit;
-    this.site = site;
-    recording = site.recording().orElse(null);
-    layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
-    commandForms = new CommandForms(this, site, preferences, mutationRuns);
-    this.files = new SiteFileMonitor(site);
-    this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
-    elementDiscovery = new ElementDiscovery(site.root());
-    this.lsp = site.lsp();
-    solves = createElementSolves();
-    tasks = createTasksPopover();
-    var prepared = prepareSiteMemory(siteMemory);
-    memory =
-        prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
-    confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
-    initializeRememberedChoices();
-    this.engines = resolveWorkspaceEngine(engines);
-    startup = createLanguageStartup(startups);
-    operationVerification = createOperationVerification();
-    engineIssues = connectEngineStatus();
-    banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
-    editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
-    documents = createDocumentActions();
-    closing = createClosing();
-    configureEditorActions();
-    var mode = site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
-    tree = createSiteTree(mode);
-    designFileWorkflow = new DesignFileWorkflow(this, site, tree, elementDiscovery);
-    findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
-    preview = new PreviewData(lsp, site.isDemo());
-    var worldScene = new SwitchingScene(null);
-    layers = new LayeredScene(worldScene);
-    view3d = createSceneView();
-    configureSceneView(worldScene);
-    planPane = new PlanPane(site.root(), this::renderPlan);
-    connectPlanActions();
-    receiptSummary = createReceiptSummary();
-    connectRenderActions();
-    annotations = new AnnotationsPanel(site, layers.annotations(), view3d, this);
-    connectDesignAnnotations();
-    // The plan and finding layers draw over either scene, so a demo site gets them too.
-    marks = new SceneMarks(view3d, layers);
-    connectPreviewAndFindings();
-    localScene = createLocalScene(worldScene);
-    connectLocalScene();
-    inspector = createInspector();
-    rememberedSelection =
-        new RememberedSelection(editor, lsp, selection, inspector, shapeNavigation);
-    presentation = createPresentation(prepared);
-    handles = createDesignHandles();
-    tools = createDrawingTools();
-    bindDrawingFiles();
-    shapeDrawing =
-        new HostShapeDrawing(tools, shapes, inspector, this::shapeEditRefusal, this::levelReach);
-    connectDrawingAndInspector();
-    messages = createDesignMessages();
-    selectionReveal = connectInspectorMessagesAndSelection();
-    proposals = createReview();
-    agent = createAgent(mode);
-    dock = createDock();
-    findingFixes = createFindingFixes();
-    workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
-    previewCommands = new PreviewCommands(view3d, dock, memory);
-    drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
-    elementRename =
-        new ElementRenameWorkflow(
-            site, selection, editor, proposals, this::agentWriting, operations);
-    toolbar = createToolbar(mode);
-    unsubscribeWorkspace = mountAndObserveWorkspace();
-    extensions = createLocalExtensions();
-    startWorkspace();
+    try {
+      this.operations = Objects.requireNonNull(operations);
+      this.formatSession = operations.formatSession(mutationRuns.ownership());
+      this.localCommandRuns = Objects.requireNonNull(localCommandRuns);
+      this.mutationRuns = Objects.requireNonNull(mutationRuns);
+      this.preferences = preferences;
+      this.openSite = openSite;
+      this.changeTheme = changeTheme;
+      this.appQuit = appQuit;
+      this.site = site;
+      recording = site.recording().orElse(null);
+      layoutStore = LayoutStore.forSite(preferences, site.root(), site.name());
+      commandForms = new CommandForms(this, site, preferences, mutationRuns);
+      this.files = new SiteFileMonitor(site);
+      this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
+      elementDiscovery = new ElementDiscovery(site.root());
+      this.lsp = site.lsp();
+      solves = createElementSolves();
+      tasks = createTasksPopover();
+      var prepared = prepareSiteMemory(siteMemory);
+      memory = openMemory(prepared);
+      confirmations = new PlanConfirmations(memory == null ? null : memory.saved().planned());
+      initializeRememberedChoices();
+      this.engines = resolveWorkspaceEngine(engines);
+      startup = createLanguageStartup(startups);
+      operationVerification = createOperationVerification();
+      engineIssues = connectEngineStatus();
+      banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
+      editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
+      documents = createDocumentActions();
+      closing = createClosing();
+      configureEditorActions();
+      var mode = site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
+      tree = createSiteTree(mode);
+      designFileWorkflow = new DesignFileWorkflow(this, site, tree, elementDiscovery);
+      findings = new AllFindings(site, localCommandRuns, this::openFinding, this::showFindingRun);
+      preview = new PreviewData(lsp, site.isDemo());
+      var worldScene = new SwitchingScene(null);
+      layers = new LayeredScene(worldScene);
+      view3d = createSceneView();
+      configureSceneView(worldScene);
+      planPane = new PlanPane(site.root(), this::renderPlan);
+      connectPlanActions();
+      receiptSummary = createReceiptSummary();
+      connectRenderActions();
+      annotations = new AnnotationsPanel(site, layers.annotations(), view3d, this);
+      connectDesignAnnotations();
+      marks = new SceneMarks(view3d, layers);
+      connectPreviewAndFindings();
+      localScene = createLocalScene(worldScene);
+      connectLocalScene();
+      inspector = createInspector();
+      rememberedSelection = createRememberedSelection();
+      presentation = createPresentation(prepared);
+      handles = createDesignHandles();
+      tools = createDrawingTools();
+      bindDrawingFiles();
+      shapeDrawing = createShapeDrawing();
+      connectDrawingAndInspector();
+      messages = createDesignMessages();
+      selectionReveal = connectInspectorMessagesAndSelection();
+      proposals = createReview();
+      agent = createAgent(mode);
+      dock = createDock();
+      findingFixes = createFindingFixes();
+      workspaceLayout = new WorkspaceLayout(layoutStore, panes, dock, status);
+      previewCommands = new PreviewCommands(view3d, dock, memory);
+      drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
+      elementRename = createElementRename();
+      toolbar = createToolbar(mode);
+      unsubscribeWorkspace = mountAndObserveWorkspace();
+      extensions = createLocalExtensions();
+      startWorkspace();
+    } catch (RuntimeException | Error failure) {
+      releaseAfterFailedStart(failure);
+      throw failure;
+    }
+  }
+
+  /// A window that stops partway through construction is never shown or disposed by its caller, so
+  /// it releases what it had already opened (the language session, a render thread, file watchers)
+  /// in the usual order, and reports the failure that stopped it.
+  private void releaseAfterFailedStart(Throwable failure) {
+    disposed = true;
+    try {
+      teardown().run();
+    } catch (RuntimeException closing) {
+      failure.addSuppressed(closing);
+    }
+  }
+
+  private RememberedSelection createRememberedSelection() {
+    return new RememberedSelection(editor, lsp, selection, inspector, shapeNavigation);
+  }
+
+  private SiteMemory openMemory(SiteMemory.Prepared prepared) {
+    return prepared == null ? null : SiteMemory.open(prepared, REMEMBER_PAUSE_MILLIS, this, status);
+  }
+
+  private ElementRenameWorkflow createElementRename() {
+    return new ElementRenameWorkflow(
+        site, selection, editor, proposals, this::agentWriting, operations);
+  }
+
+  private HostShapeDrawing createShapeDrawing() {
+    return new HostShapeDrawing(tools, shapes, inspector, this::shapeEditRefusal, this::levelReach);
   }
 
   private WorkspacePresentation createPresentation(SiteMemory.Prepared prepared) {
@@ -5329,31 +5358,32 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The order this window releases what it owns. Each stage relies on the ones after it still
   /// being open: work stops before the reads it would start, extensions retire before the panes
   /// they painted into, panes close while what they show is still there, and the design session
-  /// that everything else reads closes last.
+  /// that everything else reads closes last. Every step names a part that a constructor stopped
+  /// partway may not have built yet, so the same order releases a half-built window.
   private Teardown teardown() {
     return new Teardown()
         .then(
             "stop new work",
-            selectionReveal::close,
-            operationVerification::close,
-            findingFixes::close,
-            engineIssues::close,
+            built(selectionReveal, () -> selectionReveal.close()),
+            built(operationVerification, () -> operationVerification.close()),
+            built(findingFixes, () -> findingFixes.close()),
+            built(engineIssues, () -> engineIssues.close()),
             () -> {
               if (startup != null) startup.close();
             },
-            toolbar::closeSolveMenu,
-            solves::close,
-            elementRename::close,
-            designFileWorkflow::close,
-            closing::close,
-            documents::close,
+            built(toolbar, () -> toolbar.closeSolveMenu()),
+            built(solves, () -> solves.close()),
+            built(elementRename, () -> elementRename.close()),
+            built(designFileWorkflow, () -> designFileWorkflow.close()),
+            built(closing, () -> closing.close()),
+            built(documents, () -> documents.close()),
             () ->
                 KeyboardFocusManager.getCurrentKeyboardFocusManager()
                     .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus),
-            workspaceLayout::finishResize,
-            engines::cancelDiscovery,
-            serverStatus::close,
-            tasks::close)
+            built(workspaceLayout, () -> workspaceLayout.finishResize()),
+            built(engines, () -> engines.cancelDiscovery()),
+            built(serverStatus, () -> serverStatus.close()),
+            built(tasks, () -> tasks.close()))
         .then("stop reading the site", this::stopArtifactUpdates)
         .then(
             "retire extensions",
@@ -5367,48 +5397,53 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             })
         .then(
             "close panes while their content is still there",
-            workspaceLayout::close,
-            presentation::close,
-            tools::close,
-            siteActions::close,
-            annotations::close,
-            agent::close,
-            inspector::dispose,
-            tree::dispose,
-            selection::dispose,
-            dock::dispose,
-            status::clear,
+            built(workspaceLayout, () -> workspaceLayout.close()),
+            built(presentation, () -> presentation.close()),
+            built(tools, () -> tools.close()),
+            built(siteActions, () -> siteActions.close()),
+            built(annotations, () -> annotations.close()),
+            built(agent, () -> agent.close()),
+            built(inspector, () -> inspector.dispose()),
+            built(tree, () -> tree.dispose()),
+            built(selection, () -> selection.dispose()),
+            built(dock, () -> dock.dispose()),
+            built(status, () -> status.clear()),
             this::closeElementDialogs)
         .then(
             "close command windows and runs",
-            unsubscribeWorkspace::run,
+            built(unsubscribeWorkspace, () -> unsubscribeWorkspace.run()),
             // Plan requests end here, before the editor and session they read are released.
             this::closeCommandDialogs,
             // Cancels any streaming command and drops its listeners, so a late event changes
             // nothing.
-            runPane::close,
-            runLog::dispose,
-            proposals::close)
+            built(runPane, () -> runPane.close()),
+            built(runLog, () -> runLog.dispose()),
+            built(proposals, () -> proposals.close()))
         .then(
             "release rendering",
-            preview::close,
+            built(preview, () -> preview.close()),
             // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
             () -> {
               if (localScene != null) localScene.close();
             },
             // Ends the render thread and its GL context, so neither outlives the window.
-            view3d::close,
+            built(view3d, () -> view3d.close()),
             () -> {
               if (recordedScene != null) recordedScene.close();
             },
-            marks::close,
-            layers::close,
-            findings::close)
+            built(marks, () -> marks.close()),
+            built(layers, () -> layers.close()),
+            built(findings, () -> findings.close()))
         .then(
             "release the design session",
-            editor::dispose,
-            lsp::close,
-            () -> formatSession.unregister(editor));
+            built(editor, () -> editor.dispose()),
+            built(lsp, () -> lsp.close()),
+            built(editor, () -> formatSession.unregister(editor)));
+  }
+
+  /// A step for a part the constructor may not have reached, which then has nothing to release.
+  private static Teardown.Step built(Object part, Teardown.Step close) {
+    return part == null ? () -> {} : close;
   }
 
   List<String> teardownOrder() {
@@ -5424,15 +5459,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void stopArtifactUpdates() {
-    files.close();
-    artifactReads.close();
+    if (files != null) files.close();
+    if (artifactReads != null) artifactReads.close();
     unsubscribeCommandRuns.run();
     unsubscribeOperations.run();
-    planPane.close();
+    if (planPane != null) planPane.close();
   }
 
   private void closeCommandDialogs() {
-    commandForms.close();
+    if (commandForms != null) commandForms.close();
     if (recoveryDialog != null) {
       ((RecoveryPanel) recoveryDialog.getContentPane()).close();
       recoveryDialog.dispose();
