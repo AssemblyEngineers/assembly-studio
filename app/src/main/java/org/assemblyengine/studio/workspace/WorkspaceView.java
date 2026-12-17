@@ -745,7 +745,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this,
             new FormCommands(),
             this::planStarted);
-    return new Forms(dialogs, new PlanWorkflow(this, dialogs, lsp));
+    var planning =
+        new PlanWorkflow(
+            lsp,
+            pendingSolves,
+            editor,
+            inputs,
+            plans.standing(),
+            siteCommands.solve(),
+            plans.finished(),
+            dialogs,
+            status,
+            new PlanCommandAnswers());
+    return new Forms(dialogs, planning);
   }
 
   /// A submitted Create plan run reaches the plan workflow, which opens its form through the forms.
@@ -2003,7 +2015,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// What the window answers about its commands for the plan owners, since command availability is
   /// the window's job.
-  private final class PlanCommandAnswers implements PlanStanding.Commands, PlanNotices.Commands {
+  private final class PlanCommandAnswers
+      implements PlanStanding.Commands, PlanNotices.Commands, PlanWorkflow.Preparation {
     @Override
     public String planPreparationReason() {
       return WorkspaceView.this.planPreparationReason();
@@ -2369,19 +2382,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// site with only its settings. Unknown until a check has bound, so nothing is said on a guess.
   private boolean noAuthoredElements() {
     return lsp.designCurrent() && lsp.elements().isEmpty() && !editor.hasUnsavedDesignFiles();
-  }
-
-  /// Says which elements a plan waits for, with a Solve action that the plan workflow follows.
-  void offerPlanSolve(List<String> names) {
-    siteCommands.solve().offerForPlan(names, forms.planning()::solveForPlan);
-  }
-
-  boolean trustedSite() {
-    return inputs.trusted();
-  }
-
-  void solveForPlan(List<String> names) {
-    siteCommands.solve().solveForPlan(names);
   }
 
   /// The component that owns the selected element, or empty when none is selected.
@@ -3980,13 +3980,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else if (entry.operation.equals("renderAll"))
       plans.finished().renderFinished(entry.invocations);
     else forms.planning().followUp(entry);
-  }
-
-  /// Selects the plan a finished run made and says what came of it.
-  ///
-  /// @param note a sentence to add about the plan, or null
-  void openFinishedPlan(PlanEvents.Finished finished, SiteState.Planned observed, String note) {
-    plans.finished().planFinished(finished, observed, note);
   }
 
   /// The site's remembered state, which a command form reads its server from and writes it to.

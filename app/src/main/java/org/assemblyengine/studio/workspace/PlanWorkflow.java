@@ -10,6 +10,7 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.ui.StatusBar;
 
 /// Owns a window's requests to make a plan, from the decision whether one can be made through what
 /// follows its result. The window supplies facts and displays; this decides.
@@ -83,35 +84,67 @@ final class PlanWorkflow {
   /// A request that a solve stopped, waiting on the connection that reported the solve.
   private record AfterSolve(Request request, long connection) {}
 
-  private final WorkspaceView workspace;
-  private final CommandForms forms;
+  /// What the window answers before the plan's own facts, since command availability is its job.
+  interface Preparation {
+    /// Why no plan can be made now, whatever the design, or null.
+    String planPreparationReason();
+  }
+
   private final LanguageServer language;
   private final PendingSolves pendingSolves;
+  private final EditorPanel editor;
+  private final SiteInputs inputs;
+  private final PlanStanding standing;
+  private final SolveCommands solves;
+  private final FinishedPlans finishedPlans;
+  private final CommandForms forms;
+  private final StatusBar status;
+  private final Preparation preparation;
   // Runs are identities. A run this window never saw start has no subject, and says nothing.
   private final Map<LocalCommandRuns.Entry, Subject> started = new WeakHashMap<>();
   private Repeat pending;
   private AfterSolve afterSolve;
   private boolean closed;
 
-  PlanWorkflow(WorkspaceView workspace, CommandForms forms, LanguageServer language) {
-    this.workspace = workspace;
-    this.forms = forms;
+  /// Each part is one thing a request reads or changes on its way to a plan.
+  ///
+  /// @param editor the design files a Repeat saves first, and whose edits a request is made for
+  /// @param inputs whether the site is trusted
+  /// @param standing the saved plans, which a new plan is weighed against
+  /// @param solves starts the solve a plan waits for
+  /// @param finishedPlans opens the plan a finished run made
+  /// @param forms opens the plan form and reads its defaults
+  PlanWorkflow(
+      LanguageServer language,
+      PendingSolves pendingSolves,
+      EditorPanel editor,
+      SiteInputs inputs,
+      PlanStanding standing,
+      SolveCommands solves,
+      FinishedPlans finishedPlans,
+      CommandForms forms,
+      StatusBar status,
+      Preparation preparation) {
     this.language = language;
-    pendingSolves = new PendingSolves(language);
+    this.pendingSolves = pendingSolves;
+    this.editor = editor;
+    this.inputs = inputs;
+    this.standing = standing;
+    this.solves = solves;
+    this.finishedPlans = finishedPlans;
+    this.forms = forms;
+    this.status = status;
+    this.preparation = preparation;
   }
 
   /// Whether a plan can be made now, or what comes first. Window-level refusals come before a
   /// solve, and a solve before the comparison with saved plans.
   PlanDecision decision() {
-    var refusal = workspace.planPreparationReason();
+    var refusal = preparation.planPreparationReason();
     if (refusal != null) return new PlanDecision.Refused(refusal);
     // A solve is an available next action, but it terminates this request to create a plan.
     if (pendingSolves.any()) return PlanDecision.Next.SOLVE;
-    refusal =
-        workspace
-            .planFreshness()
-            .createRefusal(
-                workspace.editorPanel().hasUnsavedDesignFiles(), workspace.trustedSite());
+    refusal = standing.freshness().createRefusal(editor.hasUnsavedDesignFiles(), inputs.trusted());
     return refusal == null ? PlanDecision.Next.PROCEED : new PlanDecision.Refused(refusal);
   }
 
@@ -137,10 +170,9 @@ final class PlanWorkflow {
     var settings = forms.previousPlan();
     if (settings == null) {
       forms.open(CommandForm.PLAN, null);
-      workspace.status("Make a plan here once. Later plans can reuse its settings.");
+      status.message("Make a plan here once. Later plans can reuse its settings.");
       return;
     }
-    var editor = workspace.editorPanel();
     boolean save = editor.hasUnsavedDesignFiles();
     if (save && editor.fileOperationBlocked()) return;
     var repeat = new Repeat(subject, settings);
@@ -162,19 +194,19 @@ final class PlanWorkflow {
       case PlanDecision.Next.SOLVE -> {
         if (current.getAsBoolean()) {
           afterSolve = new AfterSolve(request, language.connectionGeneration());
-          workspace.offerPlanSolve(pendingSolves.blockingPlan());
+          solves.offerForPlan(pendingSolves.blockingPlan(), this::solveForPlan);
         }
         yield false;
       }
       case PlanDecision.Refused refused -> {
-        if (current.getAsBoolean()) workspace.status(refused.reason());
+        if (current.getAsBoolean()) status.message(refused.reason());
         yield false;
       }
     };
   }
 
   private void saved(Repeat repeat, EditorPanel.SaveOutcome outcome) {
-    if (outcome.result() == SaveResult.SAVED && !workspace.editorPanel().hasUnsavedDesignFiles()) {
+    if (outcome.result() == SaveResult.SAVED && !editor.hasUnsavedDesignFiles()) {
       readWhenChecked(repeat);
     } else if (proceed(repeat)) {
       readDefaults(repeat, "A design file was not saved, so check the plan in the form.");
@@ -215,23 +247,21 @@ final class PlanWorkflow {
     // until the design is solved and ready. Selection plays no part: a solve is of the design.
     if (decision() != PlanDecision.Next.PROCEED) return;
     afterSolve = null;
-    workspace
-        .statusBar()
-        .message(
-            AFTER_SOLVE,
-            CommandFlow.PLAN,
-            "Create plan",
-            () -> {
-              if (waiting.request() == Request.REPEAT) repeat();
-              else create();
-            });
+    status.message(
+        AFTER_SOLVE,
+        CommandFlow.PLAN,
+        "Create plan",
+        () -> {
+          if (waiting.request() == Request.REPEAT) repeat();
+          else create();
+        });
   }
 
   /// Starts the solve a plan needs, and waits for it to offer the plan again.
   void solveForPlan(List<String> elements) {
     if (closed) return;
     afterSolve = new AfterSolve(Request.CREATE, language.connectionGeneration());
-    workspace.solveForPlan(elements);
+    solves.solveForPlan(elements);
   }
 
   /// Notes what a Create plan run started from, the first time this window sees it.
@@ -251,7 +281,7 @@ final class PlanWorkflow {
       case PlanEvents.Finished finished -> {
         var then = started.get(run);
         boolean changed = then != null && then.designChangedBy(subject());
-        workspace.openFinishedPlan(
+        finishedPlans.planFinished(
             finished, run.planConfirmation(), changed ? CHANGED_SINCE_RUN : null);
       }
       default -> {}
@@ -264,7 +294,7 @@ final class PlanWorkflow {
       repeat.step = Step.OPENING_FORM;
       var form = forms.openPlan(defaults, null);
       if (reviewReason != null) {
-        if (proceed(repeat)) workspace.status(reviewReason);
+        if (proceed(repeat)) status.message(reviewReason);
         else form.dismiss();
       } else if (!repeat.settings.matches(defaults)) {
         reviewRepeat(
@@ -280,7 +310,7 @@ final class PlanWorkflow {
   }
 
   private void reviewRepeat(Repeat repeat, PlanGenerationPanel form, String message) {
-    if (admit(repeat)) workspace.status(message);
+    if (admit(repeat)) status.message(message);
     else form.dismiss();
   }
 
@@ -291,12 +321,12 @@ final class PlanWorkflow {
     var stop = language.checkStop().orElse(null);
     if (stop != null || unchecked || language.checkingDesign()) {
       pending = null;
-      workspace.statusBar().message(stop == null ? PlanSource.CHECK_BEFORE_PLAN : stop.sentence());
+      status.message(stop == null ? PlanSource.CHECK_BEFORE_PLAN : stop.sentence());
       return false;
     }
-    if (!workspace.editorPanel().hasUnsavedDesignFiles()) return true;
+    if (!editor.hasUnsavedDesignFiles()) return true;
     pending = null;
-    workspace.statusBar().message("Save the design before creating a plan.");
+    status.message("Save the design before creating a plan.");
     return false;
   }
 
@@ -311,15 +341,14 @@ final class PlanWorkflow {
     if (closed || pending != repeat) return false;
     if (repeat.subject.equals(subject())) return true;
     pending = null;
-    workspace
-        .statusBar()
-        .message("The design or world data changed. Use Create plan to review the current inputs.");
+    status.message(
+        "The design or world data changed. Use Create plan to review the current inputs.");
     return false;
   }
 
   private Subject subject() {
     return new Subject(
-        workspace.editorPanel().designEditGeneration(),
+        editor.designEditGeneration(),
         language.designSourceRevision(),
         language.connectionGeneration(),
         language.chosenContext());
