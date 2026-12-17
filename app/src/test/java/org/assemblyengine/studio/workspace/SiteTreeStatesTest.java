@@ -7,12 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Point;
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
+import javax.imageio.ImageIO;
 import javax.swing.JScrollPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
@@ -29,7 +37,7 @@ class SiteTreeStatesTest {
   private static final class Engine {
     volatile LanguageServer.State state = LanguageServer.State.READY;
     volatile List<LanguageServer.Element> elements = List.of();
-    volatile java.util.Optional<LanguageServer.CheckStop> stop = java.util.Optional.empty();
+    volatile Optional<LanguageServer.CheckStop> stop = Optional.empty();
     volatile List<LanguageServer.Diagnostic> findings = List.of();
 
     LanguageServer language() {
@@ -132,7 +140,7 @@ class SiteTreeStatesTest {
         scroll.getViewport().setSize(300, 200);
         var tree = SiteTreeTest.tree(view);
         tree.setSize(tree.getPreferredSize());
-        scroll.getViewport().setViewPosition(new java.awt.Point(0, 400));
+        scroll.getViewport().setViewPosition(new Point(0, 400));
         int before = scroll.getViewport().getViewPosition().y;
         assertTrue(before > 0);
         Files.writeString(directory.resolve("area/zzz.ae"), "cells x {}\n");
@@ -197,8 +205,8 @@ class SiteTreeStatesTest {
         StudioTheme.install(Theme.DARK);
         var tree = SiteTreeTest.tree(tree(directory, new Engine(), List.of("site.ae")));
         assertEquals(
-            tree.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("shift F10")),
-            tree.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("CONTEXT_MENU")));
+            tree.getInputMap().get(KeyStroke.getKeyStroke("shift F10")),
+            tree.getInputMap().get(KeyStroke.getKeyStroke("CONTEXT_MENU")));
       } catch (Exception e) {
         throw new AssertionError(e);
       }
@@ -225,7 +233,7 @@ class SiteTreeStatesTest {
         var folder = path(tree, "directory:area");
         tree.collapsePath(folder);
         tree.expandPath(path(tree, "file:walkways.ae"));
-        scroll.getViewport().setViewPosition(new java.awt.Point(0, 0));
+        scroll.getViewport().setViewPosition(new Point(0, 0));
         var before = scroll.getViewport().getViewPosition();
 
         view.selectElement("ramp", Path.of("walkways.ae"));
@@ -253,13 +261,13 @@ class SiteTreeStatesTest {
             view.statusTextForTest());
 
         engine.stop =
-            java.util.Optional.of(
+            Optional.of(
                 new LanguageServer.CheckStop(
                     "The check ran out of time. Run it again.", null, true));
         view.refresh();
         assertEquals("The check ran out of time. Run it again.", view.statusTextForTest());
 
-        engine.stop = java.util.Optional.empty();
+        engine.stop = Optional.empty();
         engine.findings =
             List.of(
                 new LanguageServer.Diagnostic(
@@ -277,7 +285,7 @@ class SiteTreeStatesTest {
   void statusLinesInEveryThemeAtNormalAndNarrowWidths(@TempDir Path directory) throws Exception {
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
-    var states = new java.util.LinkedHashMap<String, List<String>>();
+    var states = new LinkedHashMap<String, List<String>>();
     states.put("no-files", List.of());
     states.put("loading", List.of("site.ae"));
     for (var theme : Theme.values()) {
@@ -295,13 +303,11 @@ class SiteTreeStatesTest {
               var statusBar = SiteTreeTest.statusBar(view);
               assertTrue(statusBar.isVisible());
               assertTrue(statusBar.getY() + statusBar.getHeight() <= view.getHeight(), "fits");
-              var image =
-                  new java.awt.image.BufferedImage(
-                      width, 260, java.awt.image.BufferedImage.TYPE_INT_RGB);
+              var image = new BufferedImage(width, 260, BufferedImage.TYPE_INT_RGB);
               var g = image.createGraphics();
               view.printAll(g);
               g.dispose();
-              javax.imageio.ImageIO.write(
+              ImageIO.write(
                   image,
                   "png",
                   output
@@ -317,8 +323,8 @@ class SiteTreeStatesTest {
     }
   }
 
-  private static void layoutAll(java.awt.Component component) {
-    if (component instanceof java.awt.Container container) {
+  private static void layoutAll(Component component) {
+    if (component instanceof Container container) {
       container.doLayout();
       for (var child : container.getComponents()) layoutAll(child);
     }

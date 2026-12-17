@@ -13,11 +13,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -106,7 +109,7 @@ class WorkspaceStartupAndReviewLiveTest {
   void anOrdinarySiteOpenNeverShowsTheEngineUpdatingBanner() throws Exception {
     var engine = model.lsp();
     var seen = new ArrayList<String>();
-    var states = new java.util.LinkedHashSet<LanguageServer.State>();
+    var states = new LinkedHashSet<LanguageServer.State>();
     await(
         () -> {
           states.add(edt(engine::state));
@@ -170,7 +173,7 @@ class WorkspaceStartupAndReviewLiveTest {
   /// and the way to stop it, and stopping it leaves the sentence the preview would show.
   @Test
   void theStatusBarVariantOfLoadingHasCancelLoadingThatWorks() throws Exception {
-    var cancel = new java.util.concurrent.atomic.AtomicReference<AbstractButton>();
+    var cancel = new AtomicReference<AbstractButton>();
     await(
         () ->
             edt(() -> {
@@ -186,7 +189,7 @@ class WorkspaceStartupAndReviewLiveTest {
     assertEquals("Cancel loading", cancel.get().getText());
     assertEquals("scene.cancel-loading", cancel.get().getClientProperty("studio.actionId"));
     // In the same turn as the click, before the scene can begin another load.
-    var cancelled = new java.util.concurrent.atomic.AtomicReference<List<String>>();
+    var cancelled = new AtomicReference<List<String>>();
     SwingUtilities.invokeAndWait(() -> {
       cancel.get().doClick();
       assertFalse(
@@ -354,7 +357,7 @@ class WorkspaceStartupAndReviewLiveTest {
             if (" /-_.:,;=".indexOf(lines.get(i).charAt(lines.get(i).length() - 1)) < 0)
               wrapped.add(lines.toString());
           wrapped.add("checked " + name);
-        } catch (javax.swing.text.BadLocationException e) {
+        } catch (BadLocationException e) {
           throw new AssertionError(e);
         }
       }

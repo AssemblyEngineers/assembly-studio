@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,7 +21,9 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
@@ -154,11 +158,10 @@ class CheckpointReplayIoTest {
     assertEquals("", onEdt(() -> view.statusBar().message()));
   }
 
-  private static boolean says(java.awt.Component root, String text) {
-    if (root instanceof javax.swing.JLabel label && text.equals(label.getText())) return true;
-    if (root instanceof javax.swing.text.JTextComponent area && text.equals(area.getText()))
-      return true;
-    if (root instanceof java.awt.Container container)
+  private static boolean says(Component root, String text) {
+    if (root instanceof JLabel label && text.equals(label.getText())) return true;
+    if (root instanceof JTextComponent area && text.equals(area.getText())) return true;
+    if (root instanceof Container container)
       for (var child : container.getComponents()) if (says(child, text)) return true;
     return false;
   }

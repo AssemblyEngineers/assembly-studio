@@ -1,10 +1,21 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.ComponentOrientation;
 import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Insets;
+import java.awt.Rectangle;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -16,6 +27,7 @@ import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
+import javax.swing.border.Border;
 import javax.swing.text.View;
 import org.assemblyengine.studio.agent.AgentFields;
 import org.assemblyengine.studio.agent.AgentLimits;
@@ -55,7 +67,7 @@ final class AgentThread extends StudioPanel {
   // The run of calls the next call joins, until the agent or the builder says something.
   private AgentActivity activity;
   // Files this turn's calls edited, as the agent named them, and the summary the turn ended with.
-  private final java.util.LinkedHashSet<String> edited = new java.util.LinkedHashSet<>();
+  private final LinkedHashSet<String> edited = new LinkedHashSet<>();
   private AgentTurnSummary summary;
   private AgentText message;
   private AgentMarkdown reply;
@@ -203,7 +215,7 @@ final class AgentThread extends StudioPanel {
     if (to < 0 || to >= messages.size()) return false;
     var target = messages.get(to);
     target.requestFocusInWindow();
-    target.scrollRectToVisible(new java.awt.Rectangle(target.getSize()));
+    target.scrollRectToVisible(new Rectangle(target.getSize()));
     return true;
   }
 
@@ -239,28 +251,28 @@ final class AgentThread extends StudioPanel {
       setFocusable(true);
       getAccessibleContext().setAccessibleName("Message from " + role);
       addFocusListener(
-          new java.awt.event.FocusAdapter() {
+          new FocusAdapter() {
             @Override
-            public void focusGained(java.awt.event.FocusEvent event) {
+            public void focusGained(FocusEvent event) {
               repaint();
             }
 
             @Override
-            public void focusLost(java.awt.event.FocusEvent event) {
+            public void focusLost(FocusEvent event) {
               repaint();
             }
           });
     }
 
     @Override
-    public void paint(java.awt.Graphics graphics) {
+    public void paint(Graphics graphics) {
       super.paint(graphics);
       if (!isFocusOwner()) return;
-      var ring = (java.awt.Graphics2D) graphics.create();
+      var ring = (Graphics2D) graphics.create();
       try {
         int width = StudioTheme.px("space-2");
         ring.setColor(StudioTheme.color("focus-ring"));
-        ring.setStroke(new java.awt.BasicStroke(width));
+        ring.setStroke(new BasicStroke(width));
         ring.drawRect(width / 2, width / 2, getWidth() - width, getHeight() - width);
       } finally {
         ring.dispose();
@@ -298,23 +310,22 @@ final class AgentThread extends StudioPanel {
     line.putClientProperty("html.disable", Boolean.TRUE);
     line.setFont(StudioTheme.font("code-small"));
     StudioTheme.fg(line, "text-primary");
-    line.setComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
+    line.setComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
     return line;
   }
 
   /// The line down the left of an agent's words, in the color of a control's border so it shows on
   /// the pane in every theme. The color is read when it paints, so it follows the theme.
-  private static final class GutterLine implements javax.swing.border.Border {
+  private static final class GutterLine implements Border {
     @Override
-    public void paintBorder(
-        java.awt.Component c, java.awt.Graphics g, int x, int y, int width, int height) {
+    public void paintBorder(Component c, Graphics g, int x, int y, int width, int height) {
       g.setColor(StudioTheme.color("border-control"));
       g.fillRect(x, y, StudioTheme.px("stroke-focus"), height);
     }
 
     @Override
-    public java.awt.Insets getBorderInsets(java.awt.Component c) {
-      return new java.awt.Insets(0, StudioTheme.px("stroke-focus"), 0, 0);
+    public Insets getBorderInsets(Component c) {
+      return new Insets(0, StudioTheme.px("stroke-focus"), 0, 0);
     }
 
     @Override
@@ -439,7 +450,7 @@ final class AgentThread extends StudioPanel {
       return;
     }
     if (edited.isEmpty() && notice.isEmpty()) return;
-    summary = new AgentTurnSummary(java.util.List.copyOf(edited), simulated, review);
+    summary = new AgentTurnSummary(List.copyOf(edited), simulated, review);
     summary.review(notice, blocked);
     addRow(summary);
   }
@@ -497,7 +508,7 @@ final class AgentThread extends StudioPanel {
   /// Where a helper's next call goes: under the helper's row and the calls already under it, so its
   /// calls read together even when the agent's own arrive between them.
   private int afterHelped(CallRow helper) {
-    int at = java.util.Arrays.asList(rows.getComponents()).indexOf(helper) + 1;
+    int at = Arrays.asList(rows.getComponents()).indexOf(helper) + 1;
     while (at < rows.getComponentCount()
         && rows.getComponent(at) instanceof CallRow next
         && helper.id.equals(next.under)) at++;
@@ -747,7 +758,7 @@ final class AgentThread extends StudioPanel {
       if (changesOf != fields) {
         // The writes shown were of the call as it was. They go, and come back when it is opened.
         changesOf = null;
-        changes.set(java.util.List.of(), () -> {});
+        changes.set(List.of(), () -> {});
       }
       refreshDetails();
       status();
@@ -798,8 +809,7 @@ final class AgentThread extends StudioPanel {
       var said = AgentToolText.title(fields).code();
       if (showTitle && !said.isBlank() && !subject.contains(said) && !saysCommand(said))
         text.append(said);
-      for (var more :
-          java.util.List.of(AgentToolText.notes(fields), AgentToolText.output(fields))) {
+      for (var more : List.of(AgentToolText.notes(fields), AgentToolText.output(fields))) {
         if (more.isBlank()) continue;
         if (!text.isEmpty()) text.append('\n');
         text.append(more.code());

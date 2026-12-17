@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.SiteState;
@@ -254,9 +256,7 @@ class AgentPolicyTest {
     Files.createDirectories(installed.resolve("jdk/bin"));
     var program = Files.writeString(installed.resolve("ae"), "#!/bin/sh\n");
     var real = installed.toRealPath();
-    assertEquals(
-        java.util.Set.of(installed, real),
-        java.util.Set.copyOf(AgentPolicy.engineFolders(program)));
+    assertEquals(Set.of(installed, real), Set.copyOf(AgentPolicy.engineFolders(program)));
     var policy = new AgentPolicy(Path.of("/s"), program, SHELL);
     assertTrue(Json.array(filesystem(policy).get("allowRead")).contains(real.toString()));
     assertTrue(
@@ -554,7 +554,7 @@ class AgentPolicyTest {
     assertFalse(allow.contains("Bash(/e/ae plan --help)"));
     // The prompt names exactly the words whose help is allowed, and no other.
     var told = new AgentPolicy(Path.of("/s"), Path.of("/e/ae"), SHELL).instructions();
-    var words = new java.util.ArrayList<String>();
+    var words = new ArrayList<String>();
     for (var rule : allow) {
       var text = rule.toString();
       if (text.startsWith("Bash(/e/ae ")

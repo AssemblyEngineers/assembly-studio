@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -14,8 +16,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import javax.swing.JComponent;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.demo.DemoChanges;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.review.ChangeTree.Target;
@@ -82,7 +86,7 @@ class ChangeTreeTest {
           list.rowTexts());
       assertEquals(
           "4 elements changed: 1 added, 1 removed, 2 changed, 1 unchanged",
-          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
+          ((JTextComponent) find(list, "changeTreeSummary")).getText());
     });
   }
 
@@ -217,13 +221,13 @@ class ChangeTreeTest {
       assertTrue(text(list).contains("No cell has changed"), text(list));
       assertEquals(
           "No elements with changed cells",
-          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
+          ((JTextComponent) find(list, "changeTreeSummary")).getText());
       var populated =
           DesignCellsFile.readAt(
               SITE.getParent().getParent().resolve("changes/neotrains-east/before.json"));
       list.setChanges(DesignChanges.compare(populated, populated));
       assertTrue(
-          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary"))
+          ((JTextComponent) find(list, "changeTreeSummary"))
               .getText()
               .endsWith("with unchanged cells"));
     });
@@ -270,7 +274,7 @@ class ChangeTreeTest {
       list.setChanges(review.design().orElseThrow());
       assertEquals(
           "No elements with changed cells",
-          ((javax.swing.text.JTextComponent) find(list, "changeTreeSummary")).getText());
+          ((JTextComponent) find(list, "changeTreeSummary")).getText());
       assertEquals("No cell has changed since the checkpoint.", text(list));
     });
   }
@@ -315,13 +319,13 @@ class ChangeTreeTest {
   }
 
   private static String text(ChangeTree list) {
-    return ((javax.swing.JTextArea) find(list, "changeTreeMessage")).getText();
+    return ((JTextArea) find(list, "changeTreeMessage")).getText();
   }
 
-  private static java.awt.Component find(java.awt.Container root, String name) {
+  private static Component find(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;
-      if (child instanceof java.awt.Container container) {
+      if (child instanceof Container container) {
         var found = find(container, name);
         if (found != null) return found;
       }

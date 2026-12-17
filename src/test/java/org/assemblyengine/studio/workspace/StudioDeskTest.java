@@ -19,6 +19,7 @@ import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
+import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -26,9 +27,11 @@ import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +43,8 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -62,8 +67,12 @@ import javax.swing.KeyStroke;
 import javax.swing.RepaintManager;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -80,10 +89,12 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.ui.kit.SegmentedChoice;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -211,32 +222,26 @@ class StudioDeskTest {
         var engine = Path.of("/bin/ae");
         var reads =
             List.of(
-                new org.assemblyengine.studio.cli.Invocation(
-                    engine, site, List.of("--json", "fetch", "snapshot")),
-                new org.assemblyengine.studio.cli.Invocation(
-                    engine, site, List.of("--json", "fetch", "registry")));
+                new Invocation(engine, site, List.of("--json", "fetch", "snapshot")),
+                new Invocation(engine, site, List.of("--json", "fetch", "registry")));
         var op =
             new OperationFollowThrough.Operation(
                 true, "sandbox", reads, List.of("r-000000000001"), engine, site);
-        var log = new java.util.ArrayList<String>();
+        var log = new ArrayList<String>();
         var runner =
             new OperationFollowThrough.Runner() {
               public void read(
-                  List<org.assemblyengine.studio.cli.Invocation> commands,
+                  List<Invocation> commands,
                   String staged,
-                  java.util.function.Consumer<OperationFollowThrough.ReadResult> done) {
+                  Consumer<OperationFollowThrough.ReadResult> done) {
                 if (staged == null) log.add("snapshot");
                 log.add("registry");
                 done.accept(new OperationFollowThrough.ReadResult("ab".repeat(32), staged != null));
               }
 
-              public void check(
-                  org.assemblyengine.studio.cli.Invocation command,
-                  java.util.function.Consumer<org.assemblyengine.studio.cli.CheckEvents.Result>
-                      done) {
+              public void check(Invocation command, Consumer<CheckEvents.Result> done) {
                 log.add("check");
-                done.accept(
-                    new org.assemblyengine.studio.cli.CheckEvents.Landed("p-1", null, null));
+                done.accept(new CheckEvents.Landed("p-1", null, null));
               }
             };
         var follow = new OperationFollowThrough(runner, desk::operationChanged);
@@ -446,8 +451,7 @@ class StudioDeskTest {
         IOException.class,
         () ->
             desk.applyLayout(
-                new LayoutStore.Layout(
-                    "<app-layout/>".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+                new LayoutStore.Layout("<app-layout/>".getBytes(StandardCharsets.UTF_8))));
     assertEquals(original, desk.sizes());
   }
 
@@ -490,11 +494,8 @@ class StudioDeskTest {
   }
 
   @Test
-  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
-      named = "java.awt.headless",
-      matches = "false")
-  void workspaceDialogsOpenFromRegisteredCommands(@org.junit.jupiter.api.io.TempDir Path settings)
-      throws Exception {
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void workspaceDialogsOpenFromRegisteredCommands(@TempDir Path settings) throws Exception {
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
     var window =
         showWorkspaceWindow(
@@ -556,9 +557,7 @@ class StudioDeskTest {
   }
 
   @Test
-  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
-      named = "java.awt.headless",
-      matches = "false")
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
   void failedWorkspaceShowDisposesItsNativeWindow() throws Exception {
     var shown = new AtomicReference<Window>();
     var failure = new IllegalStateException("Workspace show failed");
@@ -690,9 +689,7 @@ class StudioDeskTest {
   }
 
   @Test
-  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
-      named = "java.awt.headless",
-      matches = "false")
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
   void floatingPaneReturnsToItsOwner() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var owner = open(Theme.LIGHT);
@@ -893,7 +890,7 @@ class StudioDeskTest {
   }
 
   private static void verifySidebarLabels(WorkspaceView view, Theme theme) {
-    var settings = org.assemblyengine.studio.actions.SettingsDialog.createPanel(view);
+    var settings = SettingsDialog.createPanel(view);
     var names = find(settings, JCheckBox.class, "view.workspace-labels");
     var toolsOption = find(settings, JCheckBox.class, "view.preview-labels");
     assertTrue(names.isSelected());
@@ -1015,9 +1012,7 @@ class StudioDeskTest {
   }
 
   @Test
-  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
-      named = "java.awt.headless",
-      matches = "false")
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
   void idleAgent() throws Exception {
     var window =
         showWorkspaceWindow(
@@ -1075,12 +1070,10 @@ class StudioDeskTest {
   }
 
   @Test
-  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
-      named = "java.awt.headless",
-      matches = "false")
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
   @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
-  void editAndUndo(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+  void editAndUndo(@TempDir Path directory) throws Exception {
     Path fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
     Path site = directory.toRealPath();
     var registry = StoredInputs.list(fixture).newestRegistry().orElseThrow().digest();
@@ -1142,10 +1135,7 @@ class StudioDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       var field = find(owner.elementInspector(), JTextField.class, "field-block");
       var key = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
-      field
-          .getActionMap()
-          .get(key)
-          .actionPerformed(new java.awt.event.ActionEvent(field, 0, "revert"));
+      field.getActionMap().get(key).actionPerformed(new ActionEvent(field, 0, "revert"));
       assertEquals("minecraft:stone", field.getText());
     });
   }
@@ -1203,14 +1193,13 @@ class StudioDeskTest {
     SwingUtilities.invokeAndWait(() -> {
       var field = find(owner.elementInspector(), JTextField.class, "Box Min Y");
       assertTrue(owner.designUndoAt(field), "A committed number should undo the design edit");
-      var key = org.assemblyengine.studio.actions.Actions.get("edit.undo").keyStroke();
+      var key = Actions.get("edit.undo").keyStroke();
       var binding = field.getInputMap().get(key);
       assertNotNull(binding);
       var action = field.getActionMap().get(binding);
       assertNotNull(action);
       action.actionPerformed(
-          new java.awt.event.ActionEvent(
-              field, java.awt.event.ActionEvent.ACTION_PERFORMED, binding.toString()));
+          new ActionEvent(field, ActionEvent.ACTION_PERFORMED, binding.toString()));
     });
     await(
         "original leg",
@@ -1257,11 +1246,10 @@ class StudioDeskTest {
     });
   }
 
-  private static void await(String state, java.util.function.BooleanSupplier condition)
-      throws Exception {
+  private static void await(String state, BooleanSupplier condition) throws Exception {
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
     do {
-      var check = new java.util.concurrent.FutureTask<>(condition::getAsBoolean);
+      var check = new FutureTask<>(condition::getAsBoolean);
       SwingUtilities.invokeAndWait(check);
       if (check.get()) return;
       Thread.sleep(50);
@@ -1520,13 +1508,13 @@ class StudioDeskTest {
   }
 
   @Test
-  void testExtension(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+  void testExtension(@TempDir Path directory) throws Exception {
     verifyTools(Path.of("fixtures/test-extension/site"), "fixture.test", directory, null);
   }
 
   @Test
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
-  void terrainTools(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+  void terrainTools(@TempDir Path directory) throws Exception {
     var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
     var focus =
         GraphicsEnvironment.isHeadless() ? CellEditorWorkspaceTest.onEdt(DeskFocus::new) : null;
@@ -1738,7 +1726,7 @@ class StudioDeskTest {
 
   @Test
   @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
-  void firstView(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+  void firstView(@TempDir Path directory) throws Exception {
     var site = Files.createDirectory(directory.resolve("example")).toRealPath();
     Files.writeString(
         site.resolve("site.ae"),
@@ -1761,7 +1749,7 @@ class StudioDeskTest {
         .get(5, TimeUnit.SECONDS);
     var model = DemoSite.openLocal(site);
     var create =
-        new java.util.concurrent.FutureTask<>(() -> {
+        new FutureTask<>(() -> {
           StudioTheme.install(Theme.LIGHT);
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
@@ -1795,7 +1783,7 @@ class StudioDeskTest {
   }
 
   @Test
-  void preferenceDefaults(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+  void preferenceDefaults(@TempDir Path directory) throws Exception {
     var prefs = new StudioPreferences(directory.resolve("preferences.properties"));
     assertTrue(prefs.sidebarLabels().workspace());
     assertTrue(prefs.sidebarLabels().preview());
@@ -1816,8 +1804,7 @@ class StudioDeskTest {
         SwingUtilities.updateComponentTreeUI(owner);
         paint(inspector, "planting-" + theme.id(), 300, 1150);
         var combo = find(inspector, JComboBox.class, "field-replant");
-        var segments =
-            find(inspector, org.assemblyengine.studio.ui.kit.SegmentedChoice.class, null);
+        var segments = find(inspector, SegmentedChoice.class, null);
         assertNotNull(segments);
         assertTrue(
             combo.getHeight() >= StudioTheme.px("control-height"),
@@ -1977,8 +1964,7 @@ class StudioDeskTest {
   }
 
   @Test
-  void catalogRejectsMissingOrUnverifiedInputs(@org.junit.jupiter.api.io.TempDir Path folder)
-      throws Exception {
+  void catalogRejectsMissingOrUnverifiedInputs(@TempDir Path folder) throws Exception {
     var file = folder.resolve("0".repeat(64) + ".json");
     assertThrows(IOException.class, () -> BlockCatalog.load(file));
     Files.writeString(file, "{}");
@@ -1988,12 +1974,12 @@ class StudioDeskTest {
 
   @Test
   void noteFollowsTheChosenPositionAndCannotBeRetargeted() throws Exception {
-    var create = new java.util.concurrent.FutureTask<>(() -> open(Theme.DARK));
+    var create = new FutureTask<>(() -> open(Theme.DARK));
     SwingUtilities.invokeAndWait(create);
     var owner = create.get();
     try {
       var notes = (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
-      var loaded = new java.util.concurrent.FutureTask<>(notes::refresh);
+      var loaded = new FutureTask<>(notes::refresh);
       SwingUtilities.invokeAndWait(loaded);
       var entries = loaded.get().get(5, TimeUnit.SECONDS);
       assertTrue(entries.size() > 1);

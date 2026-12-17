@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +71,7 @@ record ServerChoices(
     try {
       remembered = remembered.toRealPath();
       file = file.toRealPath();
-    } catch (java.io.IOException | RuntimeException gone) {
+    } catch (IOException | RuntimeException gone) {
       // A file that cannot be resolved is compared by the path it was remembered under.
     }
     return remembered.equals(file);
@@ -164,7 +165,7 @@ record ServerChoices(
   private static String changed(
       Path file, String server, SiteState.ServerFacts known, SiteState.ServerFacts entry) {
     if (known == null || entry == null) return null;
-    var changes = new java.util.ArrayList<String>();
+    var changes = new ArrayList<String>();
     if (known.sandbox() && !entry.sandbox()) changes.add("is no longer marked as a sandbox");
     if (!known.sandbox() && entry.sandbox()) changes.add("is now marked as a sandbox");
     if (known.port() != entry.port()) {

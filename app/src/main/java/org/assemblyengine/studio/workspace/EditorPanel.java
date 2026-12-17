@@ -1,24 +1,39 @@
 package org.assemblyengine.studio.workspace;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
 import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
 import java.awt.Point;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
+import java.awt.event.ContainerEvent;
+import java.awt.event.ContainerListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.event.WindowFocusListener;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.InvocationTargetException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,6 +45,9 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -39,11 +57,13 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
@@ -70,8 +90,11 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.StudioDocument.ReloadSnapshot;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
+import org.assemblyengine.studio.extensions.ExtensionRecovery;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -103,6 +126,7 @@ import org.assemblyengine.studio.workspace.EditorOpen.Request;
 import org.assemblyengine.studio.workspace.EditorOpen.Restoration;
 import org.assemblyengine.studio.workspace.EditorOpen.Restore;
 import org.assemblyengine.studio.workspace.EditorOpen.Visit;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 
 /// The editor area: one tab per open design file.
@@ -111,10 +135,9 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 /// elements, and a slot for the banner the server's state calls for. A file opens at most once:
 /// opening it again selects its tab.
 final class EditorPanel extends ToolWindow {
-  private static final List<EditorPanel> OPEN_EDITORS =
-      new java.util.concurrent.CopyOnWriteArrayList<>();
+  private static final List<EditorPanel> OPEN_EDITORS = new CopyOnWriteArrayList<>();
 
-  static List<org.assemblyengine.studio.extensions.ExtensionRecovery.Copy> allRecoverySnapshots() {
+  static List<ExtensionRecovery.Copy> allRecoverySnapshots() {
     return OPEN_EDITORS.stream().flatMap(editor -> editor.recoverySnapshots().stream()).toList();
   }
 
@@ -122,10 +145,9 @@ final class EditorPanel extends ToolWindow {
   private final LanguageServer lsp;
   private final EditorLanguageActions language;
   private final FileTabs tabs = new FileTabs(new TabStripRequests());
-  private final java.awt.CardLayout contentCards = new java.awt.CardLayout();
+  private final CardLayout contentCards = new CardLayout();
   private final JPanel content = new StudioPanel(contentCards);
-  private final javax.swing.JButton openDesign =
-      Buttons.secondary("Go to file…", Buttons.Height.COMPACT);
+  private final JButton openDesign = Buttons.secondary("Go to file…", Buttons.Height.COMPACT);
   private final EditorSearch search = new EditorSearch(this::searchArea, this::closeSearch);
   private final SessionOperations operations;
   private final EditorFileQueue fileQueue;
@@ -153,11 +175,11 @@ final class EditorPanel extends ToolWindow {
   private Tab selectedTab;
   private final EditorOpenDelivery openDelivery;
   private Consumer<Runnable> diagnosticDelivery;
-  private java.awt.Window focusWindow;
-  private final java.awt.event.WindowFocusListener followDiskOnFocus =
-      new java.awt.event.WindowAdapter() {
+  private Window focusWindow;
+  private final WindowFocusListener followDiskOnFocus =
+      new WindowAdapter() {
         @Override
-        public void windowGainedFocus(java.awt.event.WindowEvent event) {
+        public void windowGainedFocus(WindowEvent event) {
           followDisk();
         }
       };
@@ -173,7 +195,7 @@ final class EditorPanel extends ToolWindow {
   private final List<Tab> removedTabs = new ArrayList<>();
   private final EditorEditingState editing;
 
-  List<org.assemblyengine.studio.extensions.ExtensionRecovery.Copy> recoverySnapshots() {
+  List<ExtensionRecovery.Copy> recoverySnapshots() {
     return editing.recoverySnapshots();
   }
 
@@ -185,7 +207,7 @@ final class EditorPanel extends ToolWindow {
   private Consumer<Path> selectedFileChanged = file -> {};
 
   /// The settings files edits made here created, which an edit that empties one removes again.
-  private final Set<Path> createdSettings = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final Set<Path> createdSettings = ConcurrentHashMap.newKeySet();
 
   private final DesignHistory designHistory =
       new DesignHistory(
@@ -198,7 +220,7 @@ final class EditorPanel extends ToolWindow {
           this::confirmHistoryDiscard);
   private Consumer<DialogScaffold> historyConfirmation =
       sheet -> {
-        if (java.awt.GraphicsEnvironment.isHeadless()) sheet.dismiss();
+        if (GraphicsEnvironment.isHeadless()) sheet.dismiss();
         else sheet.show(this, "Undo design edit");
       };
   private final JPanel authoring = new StudioPanel(new BorderLayout());
@@ -246,8 +268,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   void paneOptions(javax.swing.JComponent options) {
-    tabs.putClientProperty(
-        com.formdev.flatlaf.FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, options);
+    tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT, options);
     Tabs.focusUnderline(tabs, false);
   }
 
@@ -286,7 +307,7 @@ final class EditorPanel extends ToolWindow {
       LanguageServer languageServer,
       EditorOpenDelivery openDelivery) {
     super("editor", null, "design-file");
-    this.operations = java.util.Objects.requireNonNull(operations);
+    this.operations = Objects.requireNonNull(operations);
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
@@ -304,12 +325,12 @@ final class EditorPanel extends ToolWindow {
     tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
     // Each open and close changes which labels are ambiguous.
     tabs.addContainerListener(
-        new java.awt.event.ContainerListener() {
-          public void componentAdded(java.awt.event.ContainerEvent e) {
+        new ContainerListener() {
+          public void componentAdded(ContainerEvent e) {
             SwingUtilities.invokeLater(EditorPanel.this::relabelTabs);
           }
 
-          public void componentRemoved(java.awt.event.ContainerEvent e) {
+          public void componentRemoved(ContainerEvent e) {
             SwingUtilities.invokeLater(EditorPanel.this::relabelTabs);
           }
         });
@@ -337,8 +358,7 @@ final class EditorPanel extends ToolWindow {
     authoring.add(search, BorderLayout.NORTH);
     openDesign.setName("editorOpenDesign");
     openDesign.setEnabled(false);
-    openDesign.addActionListener(
-        event -> org.assemblyengine.studio.actions.MenuBars.dispatch(actionContext, "go.file"));
+    openDesign.addActionListener(event -> MenuBars.dispatch(actionContext, "go.file"));
     var empty =
         new EmptyState(
             "design-file",
@@ -474,7 +494,7 @@ final class EditorPanel extends ToolWindow {
     stateChanged = listener;
   }
 
-  void onExternalReload(java.util.function.BiConsumer<Path, String> listener) {
+  void onExternalReload(BiConsumer<Path, String> listener) {
     fileOperations.onExternalReload(listener);
   }
 
@@ -485,7 +505,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   // Review already reports an agent turn's writes against the builder's edits.
-  private java.util.function.BooleanSupplier diskOwnedElsewhere = () -> false;
+  private BooleanSupplier diskOwnedElsewhere = () -> false;
   private Consumer<SiteDiskChange> siteDiskChanged = change -> {};
 
   /// Reports editor disk activity on the event thread.
@@ -505,7 +525,7 @@ final class EditorPanel extends ToolWindow {
     if (!paths.isEmpty()) siteDiskChanged.accept(new SiteDiskChange.Written(paths));
   }
 
-  void diskOwnedElsewhere(java.util.function.BooleanSupplier owned) {
+  void diskOwnedElsewhere(BooleanSupplier owned) {
     diskOwnedElsewhere = owned;
   }
 
@@ -629,8 +649,7 @@ final class EditorPanel extends ToolWindow {
     tab.doLayout();
     var component = tab.editor.component();
     if (component instanceof Container container) container.doLayout();
-    var viewport =
-        SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, tab.editor.area());
+    var viewport = SwingUtilities.getAncestorOfClass(JViewport.class, tab.editor.area());
     if (viewport == null) return minimum;
     return Math.max(minimum, getHeight() + 4 * StudioTheme.px("row-height") - viewport.getHeight());
   }
@@ -1059,7 +1078,7 @@ final class EditorPanel extends ToolWindow {
   private DrawingEdit drawingEdit;
 
   final class DrawingEdit {
-    private final java.util.Set<Tab> held = new java.util.HashSet<>();
+    private final Set<Tab> held = new HashSet<>();
     private final String title;
     private WorkspaceEditApplier.Applied result;
     private int owners = 1;
@@ -1325,7 +1344,7 @@ final class EditorPanel extends ToolWindow {
 
   DesignHistory.Step rememberHistory(
       String title,
-      java.util.Collection<Path> files,
+      Collection<Path> files,
       DesignHistory.Replay replay,
       Runnable discarded,
       DesignHistory.CheckDiscard checkDiscard) {
@@ -1349,8 +1368,7 @@ final class EditorPanel extends ToolWindow {
     return designHistory.blocked(step, redo);
   }
 
-  java.util.concurrent.CompletableFuture<Optional<String>> replayHistory(
-      DesignHistory.Step step, boolean redo) {
+  CompletableFuture<Optional<String>> replayHistory(DesignHistory.Step step, boolean redo) {
     return designHistory.replay(step, redo);
   }
 
@@ -1514,7 +1532,7 @@ final class EditorPanel extends ToolWindow {
     return step == null ? null : step.outcome(redo);
   }
 
-  java.util.concurrent.CompletableFuture<Optional<String>> replayDesign(boolean redo) {
+  CompletableFuture<Optional<String>> replayDesign(boolean redo) {
     return designHistory.replay(designHistory.latest(redo), redo);
   }
 
@@ -2006,8 +2024,7 @@ final class EditorPanel extends ToolWindow {
       documents.forEach((file, document) -> designHistory.replayedRevision(file, document.text()));
   }
 
-  private static void replaceChangedMiddle(
-      org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area, String before, String after) {
+  private static void replaceChangedMiddle(RSyntaxTextArea area, String before, String after) {
     int shared = Math.min(before.length(), after.length());
     int prefix = 0;
     while (prefix < shared && before.charAt(prefix) == after.charAt(prefix)) prefix++;
@@ -2340,8 +2357,8 @@ final class EditorPanel extends ToolWindow {
                 : acceptance.acceptSet(requests, host);
       } catch (IOException | RuntimeException e) {
         String reason = SolverAcceptance.refusalMessage(e);
-        var details = new java.io.StringWriter();
-        e.printStackTrace(new java.io.PrintWriter(details));
+        var details = new StringWriter();
+        e.printStackTrace(new PrintWriter(details));
         var binding = requests.getFirst().binding();
         String headline =
             requests.size() > 1
@@ -2480,8 +2497,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Let the language service check the proposed bytes, not the pre-turn open buffer. Keep
   /// intervening edits and tell the reviewer when an open overlay is not the file on disk.
-  void adoptProposed(
-      List<org.assemblyengine.studio.proposal.Review.FileDiff> files, Runnable done) {
+  void adoptProposed(List<Review.FileDiff> files, Runnable done) {
     fileOperations.adoptProposed(site.root(), files, done);
   }
 
@@ -2535,7 +2551,7 @@ final class EditorPanel extends ToolWindow {
           if (!isCurrentDraft(draft) || !comparison.isCurrent(revision) || isBusy()) return;
           if (read.error() != null) {
             caretStatus.accept(
-                read.error() instanceof java.nio.file.NoSuchFileException
+                read.error() instanceof NoSuchFileException
                     ? "The file on disk is missing. There is no text to compare."
                     : "Studio couldn’t read the file on disk as text.");
           } else if (read.changedOnDisk()) {
@@ -3179,7 +3195,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   private void showEditorProblem(
-      java.awt.Component parent,
+      Component parent,
       String title,
       String headline,
       String reason,
@@ -3195,12 +3211,11 @@ final class EditorPanel extends ToolWindow {
 
   private static String openFailureReason(IOException error) {
     if (error instanceof StudioDocument.SiteFileFailure) return error.getMessage();
-    if (error instanceof java.nio.file.NoSuchFileException
-        || error.getCause() instanceof java.nio.file.NoSuchFileException)
+    if (error instanceof NoSuchFileException || error.getCause() instanceof NoSuchFileException)
       return "The file or its folder is missing.";
-    if (error instanceof java.nio.file.AccessDeniedException)
+    if (error instanceof AccessDeniedException)
       return "Studio doesn’t have permission to read the file.";
-    if (error.getCause() instanceof java.nio.charset.CharacterCodingException)
+    if (error.getCause() instanceof CharacterCodingException)
       return "Save the file as UTF-8 before opening it.";
     return null;
   }
@@ -3461,7 +3476,7 @@ final class EditorPanel extends ToolWindow {
     } else if (canSearch()) search.showReplace();
   }
 
-  private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea searchArea() {
+  private RSyntaxTextArea searchArea() {
     return canEdit(current()) ? current().editor.area() : null;
   }
 
@@ -3826,8 +3841,7 @@ final class EditorPanel extends ToolWindow {
         tab.editor.isDesignFile()
             && lsp.diagnostics().stream()
                 .anyMatch(d ->
-                    org.assemblyengine.studio.lsp.SolveStanding.designError(d)
-                        && d.file().equals(tab.editor.file().toString())));
+                    SolveStanding.designError(d) && d.file().equals(tab.editor.file().toString())));
     if (current() == tab) comparison.refreshDisk();
   }
 
@@ -3960,10 +3974,10 @@ final class EditorPanel extends ToolWindow {
     }
 
     @Override
-    public void addLayoutComponent(String name, java.awt.Component component) {}
+    public void addLayoutComponent(String name, Component component) {}
 
     @Override
-    public void removeLayoutComponent(java.awt.Component component) {}
+    public void removeLayoutComponent(Component component) {}
 
     @Override
     public Dimension preferredLayoutSize(Container parent) {

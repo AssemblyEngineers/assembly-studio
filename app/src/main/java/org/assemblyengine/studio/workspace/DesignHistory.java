@@ -8,11 +8,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.PendingReplay;
 import org.assemblyengine.studio.diff.TextPatch;
 import org.assemblyengine.studio.editor.AeEditor;
@@ -191,7 +193,7 @@ final class DesignHistory {
   private final ConfirmDiscard confirmDiscard;
   private final Map<Path, String> closedSaved = new HashMap<>();
   private final Runnable changed;
-  private final java.util.function.Supplier<String> busy;
+  private final Supplier<String> busy;
   private final Consumer<String> report;
   private final LinkedHashSet<Step> order = new LinkedHashSet<>();
   private final LinkedHashSet<Step> applied = new LinkedHashSet<>();
@@ -204,7 +206,7 @@ final class DesignHistory {
   DesignHistory(
       Function<Path, AeEditor> open,
       Runnable changed,
-      java.util.function.Supplier<String> busy,
+      Supplier<String> busy,
       Consumer<String> report,
       Function<Path, String> savedText,
       ConfirmUndo confirmUndo,
@@ -621,7 +623,7 @@ final class DesignHistory {
             var latestDiscard = discardCandidate(step, redo);
             var problem = blocked(step, redo, latestDiscard);
             if (problem != null
-                || !java.util.Objects.equals(discard, latestDiscard)
+                || !Objects.equals(discard, latestDiscard)
                 || !tails.equals(laterTyping(step, redo))) {
               result.complete(
                   Optional.of(
@@ -645,7 +647,7 @@ final class DesignHistory {
   private static String changedSinceAsked(
       Discard asked, Discard now, Map<Path, Tail> before, Map<Path, Tail> after) {
     var changed = new LinkedHashSet<Path>();
-    if (!java.util.Objects.equals(asked, now)) {
+    if (!Objects.equals(asked, now)) {
       if (asked != null) changed.add(asked.file());
       if (now != null) changed.add(now.file());
     }

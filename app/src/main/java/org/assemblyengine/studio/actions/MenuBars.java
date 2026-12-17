@@ -4,6 +4,7 @@ import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.EventQueue;
 import java.awt.Frame;
+import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
 import java.awt.Window;
@@ -15,8 +16,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -33,6 +37,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPasswordField;
 import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JRootPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
@@ -44,6 +49,8 @@ import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.FieldHistory.Direction;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.ProblemDetails;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 
 /// Builds a window's menu bar.
@@ -289,7 +296,7 @@ public final class MenuBars {
   private static JMenuBar availabilityBar(ActionContext context, Surface surface) {
     return new JMenuBar() {
       private Runnable unsubscribe = () -> {};
-      private final java.beans.PropertyChangeListener focusChanged = event -> refresh();
+      private final PropertyChangeListener focusChanged = event -> refresh();
 
       @Override
       public void addNotify() {
@@ -329,7 +336,7 @@ public final class MenuBars {
 
   /// Uses the actual menu tree so nested menus and extension placements stay in sync.
   static Map<String, String> actionPaths(ActionContext context) {
-    var paths = new java.util.LinkedHashMap<String, String>();
+    var paths = new LinkedHashMap<String, String>();
     var bar = build(context, new Surface(() -> null, false, true, true));
     for (int i = 0; i < bar.getMenuCount(); i++) {
       var menu = bar.getMenu(i);
@@ -450,7 +457,7 @@ public final class MenuBars {
     ids.addAll(
         context.viewPaneActions().stream()
             .filter(id -> !context.siteActions().has(id))
-            .sorted(java.util.Comparator.comparingInt(MenuBars::paneOrder))
+            .sorted(Comparator.comparingInt(MenuBars::paneOrder))
             .toList());
     if (!ids.contains("view.findings")) ids.add("view.findings");
     ids.add("view.material");
@@ -734,7 +741,7 @@ public final class MenuBars {
     var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
     var focusedWindow = keyboardWindow(keys);
     if (focusedWindow == null)
-      return java.awt.GraphicsEnvironment.isHeadless() ? keys.getFocusOwner() : null;
+      return GraphicsEnvironment.isHeadless() ? keys.getFocusOwner() : null;
     return focusedComponent(
         keys.getFocusOwner(),
         keys.getPermanentFocusOwner(),
@@ -747,7 +754,7 @@ public final class MenuBars {
     // AppKit can invoke a frame's menu while an owned dialog has focus. Its former focus owner
     // must not receive the native command, even during the handoff between the two windows.
     if (current != null
-        && !(current instanceof javax.swing.JRootPane)
+        && !(current instanceof JRootPane)
         && !(current instanceof JMenuItem)
         && inFocusedWindow.test(current)) return current;
     return permanent != null && inFocusedWindow.test(permanent) ? permanent : null;
@@ -1246,7 +1253,7 @@ public final class MenuBars {
     }
     if (surface.screenMenu() && releasesNativeAccelerator(item, reason, focusedEdit))
       accelerator = null;
-    if (!java.util.Objects.equals(item.getAccelerator(), accelerator)) {
+    if (!Objects.equals(item.getAccelerator(), accelerator)) {
       item.setAccelerator(accelerator);
     }
   }
@@ -1438,14 +1445,10 @@ public final class MenuBars {
       actionFailureDetails(reason, problem).showModal(owner, "Extension action");
   }
 
-  static org.assemblyengine.studio.ui.DialogScaffold actionFailureDetails(
-      String reason, Throwable problem) {
+  static DialogScaffold actionFailureDetails(String reason, Throwable problem) {
     var raw = problem.getMessage() == null ? problem.toString() : problem.getMessage();
-    var details =
-        org.assemblyengine.studio.ui.ProblemDetails.disclosure("extensionActionDetails", raw);
-    return new org.assemblyengine.studio.ui.DialogScaffold(
-            org.assemblyengine.studio.ui.DialogScaffold.Width.COMPACT,
-            org.assemblyengine.studio.ui.DialogScaffold.Risk.ORDINARY)
+    var details = ProblemDetails.disclosure("extensionActionDetails", raw);
+    return new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
         .heading(reason)
         .body(details);
   }

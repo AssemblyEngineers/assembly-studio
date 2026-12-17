@@ -8,13 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -23,14 +28,17 @@ import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.FakeServers;
+import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
@@ -38,6 +46,8 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// The toolbar follows files that appear on disk, with no command run and no engine connection.
 class WorkspaceFlowTest {
@@ -214,8 +224,8 @@ class WorkspaceFlowTest {
 
   /// The Plan pane leads with the current design: what its next plan would change, where Apply
   /// would send it, and the step to take. Saved plans and receipts follow as history.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void planPaneLeadsWithTheCurrentDesignAndWhereApplyWouldSendIt(Theme theme) throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.createDirectories(site.resolve(".ae/manifests"));
@@ -223,7 +233,7 @@ class WorkspaceFlowTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     var state = new AtomicReference<>(LanguageServer.State.READY);
-    var view = stoppable(state, new java.util.concurrent.CopyOnWriteArrayList<>(), theme, true);
+    var view = stoppable(state, new CopyOnWriteArrayList<>(), theme, true);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitNext(view, "workspacePlanAgain");
@@ -244,8 +254,7 @@ class WorkspaceFlowTest {
             view.unavailableReason("plan.compare"),
             compare.getAccessibleContext().getAccessibleDescription());
       });
-      ReviewScreenshotTest.shoot(
-          "plan-pane-lead", theme, view.planPane(), new java.awt.Dimension(420, 520));
+      ReviewScreenshotTest.shoot("plan-pane-lead", theme, view.planPane(), new Dimension(420, 520));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -254,8 +263,8 @@ class WorkspaceFlowTest {
   /// A plan is offered because the engine reports a design with no error. A stopped engine reports
   /// nothing, so Create plan goes from the toolbar and says why in the menus and the palette. The
   /// steps that work on saved files stay.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void createPlanWaitsForAnEngineThatIsStoppedOrStarting(Theme theme) throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.createDirectories(site.resolve(".ae/manifests"));
@@ -263,15 +272,14 @@ class WorkspaceFlowTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     var state = new AtomicReference<>(LanguageServer.State.READY);
-    var listeners = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
+    var listeners = new CopyOnWriteArrayList<Runnable>();
     var view = stoppable(state, listeners, theme, true);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitNext(view, "workspacePlanAgain");
       SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
 
-      for (var stopped :
-          java.util.List.of(LanguageServer.State.STOPPED, LanguageServer.State.RELOADING)) {
+      for (var stopped : List.of(LanguageServer.State.STOPPED, LanguageServer.State.RELOADING)) {
         state.set(stopped);
         listeners.forEach(Runnable::run);
         await(() -> !pressable(view, "workspacePlanAgain"));
@@ -280,10 +288,10 @@ class WorkspaceFlowTest {
                 ? "The engine is stopped. Restart it before creating a plan."
                 : "The engine is starting.";
         ReviewScreenshotTest.shoot(
-            "toolbar-plan-waits-" + stopped.name().toLowerCase(java.util.Locale.ROOT),
+            "toolbar-plan-waits-" + stopped.name().toLowerCase(Locale.ROOT),
             theme,
             view.workspaceToolbar(),
-            new java.awt.Dimension(1200, 44));
+            new Dimension(1200, 44));
         SwingUtilities.invokeAndWait(() -> {
           // The step keeps its place, so a restart neither empties the toolbar nor makes it
           // flicker. It cannot be pressed and says what it waits for.
@@ -301,7 +309,7 @@ class WorkspaceFlowTest {
           assertFalse(view.primaryCommand("plan.again"));
           // Fetch world, Render and Apply run on saved files and need no design check. This site
           // has no saved plan yet, which is all that stops Render.
-          for (var saved : java.util.List.of("server.fetch-world", "server.apply"))
+          for (var saved : List.of("server.fetch-world", "server.apply"))
             assertNull(view.unavailableReason(saved), saved);
           assertEquals(
               "No saved plans to render yet. Create a plan first.",
@@ -320,8 +328,8 @@ class WorkspaceFlowTest {
 
   /// A design error stops a plan. Create plan keeps its place in the toolbar, disabled, and says
   /// why, where before it went away with nothing to say what the builder had to do.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void createPlanStaysDisabledWhileTheDesignHasAnError(Theme theme) throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.createDirectories(site.resolve(".ae/manifests"));
@@ -329,24 +337,20 @@ class WorkspaceFlowTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     var state = new AtomicReference<>(LanguageServer.State.READY);
-    var listeners = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
-    var diagnostics =
-        new AtomicReference<java.util.List<LanguageServer.Diagnostic>>(java.util.List.of());
+    var listeners = new CopyOnWriteArrayList<Runnable>();
+    var diagnostics = new AtomicReference<List<LanguageServer.Diagnostic>>(List.of());
     var view = stoppable(state, listeners, theme, true, diagnostics);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       awaitNext(view, "workspacePlanAgain");
       diagnostics.set(
-          java.util.List.of(
+          List.of(
               new LanguageServer.Diagnostic(
                   "site.ae", 0, 0, 4, 1, "AE1001", "", "", "Unexpected token.", null)));
       listeners.forEach(Runnable::run);
       await(() -> !pressable(view, "workspacePlanAgain"));
       ReviewScreenshotTest.shoot(
-          "toolbar-plan-design-error",
-          theme,
-          view.workspaceToolbar(),
-          new java.awt.Dimension(1200, 44));
+          "toolbar-plan-design-error", theme, view.workspaceToolbar(), new Dimension(1200, 44));
       SwingUtilities.invokeAndWait(() -> {
         var step = button(view, "workspacePlanAgain");
         assertTrue(step.isVisible());
@@ -354,7 +358,7 @@ class WorkspaceFlowTest {
         assertEquals(PlanSource.FIX_DESIGN_ERRORS, view.unavailableReason("plan.again"));
         assertEquals(1, visibleSteps(view), "nothing else takes its place");
       });
-      diagnostics.set(java.util.List.of());
+      diagnostics.set(List.of());
       listeners.forEach(Runnable::run);
       await(() -> pressable(view, "workspacePlanAgain"));
     } finally {
@@ -378,7 +382,7 @@ class WorkspaceFlowTest {
 
         // The engine stops before its check comes back, and starts again.
         long stopped = server.connectionGeneration();
-        server.request("test/stop", java.util.Map.of());
+        server.request("test/stop", Map.of());
         await(() ->
             server.connectionGeneration() != stopped
                 && server.state() == LanguageServer.State.READY
@@ -388,7 +392,7 @@ class WorkspaceFlowTest {
 
         // Its first check finds the file clean, and says nothing of it.
         server
-            .request("test/status", java.util.Map.of("versions", server.fileVersions()))
+            .request("test/status", Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
         await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
@@ -405,7 +409,7 @@ class WorkspaceFlowTest {
     assertTrue(step.isVisible());
     // Blocked, not disabled: a keyboard user reaches the step and hears what it waits for.
     assertTrue(step.isEnabled() && step.isFocusable());
-    assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked(step));
+    assertTrue(Buttons.isBlocked(step));
     assertEquals(reason, step.getAccessibleContext().getAccessibleDescription());
     assertEquals(reason, step.getToolTipText());
     view.run(CommandFlow.PLAN);
@@ -421,7 +425,7 @@ class WorkspaceFlowTest {
       try {
         WorkspaceTestSupport.awaitLoaded(view);
         long stopped = server.connectionGeneration();
-        server.request("test/stop", java.util.Map.of());
+        server.request("test/stop", Map.of());
         await(() ->
             server.connectionGeneration() != stopped
                 && server.state() == LanguageServer.State.READY);
@@ -432,7 +436,7 @@ class WorkspaceFlowTest {
                 && PlanSource.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again")));
 
         // The compile process exits: no check runs, and waiting would not start one.
-        server.request("test/compile-stopped", java.util.Map.of()).get(3, TimeUnit.SECONDS);
+        server.request("test/compile-stopped", Map.of()).get(3, TimeUnit.SECONDS);
         await(() ->
             PlanSource.CHECK_STOPPED_RETRY.equals(view.unavailableReason("plan.again"))
                 && PlanSource.CHECK_STOPPED_RETRY.equals(
@@ -451,17 +455,15 @@ class WorkspaceFlowTest {
     try (var live = typedOver()) {
       var server = live.server();
       server
-          .setContext(
-              org.assemblyengine.studio.lsp.LanguageContext.Change.select(DIGEST),
-              org.assemblyengine.studio.lsp.LanguageContext.Change.KEEP)
+          .setContext(LanguageContext.Change.select(DIGEST), LanguageContext.Change.KEEP)
           .get(3, TimeUnit.SECONDS);
       assertTrue(server.holdingBackErrors());
       var view = checking(server);
       try {
         WorkspaceTestSupport.awaitLoaded(view);
-        server.request("test/refuse-context", java.util.Map.of()).get(3, TimeUnit.SECONDS);
+        server.request("test/refuse-context", Map.of()).get(3, TimeUnit.SECONDS);
         long stopped = server.connectionGeneration();
-        server.request("test/stop", java.util.Map.of());
+        server.request("test/stop", Map.of());
         await(() ->
             server.connectionGeneration() != stopped
                 && server.state() == LanguageServer.State.READY
@@ -469,13 +471,13 @@ class WorkspaceFlowTest {
                 && !server.selectingSavedInputs());
         // The new process's check, of the text Studio holds and no files, finds nothing.
         server
-            .request("test/status", java.util.Map.of("versions", server.fileVersions()))
+            .request("test/status", Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
         assertTrue(server.holdingBackErrors(), "a check of no files says nothing of the error");
 
         var expected =
             "The engine couldn’t use the selected world snapshot. Use "
-                + org.assemblyengine.studio.actions.Actions.get("engine.change-snapshot").name()
+                + Actions.get("engine.change-snapshot").name()
                 + " so the engine can check your last change.";
         await(() ->
             expected.equals(view.unavailableReason("plan.again"))
@@ -495,18 +497,15 @@ class WorkspaceFlowTest {
       var server = live.server();
       server
           .setContext(
-              org.assemblyengine.studio.lsp.LanguageContext.Change.select(DIGEST),
-              org.assemblyengine.studio.lsp.LanguageContext.Change.select("registry-a"))
+              LanguageContext.Change.select(DIGEST), LanguageContext.Change.select("registry-a"))
           .get(3, TimeUnit.SECONDS);
       assertTrue(server.holdingBackErrors());
       var view = checking(server);
       try {
         WorkspaceTestSupport.awaitLoaded(view);
-        server
-            .request("test/refuse-snapshot", java.util.Map.of("selector", DIGEST))
-            .get(3, TimeUnit.SECONDS);
+        server.request("test/refuse-snapshot", Map.of("selector", DIGEST)).get(3, TimeUnit.SECONDS);
         long stopped = server.connectionGeneration();
-        server.request("test/stop", java.util.Map.of());
+        server.request("test/stop", Map.of());
         await(() ->
             server.connectionGeneration() != stopped
                 && server.state() == LanguageServer.State.READY
@@ -515,16 +514,14 @@ class WorkspaceFlowTest {
 
         // Another snapshot is chosen, and the block list, which this process never had, is kept.
         server
-            .setContext(
-                org.assemblyengine.studio.lsp.LanguageContext.Change.select("snapshot-b"),
-                org.assemblyengine.studio.lsp.LanguageContext.Change.KEEP)
+            .setContext(LanguageContext.Change.select("snapshot-b"), LanguageContext.Change.KEEP)
             .get(3, TimeUnit.SECONDS);
         server
-            .request("test/status", java.util.Map.of("versions", server.fileVersions()))
+            .request("test/status", Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
         var expected =
             "No block list is chosen. Use "
-                + org.assemblyengine.studio.actions.Actions.get("engine.change-block-list").name()
+                + Actions.get("engine.change-block-list").name()
                 + " so the engine can check your last change.";
         await(() ->
             expected.equals(view.unavailableReason("plan.again"))
@@ -534,12 +531,10 @@ class WorkspaceFlowTest {
 
         // With the block list chosen again, the check of the text finds the file clean.
         server
-            .setContext(
-                org.assemblyengine.studio.lsp.LanguageContext.Change.KEEP,
-                org.assemblyengine.studio.lsp.LanguageContext.Change.select("registry-a"))
+            .setContext(LanguageContext.Change.KEEP, LanguageContext.Change.select("registry-a"))
             .get(3, TimeUnit.SECONDS);
         server
-            .request("test/status", java.util.Map.of("versions", server.fileVersions()))
+            .request("test/status", Map.of("versions", server.fileVersions()))
             .get(3, TimeUnit.SECONDS);
         await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
@@ -567,13 +562,13 @@ class WorkspaceFlowTest {
         server
             .request(
                 "test/publish",
-                java.util.Map.of(
+                Map.of(
                     "uri",
                     site.resolve("site.ae").toUri().toString(),
                     "version",
                     last,
                     "findings",
-                    java.util.List.of()))
+                    List.of()))
             .get(3, TimeUnit.SECONDS);
         await(() -> pressable(view, "workspacePlanAgain"));
         SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
@@ -600,22 +595,20 @@ class WorkspaceFlowTest {
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     Path script = site.resolve(".ae/placed.py");
     Files.writeString(script, FakeServers.PLACED_SCRIPT);
-    var server =
-        servers.track(
-            new LiveLanguageServer(java.util.List.of("python3", script.toString()), site));
+    var server = servers.track(new LiveLanguageServer(List.of("python3", script.toString()), site));
     var live = new Live(server);
     await(() -> server.state() == LanguageServer.State.READY);
     server.openDocument(Path.of("site.ae"), "site = {\n");
     server
         .request(
             "test/publish",
-            java.util.Map.of(
+            Map.of(
                 "uri",
                 site.resolve("site.ae").toUri().toString(),
                 "version",
                 1,
                 "findings",
-                java.util.List.of(java.util.List.<Object>of("Expected } to close site", 1, 0, 0))))
+                List.of(List.<Object>of("Expected } to close site", 1, 0, 0))))
         .get(3, TimeUnit.SECONDS);
     await(() -> server.diagnostics().size() == 1);
     server.changeDocument(Path.of("site.ae"), "site = {\n}\n");
@@ -626,10 +619,10 @@ class WorkspaceFlowTest {
 
   /// A workspace whose engine's state, findings and held back errors are those of `server`.
   private WorkspaceView checking(LiveLanguageServer server) throws Exception {
-    var unavailable = new org.assemblyengine.studio.lsp.UnavailableLanguageServer();
+    var unavailable = new UnavailableLanguageServer();
     var language =
         (LanguageServer)
-            java.lang.reflect.Proxy.newProxyInstance(
+            Proxy.newProxyInstance(
                 LanguageServer.class.getClassLoader(),
                 new Class<?>[] {LanguageServer.class},
                 (proxy, method, args) ->
@@ -654,24 +647,24 @@ class WorkspaceFlowTest {
   /// @param chosen whether the site has an engine chosen at all
   private WorkspaceView stoppable(
       AtomicReference<LanguageServer.State> state,
-      java.util.concurrent.CopyOnWriteArrayList<Runnable> listeners,
+      CopyOnWriteArrayList<Runnable> listeners,
       Theme theme,
       boolean chosen)
       throws Exception {
-    return stoppable(state, listeners, theme, chosen, new AtomicReference<>(java.util.List.of()));
+    return stoppable(state, listeners, theme, chosen, new AtomicReference<>(List.of()));
   }
 
   private WorkspaceView stoppable(
       AtomicReference<LanguageServer.State> state,
-      java.util.concurrent.CopyOnWriteArrayList<Runnable> listeners,
+      CopyOnWriteArrayList<Runnable> listeners,
       Theme theme,
       boolean chosen,
-      AtomicReference<java.util.List<LanguageServer.Diagnostic>> diagnostics)
+      AtomicReference<List<LanguageServer.Diagnostic>> diagnostics)
       throws Exception {
-    var unavailable = new org.assemblyengine.studio.lsp.UnavailableLanguageServer();
+    var unavailable = new UnavailableLanguageServer();
     var language =
         (LanguageServer)
-            java.lang.reflect.Proxy.newProxyInstance(
+            Proxy.newProxyInstance(
                 LanguageServer.class.getClassLoader(),
                 new Class<?>[] {LanguageServer.class},
                 (proxy, method, args) ->
@@ -725,8 +718,7 @@ class WorkspaceFlowTest {
     Files.createDirectories(site.resolve(".ae/registry"));
     Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
     var state = new AtomicReference<>(LanguageServer.State.STOPPED);
-    var view =
-        stoppable(state, new java.util.concurrent.CopyOnWriteArrayList<>(), Theme.DARK, false);
+    var view = stoppable(state, new CopyOnWriteArrayList<>(), Theme.DARK, false);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
@@ -742,8 +734,7 @@ class WorkspaceFlowTest {
   private static int visibleSteps(WorkspaceView view) {
     int count = 0;
     for (var name :
-        java.util.List.of(
-            "workspaceFetchWorld", "workspacePlanAgain", "workspaceRender", "workspaceApply"))
+        List.of("workspaceFetchWorld", "workspacePlanAgain", "workspaceRender", "workspaceApply"))
       if (button(view, name).isVisible()) count++;
     return count;
   }
@@ -937,7 +928,7 @@ class WorkspaceFlowTest {
   /// Whether a toolbar step can be pressed: a step that waits is blocked, not disabled.
   private static boolean pressable(WorkspaceView view, String name) {
     var step = button(view, name);
-    return step.isEnabled() && !org.assemblyengine.studio.ui.Buttons.isBlocked(step);
+    return step.isEnabled() && !Buttons.isBlocked(step);
   }
 
   private static JButton button(WorkspaceView view, String name) {

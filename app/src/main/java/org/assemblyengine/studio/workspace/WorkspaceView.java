@@ -6,13 +6,17 @@ import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
+import java.beans.PropertyChangeListener;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,6 +45,7 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPalette;
@@ -51,8 +56,10 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -68,16 +75,19 @@ import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.DesignAddress;
@@ -85,11 +95,13 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
@@ -99,6 +111,7 @@ import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
+import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -1265,7 +1278,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     status.onCancelLoading("scene.cancel-loading", () -> run("scene.cancel-loading"));
     // The preview says how loading goes; the status bar takes over only while it is hidden.
     view3d.addHierarchyListener(event -> {
-      if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0)
+      if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0)
         status.previewHidden(!view3d.isShowing());
     });
     status.previewHidden(!view3d.isShowing());
@@ -1380,11 +1393,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       });
       tools
           .layer()
-          .terrain(() ->
-              localScene
-                  .streamer()
-                  .map(org.assemblyengine.studio.view3d.TileStreamer::meshes)
-                  .orElseGet(List::of));
+          .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
     tools.externalJobs(this::hasExtensionJobs, this::cancelExtensionJobs);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
@@ -1686,7 +1695,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var eye = view3d.camera();
     var used = inputs.used();
     var file = editor.currentFile();
-    return new org.assemblyengine.studio.agent.AgentContext(
+    return new AgentContext(
             selection.current() == null ? "" : selection.current(),
             file == null
                 ? ""
@@ -1792,7 +1801,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public java.awt.Window actionWindow() {
+  public Window actionWindow() {
     return SwingUtilities.getWindowAncestor(this);
   }
 
@@ -2242,8 +2251,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public org.assemblyengine.studio.api.Registration showProposalOverlay(
-        Viewport.Overlay overlay) {
+    public Registration showProposalOverlay(Viewport.Overlay overlay) {
       return view3d.showProposalOverlay(overlay);
     }
 
@@ -2261,7 +2269,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return engines
           .current()
           .map(engine ->
-              new org.assemblyengine.studio.lsp.LiveLanguageServer(
+              new LiveLanguageServer(
                   List.of(engine.executable().toString(), "serve"),
                   site.root(),
                   engine.environment(),
@@ -2458,8 +2466,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return "";
   }
 
-  private org.assemblyengine.studio.tools.ToolSession.LevelReach levelReach(
-      String member, int row, String field) {
+  private ToolSession.LevelReach levelReach(String member, int row, String field) {
     if (extensions == null || selection.current() == null) return null;
     var address =
         new Jobs.Subject(
@@ -2489,8 +2496,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return lsp.elementsSnapshot().filter(snapshot::equals).isPresent();
   }
 
-  private void markSolvingElements(boolean looking, List<String> names) {
-    view3d.solvingElements(looking, names);
+  private void markSolvingElements(boolean withoutOwnSolve, List<String> names) {
+    view3d.solvingElements(withoutOwnSolve, names);
   }
 
   private void announceAvailability() {
@@ -3295,9 +3302,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (span != null && memory != null) memory.changed();
   }
 
-  void applyDesignEdit(
-      org.assemblyengine.studio.serve.WorkspaceEdit edit,
-      Consumer<WorkspaceEditApplier.Outcome> done) {
+  void applyDesignEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
     // An extension tool names its own result (Add terrace); an edit with no tool behind it keeps
     // the plain "Edit design".
     if (tools != null && tools.namesHistory())
@@ -3316,7 +3321,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private boolean designHistoryAt(Component focused, boolean redo) {
     if (focused == null) return false;
-    if (focused instanceof javax.swing.text.JTextComponent) {
+    if (focused instanceof JTextComponent) {
       var history = FieldHistory.at(focused);
       return history != null && history.usesDesignHistory(redo);
     }
@@ -3902,9 +3907,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The plans the last read listed, and those created or selected since that it may not list yet.
   /// Run history outlives a deleted plan, so it counts only until the read in flight can settle it.
   private KnownPlans knownPlans() {
-    var listed = new java.util.HashSet<String>();
+    var listed = new HashSet<String>();
     for (var plan : savedArtifacts.artifacts().plans()) listed.add(plan.id());
-    var unlisted = new java.util.HashSet<String>();
+    var unlisted = new HashSet<String>();
     var selected = selectedPlanId();
     if (selected != null) unlisted.add(selected);
     boolean reading = artifactReads.scanning();
@@ -4254,8 +4259,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The work surface, editor or preview, that last had the keys, for Escape in the drawer.
   private String lastWork = "editor";
 
-  private final java.beans.PropertyChangeListener noteWorkFocus =
-      event -> noteWorkFocus(event.getNewValue());
+  private final PropertyChangeListener noteWorkFocus = event -> noteWorkFocus(event.getNewValue());
 
   private void noteWorkFocus(Object focus) {
     if (!(focus instanceof Component owner)) return;
@@ -4393,10 +4397,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return part == null ? () -> {} : close;
   }
 
-  List<String> teardownOrder() {
-    return teardown().order();
-  }
-
   private void closeElementDialogs() {
     if (elementDialog != null) elementDialog.dispose();
     if (languageDialog != null) {
@@ -4419,7 +4419,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (plans != null) plans.comparison().close();
   }
 
-  org.assemblyengine.studio.ui.QuickPicker<Path> filePicker() {
+  QuickPicker<Path> filePicker() {
     return FileNavigator.createPicker(
         site.editorFiles(),
         file -> {
@@ -4523,13 +4523,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (window != null) requestClose(window::dispose);
   }
 
-  /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
-  /// says it is not in the demo yet.
+  /// Keeps `headline` in the status bar until the problem under `key` is cleared, with details that
+  /// show the failure and offer `retry`.
   void showWorkspaceProblem(
       String key, String title, String headline, Throwable failure, Runnable retry) {
     problems.report(key, title, headline, failure, retry);
   }
 
+  /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
+  /// says it is not in the demo yet.
   @Override
   public String commandLine(String id) {
     if (exploringSample()) return null;
@@ -4624,7 +4626,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return extensions == null ? Optional.empty() : extensions.pictures(kind, member);
   }
 
-  private org.assemblyengine.studio.kits.KitEditor focusedKit() {
+  private KitEditor focusedKit() {
     return kitPanes == null ? null : kitPanes.focused();
   }
 

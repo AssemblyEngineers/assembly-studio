@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JToggleButton;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -337,7 +338,7 @@ class WorkspaceDesignStatusLiveTest {
       assertNull(edt(() -> view.unavailableReason(action)));
       assertEquals(List.of("No change on this layer."), edt(() -> previewSentences(preview)));
       ReviewScreenshotTest.shoot("review-keeps-layer", theme, view, WINDOW);
-      var before = (javax.swing.JToggleButton) edt(() -> named(view, "solvePreviewBefore"));
+      var before = (JToggleButton) edt(() -> named(view, "solvePreviewBefore"));
       SwingUtilities.invokeAndWait(before::doClick);
       assertTrue(edt(before::isSelected));
       assertEquals(-62, edt(() -> preview.sliceView().layerY()));
@@ -346,7 +347,7 @@ class WorkspaceDesignStatusLiveTest {
       SwingUtilities.invokeAndWait(jump::doClick);
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
       assertNotNull(edt(() -> view.unavailableReason(action)));
-      var proposed = (javax.swing.JToggleButton) edt(() -> named(view, "solvePreviewProposed"));
+      var proposed = (JToggleButton) edt(() -> named(view, "solvePreviewProposed"));
       SwingUtilities.invokeAndWait(proposed::doClick);
       assertTrue(edt(proposed::isSelected));
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));

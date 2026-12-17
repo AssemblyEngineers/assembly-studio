@@ -1,14 +1,19 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -42,7 +47,7 @@ class ArtifactBrowser extends DialogScaffold {
 
     Listing {
       ids = List.copyOf(ids);
-      java.util.Objects.requireNonNull(message);
+      Objects.requireNonNull(message);
     }
   }
 
@@ -108,7 +113,7 @@ class ArtifactBrowser extends DialogScaffold {
   private final JScrollPane listScroll = new JScrollPane(list);
   private final JButton refresh = Buttons.secondary("Refresh");
   private final JButton next = Buttons.primary("");
-  private final java.awt.CardLayout detailCards = new java.awt.CardLayout();
+  private final CardLayout detailCards = new CardLayout();
   private final JPanel detailContent = new StudioPanel(detailCards);
   private final JPanel output = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
   private final JPanel diagnosticHost = new StudioPanel(new BorderLayout());
@@ -184,7 +189,7 @@ class ArtifactBrowser extends DialogScaffold {
       requestedId = null;
       selectionListener.clear();
       String id = list.getSelectedValue();
-      if (!java.util.Objects.equals(id, observationId)) {
+      if (!Objects.equals(id, observationId)) {
         observationId = null;
         observation = null;
       }
@@ -221,7 +226,7 @@ class ArtifactBrowser extends DialogScaffold {
   }
 
   final void attachActions(ActionContext actions) {
-    this.actions = java.util.Objects.requireNonNull(actions);
+    this.actions = Objects.requireNonNull(actions);
     updateNext();
   }
 
@@ -289,8 +294,8 @@ class ArtifactBrowser extends DialogScaffold {
         backend == null
             ? "No site open"
             : model.isEmpty()
-                ? "No " + kind.toLowerCase(java.util.Locale.ROOT) + "s yet"
-                : "No " + kind.toLowerCase(java.util.Locale.ROOT) + " selected");
+                ? "No " + kind.toLowerCase(Locale.ROOT) + "s yet"
+                : "No " + kind.toLowerCase(Locale.ROOT) + " selected");
     emptyMessage.setText(details.getText().replace('\n', ' '));
     emptyMessage.getAccessibleContext().setAccessibleName(emptyMessage.getText());
   }
@@ -328,10 +333,7 @@ class ArtifactBrowser extends DialogScaffold {
 
   /// Opens a browser beside the other windows. The factory is given what the browser runs after its
   /// window closes.
-  static JDialog show(
-      Component parent,
-      String title,
-      java.util.function.Function<Runnable, ArtifactBrowser> create) {
+  static JDialog show(Component parent, String title, Function<Runnable, ArtifactBrowser> create) {
     return create.apply(() -> {}).show(parent, title);
   }
 
@@ -455,17 +457,12 @@ class ArtifactBrowser extends DialogScaffold {
   }
 
   private String staleObservation(String selected) {
-    return observation != null
-            && !observation.isBlank()
-            && java.util.Objects.equals(selected, observationId)
+    return observation != null && !observation.isBlank() && Objects.equals(selected, observationId)
         ? "\n\nPrevious result may be out of date:\n" + observation
         : "";
   }
 
-  private <T> void run(
-      java.util.concurrent.Callable<T> task,
-      java.util.function.Consumer<T> accept,
-      java.util.function.Consumer<Throwable> failed) {
+  private <T> void run(Callable<T> task, Consumer<T> accept, Consumer<Throwable> failed) {
     long request = nextRequest();
     worker =
         new SwingWorker<T, Void>() {

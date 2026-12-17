@@ -5,16 +5,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.Utilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /// An agent chooses where a long line of its text wraps. Whatever it puts at the start of a row
 /// that way is set in from the left edge, where only the start of a real line is.
-@org.junit.jupiter.api.Timeout(120)
+@Timeout(120)
 class AgentCodeTest {
   @Test
   void wordsAnAgentWrapsToTheStartOfARowNeverReachTheLeftEdge() throws Exception {
@@ -54,7 +60,7 @@ class AgentCodeTest {
               at = end + 1;
             }
             assertEquals(area.getHeight() / rowHeight, row, "every row was looked at");
-          } catch (javax.swing.text.BadLocationException impossible) {
+          } catch (BadLocationException impossible) {
             throw new AssertionError(impossible);
           }
         }
@@ -104,11 +110,11 @@ class AgentCodeTest {
     });
   }
 
-  private static java.util.List<java.awt.Component> descendants(java.awt.Container root) {
-    var all = new java.util.ArrayList<java.awt.Component>();
+  private static List<Component> descendants(Container root) {
+    var all = new ArrayList<Component>();
     for (var child : root.getComponents()) {
       all.add(child);
-      if (child instanceof java.awt.Container inner) all.addAll(descendants(inner));
+      if (child instanceof Container inner) all.addAll(descendants(inner));
     }
     return all;
   }

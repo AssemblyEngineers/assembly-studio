@@ -12,20 +12,30 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JSplitPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -34,16 +44,21 @@ import javax.swing.event.DocumentListener;
 import javax.swing.text.AbstractDocument;
 import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
 import javax.swing.text.DocumentFilter;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.agent.AgentContext;
+import org.assemblyengine.studio.agent.AgentPolicy;
 import org.assemblyengine.studio.agent.FakeAgent;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -85,13 +100,11 @@ class AgentTurnTest {
         List.of(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-cp",
-            location(FakeAgent.class) + java.io.File.pathSeparator + location(Json.class),
+            location(FakeAgent.class) + File.pathSeparator + location(Json.class),
             FakeAgent.class.getName(),
             script.toString());
     preferences.setAgentCommand(
-        argv.stream()
-            .map(arg -> "\"" + arg + "\"")
-            .collect(java.util.stream.Collectors.joining(" ")));
+        argv.stream().map(arg -> "\"" + arg + "\"").collect(Collectors.joining(" ")));
     openWindow(Theme.DARK);
   }
 
@@ -134,14 +147,14 @@ class AgentTurnTest {
   @Test
   void confirmedQuitCompletesWithAnAgentWaitingForItsCheckpoint() throws Exception {
     fixture(List.of());
-    var checkpointStarted = new java.util.concurrent.CountDownLatch(1);
-    var releaseCheckpoint = new java.util.concurrent.CountDownLatch(1);
+    var checkpointStarted = new CountDownLatch(1);
+    var releaseCheckpoint = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
         view.proposals()
             .cellsForTest(() -> {
               checkpointStarted.countDown();
               releaseCheckpoint.await();
-              throw new java.io.IOException("No compiled cells");
+              throw new IOException("No compiled cells");
             }));
     openSession();
     send("Wait for the checkpoint\nThen inspect the site");
@@ -150,7 +163,7 @@ class AgentTurnTest {
       await(() -> area("agentState").getText().contains("Taking a checkpoint"));
       var completed = new CompletableFuture<Void>();
       SwingUtilities.invokeAndWait(() -> {
-        var quit = new org.assemblyengine.studio.lifecycle.QuitCoordinator();
+        var quit = new QuitCoordinator();
         quit.register(done -> view.prepareQuit(done, view::dispose));
         quit.requestQuit(
             () -> completed.complete(null),
@@ -175,7 +188,7 @@ class AgentTurnTest {
             .cellsForTest(() -> {
               checkpointStarted.countDown();
               releaseCheckpoint.await();
-              throw new java.io.IOException("No compiled cells");
+              throw new IOException("No compiled cells");
             }));
     fixture(
         List.of(
@@ -393,20 +406,20 @@ class AgentTurnTest {
 
   private static void observeDocumentThread(JTextArea area, AtomicBoolean offEdt) {
     var listener =
-        new javax.swing.event.DocumentListener() {
+        new DocumentListener() {
           private void observed() {
             if (!SwingUtilities.isEventDispatchThread()) offEdt.set(true);
           }
 
-          public void insertUpdate(javax.swing.event.DocumentEvent event) {
+          public void insertUpdate(DocumentEvent event) {
             observed();
           }
 
-          public void removeUpdate(javax.swing.event.DocumentEvent event) {
+          public void removeUpdate(DocumentEvent event) {
             observed();
           }
 
-          public void changedUpdate(javax.swing.event.DocumentEvent event) {
+          public void changedUpdate(DocumentEvent event) {
             observed();
           }
         };
@@ -415,7 +428,7 @@ class AgentTurnTest {
         "document",
         event -> {
           if (!SwingUtilities.isEventDispatchThread()) offEdt.set(true);
-          ((javax.swing.text.Document) event.getNewValue()).addDocumentListener(listener);
+          ((Document) event.getNewValue()).addDocumentListener(listener);
         });
   }
 
@@ -480,11 +493,11 @@ class AgentTurnTest {
       assertEquals(SAVED, diff.before(), "Review starts from the builder’s saved edits");
       assertEquals(AFTER, diff.after(), "Review compares only what the agent wrote next");
       assertTrue(view.proposals().pane().isVisible());
-      assertTrue(transcript().toLowerCase(java.util.Locale.ROOT).contains("ready for review"));
+      assertTrue(transcript().toLowerCase(Locale.ROOT).contains("ready for review"));
       try {
         assertEquals(SAVED, Files.readString(checkpoint.stored("site.ae")));
-      } catch (java.io.IOException failure) {
-        throw new java.io.UncheckedIOException(failure);
+      } catch (IOException failure) {
+        throw new UncheckedIOException(failure);
       }
     });
     assertEquals(AFTER, Files.readString(site.resolve("site.ae")));
@@ -673,10 +686,8 @@ class AgentTurnTest {
   private void assertPreviewBesideEditor() {
     view.setSize(1440, 900);
     layoutTextTree(view);
-    var split =
-        (javax.swing.JSplitPane)
-            SwingUtilities.getAncestorOfClass(javax.swing.JSplitPane.class, view.view3dPane());
-    assertEquals(javax.swing.JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
+    var split = (JSplitPane) SwingUtilities.getAncestorOfClass(JSplitPane.class, view.view3dPane());
+    assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
     assertTrue(SwingUtilities.isDescendingFrom(view.editorPanel(), split.getLeftComponent()));
     assertTrue(SwingUtilities.isDescendingFrom(view.view3dPane(), split.getRightComponent()));
   }
@@ -792,15 +803,9 @@ class AgentTurnTest {
       openWindow(theme);
     }
     var notes = find(view, AnnotationsPanel.class);
-    var created =
-        new AtomicReference<
-            java.util.concurrent.CompletableFuture<
-                org.assemblyengine.studio.proposal.Annotation>>();
-    SwingUtilities.invokeAndWait(() ->
-        created.set(
-            notes.addAt(
-                new org.assemblyengine.studio.proposal.Annotation.Position(4, 69, 8),
-                "Platform edge")));
+    var created = new AtomicReference<CompletableFuture<Annotation>>();
+    SwingUtilities.invokeAndWait(
+        () -> created.set(notes.addAt(new Annotation.Position(4, 69, 8), "Platform edge")));
     var note = created.get().get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       notes.select(note.id());
@@ -836,11 +841,9 @@ class AgentTurnTest {
       view.run("agent.attach-annotation");
       area("agentComposer").setText("Check this edge");
       assertTrue(
-          ((javax.swing.JLabel) named(pane, "attachedAnnotation"))
-              .getText()
-              .startsWith("Note at 4, 69, 8"));
+          ((JLabel) named(pane, "attachedAnnotation")).getText().startsWith("Note at 4, 69, 8"));
       assertTrue(
-          ((javax.swing.JComponent) named(pane, "agentAttachment:" + note.id()))
+          ((JComponent) named(pane, "agentAttachment:" + note.id()))
               .getToolTipText()
               .equals("4 69 8: Platform edge"),
           "the chip shows exactly what is sent");
@@ -879,8 +882,7 @@ class AgentTurnTest {
     });
     SwingUtilities.invokeAndWait(() -> {
       try {
-        org.assemblyengine.studio.proposal.Annotations.edit(
-            site, first, first.at(), "Platform edge, now with a rail");
+        Annotations.edit(site, first, first.at(), "Platform edge, now with a rail");
       } catch (IOException failure) {
         throw new AssertionError(failure);
       }
@@ -895,14 +897,14 @@ class AgentTurnTest {
       area("agentComposer").setText("Check both");
       assertEquals(AgentDraft.STALE_REASON, pane.unavailableReason("agent.send"));
       assertTrue(
-          ((javax.swing.JComponent) named(pane, "agentAttachment:" + first.id()))
+          ((JComponent) named(pane, "agentAttachment:" + first.id()))
               .getToolTipText()
               .equals("4 69 8: Platform edge"),
           "what would be sent is still what was attached");
       ((JButton) named(pane, "agentRefreshAttachment")).doClick();
       assertNull(pane.unavailableReason("agent.send"));
       assertTrue(
-          ((javax.swing.JComponent) named(pane, "agentAttachment:" + first.id()))
+          ((JComponent) named(pane, "agentAttachment:" + first.id()))
               .getToolTipText()
               .endsWith("now with a rail"));
     });
@@ -1016,33 +1018,28 @@ class AgentTurnTest {
     var note = addNote(notes, 4, 69, 8, "Platform edge");
     fixture(List.of());
     openSession();
-    var attached = new java.util.concurrent.atomic.AtomicLong();
+    var attached = new AtomicLong();
     SwingUtilities.invokeAndWait(() -> {
       notes.select(note.id());
       view.run("agent.attach-annotation");
       attached.set(System.nanoTime());
       try {
-        org.assemblyengine.studio.proposal.Annotations.edit(
-            site, note, note.at(), "Platform edge, now with a rail");
+        Annotations.edit(site, note, note.at(), "Platform edge, now with a rail");
       } catch (IOException failure) {
         throw new AssertionError(failure);
       }
       notes.refresh();
     });
     await(() -> named(pane, "agentAttachmentProblem") instanceof JTextArea);
-    long elapsed =
-        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - attached.get());
+    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - attached.get());
     assertTrue(elapsed < 1_000, "said after " + elapsed + " ms, as the timer would");
   }
 
-  private org.assemblyengine.studio.proposal.Annotation addNote(
-      AnnotationsPanel notes, int x, int y, int z, String words) throws Exception {
-    var created =
-        new AtomicReference<CompletableFuture<org.assemblyengine.studio.proposal.Annotation>>();
-    SwingUtilities.invokeAndWait(() ->
-        created.set(
-            notes.addAt(
-                new org.assemblyengine.studio.proposal.Annotation.Position(x, y, z), words)));
+  private Annotation addNote(AnnotationsPanel notes, int x, int y, int z, String words)
+      throws Exception {
+    var created = new AtomicReference<CompletableFuture<Annotation>>();
+    SwingUtilities.invokeAndWait(
+        () -> created.set(notes.addAt(new Annotation.Position(x, y, z), words)));
     return created.get().get(5, TimeUnit.SECONDS);
   }
 
@@ -1095,7 +1092,7 @@ class AgentTurnTest {
     });
     try {
       completed.get(10, TimeUnit.SECONDS);
-    } catch (java.util.concurrent.TimeoutException timeout) {
+    } catch (TimeoutException timeout) {
       var detail = new AtomicReference<String>();
       SwingUtilities.invokeAndWait(
           () -> detail.set(area("agentState").getText() + "\n" + transcript()));
@@ -1130,11 +1127,7 @@ class AgentTurnTest {
                 "mcpServers",
                 List.of(),
                 "_meta",
-                org.assemblyengine.studio.agent.AgentPolicy.of(
-                        site,
-                        null,
-                        org.assemblyengine.studio.agent.AgentPolicy.secrets(preferences))
-                    .meta())));
+                AgentPolicy.of(site, null, AgentPolicy.secrets(preferences)).meta())));
     entries.add(
         Map.of("send", Map.of("jsonrpc", "2.0", "id", 2, "result", Map.of("sessionId", "s"))));
     entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
@@ -1197,8 +1190,7 @@ class AgentTurnTest {
 
   private static String location(Class<?> type) {
     return Path.of(
-            java.net.URI.create(
-                type.getProtectionDomain().getCodeSource().getLocation().toExternalForm()))
+            URI.create(type.getProtectionDomain().getCodeSource().getLocation().toExternalForm()))
         .toString();
   }
 
@@ -1210,10 +1202,9 @@ class AgentTurnTest {
     return (JTextArea) named(pane, name);
   }
 
-  private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea selectedArea() {
-    var tabs = find(view.editorPanel(), javax.swing.JTabbedPane.class);
-    return find(
-        (Container) tabs.getSelectedComponent(), org.fife.ui.rsyntaxtextarea.RSyntaxTextArea.class);
+  private RSyntaxTextArea selectedArea() {
+    var tabs = find(view.editorPanel(), JTabbedPane.class);
+    return find((Container) tabs.getSelectedComponent(), RSyntaxTextArea.class);
   }
 
   private static Component named(Container root, String name) {

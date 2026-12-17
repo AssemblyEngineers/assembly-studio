@@ -1,6 +1,7 @@
 package org.assemblyengine.studio;
 
 import java.net.URISyntaxException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -35,7 +36,7 @@ public final class StudioMain {
     Launch launch;
     try {
       launch = parse(args);
-    } catch (java.nio.file.InvalidPathException failure) {
+    } catch (InvalidPathException failure) {
       System.err.println("Invalid site folder: " + failure.getInput() + ".");
       System.exit(2);
       return;

@@ -7,7 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import javax.imageio.ImageIO;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -84,9 +90,8 @@ class PreviewNoticePriorityTest {
 
   @Test
   void theNoPlaceReasonFitsInEveryThemeAtNormalAndNarrowWidths() throws Exception {
-    var output =
-        java.nio.file.Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
-    java.nio.file.Files.createDirectories(output);
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
     for (var theme : Theme.values()) {
       onEdt(() -> StudioTheme.install(theme));
       for (int width : new int[] {900, 320}) {
@@ -98,19 +103,17 @@ class PreviewNoticePriorityTest {
             layoutAll(pane);
             var text = find(pane, "previewNoPlace");
             assertTrue(text.getHeight() > 0 && text.getWidth() <= width, "fits");
-            var image =
-                new java.awt.image.BufferedImage(
-                    width, 520, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var image = new BufferedImage(width, 520, BufferedImage.TYPE_INT_RGB);
             var g = image.createGraphics();
             pane.printAll(g);
             g.dispose();
             try {
-              javax.imageio.ImageIO.write(
+              ImageIO.write(
                   image,
                   "png",
                   output.resolve("preview-no-place-" + theme.id() + "-" + width + ".png").toFile());
-            } catch (java.io.IOException e) {
-              throw new java.io.UncheckedIOException(e);
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
             }
           });
         } finally {

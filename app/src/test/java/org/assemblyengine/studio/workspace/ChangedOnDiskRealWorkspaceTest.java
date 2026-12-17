@@ -18,6 +18,8 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -90,8 +92,8 @@ class ChangedOnDiskRealWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         try {
           Files.writeString(grade, original + EXTERNAL);
-        } catch (java.io.IOException failure) {
-          throw new java.io.UncheckedIOException(failure);
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
         }
         drag.release();
       });
@@ -167,8 +169,8 @@ class ChangedOnDiskRealWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         try {
           Files.writeString(grade, original + EXTERNAL);
-        } catch (java.io.IOException failure) {
-          throw new java.io.UncheckedIOException(failure);
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
         }
         view.editorPanel().applyWorkspaceEdit(commentEdit(view), outcome::complete);
       });
@@ -499,8 +501,8 @@ class ChangedOnDiskRealWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         try {
           Files.writeString(grade, outside);
-        } catch (java.io.IOException failure) {
-          throw new java.io.UncheckedIOException(failure);
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
         }
         first[0] = undoFromMenuNow(view, focus);
       });

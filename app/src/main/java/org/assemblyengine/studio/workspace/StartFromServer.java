@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -200,7 +201,7 @@ public final class StartFromServer extends DialogScaffold {
     journey.engine = engine;
     try {
       journey.preferences.setEnginePath(engine.executable());
-    } catch (java.io.IOException unsaved) {
+    } catch (IOException unsaved) {
       // The engine is used for this fetch; it is just not remembered.
     }
     refreshEngine();

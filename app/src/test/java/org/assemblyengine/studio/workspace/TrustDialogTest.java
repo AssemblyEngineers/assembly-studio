@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.imageio.ImageIO;
@@ -54,8 +56,8 @@ class TrustDialogTest {
         graphics.dispose();
         try {
           ImageIO.write(image, "png", output.resolve("trust-site-" + theme.id() + ".png").toFile());
-        } catch (java.io.IOException failure) {
-          throw new java.io.UncheckedIOException(failure);
+        } catch (IOException failure) {
+          throw new UncheckedIOException(failure);
         }
       });
     }

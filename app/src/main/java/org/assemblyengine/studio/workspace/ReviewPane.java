@@ -11,15 +11,20 @@ import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeSet;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
 import javax.swing.ButtonGroup;
@@ -47,6 +52,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review;
@@ -214,7 +220,7 @@ final class ReviewPane extends ToolWindow {
   private final JTextArea comment = new JTextArea(COMMENT_ROWS, 20);
   // Wraps: a long file name is read whole, not cut short with the rest on hover.
   private final Prose about = Prose.small("", "text-secondary");
-  private final Map<String, JButton> buttons = new java.util.LinkedHashMap<>();
+  private final Map<String, JButton> buttons = new LinkedHashMap<>();
   private Review review;
   private final ReviewFileComparison fileComparison = new ReviewFileComparison();
   private boolean checkpointSourceRequested;
@@ -382,7 +388,7 @@ final class ReviewPane extends ToolWindow {
             ProposalController.CANCEL_ACCEPT,
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 context.run(ProposalController.CANCEL_ACCEPT);
               }
             });
@@ -508,14 +514,14 @@ final class ReviewPane extends ToolWindow {
     });
     fileList
         .getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "activateFile");
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activateFile");
     fileList
         .getActionMap()
         .put(
             "activateFile",
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 activateFile();
               }
             });
@@ -567,14 +573,14 @@ final class ReviewPane extends ToolWindow {
     StudioTheme.bg(findingList, "surface-panel");
     findingList
         .getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "activateFinding");
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activateFinding");
     findingList
         .getActionMap()
         .put(
             "activateFinding",
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 activateFinding(findingList.getSelectedValue());
               }
             });
@@ -1268,7 +1274,7 @@ final class ReviewPane extends ToolWindow {
   static String withReferences(String message, Review review) {
     var inputs = review.compared().referencedData();
     if (inputs.isEmpty()) return message;
-    String paths = String.join(", ", new java.util.TreeSet<>(inputs.keySet()));
+    String paths = String.join(", ", new TreeSet<>(inputs.keySet()));
     String note =
         "This design now uses "
             + paths
@@ -1330,8 +1336,7 @@ final class ReviewPane extends ToolWindow {
     // A pending solve is listed but is not a finding, so the tab does not count it.
     long counted =
         findings.stream()
-            .filter(finding ->
-                !org.assemblyengine.studio.findings.Findings.NEEDS_SOLVE.equals(finding.severity()))
+            .filter(finding -> !Findings.NEEDS_SOLVE.equals(finding.severity()))
             .count();
     tabs.setTitleAt(2, counted == 0 ? "Findings" : "Findings " + counted);
   }
@@ -1412,8 +1417,7 @@ final class ReviewPane extends ToolWindow {
   }
 
   /// Selects the row of cells, as a click in the 3D view does, without telling the host.
-  void selectCellsQuietly(
-      String element, org.assemblyengine.studio.review.DesignChanges.CellChange cells) {
+  void selectCellsQuietly(String element, DesignChanges.CellChange cells) {
     quiet = true;
     try {
       changes.select(element, cells);
@@ -1628,7 +1632,7 @@ final class ReviewPane extends ToolWindow {
       implements ListCellRenderer<Finding> {
     private final JLabel facts = Ui.small("", "text-secondary");
     private final JLabel message = Ui.label("", "text-primary");
-    private final Map<String, Icon> icons = new java.util.HashMap<>();
+    private final Map<String, Icon> icons = new HashMap<>();
     private boolean selected;
     private boolean focused;
 

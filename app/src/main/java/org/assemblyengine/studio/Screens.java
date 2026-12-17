@@ -2,21 +2,31 @@ package org.assemblyengine.studio;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Desktop;
 import java.awt.Dimension;
+import java.awt.Frame;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -35,6 +45,7 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
@@ -76,15 +87,14 @@ public final class Screens {
   private final ExampleSite example;
   private final StudioPreferences preferences;
   private final QuitCoordinator quit;
-  private final org.assemblyengine.studio.cli.SiteCommandOwnership ownership =
-      new org.assemblyengine.studio.cli.SiteCommandOwnership();
+  private final SiteCommandOwnership ownership = new SiteCommandOwnership();
   private final MutationRuns mutationRuns;
   private final LocalCommandRuns localCommandRuns = new LocalCommandRuns(ownership);
   private final SessionOperations operations = new SessionOperations();
   private final Runnable exit;
   private final Runnable hardExit;
-  private final java.util.Set<SiteOpening> opening = new java.util.LinkedHashSet<>();
-  private final java.util.Map<WorkspaceFrame, OpenSite> openSites = new java.util.LinkedHashMap<>();
+  private final Set<SiteOpening> opening = new LinkedHashSet<>();
+  private final Map<WorkspaceFrame, OpenSite> openSites = new LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
   private boolean starting;
   private StartupActivation startupActivation;
@@ -159,7 +169,7 @@ public final class Screens {
     this.reopenAfterQuit = reopenAfterQuit;
     welcomeReturn =
         new WelcomeReturn(
-            () -> java.util.Arrays.stream(Window.getWindows()).anyMatch(Window::isShowing),
+            () -> Arrays.stream(Window.getWindows()).anyMatch(Window::isShowing),
             () -> starting,
             reopenAfterQuit,
             this::showWelcome);
@@ -182,9 +192,7 @@ public final class Screens {
     starting = true;
     startupActivation =
         new StartupActivation(
-            () ->
-                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow()
-                    != null,
+            () -> KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow() != null,
             () ->
                 !reopenAfterQuit.quitting()
                     && openSites.keySet().stream().anyMatch(Window::isShowing),
@@ -201,9 +209,9 @@ public final class Screens {
   }
 
   private static void requestForeground() {
-    if (!java.awt.Desktop.isDesktopSupported()) return;
-    var desktop = java.awt.Desktop.getDesktop();
-    if (desktop.isSupported(java.awt.Desktop.Action.APP_REQUEST_FOREGROUND))
+    if (!Desktop.isDesktopSupported()) return;
+    var desktop = Desktop.getDesktop();
+    if (desktop.isSupported(Desktop.Action.APP_REQUEST_FOREGROUND))
       desktop.requestForeground(false);
   }
 
@@ -254,8 +262,8 @@ public final class Screens {
         .thenCompose(ignored -> {
           var sites = preferences.startupSites();
           return CompletableFuture.supplyAsync(
-                  () -> sites.stream().anyMatch(site -> java.nio.file.Files.notExists(site.path())))
-              .completeOnTimeout(true, 2, java.util.concurrent.TimeUnit.SECONDS)
+                  () -> sites.stream().anyMatch(site -> Files.notExists(site.path())))
+              .completeOnTimeout(true, 2, TimeUnit.SECONDS)
               .exceptionally(failure -> true)
               .thenApply(missing -> missing ? List.<RecentSite>of() : sites);
         })
@@ -280,8 +288,7 @@ public final class Screens {
 
   private static void raise(JFrame frame) {
     int state = frame.getExtendedState();
-    if ((state & java.awt.Frame.ICONIFIED) != 0)
-      frame.setExtendedState(state & ~java.awt.Frame.ICONIFIED);
+    if ((state & Frame.ICONIFIED) != 0) frame.setExtendedState(state & ~Frame.ICONIFIED);
     frame.toFront();
     frame.requestFocus();
   }
@@ -320,7 +327,7 @@ public final class Screens {
     var sitesAtQuit =
         openSites.entrySet().stream()
             .filter(entry -> entry.getKey().isDisplayable())
-            .map(java.util.Map.Entry::getValue)
+            .map(Map.Entry::getValue)
             .filter(site -> !site.example())
             .map(OpenSite::recent)
             .distinct()
@@ -361,7 +368,7 @@ public final class Screens {
 
   private void showCommandQuitProblem() {
     var owner =
-        java.util.Arrays.stream(java.awt.Window.getWindows())
+        Arrays.stream(Window.getWindows())
             .filter(WorkspaceFrame.class::isInstance)
             .map(WorkspaceFrame.class::cast)
             .filter(frame ->
@@ -433,7 +440,7 @@ public final class Screens {
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       StudioDiagnostics.record("quit event queue drain interrupted");
-    } catch (java.lang.reflect.InvocationTargetException failure) {
+    } catch (InvocationTargetException failure) {
       StudioDiagnostics.record("quit event queue drain failed: " + failure);
     }
     // The regular diagnostics writer is asynchronous and may not run before JVM shutdown.
@@ -847,7 +854,7 @@ public final class Screens {
 
   @FunctionalInterface
   private interface PreferenceWrite {
-    void run() throws java.io.IOException;
+    void run() throws IOException;
   }
 
   private void persist(JFrame owner, PreferenceWrite write, BooleanSupplier current) {
@@ -855,7 +862,7 @@ public final class Screens {
     preferenceWrites.execute(() -> {
       try {
         write.run();
-      } catch (java.io.IOException failure) {
+      } catch (IOException failure) {
         SwingUtilities.invokeLater(() -> {
           if (reopenAfterQuit.quitting() || !current.getAsBoolean()) return;
           var cause = failure.getCause();
@@ -937,7 +944,7 @@ public final class Screens {
     }
 
     @Override
-    public java.awt.Window actionWindow() {
+    public Window actionWindow() {
       return frame;
     }
 
@@ -974,7 +981,7 @@ public final class Screens {
         case "app.reopen-sites" -> {
           try {
             preferences.setReopenSitesAtStartup(!preferences.reopenSitesAtStartup());
-          } catch (java.io.IOException failure) {
+          } catch (IOException failure) {
             status("Studio couldn’t save your startup setting.");
           }
         }
@@ -1110,7 +1117,7 @@ public final class Screens {
     private void removeMissingSites(List<Path> gone) {
       try {
         preferences.forgetRecentSites(gone);
-      } catch (java.io.IOException failure) {
+      } catch (IOException failure) {
         status("Studio couldn’t save the list of sites.");
       }
     }

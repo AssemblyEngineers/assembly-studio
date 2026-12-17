@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -199,7 +200,7 @@ public final class PlanInspection {
       ids.sort(String::compareTo);
       return new Discovery(
           DiscoveryStatus.AVAILABLE, "Candidate plan IDs; order does not imply recency", ids);
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return discovery(DiscoveryStatus.UNREADABLE, "Cannot enumerate plans: " + e);
     }
   }
@@ -266,7 +267,7 @@ public final class PlanInspection {
       return result(Status.REFUSED, e.getMessage());
     } catch (CharacterCodingException e) {
       return result(Status.MALFORMED, "Plan JSON is not UTF-8");
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return result(Status.UNREADABLE, READ_FAILURE + e);
     }
   }
@@ -298,7 +299,7 @@ public final class PlanInspection {
       return result(Status.REFUSED, e.getMessage());
     } catch (CharacterCodingException e) {
       return result(Status.MALFORMED, "Plan JSON is not UTF-8");
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return result(Status.UNREADABLE, READ_FAILURE + e);
     }
   }

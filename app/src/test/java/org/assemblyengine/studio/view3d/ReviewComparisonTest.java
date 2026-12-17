@@ -31,6 +31,7 @@ import javax.swing.JLabel;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
@@ -645,9 +646,9 @@ class ReviewComparisonTest {
     });
   }
 
-  private static java.awt.Component named(java.awt.Component root, String name) {
+  private static Component named(Component root, String name) {
     if (name.equals(root.getName())) return root;
-    if (root instanceof java.awt.Container container)
+    if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var found = named(child, name);
         if (found != null) return found;
@@ -736,8 +737,8 @@ class ReviewComparisonTest {
           new ReviewComparison(
               WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
       try {
-        var beforeKey = (javax.swing.JLabel) named(comparison, "reviewKeyBefore");
-        var afterKey = (javax.swing.JLabel) named(comparison, "reviewKeyAfter");
+        var beforeKey = (JLabel) named(comparison, "reviewKeyBefore");
+        var afterKey = (JLabel) named(comparison, "reviewKeyAfter");
         assertFalse(beforeKey.isVisible() || afterKey.isVisible(), "no key without marks");
         comparison.showReview(
             review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
@@ -746,15 +747,11 @@ class ReviewComparisonTest {
         assertEquals("After", afterKey.getText());
         var icon = beforeKey.getIcon();
         var dashed =
-            new java.awt.image.BufferedImage(
-                icon.getIconWidth() * 2,
-                icon.getIconHeight(),
-                java.awt.image.BufferedImage.TYPE_INT_RGB);
+            new BufferedImage(
+                icon.getIconWidth() * 2, icon.getIconHeight(), BufferedImage.TYPE_INT_RGB);
         var solid =
-            new java.awt.image.BufferedImage(
-                icon.getIconWidth() * 2,
-                icon.getIconHeight(),
-                java.awt.image.BufferedImage.TYPE_INT_RGB);
+            new BufferedImage(
+                icon.getIconWidth() * 2, icon.getIconHeight(), BufferedImage.TYPE_INT_RGB);
         var g = dashed.createGraphics();
         beforeKey.getIcon().paintIcon(beforeKey, g, 0, 0);
         g.dispose();
@@ -812,18 +809,18 @@ class ReviewComparisonTest {
     });
   }
 
-  private static int lit(java.awt.image.BufferedImage image) {
+  private static int lit(BufferedImage image) {
     int count = 0;
     for (int y = 0; y < image.getHeight(); y++)
       for (int x = 0; x < image.getWidth(); x++) if ((image.getRGB(x, y) & 0xffffff) != 0) count++;
     return count;
   }
 
-  private static java.awt.Color brightest(java.awt.image.BufferedImage image) {
-    java.awt.Color best = java.awt.Color.BLACK;
+  private static Color brightest(BufferedImage image) {
+    Color best = Color.BLACK;
     for (int y = 0; y < image.getHeight(); y++)
       for (int x = 0; x < image.getWidth(); x++) {
-        var c = new java.awt.Color(image.getRGB(x, y));
+        var c = new Color(image.getRGB(x, y));
         if (c.getRed() + c.getGreen() + c.getBlue()
             > best.getRed() + best.getGreen() + best.getBlue()) best = c;
       }
@@ -863,10 +860,7 @@ class ReviewComparisonTest {
         comparison.showReview(
             review("", Optional.empty(), Optional.of(after))
                 .withUnread(Optional.of(why), Optional.empty())
-                .withBeforeReadAgain(
-                    empty,
-                    Optional.of(
-                        org.assemblyengine.studio.review.DesignChanges.compare(empty, after))),
+                .withBeforeReadAgain(empty, Optional.of(DesignChanges.compare(empty, after))),
             List.of(),
             moved(),
             null,
@@ -1043,12 +1037,12 @@ class ReviewComparisonTest {
         var after = named(comparison, "reviewAfterCanvas");
         var before = named(comparison, "reviewBeforeCanvas");
         var start = comparison.camera();
-        drag(after, java.awt.event.InputEvent.BUTTON3_DOWN_MASK, 100, 0);
+        drag(after, InputEvent.BUTTON3_DOWN_MASK, 100, 0);
         var orbited = comparison.camera();
         assertNotEquals(start.yaw(), orbited.yaw(), "a secondary drag on After orbits");
         assertEquals(start.distance(), orbited.distance(), 1e-9);
 
-        drag(before, java.awt.event.InputEvent.BUTTON1_DOWN_MASK, 40, 0);
+        drag(before, InputEvent.BUTTON1_DOWN_MASK, 40, 0);
         var panned = comparison.camera();
         assertNotEquals(orbited.x(), panned.x(), "a drag on Before pans the same camera");
         assertEquals(orbited.yaw(), panned.yaw(), 1e-9);
@@ -1059,28 +1053,23 @@ class ReviewComparisonTest {
     });
   }
 
-  private static void layout(java.awt.Container root) {
+  private static void layout(Container root) {
     root.doLayout();
-    for (var child : root.getComponents())
-      if (child instanceof java.awt.Container nested) layout(nested);
+    for (var child : root.getComponents()) if (child instanceof Container nested) layout(nested);
   }
 
-  private static void drag(java.awt.Component side, int button, int dx, int dy) {
+  private static void drag(Component side, int button, int dx, int dy) {
     int x = 100, y = 100;
-    int id = java.awt.event.MouseEvent.MOUSE_PRESSED;
-    int which =
-        button == java.awt.event.InputEvent.BUTTON3_DOWN_MASK
-            ? java.awt.event.MouseEvent.BUTTON3
-            : java.awt.event.MouseEvent.BUTTON1;
+    int id = MouseEvent.MOUSE_PRESSED;
+    int which = button == InputEvent.BUTTON3_DOWN_MASK ? MouseEvent.BUTTON3 : MouseEvent.BUTTON1;
     for (var listener : side.getMouseListeners())
-      listener.mousePressed(
-          new java.awt.event.MouseEvent(side, id, 0, button, x, y, 1, false, which));
+      listener.mousePressed(new MouseEvent(side, id, 0, button, x, y, 1, false, which));
     for (int step = 1; step <= 5; step++)
       for (var listener : side.getMouseMotionListeners())
         listener.mouseDragged(
-            new java.awt.event.MouseEvent(
+            new MouseEvent(
                 side,
-                java.awt.event.MouseEvent.MOUSE_DRAGGED,
+                MouseEvent.MOUSE_DRAGGED,
                 0,
                 button,
                 x + dx * step / 5,
@@ -1090,22 +1079,13 @@ class ReviewComparisonTest {
                 which));
     for (var listener : side.getMouseListeners())
       listener.mouseReleased(
-          new java.awt.event.MouseEvent(
-              side,
-              java.awt.event.MouseEvent.MOUSE_RELEASED,
-              0,
-              0,
-              x + dx,
-              y + dy,
-              1,
-              false,
-              which));
+          new MouseEvent(side, MouseEvent.MOUSE_RELEASED, 0, 0, x + dx, y + dy, 1, false, which));
   }
 
-  private static java.awt.Component named(java.awt.Container root, String name) {
+  private static Component named(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;
-      if (child instanceof java.awt.Container nested) {
+      if (child instanceof Container nested) {
         var found = named(nested, name);
         if (found != null) return found;
       }

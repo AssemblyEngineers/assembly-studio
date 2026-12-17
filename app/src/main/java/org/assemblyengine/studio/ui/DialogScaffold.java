@@ -2,10 +2,12 @@ package org.assemblyengine.studio.ui;
 
 import com.formdev.flatlaf.util.ColorFunctions;
 import com.formdev.flatlaf.util.SystemInfo;
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
 import java.awt.Dimension;
+import java.awt.FocusTraversalPolicy;
 import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyEventDispatcher;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
 import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -36,6 +39,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Tokens;
 
 /// The one shape of a Studio dialog.
 ///
@@ -668,7 +672,7 @@ public class DialogScaffold extends StudioPanel {
         });
   }
 
-  Component initialControl(Container root, java.awt.FocusTraversalPolicy policy) {
+  Component initialControl(Container root, FocusTraversalPolicy policy) {
     if (isFocusCandidate(initialFocus)) return initialFocus;
     var button = defaultButton();
     // Focus starts on the button Return presses, so Space and Return agree; Cancel when none.
@@ -692,13 +696,12 @@ public class DialogScaffold extends StudioPanel {
   }
 
   private static void applyDialogOutline(JDialog window) {
-    var elevation =
-        org.assemblyengine.studio.theme.Tokens.get().shadow("shadow-dialog", StudioTheme.current());
+    var elevation = Tokens.get().shadow("shadow-dialog", StudioTheme.current());
     window
         .getRootPane()
         .setBorder(
             elevation.blur() == 0
-                ? javax.swing.BorderFactory.createLineBorder(elevation.color(), elevation.spread())
+                ? BorderFactory.createLineBorder(elevation.color(), elevation.spread())
                 : null);
   }
 
@@ -970,7 +973,7 @@ public class DialogScaffold extends StudioPanel {
         track.add(body);
       } else {
         int pad = Focus.width();
-        var holder = new StudioPanel(new java.awt.BorderLayout());
+        var holder = new StudioPanel(new BorderLayout());
         holder.setOpaque(false);
         holder.setBorder(Ui.pad(pad, pad, pad, pad));
         holder.add(body);
@@ -993,7 +996,7 @@ public class DialogScaffold extends StudioPanel {
   /// The view of a body host: as wide as the viewport, as tall as its content.
   private static final class Track extends StudioPanel implements Scrollable {
     Track() {
-      super(new java.awt.BorderLayout());
+      super(new BorderLayout());
       setOpaque(false);
     }
 

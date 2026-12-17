@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -223,7 +224,7 @@ final class ControlledServe extends Process {
   public int waitFor() throws InterruptedException {
     try {
       return exited.get();
-    } catch (java.util.concurrent.ExecutionException unreachable) {
+    } catch (ExecutionException unreachable) {
       throw new IllegalStateException(unreachable);
     }
   }

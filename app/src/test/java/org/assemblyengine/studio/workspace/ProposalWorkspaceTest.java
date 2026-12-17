@@ -11,7 +11,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Toolkit;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
@@ -22,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,21 +35,26 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -53,6 +62,7 @@ import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.review.DesignChanges.CellChange;
@@ -156,7 +166,7 @@ class ProposalWorkspaceTest {
     }
   }
 
-  private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+  private <T> T ui(Supplier<T> read) throws Exception {
     var out = new AtomicReference<T>();
     SwingUtilities.invokeAndWait(() -> out.set(read.get()));
     return out.get();
@@ -207,10 +217,10 @@ class ProposalWorkspaceTest {
     });
   }
 
-  private static void collect(java.awt.Component root, StringBuilder text) {
+  private static void collect(Component root, StringBuilder text) {
     if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
       text.append(label.getText()).append(" | ");
-    if (root instanceof java.awt.Container container)
+    if (root instanceof Container container)
       for (var child : container.getComponents()) collect(child, text);
   }
 
@@ -1132,7 +1142,7 @@ class ProposalWorkspaceTest {
       assertNull(editorDiff());
       assertFalse(editor.canSearch());
       BlockedButtons.assertInert(editorButton("openComparisonSource"));
-      var note = (javax.swing.JTextArea) ExtensionUiFixture.named(editor, "reviewNoDiff");
+      var note = (JTextArea) ExtensionUiFixture.named(editor, "reviewNoDiff");
       assertNotNull(note);
       assertTrue(note.getText().startsWith(store + "/state.bin changed."));
       assertNull(ExtensionUiFixture.named(view.proposals().pane(), "reviewNoDiff"));
@@ -1298,7 +1308,7 @@ class ProposalWorkspaceTest {
       pane.fileList()
           .getActionMap()
           .get("activateFile")
-          .actionPerformed(new java.awt.event.ActionEvent(pane.fileList(), 0, "activateFile"));
+          .actionPerformed(new ActionEvent(pane.fileList(), 0, "activateFile"));
     });
 
     until(() -> ui(() -> view.caretPlace()).startsWith("gate.ae:"));
@@ -1546,7 +1556,7 @@ class ProposalWorkspaceTest {
 
   private static <T> T duringConfirmation(CompletableFuture<T> result) {
     // A modal dialog continues dispatching events while it waits for the builder's answer.
-    var loop = java.awt.Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+    var loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
     result
         .orTimeout(10, TimeUnit.SECONDS)
         .whenComplete((ready, problem) -> SwingUtilities.invokeLater(loop::exit));
@@ -1571,7 +1581,7 @@ class ProposalWorkspaceTest {
         pane.fileList()
             .getActionMap()
             .get("activateFile")
-            .actionPerformed(new java.awt.event.ActionEvent(pane.fileList(), 0, "activateFile"));
+            .actionPerformed(new ActionEvent(pane.fileList(), 0, "activateFile"));
       });
       until(() -> ui(() -> view.caretPlace()).startsWith(path));
     }
@@ -1779,7 +1789,7 @@ class ProposalWorkspaceTest {
             try {
               write("gate.ae", external);
             } catch (IOException failure) {
-              throw new java.io.UncheckedIOException(failure);
+              throw new UncheckedIOException(failure);
             }
           }));
     var release = new CompletableFuture<Void>();
@@ -1806,9 +1816,7 @@ class ProposalWorkspaceTest {
       assertEquals(external, ui(() -> editor.current().buffer.diskChange()));
       var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
       SwingUtilities.invokeAndWait(() -> editor.saveCurrent(saved::complete));
-      assertEquals(
-          org.assemblyengine.studio.documents.StudioDocument.SaveResult.CONFLICT,
-          saved.get(5, TimeUnit.SECONDS).result());
+      assertEquals(StudioDocument.SaveResult.CONFLICT, saved.get(5, TimeUnit.SECONDS).result());
       assertEquals(external, read("gate.ae"));
     }
     SwingUtilities.invokeAndWait(editor::undoCurrent);
@@ -1821,14 +1829,7 @@ class ProposalWorkspaceTest {
     var editor = openForDecision("gate.ae");
     String proposed = GATE + "# agent result\n";
     String external = GATE + "# outside change\n";
-    var diff =
-        new org.assemblyengine.studio.proposal.Review.FileDiff(
-            "gate.ae",
-            org.assemblyengine.studio.checkpoint.FileChange.Kind.CHANGED,
-            false,
-            true,
-            GATE,
-            proposed);
+    var diff = new Review.FileDiff("gate.ae", FileChange.Kind.CHANGED, false, true, GATE, proposed);
     write("gate.ae", external);
     var done = new CompletableFuture<Void>();
     SwingUtilities.invokeAndWait(
@@ -3405,17 +3406,17 @@ class ProposalWorkspaceTest {
   @Test
   void theReviewPaneIsOneOfTheWindowsPanesAndItsActionOpensIt() throws Exception {
     ui(() -> {
-      var bar = org.assemblyengine.studio.actions.MenuBars.build(view);
+      var bar = MenuBars.build(view);
       var viewMenu =
-          java.util.stream.IntStream.range(0, bar.getMenuCount())
+          IntStream.range(0, bar.getMenuCount())
               .mapToObj(bar::getMenu)
               .filter(menu -> menu.getText().equals("View"))
               .findFirst()
               .orElseThrow();
       var items =
-          java.util.Arrays.stream(viewMenu.getMenuComponents())
-              .filter(javax.swing.JMenuItem.class::isInstance)
-              .map(javax.swing.JMenuItem.class::cast)
+          Arrays.stream(viewMenu.getMenuComponents())
+              .filter(JMenuItem.class::isInstance)
+              .map(JMenuItem.class::cast)
               .toList();
       for (var id : view.viewPaneActions()) {
         assertTrue(

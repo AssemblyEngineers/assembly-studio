@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletionException;
 import java.util.function.UnaryOperator;
@@ -90,7 +91,7 @@ public final class SiteMemory {
         saved,
         new SiteState.Tabs(
             tabs.open().stream()
-                .filter(tab -> java.nio.file.Files.isRegularFile(site.resolve(tab.file())))
+                .filter(tab -> Files.isRegularFile(site.resolve(tab.file())))
                 .toList(),
             tabs.active()));
   }
@@ -167,7 +168,8 @@ public final class SiteMemory {
     return current;
   }
 
-  /// Queue a snapshot before another window can open the site, without closing the wizard.
+  /// Reads the window's state now and queues it for writing at once, unless it is what was queued
+  /// last. Does nothing before [#begin] or after [#close].
   void save() {
     if (!saving()) return;
     read();
@@ -178,7 +180,14 @@ public final class SiteMemory {
     try {
       current = capture.apply(current);
     } catch (RuntimeException unreadable) {
-      // A window that cannot say what it shows leaves the state as it was.
+      // A window that cannot say what it shows leaves the state as it was. The message can name
+      // the site's files, so only where the failure happened is recorded.
+      System.getLogger(SiteMemory.class.getName())
+          .log(
+              System.Logger.Level.WARNING,
+              "Studio couldn’t read this window’s view settings: {0} at {1}",
+              unreadable.getClass().getName(),
+              unreadable.getStackTrace().length == 0 ? "unknown" : unreadable.getStackTrace()[0]);
     }
   }
 

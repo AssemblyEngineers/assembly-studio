@@ -1,11 +1,17 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.junit.jupiter.api.Test;
@@ -30,7 +36,7 @@ class SolveOwnerLookupTest {
             return answer;
           },
           read -> read.equals(snapshot),
-          (looking, names) -> said.add("marks " + looking + " " + names),
+          (withoutOwnSolve, names) -> said.add("marks " + withoutOwnSolve + " " + names),
           () -> said.add("changed"),
           () -> said.add("found"));
 
@@ -79,6 +85,47 @@ class SolveOwnerLookupTest {
     edt(() -> lookup.follow(null));
     assertEquals(List.of("marks false []", "changed"), said);
     assertEquals(List.of(), asked);
+  }
+
+  /// A failed lookup leaves the selection without solvers, as before, and is recorded without the
+  /// element's name or the failure's words, which can be design text.
+  @Test
+  void aFailedLookupIsLoggedWithoutDesignText() throws Exception {
+    var logged = new ArrayList<String>();
+    var handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            logged.add(
+                record.getLevel()
+                    + " "
+                    + record.getMessage()
+                    + " "
+                    + Arrays.toString(record.getParameters())
+                    + " "
+                    + record.getThrown());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    var logger = Logger.getLogger(SolveOwnerLookup.class.getName());
+    logger.addHandler(handler);
+    try {
+      edt(() -> lookup.follow(FIRST));
+      asked.getFirst().completeExceptionally(new IllegalStateException("pier = {"));
+      edt(() -> {});
+      edt(() -> assertEquals(List.of(), lookup.owners()));
+      assertEquals(1, logged.size(), logged.toString());
+      assertTrue(logged.getFirst().startsWith("WARNING"), logged.getFirst());
+      assertTrue(logged.getFirst().contains("IllegalStateException"), logged.getFirst());
+      assertFalse(logged.getFirst().contains("pier"), logged.getFirst());
+    } finally {
+      logger.removeHandler(handler);
+    }
   }
 
   private static void edt(Runnable step) throws Exception {

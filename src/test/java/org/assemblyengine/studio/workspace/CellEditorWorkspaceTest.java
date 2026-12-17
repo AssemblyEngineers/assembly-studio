@@ -21,6 +21,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
@@ -32,12 +33,14 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JTextField;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.undo.UndoManager;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -833,7 +836,7 @@ class CellEditorWorkspaceTest {
     assertNotNull(heading, title);
     int top = SwingUtilities.convertRectangle(heading.getParent(), heading.getBounds(), root).y;
     int above = Integer.MIN_VALUE;
-    for (var text : texts(root, new java.util.ArrayList<>())) {
+    for (var text : texts(root, new ArrayList<>())) {
       if (text == heading) continue;
       var bounds = SwingUtilities.convertRectangle(text.getParent(), text.getBounds(), root);
       if (bounds.y + bounds.height <= top) above = Math.max(above, bounds.y + bounds.height);
@@ -842,16 +845,15 @@ class CellEditorWorkspaceTest {
   }
 
   private static JComponent findText(Component component, String text) {
-    for (var candidate : texts(component, new java.util.ArrayList<>()))
-      if (candidate instanceof javax.swing.JLabel label && text.equals(label.getText()))
-        return candidate;
+    for (var candidate : texts(component, new ArrayList<>()))
+      if (candidate instanceof JLabel label && text.equals(label.getText())) return candidate;
     return null;
   }
 
   private static List<JComponent> texts(Component component, List<JComponent> found) {
     if (!component.isVisible() || component.getHeight() == 0) return found;
-    if (component instanceof javax.swing.JLabel
-        || component instanceof javax.swing.text.JTextComponent) found.add((JComponent) component);
+    if (component instanceof JLabel || component instanceof JTextComponent)
+      found.add((JComponent) component);
     else if (component instanceof Container parent)
       for (var child : parent.getComponents()) texts(child, found);
     return found;

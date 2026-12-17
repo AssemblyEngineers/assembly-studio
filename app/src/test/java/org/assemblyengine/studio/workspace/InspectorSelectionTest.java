@@ -7,19 +7,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import javax.swing.JTabbedPane;
+import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.schematic.Overlaps;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
@@ -169,7 +175,7 @@ class InspectorSelectionTest {
         view -> {
           var inspector = inspector(view);
           var tabs =
-              (javax.swing.JTabbedPane)
+              (JTabbedPane)
                   descendants(inspector)
                       .filter(component -> "inspectorTabs".equals(component.getName()))
                       .findFirst()
@@ -227,10 +233,7 @@ class InspectorSelectionTest {
                   .filter(text -> text.getText().contains("cells platform_deck"))
                   .findFirst()
                   .orElseThrow();
-          var tabs =
-              (javax.swing.JTabbedPane)
-                  javax.swing.SwingUtilities.getAncestorOfClass(
-                      javax.swing.JTabbedPane.class, area);
+          var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, area);
           var mark =
               descendants(tabs.getTabComponentAt(tabs.getSelectedIndex()))
                   .filter(c -> "unsavedDesignFile".equals(c.getName()))
@@ -264,10 +267,7 @@ class InspectorSelectionTest {
                   .filter(text -> text.getText().contains("cells platform_deck"))
                   .findFirst()
                   .orElseThrow();
-          var tabs =
-              (javax.swing.JTabbedPane)
-                  javax.swing.SwingUtilities.getAncestorOfClass(
-                      javax.swing.JTabbedPane.class, area);
+          var tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, area);
           var mark =
               descendants(tabs.getTabComponentAt(tabs.getSelectedIndex()))
                   .filter(c -> "unsavedDesignFile".equals(c.getName()))
@@ -276,8 +276,7 @@ class InspectorSelectionTest {
           var saved = area.getText();
           area.setCaretPosition(area.getText().indexOf("cells platform_deck"));
           for (var c : "x = \"a\" {".toCharArray()) {
-            area.dispatchEvent(
-                new java.awt.event.KeyEvent(area, java.awt.event.KeyEvent.KEY_TYPED, 0, 0, 0, c));
+            area.dispatchEvent(new KeyEvent(area, KeyEvent.KEY_TYPED, 0, 0, 0, c));
           }
           area.replaceSelection("\n");
           assertTrue(mark.isVisible());
@@ -290,7 +289,7 @@ class InspectorSelectionTest {
         });
   }
 
-  private static javax.swing.JTree siteTree(WorkspaceView view) {
+  private static JTree siteTree(WorkspaceView view) {
     return SiteTreeTest.tree(
         descendants(view)
             .filter(SiteTree.class::isInstance)
@@ -309,14 +308,14 @@ class InspectorSelectionTest {
           var snapshot = SchematicSnapshot.collect(site.demoLsp(), site.demoLsp().elements());
           // Two elements write the same cell, so the preview has a conflict to open.
           var overlap = new LanguageServer.Run(0, 0, 0, 1, "write", "stone");
-          var cells = new java.util.HashMap<>(snapshot.cells());
+          var cells = new HashMap<>(snapshot.cells());
           cells.put("old_shed", List.of(overlap));
           cells.put("east_approach", List.of(overlap));
           view.previewData()
               .useSite(
                   new SchematicSnapshot(
                       SchematicSnapshot.Status.COMPLETE, snapshot.elements(), cells),
-                  org.assemblyengine.studio.schematic.Overlaps.of(cells, List.of("old_shed")));
+                  Overlaps.of(cells, List.of("old_shed")));
           var caret = view.caretPlace();
           assertEquals("east_approach", inspector.shownElement());
 
@@ -335,10 +334,7 @@ class InspectorSelectionTest {
         site(),
         view -> {
           var preview =
-              descendants(view)
-                  .filter(org.assemblyengine.studio.view3d.View3dPane.class::isInstance)
-                  .findFirst()
-                  .orElseThrow();
+              descendants(view).filter(View3dPane.class::isInstance).findFirst().orElseThrow();
           assertTrue(descendants(preview).noneMatch(ElementInspector.class::isInstance));
         });
   }

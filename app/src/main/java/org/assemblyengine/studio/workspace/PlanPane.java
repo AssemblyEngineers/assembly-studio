@@ -6,6 +6,7 @@ import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,9 +25,11 @@ import javax.swing.JTabbedPane;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -113,9 +116,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final JButton again = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
   private final JPanel againRow = Ui.row(0, again);
   private final JButton staging =
-      Buttons.secondary(
-          org.assemblyengine.studio.actions.Actions.get(CommandFlow.STAGING).name(),
-          Buttons.Height.COMPACT);
+      Buttons.secondary(Actions.get(CommandFlow.STAGING).name(), Buttons.Height.COMPACT);
   private final JPanel stagingRow = Ui.row(0, staging);
   private String snapshotAction;
   private String stagingPlan;
@@ -345,7 +346,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   }
 
   static JPanel artifactFacts(JComponent... rows) {
-    var captions = new java.util.ArrayList<JLabel>(rows.length);
+    var captions = new ArrayList<JLabel>(rows.length);
     int width = 0;
     for (var row : rows) {
       if (row.getLayout() instanceof BorderLayout layout
@@ -519,7 +520,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private String contentNote(String id, PlanEvidence evidence) {
     var stopped = id == null ? null : partway.apply(id);
     if (stopped != null) return stopped;
-    return evidence.renamed() ? org.assemblyengine.studio.cli.PlanEvents.RENAMED : null;
+    return evidence.renamed() ? PlanEvents.RENAMED : null;
   }
 
   /// Whether the pane has a readable inspection for this ID.
@@ -721,7 +722,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       again.setText(
           snapshotAction.equals("plan.again")
               ? "Create plan…"
-              : org.assemblyengine.studio.actions.Actions.get(snapshotAction).name());
+              : Actions.get(snapshotAction).name());
       again.putClientProperty("studio.actionId", snapshotAction);
     }
     if (againRow.isVisible() != offerAgain) {

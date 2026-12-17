@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.event.KeyEvent;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +11,7 @@ import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
@@ -23,6 +25,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
@@ -308,7 +311,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     if (!missing) {
       try {
         Path.of(assets.getText());
-      } catch (java.nio.file.InvalidPathException badPath) {
+      } catch (InvalidPathException badPath) {
         invalid = true;
       }
     }
@@ -353,7 +356,7 @@ final class RenderAllPanel extends LocalCommandPanel {
             + "/renders/\n"
             + frozen.stream()
                 .map(run -> run.arguments().get(6) + "." + run.arguments().get(8) + ".png")
-                .collect(java.util.stream.Collectors.joining(", ")));
+                .collect(Collectors.joining(", ")));
   }
 
   @Override
@@ -401,13 +404,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     var form =
         FormLayout.form().full(new Banner(Banner.Kind.ERROR, "Render failed", "", null, null));
     boolean noCells = findings.size() == 1 && findings.getFirst().cause().equals("no_cells");
-    boolean stopped =
-        report != null
-            && report.observation() instanceof org.assemblyengine.studio.cli.CommandReport.Stopped;
+    boolean stopped = report != null && report.observation() instanceof CommandReport.Stopped;
     String recovery =
         stopped
-            ? org.assemblyengine.studio.cli.CommandReport.Stopped.FACT
-                + " Read its error output below before rendering again."
+            ? CommandReport.Stopped.FACT + " Read its error output below before rendering again."
             : noCells
                 ? "The plan has no cells to draw. Check its findings, then create a plan with cells before rendering again."
                 : findings.isEmpty()
@@ -420,7 +420,7 @@ final class RenderAllPanel extends LocalCommandPanel {
               ? findings.getFirst().message()
               : findings.stream()
                   .map(finding -> finding.code() + "\n" + finding.message())
-                  .collect(java.util.stream.Collectors.joining("\n\n"));
+                  .collect(Collectors.joining("\n\n"));
       form.full(
           failureOutput(
               "Engine output", findings.size() == 1 ? findings.getFirst().code() : "", messages));

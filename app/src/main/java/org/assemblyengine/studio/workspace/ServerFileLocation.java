@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.List;
 
 /// A site can be shared. The servers file holds keys and must stay outside it.
@@ -65,7 +66,7 @@ final class ServerFileLocation {
   /// it, so a file that is not made yet is still placed where it would be. A link whose target is
   /// not there is followed by what it says, since making the file would make it at the target.
   private static Path real(Path path, int followed) {
-    var rest = new java.util.ArrayDeque<Path>();
+    var rest = new ArrayDeque<Path>();
     for (Path at = path; at != null; at = at.getParent()) {
       Path real = null;
       try {

@@ -7,12 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.ContainerOrderFocusTraversalPolicy;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -20,6 +23,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -59,7 +63,7 @@ class DialogScaffoldTest {
         assertTrue(width == DialogScaffold.Width.COMPACT ? size.width == 480 : size.width == 640);
         Layouts.settle(scaffold);
         assertEquals(size.height, scaffold.getHeight(), "the height fits the content");
-        var bounds = new ArrayList<java.awt.Rectangle>();
+        var bounds = new ArrayList<Rectangle>();
         for (var button : buttons(scaffold)) {
           if (!button.isShowing() && !button.isVisible()) continue;
           var at = Layouts.in(scaffold, button);
@@ -110,7 +114,7 @@ class DialogScaffoldTest {
       var choice =
           Messages.choicePanel(
               "grade.ae changed on disk. Your edits are still open.",
-              java.util.List.of("Overwrite disk file", "Reload from disk"),
+              List.of("Overwrite disk file", "Reload from disk"),
               DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
               chosen::set);
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(choice.primaryButton()));
@@ -126,10 +130,7 @@ class DialogScaffoldTest {
       var saved = new AtomicInteger(-1);
       var unsaved =
           Messages.safeChoicePanel(
-              "Save changes to grade.ae?",
-              java.util.List.of("Discard changes"),
-              "Save",
-              saved::set);
+              "Save changes to grade.ae?", List.of("Discard changes"), "Save", saved::set);
       var save = unsaved.primaryButton();
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(save));
       assertSame(save, unsaved.defaultButton(), "Save is the default");
@@ -208,7 +209,7 @@ class DialogScaffoldTest {
       var escape =
           scaffold
               .getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-              .get(javax.swing.KeyStroke.getKeyStroke("ESCAPE"));
+              .get(KeyStroke.getKeyStroke("ESCAPE"));
       assertEquals(DialogScaffold.DISMISS, escape);
       scaffold.getActionMap().get(escape).actionPerformed(new ActionEvent(scaffold, 0, ""));
       scaffold.closeButton().doClick();
@@ -261,7 +262,7 @@ class DialogScaffoldTest {
       scaffold.body(FormLayout.form().field("Value", field));
       var next = scaffold.primary("Continue");
       next.setEnabled(false);
-      var root = new JPanel(new java.awt.BorderLayout());
+      var root = new JPanel(new BorderLayout());
       root.setFocusCycleRoot(true);
       root.add(scaffold);
       root.addNotify();
@@ -323,7 +324,7 @@ class DialogScaffoldTest {
       field.setText("65");
       prompt.primaryButton().doClick();
       assertTrue(prompt.dismissed());
-      assertEquals(java.util.List.of("65"), accepted);
+      assertEquals(List.of("65"), accepted);
     });
   }
 
@@ -375,7 +376,7 @@ class DialogScaffoldTest {
     throw new AssertionError("no body");
   }
 
-  static java.util.List<JButton> buttons(Container root) {
+  static List<JButton> buttons(Container root) {
     var found = new ArrayList<JButton>();
     for (Component child : root.getComponents()) {
       if (child instanceof JButton button) found.add(button);

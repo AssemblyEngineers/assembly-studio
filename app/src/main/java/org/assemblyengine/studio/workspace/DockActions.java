@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +13,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.ProblemDetails;
 
 /// The docking commands of one workspace window: focusing, cycling, moving, floating, closing,
 /// maximizing and saving the layout of its panes.
@@ -445,19 +449,15 @@ final class DockActions {
     panel.showModal(parent, title);
   }
 
-  static org.assemblyengine.studio.ui.DialogScaffold layoutProblem(
+  static DialogScaffold layoutProblem(
       String message, Throwable failure, String actionId, String actionLabel, Runnable recover) {
     var panel =
-        new org.assemblyengine.studio.ui.DialogScaffold(
-                org.assemblyengine.studio.ui.DialogScaffold.Width.COMPACT,
-                org.assemblyengine.studio.ui.DialogScaffold.Risk.ORDINARY)
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading(message);
     if (failure != null) {
-      var exact = new java.io.StringWriter();
-      failure.printStackTrace(new java.io.PrintWriter(exact));
-      panel.body(
-          org.assemblyengine.studio.ui.ProblemDetails.disclosure(
-              "layoutFailureDetails", exact.toString()));
+      var exact = new StringWriter();
+      failure.printStackTrace(new PrintWriter(exact));
+      panel.body(ProblemDetails.disclosure("layoutFailureDetails", exact.toString()));
     }
     var button = panel.primary(actionLabel);
     button.putClientProperty("studio.actionId", actionId);

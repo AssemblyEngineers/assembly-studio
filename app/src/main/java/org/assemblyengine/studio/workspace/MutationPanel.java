@@ -1,20 +1,33 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.BorderLayout;
+import java.awt.event.ActionListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -23,12 +36,16 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.cli.ApplyDryRun;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationEvents;
@@ -47,6 +64,7 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.workspace.MutationAdmission.Activity;
@@ -88,7 +106,7 @@ final class MutationPanel extends DialogScaffold {
   private final Path site;
   private final MutationRuns runs;
   private final Capture capture;
-  private final java.util.function.Consumer<JButton> focusReviewCancel;
+  private final Consumer<JButton> focusReviewCancel;
   private final WorkspaceEngine engines;
   private final Runnable unsubscribeEngine;
   private final Prose engineLine = Prose.small("", "text-secondary");
@@ -102,20 +120,18 @@ final class MutationPanel extends DialogScaffold {
   private LocalCommandRuns localRuns;
   private LocalCommandRuns.Entry rehearsal;
   private final Prose dryResult = Prose.small("", "text-secondary");
-  private final JPanel dryDetails = new StudioPanel(new java.awt.BorderLayout());
+  private final JPanel dryDetails = new StudioPanel(new BorderLayout());
   private final FrozenReviewFacts facts = new FrozenReviewFacts();
-  private final JPanel outcomeBanner = new StudioPanel(new java.awt.BorderLayout());
+  private final JPanel outcomeBanner = new StudioPanel(new BorderLayout());
   private final JButton output = Buttons.secondary("Show output");
   private final JButton fetchFirst = Buttons.secondary("Fetch world first…");
   private final JButton dry = Buttons.secondary("Apply dry run"),
       fetch = Buttons.secondary("Fetch world first…"),
       receiptButton = Buttons.secondary("Show receipt");
-  private final org.assemblyengine.studio.ui.Progress dryProgress =
-      org.assemblyengine.studio.ui.Progress.strip("Apply dry run");
-  private final org.assemblyengine.studio.ui.Progress progress =
-      org.assemblyengine.studio.ui.Progress.bar("Sending cells to the server");
+  private final Progress dryProgress = Progress.strip("Apply dry run");
+  private final Progress progress = Progress.bar("Sending cells to the server");
   private final JLabel stageProgress = new JLabel();
-  private final javax.swing.Timer progressTimer = new javax.swing.Timer(250, e -> updateStage());
+  private final Timer progressTimer = new Timer(250, e -> updateStage());
   private Consumer<String> openReceipt;
   private Function<CommandTarget, String> planConfirmation = plan -> "";
   private Function<CommandTarget, String> planNotice = plan -> "";
@@ -141,7 +157,7 @@ final class MutationPanel extends DialogScaffold {
       String recordDate,
       PriorApply priorApply) {}
 
-  private java.util.function.BiFunction<String, java.time.Instant, String> receiptDate =
+  private BiFunction<String, Instant, String> receiptDate =
       (receipt, modified) -> ArtifactDate.fileTime(modified);
   private final CommandBlock commandBlock = new CommandBlock("mutation");
   private final CommandBlock dryCommand = new CommandBlock("mutationDryRunCommand");
@@ -167,8 +183,7 @@ final class MutationPanel extends DialogScaffold {
       new MutationHistory(this::selectHistory, this::expandHistory, () -> refreshHistory(null));
   private final MutationRunCheck runCheck = new MutationRunCheck(this::displayingForVerification);
   private final ServerInputs serverInputs;
-  private final java.util.Set<MutationRuns.Run> observed =
-      java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+  private final Set<MutationRuns.Run> observed = Collections.newSetFromMap(new IdentityHashMap<>());
   private final JCheckBox acknowledge = new JCheckBox();
   private final JButton review = Buttons.primary("Review command"),
       edit = Buttons.secondary("Edit inputs"),
@@ -185,15 +200,15 @@ final class MutationPanel extends DialogScaffold {
   private boolean followingRun;
   private boolean closed;
   private long historyGeneration;
-  private SwingWorker<java.util.List<MutationRuns.Run>, Void> historyWorker;
+  private SwingWorker<List<MutationRuns.Run>, Void> historyWorker;
   private CommandDefaults defaults;
   private CommandDefaults waitingDefaults;
   // The fields the user has changed since the site's choices were last put in them. Choices that
   // had to wait are not put over these: what a person typed while a review was being prepared is
   // newer than what the site offered before they typed it.
-  private final java.util.Set<JTextField> edited = new java.util.HashSet<>();
+  private final Set<JTextField> edited = new HashSet<>();
   private boolean choosing;
-  private final java.util.List<JComponent> pickers = new java.util.ArrayList<>();
+  private final List<JComponent> pickers = new ArrayList<>();
 
   /// The current snapshot and block list, which describe an Apply review when it is shown.
   void siteUses(Supplier<CommandFlow.Inputs> uses) {
@@ -212,18 +227,17 @@ final class MutationPanel extends DialogScaffold {
         && facts.planFreshness(reviewedPlan(command).map(planNotice).orElse(""))) fit();
   }
 
-  private static java.time.Instant modified(Path file) {
+  private static Instant modified(Path file) {
     try {
-      return java.nio.file.Files.getLastModifiedTime(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-          .toInstant();
-    } catch (java.io.IOException unavailable) {
+      return Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
+    } catch (IOException unavailable) {
       return null;
     }
   }
 
   /// How the site names a receipt's date: when Studio saw it recorded, or its file date.
-  void receiptDate(java.util.function.BiFunction<String, java.time.Instant, String> date) {
-    receiptDate = java.util.Objects.requireNonNull(date);
+  void receiptDate(BiFunction<String, Instant, String> date) {
+    receiptDate = Objects.requireNonNull(date);
   }
 
   /// Names the earlier Apply a roll back undid, and which receipt did and when, as the Plan pane's
@@ -243,7 +257,7 @@ final class MutationPanel extends DialogScaffold {
 
   /// Supplies the earlier run's provenance for the plan version frozen in an Apply review.
   void planConfirmation(Function<CommandTarget, String> confirmation) {
-    planConfirmation = java.util.Objects.requireNonNull(confirmation);
+    planConfirmation = Objects.requireNonNull(confirmation);
   }
 
   /// Supplies local plan evidence for both steps of Apply, independently of server setup.
@@ -268,13 +282,13 @@ final class MutationPanel extends DialogScaffold {
       MutationReview.Mode initialMode,
       WorkspaceEngine engines,
       Capture capture,
-      java.util.function.Consumer<JButton> focusReviewCancel) {
+      Consumer<JButton> focusReviewCancel) {
     super(Width.COMPACT, Risk.WORLD_OR_SERVER);
     this.site = site.toAbsolutePath().normalize();
     this.runs = runs;
-    this.capture = java.util.Objects.requireNonNull(capture);
+    this.capture = Objects.requireNonNull(capture);
     this.focusReviewCancel = focusReviewCancel;
-    this.engines = java.util.Objects.requireNonNull(engines);
+    this.engines = Objects.requireNonNull(engines);
     mode = initialMode;
     localRuns = new LocalCommandRuns(runs.ownership());
     configureFields();
@@ -405,11 +419,11 @@ final class MutationPanel extends DialogScaffold {
 
   private void bindRelatedCommands() {
     var fetchWorld =
-        (java.awt.event.ActionListener)
+        (ActionListener)
             e -> {
               if (actions != null && !busyDialog()) {
                 dismiss();
-                org.assemblyengine.studio.actions.MenuBars.dispatch(actions, "server.fetch-world");
+                MenuBars.dispatch(actions, "server.fetch-world");
               }
             };
     fetchFirst.setName("mutationFetchFirst");
@@ -423,8 +437,7 @@ final class MutationPanel extends DialogScaffold {
     });
     next.setName("mutationNext");
     next.setVisible(false);
-    next.addActionListener(
-        e -> org.assemblyengine.studio.actions.MenuBars.dispatch(actions, nextAction));
+    next.addActionListener(e -> MenuBars.dispatch(actions, nextAction));
   }
 
   private void configureButtons() {
@@ -510,7 +523,7 @@ final class MutationPanel extends DialogScaffold {
     showRun(run);
   }
 
-  void onServerRecovery(java.util.function.Consumer<ServerInputs.Recovery> recover) {
+  void onServerRecovery(Consumer<ServerInputs.Recovery> recover) {
     serverInputs.onRecovery(request -> {
       dismiss();
       recover.accept(request);
@@ -518,10 +531,8 @@ final class MutationPanel extends DialogScaffold {
   }
 
   /// What the reviewed servers file said of the server, which is what the person confirmed.
-  private static org.assemblyengine.studio.settings.SiteState.ServerFacts facts(
-      MutationReview review) {
-    return new org.assemblyengine.studio.settings.SiteState.ServerFacts(
-        review.server().sandbox(), review.server().port());
+  private static SiteState.ServerFacts facts(MutationReview review) {
+    return new SiteState.ServerFacts(review.server().sandbox(), review.server().port());
   }
 
   void openSelection(CommandForm.Selection selection) {
@@ -665,8 +676,7 @@ final class MutationPanel extends DialogScaffold {
   /// and the run button take turns as the primary, so only one of them is in the row at a time.
   JButton button(String name) {
     for (var button :
-        java.util.List.of(
-            chooseEngine, next, edit, history.refreshButton(), cancel, review, submit))
+        List.of(chooseEngine, next, edit, history.refreshButton(), cancel, review, submit))
       if (name.equals(button.getName())) return button;
     return null;
   }
@@ -715,7 +725,7 @@ final class MutationPanel extends DialogScaffold {
   /// disk, so not for the event thread.
   static String unreadable(MutationReview frozen) {
     try {
-      var links = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+      var links = LinkOption.NOFOLLOW_LINKS;
       if (!Files.isExecutable(frozen.executable())) return ENGINE_UNREADABLE;
       if (!Files.isReadable(frozen.config()) || !Files.isRegularFile(frozen.config(), links))
         return SERVERS_UNREADABLE;
@@ -1083,7 +1093,7 @@ final class MutationPanel extends DialogScaffold {
     try {
       if (!Path.of(config.getText()).isAbsolute())
         return "Choose an absolute path to a servers file.";
-    } catch (java.nio.file.InvalidPathException invalid) {
+    } catch (InvalidPathException invalid) {
       return "Choose a valid servers file.";
     }
     if (!ServerConfiguration.validName(server.getText())) return "Choose a server.";
@@ -1434,7 +1444,7 @@ final class MutationPanel extends DialogScaffold {
 
   /// Takes a finished command the engine reported as done to whoever carries it through.
   void onCompleted(Completed completed) {
-    this.completed = java.util.Objects.requireNonNull(completed);
+    this.completed = Objects.requireNonNull(completed);
   }
 
   /// The follow-through of a finished run, or null when the engine did not report it done or Studio
@@ -1472,7 +1482,7 @@ final class MutationPanel extends DialogScaffold {
       followCommand.setDetails(
           reads.invocations().stream()
               .map(Invocation::preview)
-              .collect(java.util.stream.Collectors.joining("\n\n")));
+              .collect(Collectors.joining("\n\n")));
     }
     say(followNote, reads.note());
   }
@@ -1494,11 +1504,11 @@ final class MutationPanel extends DialogScaffold {
         review.serverNotice());
     summary.setVisible(false);
     commandBlock.review(apply ? "Apply" : "Roll back", apply ? 2 : 1, apply ? 2 : 1);
-    commandBlock.show(CommandConfirmation.commands(java.util.List.of(frozen.invocation())));
+    commandBlock.show(CommandConfirmation.commands(List.of(frozen.invocation())));
     if (apply) {
       var rehearsal = frozen.dryRunInvocation();
       dryCommand.review("Dry run (optional)", 1, 2);
-      dryCommand.show(CommandConfirmation.commands(java.util.List.of(rehearsal)));
+      dryCommand.show(CommandConfirmation.commands(List.of(rehearsal)));
       dryCommand.setDetails(rehearsal.preview());
     }
     acknowledge.setText(
@@ -1512,11 +1522,11 @@ final class MutationPanel extends DialogScaffold {
     int last = run == null ? 0 : run.lastReportedStage();
     stageProgress.setVisible(last > 0);
     if (last == 0) {
-      progress.setCount(0, java.util.OptionalLong.empty(), "stages", false);
+      progress.setCount(0, OptionalLong.empty(), "stages", false);
       return;
     }
     int total = run.review().planMetadata().orElseThrow().stageUnits().size();
-    progress.setCount(last, java.util.OptionalLong.of(total), "stages", false);
+    progress.setCount(last, OptionalLong.of(total), "stages", false);
     stageProgress.setText("Stage " + last + " of " + total + " finished");
   }
 
@@ -1526,18 +1536,18 @@ final class MutationPanel extends DialogScaffold {
     var frozen = reviewed.command();
     var rememberServer =
         serverInputs.reserveChoice(frozen.config(), frozen.server().name(), facts(frozen), true);
-    var command = new org.assemblyengine.studio.cli.ApplyDryRun();
+    var command = new ApplyDryRun();
     try {
       var entry =
           localRuns.submit(
               "applyDryRun",
               frozen.dryRunInvocation(),
               new LocalCommandPanel.Run() {
-                public org.assemblyengine.studio.cli.CommandReport run(Invocation invocation) {
+                public CommandReport run(Invocation invocation) {
                   try {
                     frozen.checkInputs();
                   } catch (MutationReview.ReviewException ex) {
-                    return new org.assemblyengine.studio.cli.CommandReport(
+                    return new CommandReport(
                         ex.reason() == MutationReview.Failure.LINK
                                 || ex.reason() == MutationReview.Failure.LIMIT
                             ? ex.getMessage()
@@ -1597,8 +1607,7 @@ final class MutationPanel extends DialogScaffold {
     if (report != null) {
       if (entry.dryRunCanRetry()) dry.setText("Retry");
       boolean succeeded =
-          !entry.releaseBlocked()
-              && report.observation() instanceof org.assemblyengine.studio.cli.CommandReport.DryRun;
+          !entry.releaseBlocked() && report.observation() instanceof CommandReport.DryRun;
       dryDetails.add(
           succeeded
               ? ProblemDetails.outcome("mutationDryDetails", entry.resultText())
@@ -1610,35 +1619,43 @@ final class MutationPanel extends DialogScaffold {
   private void submit() {
     var confirmed = admit(MutationAdmission::write);
     if (confirmed == null) return;
+    var reviewed = confirmed.command();
+    var reads = confirmed.followReads();
+    var choice =
+        reads.isEmpty()
+            ? ReadChoice.NONE
+            : followUp.isSelected() ? ReadChoice.AFTER_COMMAND : ReadChoice.LATER;
+    var rememberServer =
+        serverInputs.reserveChoice(
+            reviewed.config(), reviewed.server().name(), facts(reviewed), false);
+    var recipient = completed;
+    MutationRuns.Run run;
     try {
-      var reviewed = confirmed.command();
-      var reads = confirmed.followReads();
-      var choice =
-          reads.isEmpty()
-              ? ReadChoice.NONE
-              : followUp.isSelected() ? ReadChoice.AFTER_COMMAND : ReadChoice.LATER;
-      var rememberServer =
-          serverInputs.reserveChoice(
-              reviewed.config(), reviewed.server().name(), facts(reviewed), false);
-      var recipient = completed;
-      var run =
+      run =
           runs.submit(
               reviewed,
               choice,
               SwingUtilities::invokeLater,
               settled -> publishCompleted(settled, reads, recipient));
-      run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
-      shown = run;
-      followingRun = true;
-      lifetime.discard();
-      showRun(run);
-      lockInputs(true);
-      refreshHistory(run);
     } catch (IllegalStateException ex) {
       setDetails(
           "An Apply or Roll back command is already running for this site. Wait for it to finish.");
+      updateButtons();
+      return;
     }
-    updateButtons();
+    run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
+    shown = run;
+    followingRun = true;
+    lifetime.discard();
+    // The command is changing the world from here on. If presenting it fails, the history read
+    // still selects it, so the panel never goes back to a review that no longer exists.
+    try {
+      showRun(run);
+      lockInputs(true);
+    } finally {
+      refreshHistory(run);
+      updateButtons();
+    }
   }
 
   private static void publishCompleted(
@@ -1655,7 +1672,7 @@ final class MutationPanel extends DialogScaffold {
     if (historyWorker != null) historyWorker.cancel(true);
     historyWorker =
         new SwingWorker<>() {
-          protected java.util.List<MutationRuns.Run> doInBackground() throws Exception {
+          protected List<MutationRuns.Run> doInBackground() throws Exception {
             var canonical = runs.ownership().resolve(site);
             var all = new LinkedHashSet<>(runs.historyForCanonical(canonical));
             all.addAll(runs.history(site));
@@ -1676,7 +1693,7 @@ final class MutationPanel extends DialogScaffold {
     historyWorker.execute();
   }
 
-  private void showHistory(java.util.List<MutationRuns.Run> all, MutationRuns.Run preferred) {
+  private void showHistory(List<MutationRuns.Run> all, MutationRuns.Run preferred) {
     for (var run : all) observeCompletion(run);
     shown = history.replace(all, shown, preferred);
     if (lifetime.idle()) showHistorySelection(preferred);
@@ -1725,7 +1742,7 @@ final class MutationPanel extends DialogScaffold {
             : outcome(run);
     var review = run.review();
     commandBlock.review(review.mode() == MutationReview.Mode.APPLY ? "Apply" : "Roll back", 1, 1);
-    commandBlock.show(CommandConfirmation.commands(java.util.List.of(review.invocation())));
+    commandBlock.show(CommandConfirmation.commands(List.of(review.invocation())));
     setDetails(
         (history.selectionEvicted() ? history.evictionNotice() + "\n\n" : "")
             + "Saved command result. This does not prove the world’s current state.\n"
@@ -1841,7 +1858,7 @@ final class MutationPanel extends DialogScaffold {
             .append(
                 stages.stream()
                     .map(s -> Long.toString(StagePresentation.number(s.stage())))
-                    .collect(java.util.stream.Collectors.joining(", ")));
+                    .collect(Collectors.joining(", ")));
       }
       return new ReportedResult(receipt, text.toString());
     }
@@ -1875,7 +1892,7 @@ final class MutationPanel extends DialogScaffold {
       return;
     }
     try {
-      var args = new java.util.ArrayList<String>();
+      var args = new ArrayList<String>();
       args.add("--json");
       args.add(mode == MutationReview.Mode.APPLY ? "apply" : "rollback");
       if (mode != MutationReview.Mode.APPLY && stagedRollback.isSelected()) args.add("--stage");
@@ -1888,7 +1905,7 @@ final class MutationPanel extends DialogScaffold {
       var invocation =
           new org.assemblyengine.studio.cli.Invocation(engine.executable(), site, args, engine);
       commandBlock.review(mode == MutationReview.Mode.APPLY ? "Apply" : "Roll back", 1, 1);
-      commandBlock.show(CommandConfirmation.commands(java.util.List.of(invocation)));
+      commandBlock.show(CommandConfirmation.commands(List.of(invocation)));
       commandBlock.setDetails(invocation.preview());
     } catch (RuntimeException invalid) {
       commandBlock.show("Choose a valid servers file.", "");

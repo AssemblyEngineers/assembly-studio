@@ -10,6 +10,7 @@ import java.beans.PropertyChangeEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import javax.accessibility.AccessibleContext;
 import javax.swing.SwingUtilities;
@@ -134,7 +135,7 @@ class View3dGripAccessibilityTest {
               " | ",
               grip.getAccessibleName(),
               grip.getAccessibleDescription(),
-              grip.getAccessibleRole().toDisplayString(java.util.Locale.ROOT),
+              grip.getAccessibleRole().toDisplayString(Locale.ROOT),
               grip.getAccessibleStateSet().toString(),
               Integer.toString(grip.getAccessibleIndexInParent()),
               action.getAccessibleActionCount() == 0

@@ -233,7 +233,7 @@ class ButtonsTest {
       assertEquals(Buttons.Role.PRIMARY, Buttons.role(primary));
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(secondary));
       assertEquals(Buttons.Role.QUIET, Buttons.role(quiet));
-      for (var button : new javax.swing.AbstractButton[] {primary, secondary, quiet}) {
+      for (var button : new AbstractButton[] {primary, secondary, quiet}) {
         assertTrue(
             button.getPreferredSize().height >= StudioTheme.px("control-height"), button.getText());
       }

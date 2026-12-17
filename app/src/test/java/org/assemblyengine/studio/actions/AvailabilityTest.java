@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import org.assemblyengine.studio.ui.Buttons;
 import org.junit.jupiter.api.Test;
 
 class AvailabilityTest {
@@ -60,7 +62,7 @@ class AvailabilityTest {
 
     SettingsDialog.setAvailability(new Window(false, BLOCKED), agent, button);
     assertTrue(button.isVisible(), "a local window offers it again");
-    assertTrue(org.assemblyengine.studio.ui.Buttons.isBlocked((javax.swing.AbstractButton) button));
+    assertTrue(Buttons.isBlocked((AbstractButton) button));
     assertEquals(BLOCKED, button.getAccessibleContext().getAccessibleDescription());
   }
 

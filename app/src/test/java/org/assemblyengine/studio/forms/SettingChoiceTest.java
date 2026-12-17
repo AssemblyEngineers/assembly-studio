@@ -11,10 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -138,7 +141,7 @@ class SettingChoiceTest {
 
   /// Opens the picker, selects `member`'s row and reports what the row says before it is chosen.
   private Row row(MemberForm created, Member member) {
-    ((javax.swing.AbstractButton) find(created, "addSetting")).doClick();
+    ((AbstractButton) find(created, "addSetting")).doClick();
     var search = (JTextField) find(created, "settingSearch");
     search.setText("Setting");
     @SuppressWarnings("unchecked")
@@ -153,7 +156,7 @@ class SettingChoiceTest {
       return new Row(
           component.getAccessibleContext().getAccessibleName(),
           component.getToolTipText(),
-          ((javax.swing.text.JTextComponent) find(created, "settingOutcome")).getText(),
+          ((JTextComponent) find(created, "settingOutcome")).getText(),
           search);
     }
     throw new AssertionError("The picker does not list " + member.name());
@@ -284,7 +287,7 @@ class SettingChoiceTest {
             }
 
             @Override
-            public JComponent adoption(javax.swing.JButton toggle, boolean adopted) {
+            public JComponent adoption(JButton toggle, boolean adopted) {
               return toggle;
             }
           };
@@ -333,7 +336,7 @@ class SettingChoiceTest {
       current.set(override);
       picker.search.getActionMap().get("ENTER").actionPerformed(null);
       assertEquals(1, chosen.size(), "The changed outcome must not be chosen unseen");
-      var line = ((javax.swing.text.JTextComponent) find(picker, "settingOutcome")).getText();
+      var line = ((JTextComponent) find(picker, "settingOutcome")).getText();
       assertTrue(line.startsWith("This setting changed while the list was open."), line);
       assertTrue(line.contains(override.description()), line);
       picker.search.getActionMap().get("ENTER").actionPerformed(null);

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.FlowLayout;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -320,7 +321,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
               applyDefaults(defaults);
               selectionChanged();
             });
-          } catch (java.io.IOException unavailable) {
+          } catch (IOException unavailable) {
             SwingUtilities.invokeLater(() -> {
               if (!closed)
                 setResult(

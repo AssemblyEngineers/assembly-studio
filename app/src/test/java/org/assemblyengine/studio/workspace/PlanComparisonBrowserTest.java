@@ -14,12 +14,15 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -31,17 +34,19 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.ComboPopup;
 import javax.swing.text.Position;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanComparison;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PlanComparisonBrowserTest {
-  @org.junit.jupiter.api.BeforeAll
+  @BeforeAll
   static void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
   }
@@ -192,7 +197,7 @@ class PlanComparisonBrowserTest {
   @Test
   void initialMissingPlansDirectoryShowsAbsenceWithoutStaleObservation() throws Exception {
     var ref = new AtomicReference<PlanComparisonBrowser>();
-    var count = new java.util.concurrent.atomic.AtomicInteger();
+    var count = new AtomicInteger();
     var dispatched = new AtomicReference<String>();
     SwingUtilities.invokeAndWait(() -> {
       var panel =
@@ -214,7 +219,7 @@ class PlanComparisonBrowserTest {
               });
       ref.set(panel);
       panel.attachActions(
-          new org.assemblyengine.studio.actions.ActionContext() {
+          new ActionContext() {
             public void run(String id) {
               dispatched.set(id);
             }
@@ -251,7 +256,7 @@ class PlanComparisonBrowserTest {
   @Test
   void bothReviewsFollowSwapAndAChangedPairCannotDispatch() throws Exception {
     var current = new AtomicReference<PlanComparisonBrowser>();
-    var calls = new java.util.ArrayList<String>();
+    var calls = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       var panel =
           new PlanComparisonBrowser(
@@ -276,7 +281,7 @@ class PlanComparisonBrowserTest {
       current.set(panel);
       panel.seed(A, B);
       panel.attachActions(
-          new org.assemblyengine.studio.actions.ActionContext() {
+          new ActionContext() {
             public void run(String id) {
               panel.invoke(id);
             }
@@ -356,7 +361,7 @@ class PlanComparisonBrowserTest {
                               "sha256:" + "1".repeat(64),
                               "sha256:" + "2".repeat(64),
                               "sha256:" + "3".repeat(64)),
-                          java.util.List.of("iso", "top")));
+                          List.of("iso", "top")));
                 }
               });
       ref.set(panel);
@@ -414,7 +419,7 @@ class PlanComparisonBrowserTest {
                 false,
                 1,
                 new PlanInspection.Provenance("model-a", "snapshot-a", "build-a"),
-                java.util.List.of("iso", "top")));
+                List.of("iso", "top")));
     var second =
         new PlanInspection.Result(
             PlanInspection.Status.UNVERIFIED,
@@ -424,7 +429,7 @@ class PlanComparisonBrowserTest {
                 true,
                 2,
                 new PlanInspection.Provenance("model-b", "snapshot-b", "build-b"),
-                java.util.List.of("iso", "top")));
+                List.of("iso", "top")));
     String comparison = PlanComparison.describe(A, first, B, second);
     for (String label :
         List.of(
@@ -747,7 +752,7 @@ class PlanComparisonBrowserTest {
     return (JTextArea) find(root, "planComparisonRawDetailsOutput");
   }
 
-  private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+  private static void await(BooleanSupplier condition) throws Exception {
     awaitState(condition, "comparison browser state");
   }
 
@@ -799,7 +804,7 @@ class PlanComparisonBrowserTest {
     Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
     for (var theme : Theme.values()) {
-      var image = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
+      var image = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         StudioTheme.refreshTree(panel);
@@ -818,7 +823,7 @@ class PlanComparisonBrowserTest {
         panel.printAll(graphics);
         graphics.dispose();
       });
-      javax.imageio.ImageIO.write(
+      ImageIO.write(
           image.get(),
           "png",
           output.resolve("plan-comparison-" + state + "-" + theme.id() + ".png").toFile());
@@ -830,7 +835,7 @@ class PlanComparisonBrowserTest {
     Files.createDirectories(output);
     for (var theme : Theme.values()) {
       var image = onEdt(() -> paintCompactPicker(panel, theme));
-      javax.imageio.ImageIO.write(
+      ImageIO.write(
           image,
           "png",
           output.resolve("plan-comparison-compact-choose-" + theme.id() + ".png").toFile());

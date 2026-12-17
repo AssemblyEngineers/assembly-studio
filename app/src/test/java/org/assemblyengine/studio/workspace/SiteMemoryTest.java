@@ -4,14 +4,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
@@ -57,7 +63,7 @@ class SiteMemoryTest {
     return SiteStateStore.open(root(), site0()).load();
   }
 
-  private void until(java.util.function.BooleanSupplier condition) throws Exception {
+  private void until(BooleanSupplier condition) throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
     while (!condition.getAsBoolean()) {
       if (System.nanoTime() > deadline) throw new AssertionError("The condition never held.");
@@ -220,12 +226,57 @@ class SiteMemoryTest {
     Thread.sleep(PAUSE * 5);
     onEventThread(() -> {});
     assertEquals(1, problems.size());
-    assertTrue(problems.getFirst() instanceof java.io.IOException);
+    assertTrue(problems.getFirst() instanceof IOException);
     Files.delete(root());
     choice.set("latest");
     onEventThread(retry.get());
     cleared.get(5, TimeUnit.SECONDS);
     assertEquals("latest", load().server());
     onEventThread(memory::close);
+  }
+
+  /// A window that can't read its own state keeps the last state and records only where it failed,
+  /// since the failure's words can name the site's files.
+  @Test
+  void anUnreadableWindowKeepsTheStateAndLogsWithoutTheMessage() throws Exception {
+    var memory = open();
+    var logged = new CopyOnWriteArrayList<String>();
+    var handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            logged.add(
+                record.getMessage()
+                    + " "
+                    + Arrays.toString(record.getParameters())
+                    + " "
+                    + record.getThrown());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    var logger = Logger.getLogger(SiteMemory.class.getName());
+    logger.addHandler(handler);
+    try {
+      var before = new AtomicReference<SiteState>();
+      onEventThread(() -> {
+        before.set(memory.state());
+        memory.begin(state -> {
+          throw new IllegalStateException("/private/site/secret.ae");
+        });
+        memory.save();
+      });
+      onEventThread(() -> assertEquals(before.get(), memory.state()));
+      assertFalse(logged.isEmpty());
+      assertTrue(logged.getFirst().contains("IllegalStateException"), logged.getFirst());
+      assertFalse(logged.getFirst().contains("secret"), logged.getFirst());
+      onEventThread(memory::close);
+    } finally {
+      logger.removeHandler(handler);
+    }
   }
 }

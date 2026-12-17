@@ -7,9 +7,14 @@ import static org.assemblyengine.studio.forms.MemberInputs.suffix;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
@@ -19,6 +24,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -27,16 +33,23 @@ import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -47,6 +60,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient.ValueSource;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -545,10 +559,7 @@ public final class MemberForm extends StudioPanel {
     SettingPictures NONE = member -> Optional.empty();
 
     /// The pictures for the setting `member`, or empty when no extension pictures it.
-    Optional<
-            java.util.function.Function<
-                String, Optional<org.assemblyengine.studio.api.Contributions.Picture>>>
-        forSetting(String member);
+    Optional<Function<String, Optional<Contributions.Picture>>> forSetting(String member);
   }
 
   /// Reads the extensions' pictures for element settings. A single element setting an extension
@@ -693,7 +704,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   public interface CellControls {
-    JComponent block(javax.swing.JTextField field);
+    JComponent block(JTextField field);
 
     default JComponent block(JTextField field, Supplier<String> written) {
       return block(field);
@@ -796,8 +807,8 @@ public final class MemberForm extends StudioPanel {
 
   private static String unusedWhen(
       MemberPresentation target,
-      java.util.function.Function<String, MemberPresentation> siblingPresentation,
-      java.util.function.Function<String, MemberValue> siblingValue) {
+      Function<String, MemberPresentation> siblingPresentation,
+      Function<String, MemberValue> siblingValue) {
     var when = target.appliesWhen().orElse(null);
     if (when == null) return null;
     var sibling = siblingPresentation.apply(when.member());
@@ -1165,8 +1176,7 @@ public final class MemberForm extends StudioPanel {
 
   private JComponent requiredCollection(Member m, MemberPresentation p) {
     var add =
-        Buttons.secondary(
-            "Set " + p.label().toLowerCase(java.util.Locale.ROOT), Buttons.Height.COMPACT);
+        Buttons.secondary("Set " + p.label().toLowerCase(Locale.ROOT), Buttons.Height.COMPACT);
     add.setName("set-required-" + m.name());
     onRowAction(add, new ShapeId(m.name(), -1, null), "inspector.addRow");
     focusTargets.put(m.name(), add);
@@ -1272,9 +1282,7 @@ public final class MemberForm extends StudioPanel {
     if (canEditValues() && !record.containsKey(field.name())) {
       var id = new ShapeId(m.name(), index, field.name());
       var fp = p.field(field.name());
-      var add =
-          Buttons.link(
-              "Add " + fp.label().toLowerCase(java.util.Locale.ROOT), Buttons.Height.COMPACT);
+      var add = Buttons.link("Add " + fp.label().toLowerCase(Locale.ROOT), Buttons.Height.COMPACT);
       track(add, m, index, id, fp.help());
       onRowAction(add, id, "inspector.addShape");
       if (drawing != null) drawGates.add(() -> gate(add, drawing.pickReason(id), add.getText()));
@@ -1462,13 +1470,12 @@ public final class MemberForm extends StudioPanel {
       for (int i = 0; i < refs.names().size(); i++)
         rows.add(
             note(
-                org.assemblyengine.studio.shapes.MemberNames.referenceRow(
+                MemberNames.referenceRow(
                     refs.names().get(i), display.rowName(i), references.elements()::contains)));
     }
     rows.add(
         ProblemDetails.disclosure(
-            "inactive-" + member.name() + "-details",
-            org.assemblyengine.studio.json.Json.encode(value.toJson())));
+            "inactive-" + member.name() + "-details", Json.encode(value.toJson())));
   }
 
   private static void showPlaceholder(
@@ -1478,13 +1485,13 @@ public final class MemberForm extends StudioPanel {
       MemberValue fallback,
       boolean inherited) {
     String text = p.display(type, fallback);
-    if (editor instanceof javax.swing.JTextField field) {
+    if (editor instanceof JTextField field) {
       field.putClientProperty("JTextField.placeholderText", text);
       if (inherited) field.getAccessibleContext().setAccessibleDescription("Site value " + text);
     } else if (editor instanceof JLabel label) {
       label.setText(Html.literal(text));
       StudioTheme.fg(label, "text-muted");
-    } else if (editor instanceof javax.swing.JComboBox<?> choice) {
+    } else if (editor instanceof JComboBox<?> choice) {
       choice.putClientProperty("settingPlaceholder", text);
     }
   }
@@ -1599,7 +1606,7 @@ public final class MemberForm extends StudioPanel {
             + (address.row() < 0 && address.field() == null ? address.member() : suffix(address)));
     text.setFocusable(false);
     var icon = new JLabel(Icons.get("error", StudioTheme.px("icon-sm"), "danger-text"));
-    icon.setVerticalAlignment(javax.swing.SwingConstants.TOP);
+    icon.setVerticalAlignment(SwingConstants.TOP);
     var row = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
     row.setOpaque(false);
     row.add(icon, BorderLayout.LINE_START);
@@ -1759,7 +1766,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private String rowRemoveLabel(Member member) {
-    return "Remove " + p(member).singularLabel().toLowerCase(java.util.Locale.ROOT);
+    return "Remove " + p(member).singularLabel().toLowerCase(Locale.ROOT);
   }
 
   private static String settingVerb(MemberPresentation p, boolean observedDefault) {
@@ -1809,12 +1816,12 @@ public final class MemberForm extends StudioPanel {
     var row =
         new StudioPanel() {
           @Override
-          public java.awt.Dimension getMaximumSize() {
-            return new java.awt.Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+          public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
           }
 
           @Override
-          protected void paintBorder(java.awt.Graphics g) {
+          protected void paintBorder(Graphics g) {
             super.paintBorder(g);
             boolean focused = id.equals(focusedShape);
             if (!focused && !shapes.hovered().filter(id::equals).isPresent()) return;
@@ -1826,7 +1833,7 @@ public final class MemberForm extends StudioPanel {
         };
     row.setFocusable(true);
     row.getAccessibleContext().setAccessibleName(name);
-    row.setLayout(new javax.swing.BoxLayout(row, javax.swing.BoxLayout.Y_AXIS));
+    row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
     // The ring is drawn inside the row, so its last line (often a refusal) keeps clear of it.
     row.setBorder(Ui.pad(0, 0, StudioTheme.px("stroke-focus") + StudioTheme.px("space-2"), 0));
     header.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -2103,11 +2110,10 @@ public final class MemberForm extends StudioPanel {
   }
 
   private static void bind(JComponent owner, String key, String action, Runnable run) {
-    bind(owner, javax.swing.KeyStroke.getKeyStroke(key), action, run);
+    bind(owner, KeyStroke.getKeyStroke(key), action, run);
   }
 
-  private static void bind(
-      JComponent owner, javax.swing.KeyStroke key, String action, Runnable run) {
+  private static void bind(JComponent owner, KeyStroke key, String action, Runnable run) {
     if (key == null) return;
     owner.getInputMap(WHEN_FOCUSED).put(key, action);
     owner.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, action);
@@ -2117,7 +2123,7 @@ public final class MemberForm extends StudioPanel {
             action,
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 run.run();
               }
             });
@@ -2726,9 +2732,9 @@ public final class MemberForm extends StudioPanel {
       } else c.scrollRectToVisible(new Rectangle(c.getSize()));
       if (c.getWidth() == 0 || c.getHeight() == 0) {
         c.addComponentListener(
-            new java.awt.event.ComponentAdapter() {
+            new ComponentAdapter() {
               @Override
-              public void componentResized(java.awt.event.ComponentEvent event) {
+              public void componentResized(ComponentEvent event) {
                 if (c.getWidth() == 0 || c.getHeight() == 0) return;
                 c.removeComponentListener(this);
                 if (!disposed && ownsFocusTarget(c))
@@ -3167,7 +3173,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private static String lower(String name) {
-    return name.toLowerCase(java.util.Locale.ROOT);
+    return name.toLowerCase(Locale.ROOT);
   }
 
   private String listAddLabel(Member member) {

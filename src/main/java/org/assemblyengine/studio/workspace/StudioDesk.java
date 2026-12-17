@@ -15,9 +15,11 @@ import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -46,9 +48,11 @@ import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.KeyBindings;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.BackgroundRead;
 import org.assemblyengine.studio.settings.StudioPreferences.SidebarLabels;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -249,7 +253,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
               }
 
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 restoreWork();
               }
             });
@@ -1188,7 +1192,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   @Override
-  public void applyLayout(LayoutStore.Layout layout) throws java.io.IOException {
+  public void applyLayout(LayoutStore.Layout layout) throws IOException {
     applySnapshot(DeskLayouts.decode(layout), false);
   }
 
@@ -1265,8 +1269,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             size(fields.get("right"), saved.right()),
             fraction(fields.get("editor"), Double.NaN),
             fraction(fields.get("drawer"), saved.bottom()));
-    if (fields.get("scene") instanceof Map<?, ?> scene)
-      owner.applyLayoutView(org.assemblyengine.studio.json.Json.object(scene));
+    if (fields.get("scene") instanceof Map<?, ?> scene) owner.applyLayoutView(Json.object(scene));
     if (fields.get("floating") instanceof List<?> detached)
       for (var value : detached)
         if (value instanceof String id && registry.find(id) != null) {
@@ -1315,8 +1318,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       item.setEnabled(reason == null);
       item.setToolTipText(reason);
       item.getAccessibleContext().setAccessibleDescription(reason);
-      item.addActionListener(
-          event -> org.assemblyengine.studio.actions.MenuBars.dispatch(owner, id));
+      item.addActionListener(event -> MenuBars.dispatch(owner, id));
       menu.add(item);
     }
     if (layoutButton.isShowing()) menu.show(layoutButton, 0, layoutButton.getHeight());

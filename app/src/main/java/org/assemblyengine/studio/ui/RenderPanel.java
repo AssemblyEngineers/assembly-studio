@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.ui;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.GridLayout;
@@ -8,6 +9,7 @@ import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -55,10 +57,10 @@ public final class RenderPanel extends StudioPanel {
   private Banner changedPlan;
   private String changedPlanSays = DESIGN_CHANGED;
   private final JScrollPane detailsScroll;
-  private final java.awt.CardLayout imageCards = new java.awt.CardLayout();
+  private final CardLayout imageCards = new CardLayout();
   private final JPanel imageContent = new StudioPanel(imageCards);
-  private final javax.swing.JLabel emptyTitle = Ui.heading("No plan selected");
-  private final javax.swing.JLabel emptyMessage = Ui.small("", "text-secondary");
+  private final JLabel emptyTitle = Ui.heading("No plan selected");
+  private final JLabel emptyMessage = Ui.small("", "text-secondary");
   private final JButton emptyFix = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
   private static final String RETRY = "scene.retry-renders";
   private static final String DETAILS = "scene.render-details";
@@ -372,10 +374,10 @@ public final class RenderPanel extends StudioPanel {
 
   public void onNextStep(
       Runnable plan, Runnable openSite, String settingsLabel, Runnable engineSettings) {
-    planRequested = java.util.Objects.requireNonNull(plan);
-    openSiteRequested = java.util.Objects.requireNonNull(openSite);
-    engineSettingsLabel = java.util.Objects.requireNonNull(settingsLabel);
-    engineSettingsRequested = java.util.Objects.requireNonNull(engineSettings);
+    planRequested = Objects.requireNonNull(plan);
+    openSiteRequested = Objects.requireNonNull(openSite);
+    engineSettingsLabel = Objects.requireNonNull(settingsLabel);
+    engineSettingsRequested = Objects.requireNonNull(engineSettings);
     updateRenderAction();
   }
 

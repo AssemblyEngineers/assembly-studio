@@ -16,18 +16,24 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -128,12 +134,12 @@ final class WelcomeStartRoutesTest {
               .orElseThrow();
       assertTrue(text.contains("folder you choose"), text);
       for (var label : components(panel, JLabel.class)) {
-        var shown = String.valueOf(label.getText()).toLowerCase(java.util.Locale.ROOT);
+        var shown = String.valueOf(label.getText()).toLowerCase(Locale.ROOT);
         assertFalse(shown.contains("blank"), shown);
         assertFalse(shown.contains("new project"), shown);
       }
       for (var button : components(panel, JButton.class)) {
-        assertFalse(button.getText().toLowerCase(java.util.Locale.ROOT).contains("blank"));
+        assertFalse(button.getText().toLowerCase(Locale.ROOT).contains("blank"));
       }
     });
   }
@@ -244,7 +250,7 @@ final class WelcomeStartRoutesTest {
         var graphics = image.createGraphics();
         preview.paint(graphics);
         graphics.dispose();
-        var colors = new java.util.HashSet<Integer>();
+        var colors = new HashSet<Integer>();
         for (int y = 0; y < image.getHeight(); y++)
           for (int x = 0; x < image.getWidth(); x++) colors.add(image.getRGB(x, y));
         assertTrue(colors.size() > 20, "the picture, not a plain box, is drawn: " + colors.size());
@@ -306,7 +312,7 @@ final class WelcomeStartRoutesTest {
     var many = new ArrayList<RecentSite>();
     for (int i = 0; i < 12; i++) many.add(new RecentSite(site("history-" + i), OPENED, false));
     var scenes =
-        java.util.Map.of(
+        Map.of(
             "first-visit", new Scene(List.of(), false),
             "first-visit-no-engine", new Scene(List.of(), true),
             "one-recent", new Scene(many.subList(0, 1), false),
@@ -335,7 +341,7 @@ final class WelcomeStartRoutesTest {
           holder.get().printAll(graphics);
           graphics.dispose();
           image.set(shot);
-          var list = named(holder.get(), javax.swing.JScrollPane.class, "recentSitesScroll");
+          var list = named(holder.get(), JScrollPane.class, "recentSitesScroll");
           for (var button : components(holder.get(), JButton.class)) {
             boolean inList = list != null && SwingUtilities.isDescendingFrom(button, list);
             if (!inList && visible(holder.get(), button) && button.getWidth() > 0) {
@@ -355,7 +361,7 @@ final class WelcomeStartRoutesTest {
 
   private record Scene(List<RecentSite> history, boolean noEngine) {}
 
-  private static boolean onEdt(java.util.function.BooleanSupplier read) throws Exception {
+  private static boolean onEdt(BooleanSupplier read) throws Exception {
     var result = new AtomicReference<Boolean>();
     SwingUtilities.invokeAndWait(() -> result.set(read.getAsBoolean()));
     return result.get();
@@ -364,7 +370,7 @@ final class WelcomeStartRoutesTest {
   /// Button names in the order focus visits them.
   private static List<String> order(Component root) {
     return components(root, JButton.class).stream()
-        .filter(button -> visible((java.awt.Container) root, button))
+        .filter(button -> visible((Container) root, button))
         .map(JButton::getName)
         .toList();
   }

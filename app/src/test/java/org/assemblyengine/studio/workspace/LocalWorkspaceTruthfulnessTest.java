@@ -12,12 +12,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.agent.AgentDiscovery;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -42,16 +49,14 @@ class LocalWorkspaceTruthfulnessTest {
     var context = new FakeContext();
     context.commands.put("plan.render", "Choose inputs and review the command in Render view…");
     context.unavailable.put("server.apply", "Engine commands are unavailable for local sites.");
-    var components = new java.util.concurrent.atomic.AtomicReference<Component[]>();
+    var components = new AtomicReference<Component[]>();
     SwingUtilities.invokeAndWait(() -> {
       var toolbar = new WorkspaceToolbar("local-site", WorkspaceToolbar.Mode.LOCAL, context);
       var agent =
           new AgentPanel(
               WorkspaceToolbar.Mode.LOCAL,
               context,
-              () ->
-                  new org.assemblyengine.studio.agent.AgentDiscovery.Missing(
-                      "No test agent", "Configure agent.command"));
+              () -> new AgentDiscovery.Missing("No test agent", "Configure agent.command"));
       components.set(new Component[] {toolbar, agent});
     });
 
@@ -59,7 +64,7 @@ class LocalWorkspaceTruthfulnessTest {
     assertFalse(button(toolbar, "workspacePlanAgain").isVisible());
     assertFalse(button(toolbar, "workspaceRender").isVisible());
     assertFalse(button(toolbar, "workspaceApply").isVisible());
-    assertNull(find(toolbar, javax.swing.JLabel.class, "workspaceGuidance"));
+    assertNull(find(toolbar, JLabel.class, "workspaceGuidance"));
     BlockedButtons.assertInert(button((Container) components.get()[1], "agentSend"));
     BlockedButtons.assertInert(button((Container) components.get()[1], "agentCancel"));
     assertNull(find((Container) components.get()[1], JButton.class, "agentCloseSession"));
@@ -72,7 +77,7 @@ class LocalWorkspaceTruthfulnessTest {
     var root = Files.createDirectory(temporaryDirectory.resolve("local-site"));
     Files.writeString(root.resolve("site.ae"), "site {}\n");
     var site = DemoSite.openLocal(root);
-    var treeRef = new java.util.concurrent.atomic.AtomicReference<SiteTree>();
+    var treeRef = new AtomicReference<SiteTree>();
     SwingUtilities.invokeAndWait(() ->
         treeRef.set(
             new SiteTree(
@@ -101,7 +106,7 @@ class LocalWorkspaceTruthfulnessTest {
   void recordedDemoTreeKeepsItsInitialSelectionAndData() throws Exception {
     var root = Path.of(System.getProperty("studio.root", "."));
     var site = DemoSite.open(root.resolve("demo/sites/neotrains-east"));
-    var treeRef = new java.util.concurrent.atomic.AtomicReference<SiteTree>();
+    var treeRef = new AtomicReference<SiteTree>();
     SwingUtilities.invokeAndWait(() ->
         treeRef.set(
             new SiteTree(
@@ -207,7 +212,7 @@ class LocalWorkspaceTruthfulnessTest {
   private static <T extends Component> T find(Container root, Class<T> type, String name) {
     for (var component : root.getComponents()) {
       if (type.isInstance(component)
-          && component instanceof javax.swing.JComponent child
+          && component instanceof JComponent child
           && (name == null || name.equals(child.getName()))) {
         return type.cast(component);
       }
@@ -225,7 +230,7 @@ class LocalWorkspaceTruthfulnessTest {
     return tree;
   }
 
-  private static java.util.List<String> treeLabels(JTree tree) {
+  private static List<String> treeLabels(JTree tree) {
     var labels = new ArrayList<String>();
     var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
     var nodes = root.depthFirstEnumeration();
@@ -239,11 +244,11 @@ class LocalWorkspaceTruthfulnessTest {
   private static String text(Container root) {
     var result = new StringBuilder();
     for (var component : root.getComponents()) {
-      if (component instanceof javax.swing.AbstractButton button) {
+      if (component instanceof AbstractButton button) {
         result.append(button.getText()).append(' ');
-      } else if (component instanceof javax.swing.JLabel label) {
+      } else if (component instanceof JLabel label) {
         result.append(label.getText()).append(' ');
-      } else if (component instanceof javax.swing.JTextArea area) {
+      } else if (component instanceof JTextArea area) {
         result.append(area.getText()).append(' ');
       }
       if (component instanceof Container container) result.append(text(container));

@@ -7,6 +7,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -145,7 +146,7 @@ public final class CommandPalette {
   private static List<StudioAction> actions(ActionContext context) {
     // Layer actions are always listed: the palette is their guaranteed keyboard path.
     // One row per action: an id a site also registers is listed once.
-    var registered = new java.util.LinkedHashMap<String, StudioAction>();
+    var registered = new LinkedHashMap<String, StudioAction>();
     for (var action : Actions.all()) registered.put(action.id(), action);
     for (var action : context.siteActions().actions()) registered.putIfAbsent(action.id(), action);
     // An action with no use in this kind of site has no row, as it has no menu item or key.

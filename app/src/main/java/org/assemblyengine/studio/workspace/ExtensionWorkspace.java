@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
+import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
@@ -16,6 +18,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
@@ -354,11 +357,11 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       button.addActionListener(event -> recovery.run());
       var actions = Ui.row(gap, button);
       actions.setAlignmentX(Component.LEFT_ALIGNMENT);
-      row.add(javax.swing.Box.createVerticalStrut(gap));
+      row.add(Box.createVerticalStrut(gap));
       row.add(actions);
     }
     if (problem.details() != null) {
-      row.add(javax.swing.Box.createVerticalStrut(gap));
+      row.add(Box.createVerticalStrut(gap));
       row.add(ProblemDetails.disclosure(name + "Details", problem.details()));
     }
     return row;
@@ -772,25 +775,21 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
             site.drawingTools()));
   }
 
-  java.util.Map<org.assemblyengine.studio.api.Viewport.CellRole, String> cellRoleNames(
-      String component) {
+  Map<Viewport.CellRole, String> cellRoleNames(String component) {
     for (var module : session.loadedModules()) {
       if (module.name().equals(component)) return module.context().cellRoleNames();
     }
-    return java.util.Map.of();
+    return Map.of();
   }
 
   /// The pictures of the first loaded module that pictures the setting `member` of a `kind`
   /// element, or empty when none does.
-  java.util.Optional<
-          java.util.function.Function<
-              String, java.util.Optional<org.assemblyengine.studio.api.Contributions.Picture>>>
-      pictures(String kind, String member) {
+  Optional<Function<String, Optional<Contributions.Picture>>> pictures(String kind, String member) {
     for (var module : session.loadedModules()) {
       var pictures = module.context().pictures(kind, member);
       if (pictures.isPresent()) return pictures;
     }
-    return java.util.Optional.empty();
+    return Optional.empty();
   }
 
   /// A range reader bound to one address, or null if its extension contributes no ranges.

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.cli;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 
@@ -66,7 +67,7 @@ public sealed interface DryRunScope {
       MutationArtifactInspection.Plan metadata,
       String plan,
       String server,
-      java.util.List<ReceiptStoreInspection.Receipt> receipts) {
+      List<ReceiptStoreInspection.Receipt> receipts) {
     int stages = metadata.stageUnits().size();
     var latest = new HashMap<Long, ReceiptStoreInspection.Receipt>();
     for (var receipt : receipts) {

@@ -3,6 +3,11 @@ package org.assemblyengine.studio.cli;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+import java.util.OptionalInt;
+import java.util.function.BiFunction;
+import org.assemblyengine.studio.contracts.EngineFinding;
 
 final class CommandSupport {
   private CommandSupport() {}
@@ -75,8 +80,7 @@ final class CommandSupport {
       "The command finished. Studio saw none of its processes still running.";
 
   static CommandReport report(
-      ProcessRunner.Result result,
-      java.util.function.BiFunction<String, Integer, CommandReport> events) {
+      ProcessRunner.Result result, BiFunction<String, Integer, CommandReport> events) {
     var lifecycle = result.lifecycle();
     CommandReport report;
     if (lifecycle.releaseBlocked()) {
@@ -86,7 +90,7 @@ final class CommandSupport {
               : result instanceof ProcessRunner.Nonzero n
                   ? new CommandReport(
                       "Process output was captured"
-                          + exitSuffix(java.util.OptionalInt.of(n.exitCode()))
+                          + exitSuffix(OptionalInt.of(n.exitCode()))
                           + ".",
                       n.stdout(),
                       n.stderr())
@@ -132,8 +136,7 @@ final class CommandSupport {
   }
 
   private static CommandReport rawReport(
-      ProcessRunner.Result result,
-      java.util.function.BiFunction<String, Integer, CommandReport> events) {
+      ProcessRunner.Result result, BiFunction<String, Integer, CommandReport> events) {
     String stdout = "";
     String stderr = "";
     if (result instanceof ProcessRunner.Completed completed) {
@@ -158,9 +161,7 @@ final class CommandSupport {
     }
     if (result instanceof ProcessRunner.StartupFailure failure)
       return new CommandReport(
-          "Startup failure: "
-              + message(failure.cause())
-              + exitSuffix(java.util.OptionalInt.empty()),
+          "Startup failure: " + message(failure.cause()) + exitSuffix(OptionalInt.empty()),
           "",
           "",
           result.lifecycle(),
@@ -183,9 +184,9 @@ final class CommandSupport {
           "Invalid UTF-8 output: "
               + message(failure.cause())
               + "; displayed with replacement characters; raw stdout base64="
-              + java.util.Base64.getEncoder().encodeToString(evidence.stdout())
+              + Base64.getEncoder().encodeToString(evidence.stdout())
               + ", raw stderr base64="
-              + java.util.Base64.getEncoder().encodeToString(evidence.stderr())
+              + Base64.getEncoder().encodeToString(evidence.stderr())
               + ".";
       headline = "Studio couldn’t read the command output.";
     } else if (result instanceof ProcessRunner.Cancelled) {
@@ -213,10 +214,10 @@ final class CommandSupport {
     if (result instanceof ProcessRunner.InvalidUtf8 failure) return failure.evidence();
     if (result instanceof ProcessRunner.Cancelled failure) return failure.evidence();
     if (result instanceof ProcessRunner.DrainTimeout failure) return failure.evidence();
-    return new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]);
+    return new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
   }
 
-  static String exitSuffix(java.util.OptionalInt exitCode) {
+  static String exitSuffix(OptionalInt exitCode) {
     return exitCode.isPresent() ? " (exit " + exitCode.getAsInt() + ")" : " (exit unknown)";
   }
 
@@ -247,9 +248,7 @@ final class CommandSupport {
     return out.append('"').toString();
   }
 
-  static void appendFindings(
-      StringBuilder text,
-      java.util.List<org.assemblyengine.studio.contracts.EngineFinding> findings) {
+  static void appendFindings(StringBuilder text, List<EngineFinding> findings) {
     for (var finding : findings) {
       text.append("\n")
           .append(finding.code())

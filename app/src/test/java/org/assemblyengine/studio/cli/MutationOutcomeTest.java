@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 
@@ -104,7 +107,7 @@ class MutationOutcomeTest {
         interpret(
             observation(
                 new ProcessRunner.InvalidUtf8(
-                    new java.nio.charset.MalformedInputException(1),
+                    new MalformedInputException(1),
                     evidence(damaged, 0),
                     ProcessLifecycleFixtures.exited())));
     assertEquals(MutationOutcome.Status.INVALID_UTF8, invalid.status());
@@ -116,7 +119,7 @@ class MutationOutcomeTest {
         interpret(
             observation(
                 new ProcessRunner.InvalidUtf8(
-                    new java.nio.charset.MalformedInputException(1),
+                    new MalformedInputException(1),
                     evidence(invalidSuffix(STAGE), 0),
                     ProcessLifecycleFixtures.exited())));
     assertEquals(MutationOutcome.Status.INVALID_UTF8, stageOnly.status());
@@ -151,7 +154,7 @@ class MutationOutcomeTest {
   void unconfirmedTerminationRetainsValidPrefixWithoutPromotingSuccess() {
     var unknown = ProcessLifecycleFixtures.unknown();
     for (ProcessRunner.Result process :
-        java.util.List.of(
+        List.of(
             new ProcessRunner.Completed(STAGE + "{broken\n", "", unknown),
             new ProcessRunner.Nonzero(1, STAGE + "{broken\n", "", unknown),
             new ProcessRunner.Cancelled(evidence(invalidSuffix(STAGE), 1), unknown))) {
@@ -190,7 +193,7 @@ class MutationOutcomeTest {
 
   private static byte[] invalidSuffix(String text) {
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-    byte[] damaged = java.util.Arrays.copyOf(bytes, bytes.length + 1);
+    byte[] damaged = Arrays.copyOf(bytes, bytes.length + 1);
     damaged[bytes.length] = (byte) 0xff;
     return damaged;
   }

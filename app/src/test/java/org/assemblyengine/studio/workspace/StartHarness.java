@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -30,6 +32,7 @@ import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 
 /// The way from a server to a site with its machine in a temporary folder: a stand-in `ae`, a
 /// configuration folder of its own, an editor that confirms or declines the change to
@@ -162,8 +165,8 @@ final class StartHarness {
       assertTrue(plan.valid(), plan.problems().toString());
       plan.write();
       written.accept(plan);
-    } catch (java.io.IOException failure) {
-      throw new java.io.UncheckedIOException(failure);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
     }
   }
 
@@ -218,7 +221,7 @@ final class StartHarness {
   }
 
   static boolean pressable(AbstractButton button) {
-    return button.isEnabled() && !org.assemblyengine.studio.ui.Buttons.isBlocked(button);
+    return button.isEnabled() && !Buttons.isBlocked(button);
   }
 
   String text(String name) throws Exception {

@@ -10,6 +10,7 @@ import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.AttributedString;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +22,8 @@ import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.StyleConstants;
@@ -113,7 +116,7 @@ class EditorSearchTest {
         var controls = (Container) pane.getComponent(0);
         controls.doLayout();
         var fields =
-            java.util.Arrays.stream(controls.getComponents())
+            Arrays.stream(controls.getComponents())
                 .filter(JTextField.class::isInstance)
                 .map(JTextField.class::cast)
                 .toList();
@@ -181,12 +184,12 @@ class EditorSearchTest {
       var shortest = new AtomicInteger(original.length());
       area.getDocument()
           .addDocumentListener(
-              new javax.swing.event.DocumentListener() {
-                public void insertUpdate(javax.swing.event.DocumentEvent event) {}
+              new DocumentListener() {
+                public void insertUpdate(DocumentEvent event) {}
 
-                public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+                public void changedUpdate(DocumentEvent event) {}
 
-                public void removeUpdate(javax.swing.event.DocumentEvent event) {
+                public void removeUpdate(DocumentEvent event) {
                   shortest.accumulateAndGet(event.getDocument().getLength(), Math::min);
                 }
               });

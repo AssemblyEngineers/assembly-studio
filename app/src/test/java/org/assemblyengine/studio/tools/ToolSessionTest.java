@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -25,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javax.swing.AbstractButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.demo.RecordedServe;
@@ -35,12 +38,15 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.ToolClient.Axis;
 import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
 import org.assemblyengine.studio.serve.ToolGestureFixtures;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -86,7 +92,7 @@ class ToolSessionTest {
               List.of(),
               List.of(),
               List.of(),
-              java.util.Optional.of(new ToolClient.Box()));
+              Optional.of(new ToolClient.Box()));
       session.begin(tool, TARGET);
       channel.reply("ae/tool/begin", BEGUN);
       var a = new Point(1, 2, 3);
@@ -160,7 +166,7 @@ class ToolSessionTest {
       var kept = new ArrayList<List<Point>>();
       var lo = new Point(0, -64, 0);
       var hi = new Point(10, 20, 10);
-      session.siteBounds(new org.assemblyengine.studio.serve.Span(lo, hi));
+      session.siteBounds(new Span(lo, hi));
       session.beginDrawing(
           new ToolSession.HostDraft(
               "Add pad",
@@ -202,8 +208,7 @@ class ToolSessionTest {
   @Test
   void pickingALevelOutsideTheReachableRangeIsRefusedAtTheClick() throws Exception {
     edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       var kept = new ArrayList<List<Point>>();
       session.beginDrawing(
           new ToolSession.HostDraft(
@@ -219,9 +224,7 @@ class ToolSessionTest {
               null,
               "Pick pad level",
               null,
-              footprint ->
-                  java.util.Optional.of(
-                      new org.assemblyengine.studio.api.Contributions.LevelRange(-61, -59))));
+              footprint -> Optional.of(new Contributions.LevelRange(-61, -59))));
       var prompt = new DrawingPrompt();
       prompt.update(session, false, true);
       assertEquals("Reachable levels: -61 to -59", session.levelRangeText());
@@ -289,10 +292,9 @@ class ToolSessionTest {
   @Test
   void aFailedLevelWriteStaysInThePromptUntilTheBuilderActs() throws Exception {
     edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       var written = new ArrayList<Point>();
-      var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+      var first = new AtomicBoolean(true);
       String refusal = "The design changed. The edit to grade wasn’t saved.";
       session.beginDrawing(
           new ToolSession.HostDraft(
@@ -327,10 +329,9 @@ class ToolSessionTest {
   @Test
   void aNewPadsLevelStepIsJudgedByItsFootprintAndNeverWritesAnUnreachableLevel() throws Exception {
     edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       var kept = new ArrayList<List<Point>>();
-      var asked = new ArrayList<org.assemblyengine.studio.api.Contributions.Footprint>();
+      var asked = new ArrayList<Contributions.Footprint>();
       session.beginDrawing(
           new ToolSession.HostDraft(
               "Add pad",
@@ -347,12 +348,11 @@ class ToolSessionTest {
               new ToolSession.Footprint(
                   new ToolSession.FootprintLevel(
                       "Pad level",
-                      org.assemblyengine.studio.serve.MemberType.NUMBER,
+                      MemberType.NUMBER,
                       new org.assemblyengine.studio.serve.MemberValue.NumberValue("-58.9"),
                       footprint -> {
                         asked.add(footprint.orElseThrow());
-                        return java.util.Optional.of(
-                            new org.assemblyengine.studio.api.Contributions.LevelRange(-61, -59));
+                        return Optional.of(new Contributions.LevelRange(-61, -59));
                       }),
                   null),
               null));
@@ -360,8 +360,7 @@ class ToolSessionTest {
       assertNull(session.levelRangeText(), "No footprint yet, so nothing to ask about");
       session.oppositeCorner(new Point(1, -61, 8));
       assertEquals("Reachable levels: -61 to -59", session.levelRangeText());
-      assertEquals(
-          new org.assemblyengine.studio.api.Contributions.Footprint(1, 2, 6, 8), asked.getLast());
+      assertEquals(new Contributions.Footprint(1, 2, 6, 8), asked.getLast());
 
       session.commit();
 
@@ -518,8 +517,7 @@ class ToolSessionTest {
   @Test
   void untouchedHeightIsWrittenOnTheFirstFinish() throws Exception {
     edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       var kept = new ArrayList<List<Point>>();
       session.beginDrawing(
           new ToolSession.HostDraft(
@@ -548,8 +546,7 @@ class ToolSessionTest {
   @Test
   void aFinishedJobsCancelIsNotLeftHiddenInThePrompt() throws Exception {
     edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       var prompt = new DrawingPrompt();
       prompt.commands(id -> null, id -> {});
       prompt.externalNotice(new ToolSession.Notice("Running the solve.", null, "tools.cancel-job"));
@@ -566,12 +563,11 @@ class ToolSessionTest {
     });
   }
 
-  private static int buttonsLabelled(java.awt.Container root, String label) {
+  private static int buttonsLabelled(Container root, String label) {
     int found = 0;
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.AbstractButton button && label.equals(button.getText()))
-        found++;
-      if (child instanceof java.awt.Container nested) found += buttonsLabelled(nested, label);
+      if (child instanceof AbstractButton button && label.equals(button.getText())) found++;
+      if (child instanceof Container nested) found += buttonsLabelled(nested, label);
     }
     return found;
   }
@@ -1221,7 +1217,7 @@ class ToolSessionTest {
               List.of(),
               List.of(),
               List.of(),
-              java.util.Optional.of(new ToolClient.Box()));
+              Optional.of(new ToolClient.Box()));
       session.begin(info, TARGET);
       channel.reply("ae/tool/begin", BEGUN);
       var corner = new Point(1, 2, 3);
@@ -1765,7 +1761,7 @@ class ToolSessionTest {
           assertTrue(
               session
                   .message()
-                  .toLowerCase(java.util.Locale.ROOT)
+                  .toLowerCase(Locale.ROOT)
                   .contains((String) Json.object(expected.get("data")).get("endpoint")),
               id);
         assertSame(numeric, session.ranges());

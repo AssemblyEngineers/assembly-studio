@@ -3,7 +3,9 @@ package org.assemblyengine.studio.kits;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
@@ -25,8 +27,11 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.ToIntFunction;
 import javax.swing.AbstractAction;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -125,7 +130,7 @@ public final class KitEditor extends StudioPanel {
     var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
     header.setOpaque(false);
     header.add(title, BorderLayout.WEST);
-    var states = new StudioPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, pad, 0));
+    var states = new StudioPanel(new FlowLayout(FlowLayout.LEFT, pad, 0));
     states.setOpaque(false);
     states.add(status);
     states.add(cursorText);
@@ -177,18 +182,18 @@ public final class KitEditor extends StudioPanel {
     for (var part : new JComponent[] {gridLabel, grid}) {
       part.setAlignmentX(LEFT_ALIGNMENT);
       gridColumn.add(part);
-      gridColumn.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
+      gridColumn.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
     }
 
     var body = new StudioPanel();
     body.setOpaque(false);
     body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
     body.add(sectionColumn);
-    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(Box.createHorizontalStrut(pad));
     body.add(gridColumn);
-    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(Box.createHorizontalStrut(pad));
     body.add(paletteColumn);
-    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(Box.createHorizontalStrut(pad));
     body.add(preview);
     showSection(0);
     // The lists and grid keep their own width; the bay preview takes what is left.
@@ -211,7 +216,7 @@ public final class KitEditor extends StudioPanel {
     list.setAlignmentX(LEFT_ALIGNMENT);
     StudioTheme.bg(list, "surface-panel");
     column.add(label);
-    column.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
+    column.add(Box.createVerticalStrut(StudioTheme.px("space-4")));
     column.add(list);
     return column;
   }
@@ -796,18 +801,18 @@ public final class KitEditor extends StudioPanel {
     }
   }
 
-  private final class Swatches extends javax.swing.DefaultListCellRenderer {
+  private final class Swatches extends DefaultListCellRenderer {
     @Override
-    public java.awt.Component getListCellRendererComponent(
+    public Component getListCellRendererComponent(
         JList<?> list, Object value, int index, boolean selected, boolean focused) {
       var label =
           (JLabel) super.getListCellRendererComponent(list, value, index, selected, focused);
       int size = StudioTheme.px("icon-sm");
       var color = index < fills.size() ? StudioTheme.color(fills.get(index).colorToken()) : null;
       label.setIcon(
-          new javax.swing.Icon() {
+          new Icon() {
             @Override
-            public void paintIcon(java.awt.Component c, Graphics g, int x, int y) {
+            public void paintIcon(Component c, Graphics g, int x, int y) {
               g.setColor(color == null ? StudioTheme.color("surface-base") : color);
               g.fillRect(x, y, size, size);
               g.setColor(StudioTheme.color("border-control"));

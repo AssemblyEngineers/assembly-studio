@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
@@ -10,13 +12,17 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -24,6 +30,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
 import javax.swing.SwingUtilities;
+import javax.swing.text.DefaultCaret;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.agent.AgentClient;
@@ -53,6 +60,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -144,13 +152,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final JTextArea turnNote = note(TURN_NOTE, "text-secondary");
   // One strip for a running turn: what it waits for, the way to the request, and what Stop leaves.
   private final JPanel busyBar =
-      Ui.column(
-          StudioTheme.px("space-4"),
-          busyLine(),
-          org.assemblyengine.studio.ui.Progress.bar("Agent working"),
-          turnNote);
+      Ui.column(StudioTheme.px("space-4"), busyLine(), Progress.bar("Agent working"), turnNote);
   private AnnotationsPanel annotations;
-  private final java.awt.CardLayout transcriptCards = new java.awt.CardLayout();
+  private final CardLayout transcriptCards = new CardLayout();
   private final JPanel transcriptContent = new StudioPanel(transcriptCards);
   private final JLabel emptyTitle = Ui.heading("No agent connected");
   private final JLabel emptyMessage = Ui.small("", "text-secondary");
@@ -159,7 +163,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private final JPanel connectionDetails;
   private final JPanel composeContent;
   private final JPanel messageActions;
-  private final java.awt.CardLayout sendOrStop = new java.awt.CardLayout();
+  private final CardLayout sendOrStop = new CardLayout();
   private final JPanel sendOrStopCards = new StudioPanel(sendOrStop);
   private final AgentHeader header;
   private final AgentDraft draft;
@@ -383,8 +387,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     state.setName("agentState");
     transcript.setName("agentTranscript");
     // Updating the hidden log must not scroll the conversation that shares this viewport.
-    ((javax.swing.text.DefaultCaret) transcript.getCaret())
-        .setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
+    ((DefaultCaret) transcript.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
     transcript.setFocusable(true);
     displayNotice.setName("agentDisplayNotice");
     displayNotice.setVisible(false);
@@ -560,7 +563,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
           found.command().stream()
               .map(arg ->
                   arg.matches("[A-Za-z0-9_@./:=+-]+") ? arg : "'" + arg.replace("'", "'\\''") + "'")
-              .collect(java.util.stream.Collectors.joining(" "));
+              .collect(Collectors.joining(" "));
     agentSetup(new JTextField(saved), this::connectConfiguredAgent).showModal(this, "Set up agent");
   }
 
@@ -643,23 +646,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       Thread.ofVirtual()
           .name("agent-command-check")
           .start(() -> {
-            AgentDiscovery.Result result;
-            try {
-              result = AgentDiscovery.system().find(text, site);
-              if (result instanceof AgentDiscovery.Found
-                  && preferences != null
-                  && !cancelled.get()) {
-                preferences.setAgentCommand(text);
-              }
-            } catch (IOException | RuntimeException failure) {
-              result =
-                  new AgentDiscovery.Missing(
-                      "Studio couldn’t save the agent command.",
-                      "",
-                      failure.toString(),
-                      AgentDiscovery.Cause.NOT_SAVED);
-            }
-            var checked = result;
+            var checked = findAndRemember(text, cancelled);
             edt(() -> {
               if (scaffold.dismissed()) return;
               if (checked instanceof AgentDiscovery.Found accepted) {
@@ -682,6 +669,30 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             });
           });
     });
+  }
+
+  /// Looks the command up, then remembers it for this site if it was found and the setup is still
+  /// open. A lookup that fails saved nothing, so only a failure to remember says the save failed.
+  private AgentDiscovery.Result findAndRemember(String command, AtomicBoolean cancelled) {
+    AgentDiscovery.Result result;
+    try {
+      result = AgentDiscovery.system().find(command, site);
+    } catch (RuntimeException failure) {
+      return new AgentDiscovery.Missing(
+          "Studio couldn’t check the agent command.", "", failure.toString());
+    }
+    if (!(result instanceof AgentDiscovery.Found) || preferences == null || cancelled.get())
+      return result;
+    try {
+      preferences.setAgentCommand(command);
+      return result;
+    } catch (IOException | RuntimeException failure) {
+      return new AgentDiscovery.Missing(
+          "Studio couldn’t save the agent command.",
+          "",
+          failure.toString(),
+          AgentDiscovery.Cause.NOT_SAVED);
+    }
   }
 
   private static void setupError(JTextField command, Prose feedback, String error) {
@@ -1236,7 +1247,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   }
 
   /// Whether `focus` is the message being written.
-  boolean drafting(java.awt.Component focus) {
+  boolean drafting(Component focus) {
     return focus == composer;
   }
 
@@ -1253,11 +1264,11 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     header.transcriptItem().setSelected(log);
     var view = log ? transcript : thread;
     if (view.isVisible()) return;
-    ((java.awt.CardLayout) threadView.getLayout()).show(threadView, log ? "log" : "thread");
+    ((CardLayout) threadView.getLayout()).show(threadView, log ? "log" : "thread");
     threadView.scrollRectToVisible(new Rectangle(0, 0, 1, 1));
   }
 
-  void laterWith(java.util.function.BiConsumer<Integer, Runnable> later) {
+  void laterWith(BiConsumer<Integer, Runnable> later) {
     permissionCards.laterWith(later);
   }
 
@@ -1362,7 +1373,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     if (!(cause instanceof AgentProtocol.Refusal refusal)) return false;
     if (refusal.data() instanceof Map<?, ?> data
         && "sandbox_required_unavailable".equals(data.get("startupFailureReason"))) return true;
-    var message = String.valueOf(refusal.getMessage()).toLowerCase(java.util.Locale.ROOT);
+    var message = String.valueOf(refusal.getMessage()).toLowerCase(Locale.ROOT);
     return message.contains("sandbox") && message.contains("unavailable");
   }
 
@@ -1666,7 +1677,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     area.setFocusable(false);
     area.setOpaque(false);
     // A null border is the look and feel's to fill, so a theme change would pad the text.
-    area.setBorder(javax.swing.BorderFactory.createEmptyBorder());
+    area.setBorder(BorderFactory.createEmptyBorder());
     area.setMargin(new Insets(0, 0, 0, 0));
     area.setLineWrap(true);
     area.setWrapStyleWord(true);
@@ -1687,7 +1698,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   private static final class TranscriptCards extends StudioPanel implements Scrollable {
     TranscriptCards() {
-      super(new java.awt.CardLayout());
+      super(new CardLayout());
     }
 
     @Override

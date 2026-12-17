@@ -12,8 +12,11 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
@@ -36,6 +40,7 @@ import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.RecordedServe;
@@ -289,9 +294,7 @@ class InspectorFormTest {
         var inspector = fixture.inspector();
         var grade = named(inspector, "field-grade", JTextField.class);
         assertNotNull(grade);
-        var viewport =
-            (javax.swing.JViewport)
-                SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, grade);
+        var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, grade);
         assertNotNull(viewport);
         var title = named(inspector, "inspectorElementName", JLabel.class);
         for (var from : Theme.values()) {
@@ -352,10 +355,7 @@ class InspectorFormTest {
       var panel = inspector(channel, "piece.ae", outcome -> fail()).inspector();
       try {
         ReviewScreenshotTest.shoot(
-            "conditional-landform-inspector-" + shape,
-            theme,
-            panel,
-            new java.awt.Dimension(340, 430));
+            "conditional-landform-inspector-" + shape, theme, panel, new Dimension(340, 430));
         SwingUtilities.invokeAndWait(
             () -> assertEquals(bowl, named(panel, "field-floor", JTextField.class) != null));
       } finally {
@@ -714,25 +714,22 @@ class InspectorFormTest {
     try {
       var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
       Files.createDirectories(output);
-      var image =
-          new java.awt.image.BufferedImage(420, 360, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+      var image = new BufferedImage(420, 360, BufferedImage.TYPE_INT_ARGB);
       inspector.setSize(image.getWidth(), image.getHeight());
       layout(inspector);
       var grade = named(inspector, "field-grade", JTextField.class);
-      var viewport =
-          (javax.swing.JViewport)
-              SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, grade);
+      var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, grade);
       var gradePosition = SwingUtilities.convertPoint(grade, 0, 0, viewport.getView());
       viewport.setViewPosition(
-          new java.awt.Point(0, Math.max(0, gradePosition.y - viewport.getHeight() / 2)));
+          new Point(0, Math.max(0, gradePosition.y - viewport.getHeight() / 2)));
       var graphics = image.createGraphics();
       try {
         inspector.printAll(graphics);
       } finally {
         graphics.dispose();
       }
-      javax.imageio.ImageIO.write(image, "png", output.resolve(filename).toFile());
-    } catch (java.io.IOException failure) {
+      ImageIO.write(image, "png", output.resolve(filename).toFile());
+    } catch (IOException failure) {
       throw new AssertionError(failure);
     }
   }

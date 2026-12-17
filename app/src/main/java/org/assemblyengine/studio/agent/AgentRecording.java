@@ -4,7 +4,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,8 +17,10 @@ public final class AgentRecording {
 
   /// Replays the recording in order.
   ///
-  /// A prompt block with an `attachment` label is a note the builder attached to the message:
-  /// `attachment` hears the label and what was sent for it, and `user` hears only the words.
+  /// Each message is as Studio sent it. ACP's text blocks have no field for a note the builder
+  /// attached, so a prompt's entry lists its notes in `attached`, beside the message, and they were
+  /// sent as its first blocks, as Studio sends them. `attachment` hears each note's label and
+  /// words, and `user` hears only the blocks after them.
   public static void replay(
       Consumer<String> user,
       Consumer<String> attachment,
@@ -35,7 +36,7 @@ public final class AgentRecording {
           var message = Json.object(entry.get("msg"));
           var method = message.get("method");
           if ("session/prompt".equals(method)) {
-            prompt(Json.object(message.get("params")), user, attachment);
+            prompt(entry, Json.object(message.get("params")), user, attachment);
           } else if ("session/update".equals(method)) {
             update.accept(AgentProtocol.update(message.get("params")));
           } else if ("session/request_permission".equals(method)) {
@@ -64,14 +65,18 @@ public final class AgentRecording {
   }
 
   /// The words come first, then what went with them, as the thread shows them.
-  private static void prompt(Map<?, ?> params, Consumer<String> user, Consumer<String> attachment) {
-    var attached = new ArrayList<String>();
-    for (var block : (List<?>) params.get("prompt")) {
-      var fields = Json.object(block);
-      var text = AgentProtocol.string(fields, "text");
-      if (fields.get("attachment") instanceof String label) attached.add(label + " · " + text);
-      else user.accept(text);
+  private static void prompt(
+      Map<?, ?> entry, Map<?, ?> params, Consumer<String> user, Consumer<String> attachment) {
+    var notes = entry.get("attached") instanceof List<?> listed ? listed : List.of();
+    var blocks = (List<?>) params.get("prompt");
+    if (notes.size() > blocks.size())
+      throw new IllegalArgumentException("Recorded prompt lists more notes than it sent");
+    for (var block : blocks.subList(notes.size(), blocks.size()))
+      user.accept(AgentProtocol.string(Json.object(block), "text"));
+    for (var listed : notes) {
+      var note = Json.object(listed);
+      attachment.accept(
+          AgentProtocol.string(note, "label") + " · " + AgentProtocol.string(note, "note"));
     }
-    attached.forEach(attachment);
   }
 }

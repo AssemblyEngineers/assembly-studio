@@ -4,11 +4,41 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.assemblyengine.studio.json.Json;
 import org.junit.jupiter.api.Test;
 
 class AgentContextTest {
+  // What ACP's text content block may hold.
+  private static final Set<String> TEXT_BLOCK = Set.of("type", "text", "annotations", "_meta");
+
+  /// The recording's messages are what Studio sends: every prompt block is plain ACP text, and the
+  /// note an attachment block came from is kept beside the message, not inside it.
+  @Test
+  void recordedPromptsHoldOnlyWhatACPTextBlocksHave() throws Exception {
+    try (var input = AgentRecording.class.getResourceAsStream("demo-session.jsonl");
+        var lines = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+      int prompts = 0;
+      for (var line = lines.readLine(); line != null; line = lines.readLine()) {
+        var message = Json.object(Json.object(Json.parse(line)).get("msg"));
+        if (!"session/prompt".equals(message.get("method"))) continue;
+        prompts++;
+        for (var block : (List<?>) Json.object(message.get("params")).get("prompt")) {
+          var fields = Json.object(block);
+          assertEquals("text", fields.get("type"));
+          assertTrue(TEXT_BLOCK.containsAll(fields.keySet()), fields.keySet().toString());
+        }
+      }
+      assertEquals(1, prompts);
+    }
+  }
+
   @Test
   void contextHasDeterministicEscapedFieldsAndSnapshotsItsLists() {
     var camera = new ArrayList<>(List.of(1d, 2d, 3d, 4d, 5d, 6d));
@@ -60,7 +90,7 @@ class AgentContextTest {
           assertEquals("allow-once", decision.optionId().orElseThrow());
           assertEquals(
               "pavilion.ae",
-              request.tool().fields().tree().get("rawInput") instanceof java.util.Map<?, ?> input
+              request.tool().fields().tree().get("rawInput") instanceof Map<?, ?> input
                   ? ((AgentSaid) input.get("file_path")).code()
                   : "");
         });

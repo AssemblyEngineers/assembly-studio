@@ -18,6 +18,9 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -30,9 +33,11 @@ import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.JViewport;
@@ -41,6 +46,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.PlanMaterials;
 import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
@@ -49,25 +55,29 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.Disclosure;
+import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.view3d.TestScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class PlanPaneTest {
   private static final String PLAN = RealRenderFixture.PLAN;
   private static final Instant PLAN_MODIFIED = Instant.parse("2026-11-17T12:00:00Z");
   @TempDir Path site;
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void showsStagingAndDistinctMaterialsForAnEnginePlan(Theme theme) throws Exception {
     var fixture = EarthworksPlanFixture.create(site, "5");
     var root = fixture.site();
@@ -101,9 +111,9 @@ class PlanPaneTest {
       });
       capture(pane, 240, 540, "staged-plan-material-" + theme.id());
       edt(() -> {
-        var table = (javax.swing.JTable) find(pane, "planMaterialBlocks");
+        var table = (JTable) find(pane, "planMaterialBlocks");
         assertEquals(2, table.getRowCount());
-        var displayed = new java.util.HashSet<String>();
+        var displayed = new HashSet<String>();
         for (int row = 0; row < table.getRowCount(); row++) {
           var cell = (JLabel) table.prepareRenderer(table.getCellRenderer(row, 0), row, 0);
           var full = (String) table.getValueAt(row, 0);
@@ -139,8 +149,8 @@ class PlanPaneTest {
     assertTrue(summary.getVisibleRect().contains(end.getBounds()));
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void paintsTheEmptyPlanPane(Theme theme) throws Exception {
     var pane =
         edt(() -> {
@@ -156,7 +166,7 @@ class PlanPaneTest {
 
   @Test
   void noSelectedPlanOnlyOffersPlanningWhenItIsNext() throws Exception {
-    var requested = new java.util.ArrayList<String>();
+    var requested = new ArrayList<String>();
     edt(() -> {
       StudioTheme.install(Theme.DARK);
       var pane =
@@ -167,7 +177,7 @@ class PlanPaneTest {
               });
       try {
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 requested.add(id);
               }
@@ -185,9 +195,7 @@ class PlanPaneTest {
         var create = (JButton) find(pane, "selectedPlanCreate");
         assertNull(find(pane, "selectedPlanSelect"));
         assertTrue(create.isVisible() && create.isEnabled());
-        assertNotNull(
-            SwingUtilities.getAncestorOfClass(
-                org.assemblyengine.studio.ui.EmptyState.class, create));
+        assertNotNull(SwingUtilities.getAncestorOfClass(EmptyState.class, create));
         create.doClick();
         pane.showMaterial();
         assertNull(find(pane, "materialEmptyAction"));
@@ -355,8 +363,8 @@ class PlanPaneTest {
     return null;
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void planReadFailureShowsOnlyThePlainProblemUntilDetailsOpen(Theme theme) throws Exception {
     var pane =
         edt(() -> {
@@ -415,7 +423,7 @@ class PlanPaneTest {
                 interrupted.countDown();
               }
             }
-            return org.assemblyengine.studio.artifacts.PlanMaterials.summarize(input);
+            return PlanMaterials.summarize(input);
           });
         });
     var retryFinished = new CountDownLatch(1);
@@ -576,7 +584,7 @@ class PlanPaneTest {
                       new SiteArtifacts.Plan(
                           PLAN, Instant.parse("2026-11-17T12:00:00Z"), false, true)),
                   List.of()),
-              java.util.Map.of(),
+              Map.of(),
               PLAN);
           assertFalse(planRecordDescription(panel).contains("Ready to apply"));
           return panel;
@@ -602,20 +610,20 @@ class PlanPaneTest {
 
   /// A plan a finished Apply holds is not offered for Apply again: the summary says which Apply
   /// wrote it, and the next step is to roll it back. Once rolled back, Apply opens for it again.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void aPlanAnApplyHoldsOffersRollBackInPlaceOfApply(Theme theme) throws Exception {
     var pane = renderPane(theme, id -> {});
     var holding = new String[] {"r-000000000001"};
-    var rolledBack = new java.util.ArrayList<String>();
-    var applied = new java.util.ArrayList<String>();
+    var rolledBack = new ArrayList<String>();
+    var applied = new ArrayList<String>();
     try {
       edt(() -> {
         pane.onApply(applied::add);
         pane.onRollBack(rolledBack::add);
         pane.applied(id -> id.equals(PLAN) ? holding[0] : null);
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 fail("The roll back is of the plan's own receipt: " + id);
               }
@@ -685,8 +693,8 @@ class PlanPaneTest {
   /// After an Apply and a fetch the plan of the same design writes nothing, and the engine gives a
   /// warning on each element. The pane says the design is already in the world, as a result, with
   /// no next step offered; a plan of no elements, or one that releases some, is not that.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void aDesignAlreadyInTheWorldIsSaidToBe(Theme theme) throws Exception {
     var pane = renderPane(theme, id -> {});
     try {
@@ -820,14 +828,14 @@ class PlanPaneTest {
 
   /// The summary has room for the sentence that the site uses another snapshot, at the width of a
   /// narrow Plan pane too, with the buttons still below it.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void theSummarySaysWhenTheSiteUsesAnotherSnapshot(Theme theme) throws Exception {
     var pane = renderPane(theme, id -> {});
     try {
       edt(() -> pane.showPlan(PLAN, inspected())).get(5, TimeUnit.SECONDS);
-      var made = Instant.now().minus(2, java.time.temporal.ChronoUnit.HOURS);
-      var used = made.plus(9, java.time.temporal.ChronoUnit.MINUTES);
+      var made = Instant.now().minus(2, ChronoUnit.HOURS);
+      var used = made.plus(9, ChronoUnit.MINUTES);
       String text =
           SnapshotAge.planLine(
               new CommandFlow.Inputs("a".repeat(64), null),
@@ -835,11 +843,11 @@ class PlanPaneTest {
               new CommandFlow.Inputs("b".repeat(64), null),
               new StoredInputs.Stored("b".repeat(64), "manifest", used));
       assertTrue(text.endsWith("Create a new plan to compare the design with it."), text);
-      var ran = new java.util.ArrayList<String>();
+      var ran = new ArrayList<String>();
       var refusal = new String[1];
       edt(() -> {
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 ran.add(id);
               }
@@ -865,7 +873,7 @@ class PlanPaneTest {
           assertTrue(line.isVisible());
           assertEquals(line.getPreferredSize().height, line.getHeight(), "the line is whole");
           // The sentence says to create a new plan, and the command is right under it.
-          var again = (javax.swing.JButton) find(pane, "selectedPlanAgain");
+          var again = (JButton) find(pane, "selectedPlanAgain");
           var row = again.getParent();
           assertTrue(row.isVisible() && again.isEnabled());
           assertEquals("Create plan…", again.getText());
@@ -877,7 +885,7 @@ class PlanPaneTest {
         });
       }
       edt(() -> {
-        var again = (javax.swing.JButton) find(pane, "selectedPlanAgain");
+        var again = (JButton) find(pane, "selectedPlanAgain");
         again.doClick(0);
         assertEquals(List.of("plan.again"), ran);
         pane.snapshot("Review plan p-12345678.", "go.newest-plan");
@@ -897,14 +905,14 @@ class PlanPaneTest {
 
   /// With the engine stopped the plan cannot be made again. The summary says so after what is out
   /// of date, whole at the pane's narrowest, and the button under it starts the engine.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void theSummaryOffersToRestartAStoppedEngineUnderWhatIsOutOfDate(Theme theme) throws Exception {
     var pane = renderPane(theme, id -> {});
     try {
       edt(() -> pane.showPlan(PLAN, inspected())).get(5, TimeUnit.SECONDS);
-      var made = Instant.now().minus(2, java.time.temporal.ChronoUnit.HOURS);
-      var used = made.plus(9, java.time.temporal.ChronoUnit.MINUTES);
+      var made = Instant.now().minus(2, ChronoUnit.HOURS);
+      var used = made.plus(9, ChronoUnit.MINUTES);
       String text =
           SnapshotAge.planLine(
                   new CommandFlow.Inputs("a".repeat(64), null),
@@ -913,10 +921,10 @@ class PlanPaneTest {
                   new StoredInputs.Stored("b".repeat(64), "manifest", used))
               + " "
               + PlanSource.PLAN_NEEDS_ENGINE;
-      var ran = new java.util.ArrayList<String>();
+      var ran = new ArrayList<String>();
       edt(() -> {
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 ran.add(id);
               }
@@ -942,7 +950,7 @@ class PlanPaneTest {
           assertTrue(line.isVisible());
           assertEquals(line.getPreferredSize().height, line.getHeight(), "the line is whole");
           assertTrue(line.getX() >= 0 && line.getX() + line.getWidth() <= pane.getWidth());
-          var restart = (javax.swing.JButton) find(pane, "selectedPlanAgain");
+          var restart = (JButton) find(pane, "selectedPlanAgain");
           var row = restart.getParent();
           assertTrue(row.isVisible() && restart.isEnabled());
           assertEquals("Restart engine", restart.getText());
@@ -955,7 +963,7 @@ class PlanPaneTest {
         });
       }
       edt(() -> {
-        ((javax.swing.JButton) find(pane, "selectedPlanAgain")).doClick(0);
+        ((JButton) find(pane, "selectedPlanAgain")).doClick(0);
         assertEquals(List.of("language.restart"), ran);
         return null;
       });
@@ -967,20 +975,18 @@ class PlanPaneTest {
   /// Create plan gave this plan again for the snapshot the site uses now. The summary names the
   /// snapshot the manifest records and says the confirmation after it, whole at the pane's
   /// narrowest, with no Create plan button since nothing is out of date.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void theSummarySaysAConfirmationBesideTheRecordedSnapshot(Theme theme) throws Exception {
     var pane = renderPane(theme, id -> {});
     try {
       edt(() -> pane.showPlan(PLAN, inspected())).get(5, TimeUnit.SECONDS);
-      var made = Instant.now().minus(2, java.time.temporal.ChronoUnit.HOURS);
-      var confirmedAt = made.plus(30, java.time.temporal.ChronoUnit.MINUTES);
-      var plan =
-          new org.assemblyengine.studio.artifacts.SiteArtifacts.Plan(
-              PLAN, made, false, true, "a".repeat(64), null);
+      var made = Instant.now().minus(2, ChronoUnit.HOURS);
+      var confirmedAt = made.plus(30, ChronoUnit.MINUTES);
+      var plan = new SiteArtifacts.Plan(PLAN, made, false, true, "a".repeat(64), null);
       var used = new CommandFlow.Inputs("b".repeat(64), null);
       var again =
-          new org.assemblyengine.studio.settings.SiteState.Planned(
+          new SiteState.Planned(
               PLAN, "f".repeat(64), confirmedAt.toEpochMilli(), "b".repeat(64), null);
       String confirmation = SnapshotAge.confirmation(plan, again, used);
       String text =
@@ -994,9 +1000,9 @@ class PlanPaneTest {
               null);
       assertEquals(
           "World snapshot file modified "
-              + org.assemblyengine.studio.ui.Dates.format(made)
+              + Dates.format(made)
               + ". Confirmed "
-              + org.assemblyengine.studio.ui.Dates.format(confirmedAt)
+              + Dates.format(confirmedAt)
               + ": Create plan gave this same plan for the world snapshot the site uses now.",
           text);
       edt(() -> {
@@ -1024,8 +1030,8 @@ class PlanPaneTest {
 
   /// A plan whose design still matches but whose world snapshot is no longer the one in use says
   /// that in its row, in place of a remark about the design.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   @SuppressWarnings("unchecked")
   void aPlanRowSaysWhenItWasMadeFromAnOlderSnapshot(Theme theme) throws Exception {
     String sentence = "This plan was made from an older world snapshot than the site uses now.";
@@ -1064,9 +1070,7 @@ class PlanPaneTest {
                       .getListCellRendererComponent(
                           owner, owner.getModel().getElementAt(0), 0, false, false);
           var chip =
-              (JLabel)
-                  ((java.awt.BorderLayout) row.getLayout())
-                      .getLayoutComponent(java.awt.BorderLayout.EAST);
+              (JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST);
           assertEquals(owner.getWidth() < 250 ? "Out of date" : "Older snapshot", chip.getText());
           row.setSize(owner.getWidth(), owner.getFixedCellHeight());
           row.doLayout();
@@ -1082,9 +1086,9 @@ class PlanPaneTest {
           assertTrue(
               owner
                   .getToolTipText(
-                      new java.awt.event.MouseEvent(
+                      new MouseEvent(
                           owner,
-                          java.awt.event.MouseEvent.MOUSE_MOVED,
+                          MouseEvent.MOUSE_MOVED,
                           0,
                           0,
                           5,
@@ -1111,8 +1115,8 @@ class PlanPaneTest {
 
   /// A plan whose Apply was rolled back says so in its row and its summary, with the receipt and
   /// the time, rather than reading as a plan nobody has applied.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void aRolledBackPlanSaysSoAndWhen(Theme theme) throws Exception {
     var pane =
         edt(() -> {
@@ -1302,8 +1306,8 @@ class PlanPaneTest {
 
   /// In the narrowest Plan pane each status chip says a shorter word whole, not its long words cut
   /// short, as "Plan needs atte…" and "Design match n…" were.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   @SuppressWarnings("unchecked")
   void narrowRowsShortenTheirStatusInsteadOfCuttingItOff(Theme theme) throws Exception {
     var pane =
@@ -1327,7 +1331,7 @@ class PlanPaneTest {
         capture(pane, width, 300, "plan-status-narrow-" + theme.id());
         edt(() -> {
           var owner = (JList<Object>) find(pane, "planRecords");
-          var texts = new java.util.ArrayList<String>();
+          var texts = new ArrayList<String>();
           for (int index = 0; index < owner.getModel().getSize(); index++) {
             var row =
                 (Container)
@@ -1336,9 +1340,7 @@ class PlanPaneTest {
                         .getListCellRendererComponent(
                             owner, owner.getModel().getElementAt(index), index, false, false);
             var chip =
-                (JLabel)
-                    ((java.awt.BorderLayout) row.getLayout())
-                        .getLayoutComponent(java.awt.BorderLayout.EAST);
+                (JLabel) ((BorderLayout) row.getLayout()).getLayoutComponent(BorderLayout.EAST);
             row.setSize(owner.getWidth(), owner.getFixedCellHeight());
             row.doLayout();
             texts.add(chip.getText());
@@ -1366,8 +1368,8 @@ class PlanPaneTest {
   }
 
   /// An apply and the rollback of it are told apart in the list, by the engine's word for each.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void receiptRowsNameTheirKindInTheEnginesWords(Theme theme) throws Exception {
     var pane =
         edt(() -> {
@@ -1433,8 +1435,8 @@ class PlanPaneTest {
     return renderedRow(owner, 0, true).getAccessibleContext().getAccessibleName();
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void aSavedRenderFailureOffersTheRenderFormAndExactPreviewFinding(Theme theme) throws Exception {
     var path = site.resolve(".ae/plans").resolve(PLAN).resolve("renders/renders.json");
     Files.createDirectories(path.getParent());
@@ -1497,8 +1499,8 @@ class PlanPaneTest {
     }
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void pendingMarkerRetryReadsLocalFilesWithoutOpeningRender(Theme theme) throws Exception {
     Path marker = Files.createFile(RealRenderFixture.install(site).resolve(".pending"));
     var pane = renderPane(theme, id -> fail("Retry must not open the Render form"));
@@ -1547,8 +1549,8 @@ class PlanPaneTest {
     }
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void savedRenderFaultsKeepDiagnosticsInCopyableDetails(Theme theme) throws Exception {
     var directory = RealRenderFixture.install(site);
     var index = directory.resolve("renders.json");
@@ -1588,8 +1590,8 @@ class PlanPaneTest {
     }
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void stopTargetsOnlyTheTrackedRenderForThisPlan(Theme theme) throws Exception {
     Files.createFile(RealRenderFixture.install(site).resolve(".pending"));
     var owner = new LocalCommandRuns();
@@ -1749,7 +1751,7 @@ class PlanPaneTest {
     return result.get();
   }
 
-  private static void capture(javax.swing.JComponent panel, int width, int height, String name)
+  private static void capture(JComponent panel, int width, int height, String name)
       throws Exception {
     var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
     edt(() -> {

@@ -6,16 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JFormattedTextField;
@@ -59,7 +63,7 @@ final class MenuBarsTest {
   private static void assertMenuOrder(JMenuBar realBar, List<JMenuItem> realItems) {
     assertEquals(
         List.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Window", "Help"),
-        java.util.stream.IntStream.range(0, realBar.getMenuCount())
+        IntStream.range(0, realBar.getMenuCount())
             .mapToObj(i -> realBar.getMenu(i).getText())
             .toList());
     assertEquals(
@@ -197,8 +201,7 @@ final class MenuBarsTest {
         assertFalse(item.isEnabled());
         assertEquals(entry.getValue(), item.getText());
         assertEquals(
-            "Nothing to " + entry.getValue().toLowerCase(java.util.Locale.ROOT) + ".",
-            item.getToolTipText());
+            "Nothing to " + entry.getValue().toLowerCase(Locale.ROOT) + ".", item.getToolTipText());
       }
       editor.append(" after");
       var undo = find(bar, "edit.undo");
@@ -346,7 +349,7 @@ final class MenuBarsTest {
       MenuBars.installFieldUndo(field);
       field.setCaretPosition(3);
       field.replaceSelection("_road");
-      var focused = new java.awt.Component[] {editor};
+      var focused = new Component[] {editor};
       var bar =
           MenuBars.build(
               context,
@@ -500,7 +503,7 @@ final class MenuBarsTest {
         assertEquals("Show", layers.getText());
         assertEquals(
             List.of("World", "Design", "Plan changes", "Finding markers", "Outlines"),
-            java.util.Arrays.stream(layers.getMenuComponents())
+            Arrays.stream(layers.getMenuComponents())
                 .map(part -> ((JCheckBoxMenuItem) part).getText())
                 .toList());
         var plan = find(bar, "scene.toggle-plan");

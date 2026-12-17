@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.EventQueue;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -21,9 +22,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleText;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -34,6 +39,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -134,8 +140,7 @@ final class WelcomePanelTest {
       assertSame(button(panel, "openSiteFolder"), panel.initialFocus());
       assertEquals(Buttons.Role.SECONDARY, Buttons.role(choose));
       var server = button(panel, "startFromServer");
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked((javax.swing.AbstractButton) server));
+      assertTrue(Buttons.isBlocked((AbstractButton) server));
       assertEquals(NO_ENGINE, server.getToolTipText());
       assertEquals(NO_ENGINE, server.getAccessibleContext().getAccessibleDescription());
       assertTrue(
@@ -185,11 +190,11 @@ final class WelcomePanelTest {
   }
 
   /// Every name and text a screen reader can reach below the context, hidden parts included.
-  private static void speak(javax.accessibility.AccessibleContext context, List<String> heard) {
+  private static void speak(AccessibleContext context, List<String> heard) {
     if (context.getAccessibleName() != null) heard.add(context.getAccessibleName());
     if (context.getAccessibleText() != null) {
       var text = context.getAccessibleText();
-      var all = text.getAtIndex(javax.accessibility.AccessibleText.SENTENCE, 0);
+      var all = text.getAtIndex(AccessibleText.SENTENCE, 0);
       if (all != null) heard.add(all);
     }
     for (int i = 0; i < context.getAccessibleChildrenCount(); i++) {
@@ -240,11 +245,11 @@ final class WelcomePanelTest {
   void slowRecentDoesNotBlockADifferentRowAndCanBeRecheckedAfterFocusReturns() throws Exception {
     var offline = directory.resolve("offline");
     var healthy = directory.resolve("healthy");
-    var stuck = new java.util.concurrent.CompletableFuture<Boolean>();
-    var good = new java.util.concurrent.CompletableFuture<Boolean>();
-    var retried = new java.util.concurrent.CompletableFuture<Boolean>();
-    var count = new java.util.concurrent.atomic.AtomicInteger();
-    var holder = new java.util.concurrent.atomic.AtomicReference<WelcomePanel>();
+    var stuck = new CompletableFuture<Boolean>();
+    var good = new CompletableFuture<Boolean>();
+    var retried = new CompletableFuture<Boolean>();
+    var count = new AtomicInteger();
+    var holder = new AtomicReference<WelcomePanel>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var panel =
@@ -268,8 +273,8 @@ final class WelcomePanelTest {
       assertTrue(button(rows(panel).getLast(), "openRecentSite").isEnabled());
       assertFalse(panel.recentsReady().toCompletableFuture().isDone());
     });
-    stuck.completeExceptionally(new java.util.concurrent.TimeoutException());
-    panel.recentsReady().toCompletableFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+    stuck.completeExceptionally(new TimeoutException());
+    panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       var row = rows(panel).getFirst();
       assertTrue(hasLabel(row, "Can’t reach this folder"));
@@ -361,7 +366,7 @@ final class WelcomePanelTest {
     var images = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(images);
     for (var theme : Theme.values()) {
-      var checked = new java.util.concurrent.CompletableFuture<Boolean>();
+      var checked = new CompletableFuture<Boolean>();
       var ready = new AtomicReference<WelcomePanel>();
       var timeout = new AtomicReference<BufferedImage>();
       var checking = new AtomicReference<BufferedImage>();
@@ -379,7 +384,7 @@ final class WelcomePanelTest {
         checking.set(paintRecovery(panel));
       });
       var panel = ready.get();
-      checked.completeExceptionally(new java.util.concurrent.TimeoutException());
+      checked.completeExceptionally(new TimeoutException());
       panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
       var unreachable = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
@@ -826,8 +831,7 @@ final class WelcomePanelTest {
 
   static final class Recording implements ActionContext {
     final List<String> ran = new ArrayList<>();
-    final org.assemblyengine.studio.actions.SiteActions site =
-        new org.assemblyengine.studio.actions.SiteActions();
+    final SiteActions site = new SiteActions();
     String serverReason;
 
     /// Offers the sample, as the Welcome window does, so routes that need it can be seen.
@@ -836,19 +840,19 @@ final class WelcomePanelTest {
       Runnable register =
           () ->
               site.register(
-                  org.assemblyengine.studio.actions.SiteActions.SiteAction.of(
+                  SiteActions.SiteAction.of(
                           WelcomePanel.OPEN_EXAMPLE,
                           "Open sample",
                           () -> ran.add(WelcomePanel.OPEN_EXAMPLE))
                       .withKeys("shift meta E", "shift ctrl E")
                       .inMenu("File"));
-      if (java.awt.EventQueue.isDispatchThread()) register.run();
+      if (EventQueue.isDispatchThread()) register.run();
       else SwingUtilities.invokeAndWait(register);
       return this;
     }
 
     @Override
-    public org.assemblyengine.studio.actions.SiteActions siteActions() {
+    public SiteActions siteActions() {
       // The Welcome window always registers the sample, so every fixture offers it too.
       try {
         withSample();

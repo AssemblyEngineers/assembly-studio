@@ -12,20 +12,26 @@ import java.awt.Component;
 import java.awt.Container;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
+import javax.swing.AbstractButton;
+import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.agent.AgentLimits;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /// The agent decides how many rows a conversation gets. These are the floods a hostile one can
 /// send, and each leaves a bounded number of rows after a bounded time on the event thread.
 // A test here that waits on the event thread or on a latch fails after this bound. It never hangs.
-@org.junit.jupiter.api.Timeout(240)
+@Timeout(240)
 class AgentThreadTest {
   private static final int FLOOD = 100_000;
 
@@ -43,7 +49,7 @@ class AgentThreadTest {
 
   /// Sends `count` events to the event thread in batches, with the builder's own event between
   /// them, and answers the longest that event waited, in milliseconds.
-  private static long flood(int count, java.util.function.IntConsumer event) throws Exception {
+  private static long flood(int count, IntConsumer event) throws Exception {
     long worst = 0;
     for (int from = 0; from < count; from += 500) {
       int start = from;
@@ -89,11 +95,10 @@ class AgentThreadTest {
       assertEquals(AgentLimits.TURN_MESSAGES + 1, named(thread, "agentReply").size());
       var note = named(thread, "agentRunOn");
       assertEquals(1, note.size());
-      assertEquals(
-          AgentThread.RUN_ON, ((javax.swing.text.JTextComponent) note.getFirst()).getText());
+      assertEquals(AgentThread.RUN_ON, ((JTextComponent) note.getFirst()).getText());
       // Nothing was dropped: the rest is all in the last row.
       var replies = named(thread, "agentReply");
-      var last = (javax.swing.text.JTextComponent) replies.getLast();
+      var last = (JTextComponent) replies.getLast();
       assertEquals(FLOOD - AgentLimits.TURN_MESSAGES, last.getText().strip().length());
       thread.close();
     });
@@ -121,7 +126,7 @@ class AgentThreadTest {
           thread.rowCount(),
           "the builder's row, the run's summary, the calls that get one, and the row that counts"
               + " the rest");
-      var more = (javax.swing.JLabel) named(thread, "agentMoreCalls").getFirst();
+      var more = (JLabel) named(thread, "agentMoreCalls").getFirst();
       assertEquals(
           String.format(
               "%,d more tool calls or updates in this turn have no row.",
@@ -141,7 +146,7 @@ class AgentThreadTest {
     var thread = thread();
     SwingUtilities.invokeAndWait(() -> {
       var waits = thread.callFor(ToolCall.of(Map.of("toolCallId", "waits", "kind", "execute")));
-      waits.decision.add(new javax.swing.JLabel("a request"));
+      waits.decision.add(new JLabel("a request"));
       for (int turn = 0; turn < 1_000; turn++) {
         thread.nextTurn();
         thread.said("You", "Turn " + turn);
@@ -149,14 +154,14 @@ class AgentThreadTest {
       }
       thread.settle();
       assertEquals(AgentLimits.ROWS + 1, thread.rowCount(), "the rows kept and the count");
-      var earlier = (javax.swing.JLabel) named(thread, "agentEarlierRows").getFirst();
+      var earlier = (JLabel) named(thread, "agentEarlierRows").getFirst();
       assertEquals("1,603 earlier rows are not shown.", earlier.getText());
       assertSame(earlier, ((Container) thread.getComponent(0)).getComponent(0));
       assertTrue(
           SwingUtilities.isDescendingFrom(waits, thread),
           "a row that waits for an answer is never folded");
       var last = named(thread, "agentReply").getLast();
-      assertEquals("Done 999", ((javax.swing.text.JTextComponent) last).getText().strip());
+      assertEquals("Done 999", ((JTextComponent) last).getText().strip());
       thread.close();
     });
   }
@@ -187,7 +192,7 @@ class AgentThreadTest {
           "Run: ls \\u202Etxt.exe\\u0007", row.title.getAccessibleContext().getAccessibleName());
       assertEquals(Boolean.TRUE, row.subject.getClientProperty("html.disable"));
       row.title.doClick();
-      ((javax.swing.AbstractButton) named(row, "agentToolRawDetails").getFirst()).doClick();
+      ((AbstractButton) named(row, "agentToolRawDetails").getFirst()).doClick();
       var raw = row.raw;
       // Copy selects all of this area and copies it, so this is what reaches the clipboard.
       raw.selectAll();
@@ -207,7 +212,7 @@ class AgentThreadTest {
     var thread = thread();
     var text = "\u0101".repeat(AgentLimits.TEXT);
     for (int update = 0; update < 1_000; update++) {
-      var sent = new java.util.LinkedHashMap<String, Object>();
+      var sent = new LinkedHashMap<String, Object>();
       sent.put("toolCallId", "one");
       for (int key = 0; key < 60; key++) sent.put("k" + update + "_" + key, text);
       var call = ToolCall.of(sent);
@@ -249,7 +254,7 @@ class AgentThreadTest {
         if (at == 0) {
           waits[0] = thread.callFor(call);
           waits[0].hold();
-          waits[0].decision.add(new javax.swing.JLabel("a request"));
+          waits[0].decision.add(new JLabel("a request"));
         } else thread.call(call);
         assertTrue(
             thread.callCharacters() <= AgentLimits.CALLS + 2L * AgentLimits.CALL_MOST,

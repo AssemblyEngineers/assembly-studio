@@ -5,20 +5,25 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.HeadlessException;
+import java.awt.Insets;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -44,6 +49,7 @@ import javax.swing.KeyStroke;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
+import javax.swing.event.ListSelectionListener;
 import javax.swing.text.View;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -62,6 +68,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -134,7 +141,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private record Observed(Annotation note, NoteLink link) {}
 
   private final Map<String, Observed> observed = new LinkedHashMap<>();
-  private final java.util.Set<String> savingLinks = new java.util.HashSet<>();
+  private final Set<String> savingLinks = new HashSet<>();
   private boolean loading = true;
   private Runnable changed = () -> {};
   private final List<Runnable> notesChanged = new CopyOnWriteArrayList<>();
@@ -167,7 +174,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     installContextMenu();
     var add = Buttons.secondary("Add annotation…", Buttons.Height.COMPACT);
     int padding = StudioTheme.px("space-4");
-    add.setMargin(new java.awt.Insets(0, padding, 0, padding));
+    add.setMargin(new Insets(0, padding, 0, padding));
     var byClick = iconButton("select", "Pick location for annotation…");
     var copy = iconButton("copy", "Copy");
     noteActions.setName("annotations.note-actions");
@@ -243,7 +250,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
             key,
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 int selected = list.getSelectedIndex();
                 if (selected < 0) return;
                 list.ensureIndexIsVisible(selected);
@@ -264,7 +271,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
             id,
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 actions.run(id);
               }
             });
@@ -499,7 +506,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   }
 
   Runnable onNoteSelection(Runnable listener) {
-    javax.swing.event.ListSelectionListener changed =
+    ListSelectionListener changed =
         event -> {
           if (!event.getValueIsAdjusting()) listener.run();
         };
@@ -627,8 +634,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
           .getSystemClipboard()
           .setContents(new StringSelection(copyText(annotation)), null);
       actions.status("Annotation copied.");
-    } catch (java.awt.HeadlessException | IllegalStateException unavailable) {
-      org.assemblyengine.studio.ui.ProblemDetails.show(
+    } catch (HeadlessException | IllegalStateException unavailable) {
+      ProblemDetails.show(
           this,
           "Copy annotation",
           "Studio couldn’t copy the annotation.",
@@ -895,7 +902,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     change(title, outcome, operation)
         .whenComplete((saved, failure) -> {
           if (!closed && failure != null)
-            org.assemblyengine.studio.ui.ProblemDetails.show(
+            ProblemDetails.show(
                 this,
                 title,
                 "Studio couldn’t save the annotation change.",
@@ -1017,9 +1024,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
           notice.setText("");
           notice.setToolTipText(null);
           if (!readDetails.isVisible()) {
-            readDetails.add(
-                org.assemblyengine.studio.ui.ProblemDetails.disclosure(
-                    "annotationReadDetails", failure.toString()));
+            readDetails.add(ProblemDetails.disclosure("annotationReadDetails", failure.toString()));
             readDetails.setVisible(true);
           }
           refreshButtons();
@@ -1117,7 +1122,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       text.setWrapStyleWord(true);
       text.setOpaque(false);
       text.setBorder(null);
-      text.setMargin(new java.awt.Insets(0, 0, 0, 0));
+      text.setMargin(new Insets(0, 0, 0, 0));
       text.setEditable(false);
       add(text, BorderLayout.CENTER);
       coordinates.setFont(StudioTheme.font("code-small"));

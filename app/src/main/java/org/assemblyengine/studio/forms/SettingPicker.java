@@ -21,6 +21,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.serve.Member;
@@ -152,7 +153,7 @@ final class SettingPicker extends StudioPanel {
       @Override
       public void mouseClicked(MouseEvent e) {
         int i = list.locationToIndex(e.getPoint());
-        if (javax.swing.SwingUtilities.isLeftMouseButton(e)
+        if (SwingUtilities.isLeftMouseButton(e)
             && i >= 0
             && list.getCellBounds(i, i).contains(e.getPoint())) {
           list.setSelectedIndex(i);

@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -28,9 +31,11 @@ import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -115,7 +120,7 @@ class SiteTreeTest {
           break;
         }
       }
-      assertEquals(java.util.List.of(Path.of("plots/east.ae")), opened);
+      assertEquals(List.of(Path.of("plots/east.ae")), opened);
     });
   }
 
@@ -141,7 +146,7 @@ class SiteTreeTest {
       tree.setSelectionPath(directoryPath);
       site.publishDesignFiles(
           site.discoverDesignFiles(() ->
-              java.util.List.of(
+              List.of(
                   Path.of("site.ae"), Path.of("components/new.ae"), Path.of("new-folder/new.ae"))));
       view.refresh();
       assertFalse(tree.isExpanded(path(tree, "directory:components")));
@@ -153,7 +158,7 @@ class SiteTreeTest {
                       .getUserObject())
               .key());
       assertFalse(tree.isExpanded(path(tree, "directory:new-folder")));
-      assertEquals(java.util.List.of(), opened);
+      assertEquals(List.of(), opened);
       tree.collapsePath(
           new TreePath(((DefaultMutableTreeNode) tree.getModel().getRoot()).getPath()));
       view.refresh();
@@ -163,7 +168,7 @@ class SiteTreeTest {
       tree.expandPath(new TreePath(((DefaultMutableTreeNode) tree.getModel().getRoot()).getPath()));
       assertTrue(tree.isExpanded(path(tree, "group:components")));
       assertFalse(tree.isExpanded(path(tree, "directory:components")));
-      assertEquals(java.util.List.of(), opened);
+      assertEquals(List.of(), opened);
     });
   }
 
@@ -258,7 +263,7 @@ class SiteTreeTest {
       throws Exception {
     Files.writeString(directory.resolve("site.ae"), "site = {}\n");
     var site = DemoSite.openLocal(directory);
-    try (var session = (org.assemblyengine.studio.lsp.LanguageServerSession) site.lsp()) {
+    try (var session = (LanguageServerSession) site.lsp()) {
       assertFalse(session.connected());
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(Theme.DARK);
@@ -267,8 +272,7 @@ class SiteTreeTest {
             new SiteTree(
                 site, WorkspaceToolbar.Mode.LOCAL, fileActions(ignored -> {}), invoked::add);
         var tree = tree(view);
-        org.junit.jupiter.api.Assertions.assertThrows(
-            AssertionError.class, () -> path(tree, "group:components"));
+        Assertions.assertThrows(AssertionError.class, () -> path(tree, "group:components"));
         view.setDeclaredComponents(List.of("roads", "blocks"));
         view.refresh();
         var group = (DefaultMutableTreeNode) path(tree, "group:components").getLastPathComponent();
@@ -400,7 +404,7 @@ class SiteTreeTest {
     });
   }
 
-  static DemoSite authoringSite(Path directory) throws java.io.IOException {
+  static DemoSite authoringSite(Path directory) throws IOException {
     var site = Files.createDirectories(directory.resolve("sites/riverside"));
     var replies = Files.createDirectories(directory.resolve("lsp/riverside/states")).getParent();
     Files.writeString(site.resolve("site.ae"), "site riverside {}\n");
@@ -438,7 +442,7 @@ class SiteTreeTest {
   }
 
   static SiteTree authoringTree(
-      DemoSite site, SiteTree.FileActions fileActions, java.util.function.Consumer<String> action) {
+      DemoSite site, SiteTree.FileActions fileActions, Consumer<String> action) {
     return new SiteTree(site, WorkspaceToolbar.Mode.LOCAL, fileActions, action);
   }
 
@@ -446,12 +450,12 @@ class SiteTreeTest {
     return (SiteTree.Item) ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
   }
 
-  private static SiteTree.FileActions fileActions(java.util.function.Consumer<Path> open) {
+  private static SiteTree.FileActions fileActions(Consumer<Path> open) {
     return new SiteTree.FileActions(
         open, ignored -> {}, ignored -> {}, ignored -> {}, Runnable::run, null);
   }
 
-  static java.awt.Component statusBar(SiteTree site) {
+  static Component statusBar(SiteTree site) {
     return site.body().getComponent(1);
   }
 

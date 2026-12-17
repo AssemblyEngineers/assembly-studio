@@ -8,15 +8,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Dimension;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
@@ -36,7 +47,7 @@ class DockActionsTest {
   private static final class FakeDock implements DockHost {
     final PaneRegistry registry;
     final Map<String, PaneRegion> where = new LinkedHashMap<>();
-    final Set<String> floating = new java.util.HashSet<>();
+    final Set<String> floating = new HashSet<>();
     final List<String> closed = new ArrayList<>();
     final List<String> focusLog = new ArrayList<>();
     String focused;
@@ -57,7 +68,7 @@ class DockActionsTest {
     }
 
     @Override
-    public javax.swing.JComponent component() {
+    public JComponent component() {
       return new JPanel();
     }
 
@@ -182,8 +193,7 @@ class DockActionsTest {
                       + (floating.contains(entry.getKey()) ? "!" : ""))
               .collect(Collectors.joining("\n"));
       return new LayoutStore.Layout(
-          ("<app-layout>\n" + text + "\n</app-layout>")
-              .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+          ("<app-layout>\n" + text + "\n</app-layout>").getBytes(StandardCharsets.UTF_8));
     }
 
     @Override
@@ -191,9 +201,7 @@ class DockActionsTest {
       where.clear();
       floating.clear();
       var lines =
-          new String(layout.input().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
-              .lines()
-              .toList();
+          new String(layout.input().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
       for (var line : lines.subList(1, lines.size() - 1)) {
         var parts = line.split("=");
         boolean floats = parts[1].endsWith("!");
@@ -230,7 +238,7 @@ class DockActionsTest {
       FakeDock dock,
       LayoutStore store,
       List<String> status,
-      java.util.concurrent.BlockingQueue<String> outcomes) {
+      BlockingQueue<String> outcomes) {
     String reason(String id) {
       return layer.unavailableReason(id);
     }
@@ -246,7 +254,7 @@ class DockActionsTest {
     var dock = new FakeDock(registry);
     var layer = new SiteActions();
     var status = new ArrayList<String>();
-    var outcomes = new java.util.concurrent.LinkedBlockingQueue<String>();
+    var outcomes = new LinkedBlockingQueue<String>();
     var store =
         LayoutStore.forSite(
             new StudioPreferences(directory.resolve("preferences.properties")),
@@ -445,9 +453,7 @@ class DockActionsTest {
       fixture.run(DockActions.FLOAT);
       fixture.run(DockActions.SAVE_LAYOUT);
     });
-    assertEquals(
-        "Saved the layout of this site.",
-        fixture.outcomes().poll(5, java.util.concurrent.TimeUnit.SECONDS));
+    assertEquals("Saved the layout of this site.", fixture.outcomes().poll(5, TimeUnit.SECONDS));
     assertTrue(fixture.store().exists());
     onEventThread(() -> {
       fixture.dock().resetLayout();
@@ -456,12 +462,8 @@ class DockActionsTest {
 
       fixture.run(DockActions.RESTORE_LAYOUT);
     });
-    assertEquals(
-        "Reading this site’s saved layout…",
-        fixture.outcomes().poll(5, java.util.concurrent.TimeUnit.SECONDS));
-    assertEquals(
-        "Restored the saved layout.",
-        fixture.outcomes().poll(5, java.util.concurrent.TimeUnit.SECONDS));
+    assertEquals("Reading this site’s saved layout…", fixture.outcomes().poll(5, TimeUnit.SECONDS));
+    assertEquals("Restored the saved layout.", fixture.outcomes().poll(5, TimeUnit.SECONDS));
     onEventThread(() -> {
       assertEquals(PaneRegion.BOTTOM, fixture.dock().where.get("inspector"));
       assertTrue(fixture.dock().isFloating("agent"));
@@ -502,7 +504,7 @@ class DockActionsTest {
         prefs.directory().resolve("asset-archives").resolve(stem + ".txt"), archives.file());
     var chosen = directory.resolve("existing-assets.zip");
     archives.save(chosen);
-    assertEquals(java.util.Optional.of(chosen.toAbsolutePath().normalize()), archives.read());
+    assertEquals(Optional.of(chosen.toAbsolutePath().normalize()), archives.read());
     var fixture = fixture(0);
     var legacy =
         fixture
@@ -565,8 +567,8 @@ class DockActionsTest {
   @Test
   void layoutProblemHidesExactErrorAndRunsItsNamedRecovery() throws Exception {
     for (var theme : Theme.values()) {
-      var recovery = new java.util.concurrent.atomic.AtomicBoolean();
-      var result = new java.util.concurrent.atomic.AtomicReference<DialogScaffold>();
+      var recovery = new AtomicBoolean();
+      var result = new AtomicReference<DialogScaffold>();
       onEventThread(() -> {
         StudioTheme.install(theme);
         result.set(
@@ -577,15 +579,12 @@ class DockActionsTest {
                 "Retry",
                 () -> recovery.set(true)));
         var details =
-            (javax.swing.JToggleButton)
-                ExtensionUiFixture.named(result.get(), "layoutFailureDetails");
+            (JToggleButton) ExtensionUiFixture.named(result.get(), "layoutFailureDetails");
         var disclosure = (Disclosure) details.getParent();
         assertFalse(disclosure.content().isVisible());
         details.doClick(0);
         assertTrue(disclosure.content().isVisible());
-        var exact =
-            (javax.swing.JTextArea)
-                ExtensionUiFixture.named(disclosure, "layoutFailureDetailsOutput");
+        var exact = (JTextArea) ExtensionUiFixture.named(disclosure, "layoutFailureDetailsOutput");
         assertTrue(exact.getText().contains("/private/site/layout.xml: permission denied"));
         details.doClick(0);
       });
@@ -618,7 +617,7 @@ class DockActionsTest {
     var registry = registry(0);
     var area =
         new DockHost() {
-          public javax.swing.JComponent component() {
+          public JComponent component() {
             return new JPanel();
           }
 

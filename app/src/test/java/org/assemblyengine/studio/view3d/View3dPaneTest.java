@@ -12,17 +12,29 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -33,20 +45,35 @@ import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.ViewControls;
+import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.Tabs;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -54,9 +81,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// test JVM gets with no window and no display session; where it cannot, they skip and say why.
 public class View3dPaneTest {
   static final long WAIT_MILLIS = 15_000;
-  private static final java.nio.file.Path OUT =
-      java.nio.file.Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
-  @org.junit.jupiter.api.io.TempDir java.nio.file.Path temp;
+  private static final Path OUT =
+      Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+  @TempDir Path temp;
 
   @Test
   void firstSceneFitsFootprintsAtTheirLevelAndNeverOverridesBuilderMovement() throws Exception {
@@ -64,16 +91,13 @@ public class View3dPaneTest {
       StudioTheme.install(Theme.DARK);
       var pane = new View3dPane(new EmptyScene(), ignored -> {});
       try {
-        var span =
-            new org.assemblyengine.studio.serve.Span(
-                new org.assemblyengine.studio.serve.Point(-20, -100, -10),
-                new org.assemblyengine.studio.serve.Point(30, 100, 20));
+        var span = new Span(new Point(-20, -100, -10), new Point(30, 100, 20));
         var shape =
-            new org.assemblyengine.studio.shapes.ElementShapes.Shape(
-                new org.assemblyengine.studio.shapes.ElementShapes.ShapeId("area", -1, null),
+            new ElementShapes.Shape(
+                new ElementShapes.ShapeId("area", -1, null),
                 "Grade",
                 0,
-                new org.assemblyengine.studio.serve.MemberValue.BoxValue(span),
+                new MemberValue.BoxValue(span),
                 false,
                 true,
                 -60,
@@ -184,7 +208,7 @@ public class View3dPaneTest {
       try {
         int width = 400, height = 820;
         var area = new SliceSource.Extent(4, -64, 4, 10, -56, 10);
-        var taken = new java.util.ArrayList<Camera>();
+        var taken = new ArrayList<Camera>();
         pane.onCameraChange(taken::add);
         pane.siteBounds(OutlineFramingTest.SITE);
         pane.setSize(width, height);
@@ -215,7 +239,7 @@ public class View3dPaneTest {
       try {
         int width = 400, height = 820;
         var area = new SliceSource.Extent(4, -64, 4, 10, -56, 10);
-        var taken = new java.util.ArrayList<Camera>();
+        var taken = new ArrayList<Camera>();
         pane.onCameraChange(taken::add);
         var world = new Camera(7.5, -61, 7.5, 2.5, 0.5, 33);
         pane.siteBounds(OutlineFramingTest.SITE);
@@ -404,26 +428,23 @@ public class View3dPaneTest {
   /// A pane with a tool column at its left edge, as the workspace gives it.
   private static View3dPane toolColumnPane() {
     var pane = new View3dPane(new EmptyScene(), ignored -> {});
-    var column = new javax.swing.JPanel();
+    var column = new JPanel();
     // As wide as the workspace's column of preview tools.
     column.setPreferredSize(
-        new java.awt.Dimension(StudioTheme.px("toolbar-button") + StudioTheme.px("space-12"), 1));
+        new Dimension(StudioTheme.px("toolbar-button") + StudioTheme.px("space-12"), 1));
     pane.previewTools(column);
     return pane;
   }
 
-  private static org.assemblyengine.studio.shapes.ElementShapes.Shape box(
-      String name, SliceSource.Extent extent) {
-    return new org.assemblyengine.studio.shapes.ElementShapes.Shape(
-        new org.assemblyengine.studio.shapes.ElementShapes.ShapeId("box", -1, null),
+  private static ElementShapes.Shape box(String name, SliceSource.Extent extent) {
+    return new ElementShapes.Shape(
+        new ElementShapes.ShapeId("box", -1, null),
         name,
         0,
-        new org.assemblyengine.studio.serve.MemberValue.BoxValue(
-            new org.assemblyengine.studio.serve.Span(
-                new org.assemblyengine.studio.serve.Point(
-                    extent.minX(), extent.minY(), extent.minZ()),
-                new org.assemblyengine.studio.serve.Point(
-                    extent.maxX(), extent.maxY(), extent.maxZ()))),
+        new MemberValue.BoxValue(
+            new Span(
+                new Point(extent.minX(), extent.minY(), extent.minZ()),
+                new Point(extent.maxX(), extent.maxY(), extent.maxZ()))),
         false,
         false,
         0,
@@ -442,13 +463,7 @@ public class View3dPaneTest {
             && pixels[1] <= shown.getMaxX() - margin
             && pixels[2] >= shown.y + margin
             && pixels[3] <= shown.getMaxY() - margin,
-        what
-            + " is cut off: "
-            + java.util.Arrays.toString(pixels)
-            + " in "
-            + shown
-            + " at "
-            + pane.camera());
+        what + " is cut off: " + Arrays.toString(pixels) + " in " + shown + " at " + pane.camera());
   }
 
   /// A refresh that lands after the design's first frame, with the view in another mode or with no
@@ -470,7 +485,7 @@ public class View3dPaneTest {
         pane.frameCamera(world, -61, true);
         var first = pane.camera();
         assertFilled(pane, width, height, area, "first");
-        var taken = new java.util.ArrayList<Camera>();
+        var taken = new ArrayList<Camera>();
         pane.onCameraChange(taken::add);
 
         // The same frame again, as a second refresh of a laid out 3D view places.
@@ -589,7 +604,7 @@ public class View3dPaneTest {
       assertFalse(pane[0].cameraFramed());
     });
     try {
-      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
       var framed = new AtomicBoolean();
       while (!framed.get() && System.nanoTime() < deadline)
         SwingUtilities.invokeAndWait(() -> framed.set(pane[0].cameraFramed()));
@@ -620,9 +635,7 @@ public class View3dPaneTest {
         pane.siteOpening(null, false, 0, 0);
         assertFalse(pane.cameraFramed());
         pane.useOutlines(
-            List.of(
-                new OutlineLayer.Declaration(
-                    java.nio.file.Path.of("marker.ae"), "marker", List.of())));
+            List.of(new OutlineLayer.Declaration(Path.of("marker.ae"), "marker", List.of())));
         assertTrue(pane.cameraFramed(), "the held frame waits for nothing");
         assertEquals(framing, pane.camera());
         assertFalse(pane.isOpeningShown());
@@ -657,7 +670,7 @@ public class View3dPaneTest {
                     && pixels[1] <= usable.getMaxX() - margin
                     && pixels[2] >= usable.y + margin
                     && pixels[3] <= usable.getMaxY() - margin,
-                box + " is clipped: " + java.util.Arrays.toString(pixels) + " in " + usable);
+                box + " is clipped: " + Arrays.toString(pixels) + " in " + usable);
             if (box.maxX() - box.minX() <= 1)
               assertTrue(pane.camera().distance() >= 6, "Tiny findings need context");
           }
@@ -679,7 +692,7 @@ public class View3dPaneTest {
     assertNotNull(pixels, "The work is behind the camera " + when);
     assertTrue(
         pixels[0] >= 0 && pixels[1] <= width && pixels[2] >= 0 && pixels[3] <= height,
-        "The work is clipped " + when + ": " + java.util.Arrays.toString(pixels));
+        "The work is clipped " + when + ": " + Arrays.toString(pixels));
     double fill = Math.max((pixels[1] - pixels[0]) / width, (pixels[3] - pixels[2]) / height);
     assertTrue(fill >= 0.6, "The work fills " + fill + " of the view " + when);
   }
@@ -689,10 +702,10 @@ public class View3dPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var pane = new View3dPane(new EmptyScene(), ignored -> {});
-      var runs = new java.util.ArrayList<String>();
+      var runs = new ArrayList<String>();
       try {
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 runs.add(id);
               }
@@ -722,10 +735,10 @@ public class View3dPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var pane = new View3dPane(new EmptyScene(), ignored -> {});
-      var runs = new java.util.ArrayList<String>();
+      var runs = new ArrayList<String>();
       try {
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 runs.add(id);
               }
@@ -739,7 +752,7 @@ public class View3dPaneTest {
         var unavailable = new UnavailableLanguageServer();
         var slow =
             (LanguageServer)
-                java.lang.reflect.Proxy.newProxyInstance(
+                Proxy.newProxyInstance(
                     LanguageServer.class.getClassLoader(),
                     new Class<?>[] {LanguageServer.class},
                     (proxy, method, args) ->
@@ -779,8 +792,8 @@ public class View3dPaneTest {
         pane.setSize(120, 320);
         pane.setMode(ViewMode.ELEVATION);
         layoutAll(pane);
-        var active = find(pane, javax.swing.JToggleButton.class, "Side");
-        var other = find(pane, javax.swing.JToggleButton.class, "Top");
+        var active = find(pane, JToggleButton.class, "Side");
+        var other = find(pane, JToggleButton.class, "Top");
         assertTrue(active.isVisible());
         assertTrue(active.getWidth() >= active.getPreferredSize().width);
         assertFalse(other.isVisible());
@@ -799,7 +812,7 @@ public class View3dPaneTest {
       StudioTheme.install(Theme.DARK);
       var pane = new View3dPane(new EmptyScene(), ignored -> {});
       try {
-        var tools = org.assemblyengine.studio.ui.Buttons.quiet("Tools…");
+        var tools = Buttons.quiet("Tools…");
         pane.toolControls(tools);
         pane.setSize(500, 480);
         layoutAll(pane);
@@ -813,7 +826,7 @@ public class View3dPaneTest {
         assertFalse(tools.isVisible());
         for (var tab : modes.getComponents()) {
           assertTrue(tab.isVisible());
-          assertTrue(new java.awt.Rectangle(modes.getSize()).contains(tab.getBounds()));
+          assertTrue(new Rectangle(modes.getSize()).contains(tab.getBounds()));
         }
         assertEquals(original, modes.getComponent(0).getBounds());
 
@@ -834,10 +847,8 @@ public class View3dPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       pane[0] = new View3dPane(new EmptyScene(), text -> {});
-      var tools = org.assemblyengine.studio.ui.Buttons.quiet("Tools…");
-      var controls =
-          new javax.swing.JPanel(
-              new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
+      var tools = Buttons.quiet("Tools…");
+      var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, StudioTheme.px("space-4"), 0));
       controls.add(tools);
       pane[0].toolControls(controls);
       pane[0].showEmpty("Loading the world…", "Engine compiling. Waiting for world tiles.");
@@ -847,22 +858,22 @@ public class View3dPaneTest {
       layoutAll(pane[0]);
       var bar =
           (Container) ((BorderLayout) pane[0].getLayout()).getLayoutComponent(BorderLayout.NORTH);
-      var modes = find(bar, org.assemblyengine.studio.ui.Tabs.Strip.class, "Preview modes");
+      var modes = find(bar, Tabs.Strip.class, "Preview modes");
       assertNotNull(modes);
       var buttons =
-          java.util.Arrays.stream(modes.getComponents())
-              .filter(javax.swing.JToggleButton.class::isInstance)
-              .map(javax.swing.JToggleButton.class::cast)
+          Arrays.stream(modes.getComponents())
+              .filter(JToggleButton.class::isInstance)
+              .map(JToggleButton.class::cast)
               .toList();
       assertEquals(
           List.of("3D", "Top", "Side", "Render"),
-          buttons.stream().map(javax.swing.JToggleButton::getText).toList());
+          buttons.stream().map(JToggleButton::getText).toList());
       assertTrue(buttons.getFirst().isSelected());
       var toolsBounds =
           SwingUtilities.convertRectangle(tools.getParent(), tools.getBounds(), pane[0]);
       assertTabsShareRowWithTools(pane[0], modes, buttons, toolsBounds);
       pane[0].setMode(ViewMode.PROFILE);
-      assertTrue(buttons.stream().noneMatch(javax.swing.JToggleButton::isSelected));
+      assertTrue(buttons.stream().noneMatch(JToggleButton::isSelected));
       pane[0].setMode(ViewMode.SCENE);
       assertTrue(toolsBounds.y >= 0 && toolsBounds.y + toolsBounds.height <= bar.getHeight());
       assertTrue(toolsBounds.x + toolsBounds.width <= pane[0].getWidth());
@@ -888,9 +899,7 @@ public class View3dPaneTest {
       assertTrue(controls.isVisible());
     });
     try {
-      write(
-          paint(pane[0]),
-          "view3d-compact-loading-" + theme.name().toLowerCase(java.util.Locale.ROOT));
+      write(paint(pane[0]), "view3d-compact-loading-" + theme.name().toLowerCase(Locale.ROOT));
       SwingUtilities.invokeAndWait(() -> {
         var archive = find(pane[0], JButton.class, "Choose asset archive…");
         pane[0].assetHint(false, () -> {}, () -> {});
@@ -902,10 +911,7 @@ public class View3dPaneTest {
   }
 
   private static void assertTabsShareRowWithTools(
-      View3dPane pane,
-      Container modes,
-      List<javax.swing.JToggleButton> buttons,
-      java.awt.Rectangle toolsBounds) {
+      View3dPane pane, Container modes, List<JToggleButton> buttons, Rectangle toolsBounds) {
     int previousRight = 0;
     for (var button : buttons) {
       assertTrue(button.getWidth() >= button.getPreferredSize().width, button.getText());
@@ -971,7 +977,7 @@ public class View3dPaneTest {
         var banner = find(pane[0], JLabel.class, "Untextured preview");
         var distance = find(pane[0], JLabel.class, "Distance 26");
         var coordinates = find(pane[0], JLabel.class, "3D");
-        int edge = org.assemblyengine.studio.ui.PaneContent.inset();
+        int edge = PaneContent.inset();
         assertEquals(edge, SwingUtilities.convertPoint(banner, 0, 0, pane[0]).x);
         assertEquals(edge, SwingUtilities.convertPoint(coordinates, 0, 0, pane[0]).x);
         assertTrue(
@@ -1063,10 +1069,10 @@ public class View3dPaneTest {
   @Test
   void meshRejectsABufferThatIsTooSmallOrNotDirect() {
     var bounds = new Bounds(0, 0, 0, 1);
-    org.junit.jupiter.api.Assertions.assertThrows(
+    Assertions.assertThrows(
         IllegalArgumentException.class,
         () -> new TileMesh("k", 0, ByteBuffer.allocate(64), 1, bounds));
-    org.junit.jupiter.api.Assertions.assertThrows(
+    Assertions.assertThrows(
         IllegalArgumentException.class,
         () -> new TileMesh("k", 0, ByteBuffer.allocateDirect(63), 1, bounds));
   }
@@ -1170,12 +1176,12 @@ public class View3dPaneTest {
         assertEquals(reason, state.getAccessibleContext().getAccessibleDescription());
         assertTrue(state.getToolTipText().contains(reason));
         assertTrue(find(pane, JButton.class, "Preview details").isFocusable());
-        assertNull(SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, state));
+        assertNull(SwingUtilities.getAncestorOfClass(JScrollPane.class, state));
         pane.setMode(ViewMode.ELEVATION);
         assertEquals("Plan p-12345678", state.getText());
-        var actions = new java.util.ArrayList<String>();
+        var actions = new ArrayList<String>();
         pane.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 actions.add(id);
               }
@@ -1201,7 +1207,7 @@ public class View3dPaneTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void untexturedMissingModelsUseTheNeutralThemeToken(Theme theme) throws Exception {
-    var atlas = new AtlasBuilder(AtlasBuilder.NO_ARCHIVE, java.util.Optional.empty());
+    var atlas = new AtlasBuilder(AtlasBuilder.NO_ARCHIVE, Optional.empty());
     var tile =
         TestTiles.read(
             temp,
@@ -1266,7 +1272,7 @@ public class View3dPaneTest {
     try {
       awaitFrame(pane[0]);
       var image = paint(pane[0]);
-      write(image, "view3d-" + theme.name().toLowerCase(java.util.Locale.ROOT));
+      write(image, "view3d-" + theme.name().toLowerCase(Locale.ROOT));
       assertTrue(distinctColors(image) > 40, "the scene has more than a flat color in it");
       assertFalse(pane[0].showsEmptyState());
     } finally {
@@ -1280,17 +1286,12 @@ public class View3dPaneTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void paintsTheRecordedDemoWorldInEachTheme(Theme theme) throws Exception {
-    var site =
-        java.nio.file.Path.of(System.getProperty("studio.root", "."))
-            .resolve("demo/sites/neotrains-east");
+    var site = Path.of(System.getProperty("studio.root", ".")).resolve("demo/sites/neotrains-east");
     var serve = new RecordedServe(DemoScene.recordings(site));
     var scene =
         new RecordedScene(
-            new SceneClient(serve),
-            serve.siteRoot(),
-            DemoScene.requests(),
-            java.util.Optional.empty());
-    scene.loaded().get(60, java.util.concurrent.TimeUnit.SECONDS);
+            new SceneClient(serve), serve.siteRoot(), DemoScene.requests(), Optional.empty());
+    scene.loaded().get(60, TimeUnit.SECONDS);
     var pane = new View3dPane[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
@@ -1299,7 +1300,7 @@ public class View3dPaneTest {
     try {
       awaitFrame(pane[0]);
       var image = paint(pane[0]);
-      write(image, "view3d-demo-" + theme.name().toLowerCase(java.util.Locale.ROOT));
+      write(image, "view3d-demo-" + theme.name().toLowerCase(Locale.ROOT));
       assertTrue(distinctColors(image) > 40, "the terrain has more than a flat color in it");
       assertFalse(pane[0].showsEmptyState());
       assertEquals(DemoScene.home(), pane[0].camera());
@@ -1334,7 +1335,7 @@ public class View3dPaneTest {
         });
         write(
             paint(pane[0]),
-            "preview-empty-" + mode.name().toLowerCase(java.util.Locale.ROOT) + "-" + theme.id());
+            "preview-empty-" + mode.name().toLowerCase(Locale.ROOT) + "-" + theme.id());
       }
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
@@ -1346,12 +1347,12 @@ public class View3dPaneTest {
   @EnumSource(Theme.class)
   void anEmptyTopOrSideNamesDrawingToolsOnlyWhenTheSiteHasThem(Theme theme) throws Exception {
     var pane = new View3dPane[1];
-    var runs = new java.util.ArrayList<String>();
+    var runs = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       pane[0] = sized(new EmptyScene());
       pane[0].attachActions(
-          new org.assemblyengine.studio.actions.ActionContext() {
+          new ActionContext() {
             public void run(String id) {
               runs.add(id);
             }
@@ -1390,10 +1391,7 @@ public class View3dPaneTest {
         });
         write(
             paint(pane[0]),
-            "preview-empty-"
-                + mode.name().toLowerCase(java.util.Locale.ROOT)
-                + "-no-tools-"
-                + theme.id());
+            "preview-empty-" + mode.name().toLowerCase(Locale.ROOT) + "-no-tools-" + theme.id());
         SwingUtilities.invokeAndWait(() -> {
           pane[0].designFacts(DesignState.Facts.empty().withDrawingTools(true));
           layoutAll(pane[0]);
@@ -1442,27 +1440,17 @@ public class View3dPaneTest {
         pane.pointerCells(ray ->
             cancelled -> {
               double t = (top - ray.origin()[1]) / ray.direction()[1];
-              if (!(t > 0)) return java.util.Optional.empty();
+              if (!(t > 0)) return Optional.empty();
               long x = (long) Math.floor(ray.origin()[0] + ray.direction()[0] * t);
               long z = (long) Math.floor(ray.origin()[2] + ray.direction()[2] * t);
-              return java.util.Optional.of(
-                  new View3dPane.Pointed(
-                      new org.assemblyengine.studio.serve.Point(x, 64, z), null));
+              return Optional.of(new View3dPane.Pointed(new Point(x, 64, z), null));
             });
         int px = 560;
         int py = 380;
         assertTrue(pane.editBounds().contains(px, py), pane.editBounds().toString());
         pane.dispatchEvent(
-            new java.awt.event.MouseEvent(
-                pane,
-                java.awt.event.MouseEvent.MOUSE_MOVED,
-                System.currentTimeMillis(),
-                0,
-                px,
-                py,
-                0,
-                false,
-                0));
+            new MouseEvent(
+                pane, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, px, py, 0, false, 0));
         pane.restPointerForTest();
         double ndcX = 2 * (px + 0.5) / pane.getWidth() - 1;
         double ndcY = 1 - 2 * (py + 0.5) / pane.getHeight();
@@ -1471,9 +1459,9 @@ public class View3dPaneTest {
         double before = pane.camera().distance();
         for (int notch = 0; notch < 300; notch++) {
           pane.dispatchEvent(
-              new java.awt.event.MouseWheelEvent(
+              new MouseWheelEvent(
                   pane,
-                  java.awt.event.MouseEvent.MOUSE_WHEEL,
+                  MouseEvent.MOUSE_WHEEL,
                   System.currentTimeMillis(),
                   0,
                   px,
@@ -1482,7 +1470,7 @@ public class View3dPaneTest {
                   py,
                   0,
                   false,
-                  java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                  MouseWheelEvent.WHEEL_UNIT_SCROLL,
                   1,
                   -1,
                   -1.0));
@@ -1528,10 +1516,10 @@ public class View3dPaneTest {
         layoutAll(pane[0]);
         var hint = hint(pane[0]);
         assertTrue(shows(hint, pane[0]), "a drawn 3D scene shows the hint");
-        assertEquals(org.assemblyengine.studio.actions.ViewControls.sceneHint(), hint.getText());
+        assertEquals(ViewControls.sceneHint(), hint.getText());
         var canvas = hint.getParent();
         assertTrue(
-            new java.awt.Rectangle(canvas.getSize()).contains(hint.getBounds()),
+            new Rectangle(canvas.getSize()).contains(hint.getBounds()),
             hint.getBounds() + " in " + canvas.getSize());
         assertFalse(hint.isFocusable(), "the hint takes no key from the view");
         assertFalse(hint.contains(1, 1), "and no click or drag: the pointer goes through it");
@@ -1569,7 +1557,7 @@ public class View3dPaneTest {
 
   private static void checkCameraHintAtShortAndNarrowSizes(View3dPane pane) {
     var hint = hint(pane);
-    var narrow = new java.awt.Dimension(250, 440);
+    var narrow = new Dimension(250, 440);
     pane.setSize(narrow);
     layoutAll(pane);
     int line = hint.getFontMetrics(hint.getFont()).getHeight();
@@ -1588,7 +1576,7 @@ public class View3dPaneTest {
     var hint = hint(pane);
     var box = SwingUtilities.convertRectangle(hint.getParent(), hint.getBounds(), pane);
     assertTrue(pane.editBounds().contains(box), box + " in " + pane.editBounds());
-    assertEquals(new java.awt.Rectangle(hint.getSize()), hint.getVisibleRect());
+    assertEquals(new Rectangle(hint.getSize()), hint.getVisibleRect());
     assertEquals(hint.getPreferredSize().height, hint.getHeight());
   }
 
@@ -1688,9 +1676,9 @@ public class View3dPaneTest {
     return null;
   }
 
-  private static javax.swing.JTextArea hint(Component component) {
-    if (component instanceof javax.swing.JTextArea area
-        && "previewCameraHint".equals(area.getName())) return area;
+  private static JTextArea hint(Component component) {
+    if (component instanceof JTextArea area && "previewCameraHint".equals(area.getName()))
+      return area;
     if (component instanceof Container container)
       for (var child : container.getComponents()) {
         var found = hint(child);
@@ -2061,21 +2049,21 @@ public class View3dPaneTest {
     try {
       awaitFrame(pane[0]);
       var review =
-          new org.assemblyengine.studio.proposal.Review(
+          new Review(
               1,
-              java.time.Instant.parse("2026-12-11T02:23:00Z"),
+              Instant.parse("2026-12-11T02:23:00Z"),
               List.of(
-                  new org.assemblyengine.studio.proposal.Review.FileDiff(
+                  new Review.FileDiff(
                       "posts.ae",
-                      org.assemblyengine.studio.checkpoint.FileChange.Kind.ADDED,
+                      FileChange.Kind.ADDED,
                       false,
                       true,
                       null,
                       "cells east_post {}\n")),
-              java.util.Optional.empty(),
+              Optional.empty(),
               "",
-              java.util.Optional.empty(),
-              java.util.Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
               List.of());
       SwingUtilities.invokeAndWait(() -> {
         var view = pane[0];
@@ -2187,7 +2175,7 @@ public class View3dPaneTest {
         // Escape in the notice closes it without moving the camera, and the post is new no
         // longer.
         var framed = view.camera();
-        var key = javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0);
+        var key = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
         var binding =
             ((JComponent) notice)
                 .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -2196,7 +2184,7 @@ public class View3dPaneTest {
         ((JComponent) notice)
             .getActionMap()
             .get(binding)
-            .actionPerformed(new java.awt.event.ActionEvent(notice, 0, "escape"));
+            .actionPerformed(new ActionEvent(notice, 0, "escape"));
         assertNull(view.newElementsNotice());
         assertEquals(View3dPane.NO_NEW_ELEMENTS, view.newElementsUnavailable());
         assertEquals(framed, view.camera());
@@ -2240,29 +2228,29 @@ public class View3dPaneTest {
   /// Lays the pane out again from nothing, as a window does after a label's text changes. A pane in
   /// no window is never valid, so a label whose text grows does not reach the rows that hold it:
   /// they keep the sizes they worked out at the first layout, and the number is drawn cut short.
-  public static void layoutAfresh(java.awt.Component component) {
+  public static void layoutAfresh(Component component) {
     // Every row forgets its sizes before any is laid out, since a row is sized from the rows in it.
     invalidateAll(component);
     layoutAll(component);
   }
 
-  private static void invalidateAll(java.awt.Component component) {
+  private static void invalidateAll(Component component) {
     component.invalidate();
-    if (component instanceof java.awt.Container container) {
+    if (component instanceof Container container) {
       for (var child : container.getComponents()) invalidateAll(child);
     }
   }
 
-  private static void layoutAll(java.awt.Component component) {
+  private static void layoutAll(Component component) {
     component.doLayout();
-    if (component instanceof java.awt.Container container) {
+    if (component instanceof Container container) {
       for (var child : container.getComponents()) layoutAll(child);
     }
   }
 
   /// The labels of the status row that are shown and cut short, which are none when the row fits.
   static List<String> cutShort(View3dPane pane) {
-    var cut = new java.util.ArrayList<String>();
+    var cut = new ArrayList<String>();
     var coordinates = text(pane, "previewPointerCoordinates");
     collectCutShort(coordinates.getParent().getParent(), cut);
     return cut;
@@ -2270,7 +2258,7 @@ public class View3dPaneTest {
 
   private static void collectCutShort(Component component, List<String> cut) {
     if (!component.isVisible()) return;
-    if (component instanceof javax.swing.JLabel label
+    if (component instanceof JLabel label
         && label.getText() != null
         && !label.getText().isEmpty()
         && (label.getWidth() < label.getPreferredSize().width || clipped(label)))
@@ -2283,7 +2271,7 @@ public class View3dPaneTest {
   private static boolean clipped(Component component) {
     var bounds = component.getBounds();
     for (var holder = component.getParent(); holder != null; holder = holder.getParent()) {
-      if (!new java.awt.Rectangle(holder.getSize()).contains(bounds)) return true;
+      if (!new Rectangle(holder.getSize()).contains(bounds)) return true;
       bounds.translate(holder.getX(), holder.getY());
     }
     return false;
@@ -2331,10 +2319,7 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         layoutAll(pane[0]);
         var notice =
-            find(
-                pane[0],
-                javax.swing.JTextArea.class,
-                "Studio couldn’t show the world snapshot in Top.");
+            find(pane[0], JTextArea.class, "Studio couldn’t show the world snapshot in Top.");
         assertNotNull(notice, "The graphics diagnostic is not in the headline");
         assertTrue(notice.getWidth() > 0);
         assertNull(pane[0].previewProgressUnavailable("scene.loading-details"));
@@ -2349,7 +2334,7 @@ public class View3dPaneTest {
         retry.doClick();
       });
       awaitPreviewAction(pane[0], "scene.loading-details", false);
-      long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
       while (attempts.get() < 2 && System.nanoTime() < deadline) Thread.sleep(20);
       assertTrue(attempts.get() >= 2, "Retry requested the projection again");
       SwingUtilities.invokeAndWait(() -> {
@@ -2393,8 +2378,7 @@ public class View3dPaneTest {
       SwingUtilities.invokeAndWait(() -> {
         pane[0].showEmpty("No world", "An unrelated empty state.", "Fetch world…", () -> {});
         layoutAll(pane[0]);
-        assertNotNull(
-            find(pane[0], javax.swing.JTextArea.class, "Studio couldn’t start 3D graphics."));
+        assertNotNull(find(pane[0], JTextArea.class, "Studio couldn’t start 3D graphics."));
         assertNotNull(find(pane[0], JLabel.class, "3D view unavailable"));
         var showTop = find(pane[0], JButton.class, "Show Top");
         assertNotNull(showTop);
@@ -2456,7 +2440,7 @@ public class View3dPaneTest {
   private static void awaitPreviewAction(View3dPane pane, String action, boolean enabled)
       throws Exception {
     var matched = new AtomicBoolean();
-    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     do {
       SwingUtilities.invokeAndWait(
           () -> matched.set((pane.previewProgressUnavailable(action) == null) == enabled));
@@ -2532,7 +2516,7 @@ public class View3dPaneTest {
   }
 
   static void write(BufferedImage image, String name) throws Exception {
-    java.nio.file.Files.createDirectories(OUT);
+    Files.createDirectories(OUT);
     ImageIO.write(image, "png", OUT.resolve(name + ".png").toFile());
   }
 

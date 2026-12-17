@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import static org.assemblyengine.studio.view3d.SolveSliceChanges.firstCenter;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -12,21 +13,26 @@ import java.awt.Graphics2D;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Area;
 import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -35,10 +41,13 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
+import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JLayeredPane;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
@@ -51,18 +60,23 @@ import org.assemblyengine.studio.api.ProfileSource;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.PlanCells;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.schematic.MacGestures;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -128,7 +142,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       new NewElementsNotice(
           () -> dispatchPreviewAction("view.show-new-elements", this::showNewElements),
           () -> dispatchPreviewAction("view.dismiss-new-elements", this::dismissNewElements));
-  private boolean selectedHasNoSolve;
+  private boolean selectedWithoutOwnSolve;
   private boolean siteOutOfView;
   private int sightRechecks;
   private final Timer sightRecheck = sightRecheck();
@@ -306,7 +320,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private String footprintStatus;
   private final Runnable unsubscribeTheme;
   private final JPanel center = new StudioPanel(new CardLayout());
-  private org.assemblyengine.studio.tools.DrawingPrompt toolPrompt;
+  private DrawingPrompt toolPrompt;
   private JComponent toolInset;
   private JComponent tools;
   private final CanvasHints hints = new CanvasHints();
@@ -345,7 +359,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       new PreviewPointer(this::sceneProjection, this::showReadout);
   private final ElementPickBanner pickBanner = new ElementPickBanner(this::cancelElementPick);
   private boolean usedGripKeys;
-  private final javax.swing.JLayeredPane canvas =
+  private final JLayeredPane canvas =
       new StudioLayers() {
         @Override
         public void doLayout() {
@@ -395,7 +409,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
-  private java.util.function.BiConsumer<Ray, Boolean> scenePick;
+  private BiConsumer<Ray, Boolean> scenePick;
   private Consumer<DeclarationPick> declarationPick;
   private BooleanSupplier annotationLocationArmed = () -> false;
   private Consumer<Optional<Ray>> annotationLocationClick = ray -> {};
@@ -474,9 +488,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           .getActionMap()
           .put(
               id,
-              new javax.swing.AbstractAction() {
+              new AbstractAction() {
                 @Override
-                public void actionPerformed(java.awt.event.ActionEvent event) {
+                public void actionPerformed(ActionEvent event) {
                   if (actions == null) return;
                   if (history) {
                     MenuBars.dispatch(actions, id + "-workspace-edit");
@@ -886,7 +900,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var surface = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? sliceView() : this;
     var hint = hints.boundsIn(canvas, surface);
     if (hint == null) return grips;
-    var obstacles = new java.util.ArrayList<>(grips);
+    var obstacles = new ArrayList<>(grips);
     obstacles.add(hint);
     return obstacles;
   }
@@ -894,7 +908,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Shows how to orbit and zoom over the 3D view while `wanted` says the builder has not yet done
   /// either, and runs `used` the first time one is done here. The answer is asked again at each
   /// change, so a turn made in another window takes the hint away in this one too.
-  public void cameraHint(java.util.function.BooleanSupplier wanted, Runnable used) {
+  public void cameraHint(BooleanSupplier wanted, Runnable used) {
     hints.cameraHint(wanted, used);
     syncCameraHint();
   }
@@ -935,8 +949,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     extensionOverlays.invalidate();
   }
 
-  public void cellRoleNames(
-      java.util.Map<org.assemblyengine.studio.api.Viewport.CellRole, String> names) {
+  public void cellRoleNames(Map<Viewport.CellRole, String> names) {
     slices.roleNames(names);
   }
 
@@ -969,8 +982,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // Top and Side add to it. The dock sizes the editor's tab row from the tabs' preferred
     // heights, so a pane that asks for more than the editor shrinks the findings. The pane takes
     // whatever room its tab gives it, as the 3D view always did.
-    setMinimumSize(new java.awt.Dimension(0, 0));
-    setPreferredSize(new java.awt.Dimension(0, 0));
+    setMinimumSize(new Dimension(0, 0));
+    setPreferredSize(new Dimension(0, 0));
     StudioTheme.bg(this, "surface-canvas");
 
     var sceneCard = buildSceneCard();
@@ -1043,9 +1056,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         new StudioPanel(new BorderLayout()) {
           {
             enableEvents(
-                java.awt.AWTEvent.MOUSE_EVENT_MASK
-                    | java.awt.AWTEvent.MOUSE_MOTION_EVENT_MASK
-                    | java.awt.AWTEvent.MOUSE_WHEEL_EVENT_MASK);
+                AWTEvent.MOUSE_EVENT_MASK
+                    | AWTEvent.MOUSE_MOTION_EVENT_MASK
+                    | AWTEvent.MOUSE_WHEEL_EVENT_MASK);
           }
 
           private void forward(MouseEvent event) {
@@ -1065,7 +1078,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           }
 
           @Override
-          protected void processMouseWheelEvent(java.awt.event.MouseWheelEvent event) {
+          protected void processMouseWheelEvent(MouseWheelEvent event) {
             forward(event);
           }
         };
@@ -1126,11 +1139,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     center.add(sliceCard, SLICES_CARD);
     center.add(profile, PROFILE_CARD);
     center.add(renders, RENDER_CARD);
-    canvas.add(center, javax.swing.JLayeredPane.DEFAULT_LAYER);
+    canvas.add(center, JLayeredPane.DEFAULT_LAYER);
     hints.mountOn(canvas);
     legendShelf.mountTooltipOn(canvas);
-    canvas.add(pickBanner.bar(), javax.swing.JLayeredPane.PALETTE_LAYER);
-    canvas.add(newElementsNotice, javax.swing.JLayeredPane.PALETTE_LAYER);
+    canvas.add(pickBanner.bar(), JLayeredPane.PALETTE_LAYER);
+    canvas.add(newElementsNotice, JLayeredPane.PALETTE_LAYER);
     add(canvas, BorderLayout.CENTER);
   }
 
@@ -1274,10 +1287,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- lifecycle ----
   public void compareReview(
-      org.assemblyengine.studio.proposal.Review review,
+      Review review,
       List<ReviewLayer.Box> boxes,
       ReviewMarks marks,
-      org.assemblyengine.studio.shapes.AddressChanges.Change selected,
+      AddressChanges.Change selected,
       boolean cellsPending) {
     if (review == null) {
       if (comparison != null) {
@@ -1655,7 +1668,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// A preview input can be missing even while the declaration outlines hide the empty state.
   public void outlineSetupNotice(String message) {
-    if (java.util.Objects.equals(outlineSetupNotice.getText(), message)) return;
+    if (Objects.equals(outlineSetupNotice.getText(), message)) return;
     outlineSetupNotice.setText(message);
     outlineSetupNotice.setToolTipText(message);
     refreshOutlineSetupNotice();
@@ -1855,7 +1868,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Offers the clicked ray to the live design, after marker claims. A near miss can retain the
   /// selected element without preventing a real cell of another element from being picked.
-  public void onScenePick(java.util.function.BiConsumer<Ray, Boolean> pick) {
+  public void onScenePick(BiConsumer<Ray, Boolean> pick) {
     scenePick = pick;
   }
 
@@ -2065,8 +2078,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       next = ViewMode.SCENE;
     }
     if (next == mode) return;
-    org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
-        org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
+    StudioDiagnostics.interaction(StudioDiagnostics.Interaction.VIEW_SWITCH);
     if (mode == ViewMode.SCENE && getWidth() > 0) framing.leftMeasurableScene();
     var from = mode;
     mode = next;
@@ -2114,8 +2126,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void sliceModeChanged(SchematicView.Mode shape) {
     var next = shape == SchematicView.Mode.PLAN ? ViewMode.PLAN : ViewMode.ELEVATION;
     if (mode == next || (mode != ViewMode.PLAN && mode != ViewMode.ELEVATION)) return;
-    org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
-        org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.VIEW_SWITCH);
+    StudioDiagnostics.interaction(StudioDiagnostics.Interaction.VIEW_SWITCH);
     mode = next;
     pointer.modeChanged(next);
     modeChanged();
@@ -2246,7 +2257,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     addSceneLayer(menu, "Outlines", "scene.toggle-outlines");
     menu.addSeparator();
     String id = "scene.choose-assets";
-    var archive = new javax.swing.JMenuItem(Actions.get(id).name());
+    var archive = new JMenuItem(Actions.get(id).name());
     var reason = actions.unavailableReason(id);
     archive.setEnabled(reason == null);
     archive.setToolTipText(reason);
@@ -2441,10 +2452,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     repaint();
   }
 
-  /// The engine's references, narrowed to elements whose members declare a solve.
-  public void solvingElements(boolean noOwnSolve, java.util.List<String> owners) {
-    selectedHasNoSolve = noOwnSolve;
-    slices.selectedHasOwnSolve(!noOwnSolve);
+  /// Whether the selected element has no solve of its own, and the elements whose solve sets its
+  /// cells, as the engine's references name them.
+  public void solvingElements(boolean withoutOwnSolve, List<String> owners) {
+    selectedWithoutOwnSolve = withoutOwnSolve;
+    slices.selectedHasOwnSolve(!withoutOwnSolve);
     previewNotices.solveOwners(owners);
     refreshNoticeSlot();
   }
@@ -2452,7 +2464,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Takes what the workspace knows of the design's standing, which the preview's sentences are
   /// made from, and says it again to the slices and the scene.
   public void designFacts(DesignState.Facts base) {
-    if (java.util.Objects.equals(designBase, base)) return;
+    if (Objects.equals(designBase, base)) return;
     designBase = base;
     refreshOutOfView();
     slices.designFacts(base);
@@ -2478,7 +2490,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
                         && !extensionOverlays.hasShadedCells()
                     ? DesignState.Cells.NONE
                     : DesignState.Cells.HERE),
-        !selectedHasNoSolve);
+        !selectedWithoutOwnSolve);
   }
 
   static JLabel olderCellsCaption() {
@@ -2562,10 +2574,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     sourceAction.getAccessibleContext().setAccessibleDescription(detail);
     sourceAction.setToolTipText(actionName);
     planState.setText(summary);
-    planState.setToolTipText(
-        "<html>"
-            + org.assemblyengine.studio.ui.Html.escape(detail).replace("\n", "<br>")
-            + "</html>");
+    planState.setToolTipText("<html>" + Html.escape(detail).replace("\n", "<br>") + "</html>");
     planState.getAccessibleContext().setAccessibleName(summary);
     planState.getAccessibleContext().setAccessibleDescription(detail);
     refreshPlanStateBar();
@@ -2837,8 +2846,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   /// Opens a bounded finding's conflict cells in Top.
-  public SchematicView.RevealResult showConflict(
-      String element, List<org.assemblyengine.studio.lsp.LanguageServer.Run> runs) {
+  public SchematicView.RevealResult showConflict(String element, List<LanguageServer.Run> runs) {
     setMode(ViewMode.PLAN);
     return slices.showConflict(element, runs);
   }
@@ -2959,11 +2967,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.revalidate();
   }
 
-  void prompt(org.assemblyengine.studio.tools.DrawingPrompt prompt, JComponent inset) {
+  void prompt(DrawingPrompt prompt, JComponent inset) {
     toolPrompt = prompt;
-    canvas.add(prompt, javax.swing.JLayeredPane.PALETTE_LAYER);
+    canvas.add(prompt, JLayeredPane.PALETTE_LAYER);
     toolInset = inset;
-    canvas.add(inset, javax.swing.JLayeredPane.PALETTE_LAYER);
+    canvas.add(inset, JLayeredPane.PALETTE_LAYER);
   }
 
   void layoutDrawing() {
@@ -3032,7 +3040,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   void drawingPointer(org.assemblyengine.studio.serve.Point point) {
-    if (java.util.Objects.equals(drawingPointer, point)) return;
+    if (Objects.equals(drawingPointer, point)) return;
     drawingPointer = point;
     showReadout();
   }
@@ -3197,11 +3205,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void paintOverlayChrome(Graphics2D graphics) {
     boolean scene = mode == ViewMode.SCENE;
     boolean slice = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
-    var desired = new java.awt.Dimension();
+    var desired = new Dimension();
     var key =
         slice && tools != null && sliceView().isVisible()
             ? slices.visibleLegend()
-            : java.util.List.<Viewport.LegendEntry>of();
+            : List.<Viewport.LegendEntry>of();
     ExtensionOverlayLayer.LegendNote legendNote = null;
     if ((scene || slice)
         && (!key.isEmpty() || (scene || !slices.isPlanShowing()) && extensionOverlays.hasKeys())) {
@@ -3244,7 +3252,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private List<Rectangle> overlayObstructions() {
-    var floating = new java.util.ArrayList<java.awt.Rectangle>(3);
+    var floating = new ArrayList<java.awt.Rectangle>(3);
     if (toolPrompt != null && toolPrompt.isVisible()) {
       floating.add(SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this));
     }

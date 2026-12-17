@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -193,7 +194,7 @@ class InterfaceGuardTest {
     for (var root : StudioSources.roots()) {
       for (var file : sources(root)) {
         String relative = root.relativize(file).toString().replace('\\', '/');
-        if (java.util.Arrays.stream(allowed).anyMatch(relative::endsWith)) continue;
+        if (Arrays.stream(allowed).anyMatch(relative::endsWith)) continue;
         // The vendored docking library is not the interface Studio builds.
         if (relative.startsWith("io/github/")) continue;
         var lines = code(Files.readString(file)).split("\n");

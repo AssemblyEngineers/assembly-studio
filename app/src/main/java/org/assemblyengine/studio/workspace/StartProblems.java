@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.util.Objects;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.ui.ProblemDetails;
@@ -41,7 +42,7 @@ final class StartProblems {
       case EngineOutcome.Refused<?> refused ->
           refused.findings().stream()
               .map(finding -> hint(finding.code(), finding.cause()))
-              .filter(java.util.Objects::nonNull)
+              .filter(Objects::nonNull)
               .findFirst()
               .orElse("The engine refused to continue.");
     };

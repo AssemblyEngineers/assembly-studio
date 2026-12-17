@@ -16,13 +16,16 @@ import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -263,8 +266,7 @@ class HandleLayerTest {
         assertEquals(this, source.get());
         int hoverInk = StudioTheme.color("cad-role-1").brighter().getRGB();
         assertTrue(
-            java.util.Arrays.stream(image.getRGB(0, 0, 560, 300, null, 0, 560))
-                .anyMatch(c -> c == hoverInk));
+            Arrays.stream(image.getRGB(0, 0, 560, 300, null, 0, 560)).anyMatch(c -> c == hoverInk));
         var edge = view.shapePixel(7, 3, 5);
         int x = (int) Math.round(edge[0]), y = (int) Math.round(edge[1]);
         view.dispatchEvent(
@@ -636,7 +638,7 @@ class HandleLayerTest {
       var pane = pane();
       try {
         var text = new AtomicReference<>("original");
-        var guards = new ArrayList<java.util.function.BooleanSupplier>();
+        var guards = new ArrayList<BooleanSupplier>();
         var layer =
             new HandleLayer(
                 pane,
@@ -721,7 +723,7 @@ class HandleLayerTest {
       mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
       layer.show(TARGET, null, false);
       text.set("changed on disk");
-      layer.externalReload(java.nio.file.Path.of("piece.ae"), text.get());
+      layer.externalReload(Path.of("piece.ae"), text.get());
     });
     SwingUtilities.invokeAndWait(() -> {
       try {
@@ -745,7 +747,7 @@ class HandleLayerTest {
       var pane = pane();
       try {
         var text = new AtomicReference<>("original");
-        var done = new AtomicReference<java.util.function.Consumer<String>>();
+        var done = new AtomicReference<Consumer<String>>();
         var layer =
             new HandleLayer(pane, path -> text.get(), (member, value, unchanged, d) -> done.set(d));
         layer.show(TARGET, TypedHandlesTest.extension(), false);

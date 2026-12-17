@@ -23,6 +23,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
@@ -35,6 +39,7 @@ import javax.swing.JPanel;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -86,20 +91,14 @@ public final class CommandPaletteTest {
                 .replace("Inspector", "")
                 .replaceAll("\\b[XYZ]\\b", "");
         assertFalse(
-            java.util.regex.Pattern.compile("(?U)\\s\\p{Lu}[\\p{L}]+")
-                .matcher(ordinaryWords)
-                .find(),
+            Pattern.compile("(?U)\\s\\p{Lu}[\\p{L}]+").matcher(ordinaryWords).find(),
             action.id() + ": " + action.name());
         context.unavailable.put(action.id(), "Unavailable for the audit.");
       }
       assertNotNull(Actions.get("app.palette").keyStroke());
       var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
       ids.removeIf(id -> !Actions.visible(id, false));
-      assertEquals(
-          ids,
-          picker.rows().stream()
-              .map(StudioAction::id)
-              .collect(java.util.stream.Collectors.toSet()));
+      assertEquals(ids, picker.rows().stream().map(StudioAction::id).collect(Collectors.toSet()));
       var list = picker.results();
       for (int i = 0; i < list.getModel().getSize(); i++) {
         var action = list.getModel().getElementAt(i);
@@ -123,8 +122,7 @@ public final class CommandPaletteTest {
         .forEach(action -> assertTrue(expected.add(action.id()), action.id()));
     expected.removeIf(id -> Availability.hidden(context, id) != null);
     assertEquals(
-        expected,
-        picker.rows().stream().map(StudioAction::id).collect(java.util.stream.Collectors.toSet()));
+        expected, picker.rows().stream().map(StudioAction::id).collect(Collectors.toSet()));
     var bar = MenuBars.build(context);
     for (int i = 0; i < bar.getMenuCount(); i++) auditMenu(bar.getMenu(i));
     var paths = MenuBars.actionPaths(context);
@@ -240,8 +238,7 @@ public final class CommandPaletteTest {
             .replace("Inspector", "")
             .replaceAll("\\b[XYZ]\\b", "");
     assertFalse(
-        java.util.regex.Pattern.compile("(?U)\\s\\p{Lu}[\\p{L}]+").matcher(words).find(),
-        id + ": " + label);
+        Pattern.compile("(?U)\\s\\p{Lu}[\\p{L}]+").matcher(words).find(), id + ": " + label);
   }
 
   private static String markdown(String text) {
@@ -331,7 +328,7 @@ public final class CommandPaletteTest {
   void paletteFiltersShowsUnavailableReasonAndRunsOnlyAvailableActions() throws Exception {
     var context = new FakeContext();
     context.unavailable.put("server.apply", "Choose a server first.");
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<QuickPicker<StudioAction>>();
+    var panelRef = new AtomicReference<QuickPicker<StudioAction>>();
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(CommandPalette.createPicker(context, new QuickPicker.Recents(5))));
     var panel = panelRef.get();
@@ -384,7 +381,7 @@ public final class CommandPaletteTest {
       assertEquals("Server", row.getAccessibleDescription());
       invoke(search, "choose");
     });
-    assertEquals(java.util.List.of("server.apply"), context.ran);
+    assertEquals(List.of("server.apply"), context.ran);
   }
 
   @Test
@@ -400,7 +397,7 @@ public final class CommandPaletteTest {
       invoke(picker.search(), "choose");
     });
     SwingUtilities.invokeAndWait(
-        () -> assertEquals(java.util.List.of("view.agent", "view.agent"), context.ran));
+        () -> assertEquals(List.of("view.agent", "view.agent"), context.ran));
   }
 
   @Test
@@ -521,7 +518,7 @@ public final class CommandPaletteTest {
           labels((Container) row).stream()
               .anyMatch(label -> save.keyText().equals(label.getText())));
       assertEquals(
-          javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
+          ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
           again.scroll().getHorizontalScrollBarPolicy());
     });
   }
@@ -529,7 +526,7 @@ public final class CommandPaletteTest {
   @Test
   void escapeClosesAndSearchRetainsEveryRegistryActionWithoutKeys() throws Exception {
     var context = new FakeContext();
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<QuickPicker<StudioAction>>();
+    var panelRef = new AtomicReference<QuickPicker<StudioAction>>();
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(CommandPalette.createPicker(context, new QuickPicker.Recents(5))));
     var list = list(panelRef.get());
@@ -539,7 +536,7 @@ public final class CommandPaletteTest {
     assertEquals(
         new HashSet<>(registry.stream().map(StudioAction::id).toList()),
         new HashSet<>(
-            java.util.stream.IntStream.range(0, list.getModel().getSize())
+            IntStream.range(0, list.getModel().getSize())
                 .mapToObj(index -> list.getModel().getElementAt(index).id())
                 .toList()));
     assertNotNull(Actions.get("app.palette").mac());
@@ -577,7 +574,7 @@ public final class CommandPaletteTest {
         var panel = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
         var listed = list(panel);
         var ids =
-            java.util.stream.IntStream.range(0, listed.getModel().getSize())
+            IntStream.range(0, listed.getModel().getSize())
                 .mapToObj(index -> listed.getModel().getElementAt(index).id())
                 .toList();
         var target = new JPanel();
@@ -668,7 +665,7 @@ public final class CommandPaletteTest {
   @Test
   void focusedSearchKeysRunActionsAndMoveSelectionWithinFilteredResults() throws Exception {
     var context = new FakeContext();
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<QuickPicker<StudioAction>>();
+    var panelRef = new AtomicReference<QuickPicker<StudioAction>>();
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(CommandPalette.createPicker(context, new QuickPicker.Recents(5))));
     var search = find(panelRef.get(), JTextField.class, "commandPaletteSearch");
@@ -697,7 +694,7 @@ public final class CommandPaletteTest {
       assertEquals(0, list.getSelectedIndex());
       invoke(search, "choose");
     });
-    assertEquals(java.util.List.of("file.close-tab"), context.ran);
+    assertEquals(List.of("file.close-tab"), context.ran);
   }
 
   @Test
@@ -732,17 +729,17 @@ public final class CommandPaletteTest {
           };
       var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
       var results = picker.results();
-      for (String query : java.util.List.of("height", "level", "Y", "elevation", "top", "bottom")) {
+      for (String query : List.of("height", "level", "Y", "elevation", "top", "bottom")) {
         picker.search().setText(query);
         var model = results.getModel();
         var pad =
-            java.util.stream.IntStream.range(0, model.getSize())
+            IntStream.range(0, model.getSize())
                 .filter(i -> model.getElementAt(i).id().equals("inspector.pickLevel"))
                 .findFirst();
         assertTrue(pad.isPresent(), query);
         assertEquals("Pick pad level", context.actionName(model.getElementAt(pad.getAsInt())));
         var padRow =
-            (javax.swing.JComponent)
+            (JComponent)
                 results
                     .getCellRenderer()
                     .getListCellRendererComponent(
@@ -750,7 +747,7 @@ public final class CommandPaletteTest {
         assertTrue(padRow.getToolTipText().contains("Select a pad first."));
         if (query.equals("height")) {
           var heights =
-              java.util.stream.IntStream.range(0, model.getSize())
+              IntStream.range(0, model.getSize())
                   .mapToObj(model::getElementAt)
                   .filter(action -> context.actionName(action).equals("Change height"))
                   .toList();
@@ -758,20 +755,20 @@ public final class CommandPaletteTest {
           var action = heights.getFirst();
           assertEquals("inspector.changeHeight", action.id());
           var row =
-              (javax.swing.JComponent)
+              (JComponent)
                   results
                       .getCellRenderer()
                       .getListCellRendererComponent(results, action, 0, false, false);
           assertTrue(row.getToolTipText().contains("Select a box first."));
         }
       }
-      for (String query : java.util.List.of("move", "resize", "grip", "revert")) {
+      for (String query : List.of("move", "resize", "grip", "revert")) {
         picker.search().setText(query);
         var model = results.getModel();
         String wanted =
             query.equals("revert") ? "edit.undo-workspace-edit" : "inspector.editWithKeys";
         assertTrue(
-            java.util.stream.IntStream.range(0, model.getSize())
+            IntStream.range(0, model.getSize())
                 .anyMatch(i -> model.getElementAt(i).id().equals(wanted)),
             query);
       }
@@ -863,7 +860,7 @@ public final class CommandPaletteTest {
   void focusedQueryEnterRunsRegisteredEditorUndoOnce() throws Exception {
     var siteRoot = Files.createDirectory(temporaryDirectory.resolve("palette-site"));
     Files.writeString(siteRoot.resolve("site.ae"), "site = {}\n");
-    var viewRef = new java.util.concurrent.atomic.AtomicReference<WorkspaceView>();
+    var viewRef = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(
         () -> viewRef.set(new WorkspaceView(DemoSite.openLocal(siteRoot))));
     var view = viewRef.get();
@@ -941,7 +938,7 @@ public final class CommandPaletteTest {
   @Test
   void searchNavigationIsSafeWhenFilteringHasNoMatches() throws Exception {
     var context = new FakeContext();
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<QuickPicker<StudioAction>>();
+    var panelRef = new AtomicReference<QuickPicker<StudioAction>>();
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(CommandPalette.createPicker(context, new QuickPicker.Recents(5))));
     var search = find(panelRef.get(), JTextField.class, "commandPaletteSearch");
@@ -962,7 +959,7 @@ public final class CommandPaletteTest {
     assertTrue(context.ran.isEmpty());
   }
 
-  private static java.util.List<JLabel> labels(Container root) {
+  private static List<JLabel> labels(Container root) {
     var found = new ArrayList<JLabel>();
     for (var child : root.getComponents()) {
       if (child instanceof JLabel label) found.add(label);
@@ -979,7 +976,7 @@ public final class CommandPaletteTest {
   void menusRefreshAvailabilityWhenOpenedAndDoNotDispatchStaleDisabledItems() throws Exception {
     var context = new FakeContext();
     context.unavailable.put("file.save", "No site is open.");
-    var barRef = new java.util.concurrent.atomic.AtomicReference<JMenuBar>();
+    var barRef = new AtomicReference<JMenuBar>();
     SwingUtilities.invokeAndWait(() -> barRef.set(MenuBars.build(context)));
     var file = barRef.get().getMenu(0);
     var save = findAction(file, "file.save");
@@ -1078,7 +1075,7 @@ public final class CommandPaletteTest {
     return (JList<StudioAction>) find(root, JList.class, "commandPaletteActions");
   }
 
-  private static void invoke(javax.swing.JComponent component, String action) {
+  private static void invoke(JComponent component, String action) {
     var value = component.getActionMap().get(action);
     assertNotNull(value);
     value.actionPerformed(new ActionEvent(component, ActionEvent.ACTION_PERFORMED, action));
@@ -1087,7 +1084,7 @@ public final class CommandPaletteTest {
   private static <T extends Component> T find(Container root, Class<T> type, String name) {
     for (var component : root.getComponents()) {
       if (type.isInstance(component)
-          && component instanceof javax.swing.JComponent child
+          && component instanceof JComponent child
           && name.equals(child.getName())) {
         return type.cast(component);
       }
@@ -1119,7 +1116,7 @@ public final class CommandPaletteTest {
     private final Map<String, String> paletteNames = new HashMap<>();
     private final SiteActions layer = new SiteActions();
     private final Set<String> selected = new HashSet<>();
-    private final java.util.List<String> ran = new ArrayList<>();
+    private final List<String> ran = new ArrayList<>();
     private Component designHistoryOrigin;
     private String status;
 

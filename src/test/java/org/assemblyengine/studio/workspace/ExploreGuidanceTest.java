@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,9 +24,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -64,7 +68,7 @@ class ExploreGuidanceTest {
         var explore = explore(owner);
         assertEquals("No tools match “zzzz”.", label(explore, "exploreNoMatches").getText());
         assertNull(find(explore, JLabel.class, "exploreExtensionStatus"));
-        assertNull(find(explore, javax.swing.JTextArea.class, "exploreExtensionHelp"));
+        assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
         return null;
       });
     } finally {
@@ -399,7 +403,7 @@ class ExploreGuidanceTest {
         });
   }
 
-  private static void walk(Container root, java.util.function.Consumer<Component> visit) {
+  private static void walk(Container root, Consumer<Component> visit) {
     visit.accept(root);
     for (var child : root.getComponents()) {
       if (child instanceof Container nested) walk(nested, visit);
@@ -411,21 +415,21 @@ class ExploreGuidanceTest {
   private static void press(JButton row) {
     for (var listener : row.getMouseListeners()) {
       var at =
-          new java.awt.event.MouseEvent(
+          new MouseEvent(
               row,
-              java.awt.event.MouseEvent.MOUSE_CLICKED,
+              MouseEvent.MOUSE_CLICKED,
               System.currentTimeMillis(),
               0,
               4,
               4,
               1,
               false,
-              java.awt.event.MouseEvent.BUTTON1);
+              MouseEvent.BUTTON1);
       listener.mouseClicked(at);
     }
   }
 
-  private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+  private static void await(BooleanSupplier condition) throws Exception {
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
     while (System.nanoTime() < end) {
       if (onEdt(condition::getAsBoolean)) return;

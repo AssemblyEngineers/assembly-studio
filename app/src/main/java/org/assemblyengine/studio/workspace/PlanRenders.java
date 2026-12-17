@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import javax.swing.AbstractButton;
 import javax.swing.ImageIcon;
@@ -229,7 +230,7 @@ final class PlanRenders extends StudioPanel {
               if (isCancelled() || this != worker) return;
               var next = get();
               if (!shown.equals(next)) present(shown = next);
-            } catch (java.util.concurrent.ExecutionException e) {
+            } catch (ExecutionException e) {
               shown =
                   new Scan(List.of(), RenderInspection.Status.UNREADABLE, e.getCause().toString());
               present(shown);

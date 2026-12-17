@@ -19,7 +19,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
@@ -29,10 +33,12 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.workspace.WorkspaceFrame;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.Test;
@@ -110,9 +116,9 @@ final class WelcomeActionsTest {
 
   @Test
   void startupActivationWaitsForEveryRestoredWindowAndOnlyRequestsFocusOnce() {
-    var calls = new java.util.concurrent.atomic.AtomicInteger();
-    var focused = new java.util.concurrent.atomic.AtomicBoolean();
-    var showing = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var calls = new AtomicInteger();
+    var focused = new AtomicBoolean();
+    var showing = new AtomicBoolean(true);
     var activation =
         new Screens.StartupActivation(focused::get, showing::get, calls::incrementAndGet);
 
@@ -190,7 +196,7 @@ final class WelcomeActionsTest {
       var actions =
           new Screens(ROOT, preferences)
           .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
-      var opened = new ArrayList<org.assemblyengine.studio.actions.SettingsDialog.Page>();
+      var opened = new ArrayList<SettingsDialog.Page>();
       actions.configureSettings(opened::add);
 
       // Settings itself always opens, so a missing preferences folder is explained on the
@@ -201,11 +207,7 @@ final class WelcomeActionsTest {
       actions.run("language.choose-engine");
 
       assertEquals(
-          java.util.Arrays.asList(
-              null,
-              org.assemblyengine.studio.actions.SettingsDialog.Page.ENGINE,
-              org.assemblyengine.studio.actions.SettingsDialog.Page.ENGINE),
-          opened);
+          Arrays.asList(null, SettingsDialog.Page.ENGINE, SettingsDialog.Page.ENGINE), opened);
     });
   }
 
@@ -237,9 +239,7 @@ final class WelcomeActionsTest {
           new Screens(ROOT, preferences)
           .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
       panel.set(actions.createPanel());
-      assertTrue(
-          org.assemblyengine.studio.ui.Buttons.isBlocked(
-              (javax.swing.AbstractButton) button(panel.get(), "startFromServer")));
+      assertTrue(Buttons.isBlocked((AbstractButton) button(panel.get(), "startFromServer")));
       assertEquals("Looking for the engine…", actions.unavailableReason(SERVER));
       actions.onAvailabilityChanged(() -> {
         if (actions.unavailableReason(SERVER) == null) found.complete(null);
@@ -446,7 +446,7 @@ final class WelcomeActionsTest {
     return windows.isEmpty() ? null : (WorkspaceFrame) windows.getFirst();
   }
 
-  private static void awaitOnEdt(java.util.function.BooleanSupplier condition) throws Exception {
+  private static void awaitOnEdt(BooleanSupplier condition) throws Exception {
     var done = new AtomicReference<>(false);
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
     while (!done.get() && System.nanoTime() < deadline) {

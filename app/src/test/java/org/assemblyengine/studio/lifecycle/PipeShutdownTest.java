@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.EventQueue;
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
@@ -50,8 +52,8 @@ class PipeShutdownTest {
                   () -> {
                     try {
                       return jvm.inputReader().readLine();
-                    } catch (java.io.IOException failure) {
-                      throw new java.io.UncheckedIOException(failure);
+                    } catch (IOException failure) {
+                      throw new UncheckedIOException(failure);
                     }
                   })
               .get(10, TimeUnit.SECONDS);
@@ -104,7 +106,7 @@ class PipeShutdownTest {
                 try {
                   child.getOutputStream().write(new byte[8 * 1024 * 1024]);
                   child.getOutputStream().flush();
-                } catch (java.io.IOException expected) {
+                } catch (IOException expected) {
                   // Closing the last inherited reader also frees this writer.
                 }
               });

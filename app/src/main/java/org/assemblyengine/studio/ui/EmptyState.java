@@ -6,6 +6,7 @@ import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.LayoutManager;
+import java.util.function.IntConsumer;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -141,9 +142,9 @@ public final class EmptyState extends StudioPanel {
   /// at the inset.
   private static final class UpperThird implements LayoutManager {
     private final JLabel message;
-    private final java.util.function.IntConsumer fit;
+    private final IntConsumer fit;
 
-    private UpperThird(JLabel message, java.util.function.IntConsumer fit) {
+    private UpperThird(JLabel message, IntConsumer fit) {
       this.message = message;
       this.fit = fit;
     }

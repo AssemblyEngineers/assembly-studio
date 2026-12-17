@@ -19,6 +19,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,6 +59,13 @@ import org.assemblyengine.studio.theme.StudioTheme;
 public final class ModuleContext implements StudioContext {
   private static final Pattern CONTRIBUTION_ID =
       Pattern.compile("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*");
+  // Every id a component contributes is the prefix, the component id with dashes for
+  // underscores, a kind, and the contribution's own id. The kit action has no id of its own.
+  private static final String PREFIX = "extension.";
+  private static final String ACTION = ".action.";
+  private static final String TOOL = ".tool.";
+  private static final String PANE = ".pane.";
+  private static final String KIT_OPEN = ".kit-open";
 
   private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
   private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
@@ -587,7 +595,7 @@ public final class ModuleContext implements StudioContext {
     try {
       var qualified =
           new Viewport.Tool(
-              "extension." + componentId.replace('_', '-') + ".tool." + tool.id(),
+              toolId(componentId, tool.id()),
               tool.title(),
               tool.description(),
               tool.icon(),
@@ -598,8 +606,7 @@ public final class ModuleContext implements StudioContext {
                       componentId,
                       "tool availability",
                       tool.unavailableReason()::get,
-                      () ->
-                          java.util.Optional.of("Studio couldn’t tell if this tool is available.")),
+                      () -> Optional.of("Studio couldn’t tell if this tool is available.")),
               tool.editsDesign(),
               tool.resultLabel());
       var registration =
@@ -875,13 +882,13 @@ public final class ModuleContext implements StudioContext {
   /// Returns overlay suppliers keyed by their module-local IDs. Invoke suppliers on the EDT.
   public Map<String, Supplier<Viewport.Overlay>> overlays() {
     requireEdt();
-    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(overlays));
+    return Collections.unmodifiableMap(new LinkedHashMap<>(overlays));
   }
 
   /// Returns profile sources keyed by their module-local IDs, in registration order.
   public Map<String, ProfileSource> profiles() {
     requireEdt();
-    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
+    return Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
   }
 
   /// Follows live contribution changes, including context close. The host removes its listener
@@ -1019,7 +1026,46 @@ public final class ModuleContext implements StudioContext {
 
   /// The one action namespace shared by contribution presentation and authoring tool activation.
   public static String actionId(String componentId, String localId) {
-    return "extension." + componentId.replace('_', '-') + ".action." + validId(localId);
+    return qualified(componentId, ACTION) + validId(localId);
+  }
+
+  /// The id of a tool a component contributes to the viewport.
+  public static String toolId(String componentId, String localId) {
+    return qualified(componentId, TOOL) + localId;
+  }
+
+  /// The id of the action that opens a pane a component contributes.
+  public static String paneActionId(String componentId, String localId) {
+    return qualified(componentId, PANE) + localId;
+  }
+
+  /// The id of the action that opens a kit in the format a component publishes.
+  public static String kitOpenId(String componentId) {
+    return PREFIX + componentId.replace('_', '-') + KIT_OPEN;
+  }
+
+  /// Whether `id` is in the namespace of what components contribute.
+  public static boolean contributed(String id) {
+    return id.startsWith(PREFIX);
+  }
+
+  /// The component an id from this namespace names, as the id spells it, or empty for an id from
+  /// anywhere else. A component id can hold dots, so the kind that follows it ends it, not a dot.
+  public static Optional<String> contributor(String id) {
+    if (!contributed(id)) return Optional.empty();
+    var rest = id.substring(PREFIX.length());
+    if (rest.endsWith(KIT_OPEN))
+      return Optional.of(rest.substring(0, rest.length() - KIT_OPEN.length()));
+    int cut = -1;
+    for (var kind : List.of(ACTION, TOOL, PANE)) {
+      int at = rest.indexOf(kind);
+      if (at > 0 && (cut < 0 || at < cut)) cut = at;
+    }
+    return cut < 0 ? Optional.empty() : Optional.of(rest.substring(0, cut));
+  }
+
+  private static String qualified(String componentId, String kind) {
+    return PREFIX + componentId.replace('_', '-') + kind;
   }
 
   private <T> Registration contribute(Map<String, T> collection, String id, T value) {
@@ -1073,7 +1119,7 @@ public final class ModuleContext implements StudioContext {
   }
 
   private <T> Registration follow(
-      Consumer<T> callback, java.util.function.Function<Consumer<T>, Registration> subscribe) {
+      Consumer<T> callback, Function<Consumer<T>, Registration> subscribe) {
     var registration = new ListenerRegistration<>(Objects.requireNonNull(callback));
     try {
       var upstream = Objects.requireNonNull(subscribe.apply(registration::accept));
@@ -1322,7 +1368,7 @@ public final class ModuleContext implements StudioContext {
     }
 
     @Override
-    public java.util.Optional<String> unavailableReason() {
+    public Optional<String> unavailableReason() {
       requireActiveEdt();
       if (disposed) throw new IllegalStateException("This tool registration is closed");
       return source.unavailableReason();

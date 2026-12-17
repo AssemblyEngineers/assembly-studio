@@ -24,6 +24,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -55,7 +56,7 @@ class RealStaleReviewTest {
     Files.writeString(grade, Files.readString(grade).replace("[5, -64, 4]", "[6, -64, 4]"));
     try {
       store.restore();
-      org.junit.jupiter.api.Assertions.fail("The restore was meant to crash.");
+      Assertions.fail("The restore was meant to crash.");
     } catch (IOException crash) {
       // As a killed process leaves it: the journal stays.
     }

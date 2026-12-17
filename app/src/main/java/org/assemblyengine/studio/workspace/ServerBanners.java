@@ -5,6 +5,7 @@ import java.awt.GridLayout;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
@@ -274,16 +275,15 @@ final class ServerBanners {
     return detailsScroll(area, VISIBLE_STOPPED_ROWS, "languageServiceDetailsScroll");
   }
 
-  private javax.swing.JButton action(String id, Runnable standalone, Buttons.Role role) {
+  private JButton action(String id, Runnable standalone, Buttons.Role role) {
     return action(Actions.get(id).name(), id, standalone, role);
   }
 
-  private javax.swing.JButton action(String title, String id, Runnable standalone) {
+  private JButton action(String title, String id, Runnable standalone) {
     return action(title, id, standalone, Buttons.Role.PRIMARY);
   }
 
-  private javax.swing.JButton action(
-      String title, String id, Runnable standalone, Buttons.Role role) {
+  private JButton action(String title, String id, Runnable standalone, Buttons.Role role) {
     var button =
         role == Buttons.Role.PRIMARY
             ? Buttons.primary(title, Buttons.Height.COMPACT)

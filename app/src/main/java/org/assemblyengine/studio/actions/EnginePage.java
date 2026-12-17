@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.actions;
 
+import java.awt.BorderLayout;
+import java.awt.Component;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
@@ -25,14 +27,14 @@ import org.assemblyengine.studio.ui.Ui;
 final class EnginePage {
   private EngineChoice engines;
   private ActionContext context;
-  private final java.awt.Component owner;
+  private final Component owner;
   private final int width;
   private final FormLayout.Form form = FormLayout.form();
   private final Prose path = Prose.mono("", "text-primary");
   private final Prose version = Prose.of("", "text-primary");
   private final Prose state = Prose.of("", "text-secondary");
   private final Prose fix = Prose.of("", "text-secondary");
-  private final JPanel details = new StudioPanel(new java.awt.BorderLayout());
+  private final JPanel details = new StudioPanel(new BorderLayout());
   private final JButton choose = Buttons.secondary("Choose…");
   private final JButton retry = Buttons.link("Retry", Buttons.Height.COMPACT);
   private final JButton useFound =
@@ -57,7 +59,7 @@ final class EnginePage {
 
   /// The native file panel, which a test replaces.
   interface Picker {
-    Optional<Path> pick(java.awt.Component owner, Path start);
+    Optional<Path> pick(Component owner, Path start);
   }
 
   void picker(Picker picker) {
@@ -66,7 +68,7 @@ final class EnginePage {
 
   /// @param owner the component the native file panel belongs to
   /// @param width the width of the page's column, for text that wraps
-  EnginePage(EngineChoice engines, ActionContext context, java.awt.Component owner, int width) {
+  EnginePage(EngineChoice engines, ActionContext context, Component owner, int width) {
     this.engines = Objects.requireNonNull(engines);
     this.context = Objects.requireNonNull(context);
     this.owner = owner;

@@ -10,6 +10,7 @@ import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.AddressChanges;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.ReviewLayer;
 import org.assemblyengine.studio.view3d.ReviewMarks;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
@@ -271,7 +272,7 @@ final class ReviewScene {
 
   /// Takes a click on drawn cells, selecting their row. A click elsewhere is left to the layers
   /// below.
-  private boolean claim(org.assemblyengine.studio.view3d.Ray ray) {
+  private boolean claim(Ray ray) {
     if (closed) return false;
     var hit = layer.pick(ray, pane.cutLevel());
     if (hit.isEmpty()) return false;

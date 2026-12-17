@@ -7,9 +7,12 @@ import java.awt.AlphaComposite;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseEvent;
@@ -17,12 +20,14 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
@@ -56,6 +61,7 @@ import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.AccessibleRowTree;
@@ -148,7 +154,7 @@ final class SiteTree extends ToolWindow {
   private final JPanel statusBar =
       new StudioPanel() {
         @Override
-        public java.awt.Dimension getPreferredSize() {
+        public Dimension getPreferredSize() {
           // The sentence wraps to the dock's width, so the row is as tall as its words need.
           var inset = getInsets();
           statusText.setWidthHint(Math.max(0, body().getWidth() - inset.left - inset.right));
@@ -185,7 +191,7 @@ final class SiteTree extends ToolWindow {
     statusBar.setBorder(Ui.pad(StudioTheme.px("space-6"), inset, inset, inset));
     statusBar.setOpaque(false);
     statusBar.add(statusText, BorderLayout.CENTER);
-    var actions = new StudioPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 0, 0));
+    var actions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
     actions.setOpaque(false);
     actions.add(newFile);
     statusBar.add(actions, BorderLayout.SOUTH);
@@ -394,7 +400,7 @@ final class SiteTree extends ToolWindow {
     files.keepingFocus().accept(() -> activate(path));
   }
 
-  private TreePath rowAt(java.awt.Point point) {
+  private TreePath rowAt(Point point) {
     var path = tree.getClosestPathForLocation(point.x, point.y);
     var bounds = tree.getPathBounds(path);
     return bounds != null && bounds.y <= point.y && point.y < bounds.y + bounds.height
@@ -403,7 +409,7 @@ final class SiteTree extends ToolWindow {
   }
 
   private void setHovered(TreePath path) {
-    if (java.util.Objects.equals(hovered, path)) return;
+    if (Objects.equals(hovered, path)) return;
     repaintRow(hovered);
     hovered = path;
     repaintRow(hovered);
@@ -416,7 +422,7 @@ final class SiteTree extends ToolWindow {
 
   /// The row whose menu a right click at `point` opens: the row there, or the site's own row when
   /// the click is in the space under the last row, which belongs to the site.
-  TreePath menuRowAt(java.awt.Point point) {
+  TreePath menuRowAt(Point point) {
     var row = rowAt(point);
     return row != null ? row : tree.getPathForRow(0);
   }
@@ -1054,7 +1060,7 @@ final class SiteTree extends ToolWindow {
       FindingMark mark = null;
       for (var finding : findings) {
         if (finding.line() < first || finding.line() > last) continue;
-        if (org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed()) {
+        if (SolveStanding.of(finding).needed()) {
           if (mark == null || mark == INFO) mark = NEEDS_SOLVE;
           continue;
         }
@@ -1167,7 +1173,7 @@ final class SiteTree extends ToolWindow {
 
   /// Keep the source name, extent and severity readable at the dock's narrowest width. `text`
   /// shortened by its middle to fit `room`, an equal share of each end, or unchanged when it fits.
-  static String middle(String text, java.awt.FontMetrics metrics, int room) {
+  static String middle(String text, FontMetrics metrics, int room) {
     if (metrics.stringWidth(text) <= room) return text;
     int ellipsis = metrics.stringWidth("…");
     if (room <= ellipsis) return text;
@@ -1196,7 +1202,7 @@ final class SiteTree extends ToolWindow {
     private static final int BADGE_PADDING = StudioTheme.px("space-4");
     // SVGs use the current theme's ink when painted. Reuse them across renderer stamps.
     private final Map<String, Icon[]> rowIcons = new HashMap<>();
-    private final Map<FindingMark, Icon> findingIcons = new java.util.EnumMap<>(FindingMark.class);
+    private final Map<FindingMark, Icon> findingIcons = new EnumMap<>(FindingMark.class);
 
     /// The row being painted, set by [#getTreeCellRendererComponent] before each paint.
     private Item item;

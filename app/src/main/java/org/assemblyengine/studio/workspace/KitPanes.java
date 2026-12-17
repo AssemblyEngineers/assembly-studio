@@ -1,5 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
@@ -9,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -18,7 +25,9 @@ import java.util.SequencedMap;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.stream.Stream;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
@@ -26,6 +35,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.kits.KitEditor;
 
 /// Opens kit files in Studio's grid editor, through the kit format an extension's Studio module
@@ -45,7 +55,7 @@ final class KitPanes implements AutoCloseable {
   private final SequencedMap<Path, OpenKit> open = new LinkedHashMap<>();
   // Unloading a kit removes its pane before an accepted save necessarily finishes.
   private final Set<CompletableFuture<Optional<String>>> pendingSaves = new HashSet<>();
-  private java.util.function.ToIntFunction<String> unsavedDecision;
+  private ToIntFunction<String> unsavedDecision;
   private KitEditor last;
   private boolean closed;
 
@@ -60,7 +70,7 @@ final class KitPanes implements AutoCloseable {
       String componentId,
       String extensionLabel,
       Supplier<Optional<Contributions.KitFormat>> source) {
-    var id = "extension." + componentId.replace('_', '-') + ".kit-open";
+    var id = ModuleContext.kitOpenId(componentId);
     var offer = new Offer(id, extensionLabel, source);
     owner
         .siteActions()
@@ -254,7 +264,7 @@ final class KitPanes implements AutoCloseable {
     editor.addFocusListener(new LastFocused(editor));
     editor.grid().addFocusListener(new LastFocused(editor));
     var window = new ToolWindow(id, "Kit", "inspect");
-    window.body().add(editor, java.awt.BorderLayout.CENTER);
+    window.body().add(editor, BorderLayout.CENTER);
     window.putClientProperty(PaneSpec.TITLE_PROPERTY, "Kit " + relative.getFileName());
     boolean first = open.isEmpty();
     // Reserve the document before registry listeners can dispatch another open.
@@ -321,20 +331,19 @@ final class KitPanes implements AutoCloseable {
     return reported;
   }
 
-  private java.util.function.Supplier<java.awt.Component> focusOwner =
-      () -> java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+  private Supplier<Component> focusOwner =
+      () -> KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
 
   /// The kit whose pane holds the keyboard focus, which Save then saves, or null.
   KitEditor focused() {
     var owner = focusOwner.get();
     if (owner == null) return null;
     for (var editor : editors())
-      if (editor == owner || javax.swing.SwingUtilities.isDescendingFrom(owner, editor))
-        return editor;
+      if (editor == owner || SwingUtilities.isDescendingFrom(owner, editor)) return editor;
     return null;
   }
 
-  void focusOwnerForTest(java.util.function.Supplier<java.awt.Component> owner) {
+  void focusOwnerForTest(Supplier<Component> owner) {
     focusOwner = owner;
   }
 
@@ -349,13 +358,11 @@ final class KitPanes implements AutoCloseable {
   }
 
   /// Saves every kit with unsaved painting in turn, then tells `done` whether all of them saved.
-  void saveAll(java.util.function.Consumer<Boolean> done) {
-    saveEach(
-        new java.util.ArrayDeque<>(editors().stream().filter(KitEditor::changed).toList()), done);
+  void saveAll(Consumer<Boolean> done) {
+    saveEach(new ArrayDeque<>(editors().stream().filter(KitEditor::changed).toList()), done);
   }
 
-  private void saveEach(
-      java.util.Deque<KitEditor> left, java.util.function.Consumer<Boolean> done) {
+  private void saveEach(Deque<KitEditor> left, Consumer<Boolean> done) {
     var next = left.poll();
     if (next == null) {
       done.accept(!unsaved());
@@ -368,7 +375,7 @@ final class KitPanes implements AutoCloseable {
         });
   }
 
-  void unsavedDecisionForTest(java.util.function.ToIntFunction<String> decision) {
+  void unsavedDecisionForTest(ToIntFunction<String> decision) {
     unsavedDecision = decision;
   }
 
@@ -426,7 +433,7 @@ final class KitPanes implements AutoCloseable {
     for (var editor : editors()) close(editor);
   }
 
-  private final class LastFocused extends java.awt.event.FocusAdapter {
+  private final class LastFocused extends FocusAdapter {
     private final KitEditor editor;
 
     LastFocused(KitEditor editor) {
@@ -434,7 +441,7 @@ final class KitPanes implements AutoCloseable {
     }
 
     @Override
-    public void focusGained(java.awt.event.FocusEvent event) {
+    public void focusGained(FocusEvent event) {
       if (opened(editor) == null) return;
       last = editor;
       owner.refreshExtensionAvailability();

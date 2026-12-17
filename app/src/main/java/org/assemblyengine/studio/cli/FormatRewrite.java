@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 
 /** Runs the site-wide formatter through the bounded process adapter. */
@@ -71,7 +72,7 @@ public final class FormatRewrite {
       summary = "The engine returned an unreadable result: " + i.reason();
     else summary = "Invalid: unsupported formatting event result.";
     return new CommandReport(
-        summary + CommandSupport.exitSuffix(java.util.OptionalInt.of(exitCode)),
+        summary + CommandSupport.exitSuffix(OptionalInt.of(exitCode)),
         stdout,
         "",
         ProcessRunner.Lifecycle.notLaunched(),

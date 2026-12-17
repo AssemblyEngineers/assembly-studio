@@ -5,8 +5,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 
 /** Owns formatter admission and reconciliation for one Studio session. */
@@ -31,7 +35,7 @@ public final class FormatSession {
 
   private final SiteCommandOwnership ownership;
   private final SessionOperations operations;
-  private final java.util.function.Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader;
+  private final Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader;
   private final List<EditorPanel> editors = new ArrayList<>();
   private boolean reserved;
 
@@ -42,7 +46,7 @@ public final class FormatSession {
   FormatSession(
       SiteCommandOwnership ownership,
       SessionOperations operations,
-      java.util.function.Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader) {
+      Function<EditorPanel.FormatTab, EditorPanel.FormatRead> reader) {
     this.ownership = Objects.requireNonNull(ownership);
     this.operations = Objects.requireNonNull(operations);
     this.reader = Objects.requireNonNull(reader);
@@ -226,11 +230,9 @@ public final class FormatSession {
       unconfirmed = true;
     }
 
-    public java.util.concurrent.CompletionStage<org.assemblyengine.studio.cli.CommandReport>
-        reconcile(org.assemblyengine.studio.cli.CommandReport report) {
+    public CompletionStage<CommandReport> reconcile(CommandReport report) {
       Objects.requireNonNull(report);
-      var completion =
-          new java.util.concurrent.CompletableFuture<org.assemblyengine.studio.cli.CommandReport>();
+      var completion = new CompletableFuture<CommandReport>();
       SwingUtilities.invokeLater(() -> {
         try {
           if (!report.lifecycle().terminationConfirmed()) {
@@ -244,7 +246,7 @@ public final class FormatSession {
                   new IllegalStateException(String.join("\n", result.documents())));
             } else {
               completion.complete(
-                  new org.assemblyengine.studio.cli.CommandReport(
+                  new CommandReport(
                       report.summary()
                           + "\n\nEditor updates\n"
                           + String.join("\n", result.documents()),

@@ -7,15 +7,18 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
@@ -115,7 +118,7 @@ public final class ChangeTree extends StudioPanel {
           }
         });
     tree.getInputMap(JComponent.WHEN_FOCUSED)
-        .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), ACTIVATE);
+        .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), ACTIVATE);
     tree.getActionMap()
         .put(
             ACTIVATE,
@@ -192,8 +195,7 @@ public final class ChangeTree extends StudioPanel {
         // Only the row's vertical place: scrolling to the whole of a long row would hide the left
         // edge, and with it the handles that open the element.
         var bounds = tree.getPathBounds(path);
-        if (bounds != null)
-          tree.scrollRectToVisible(new java.awt.Rectangle(0, bounds.y, 1, bounds.height));
+        if (bounds != null) tree.scrollRectToVisible(new Rectangle(0, bounds.y, 1, bounds.height));
         return;
       }
     }
@@ -213,8 +215,7 @@ public final class ChangeTree extends StudioPanel {
         tree.expandPath(new TreePath(node.getPath()));
         tree.setSelectionPath(path);
         var bounds = tree.getPathBounds(path);
-        if (bounds != null)
-          tree.scrollRectToVisible(new java.awt.Rectangle(0, bounds.y, 1, bounds.height));
+        if (bounds != null) tree.scrollRectToVisible(new Rectangle(0, bounds.y, 1, bounds.height));
         return;
       }
     }
@@ -316,7 +317,7 @@ public final class ChangeTree extends StudioPanel {
     var parts = new ArrayList<String>();
     for (var kind : Kind.values()) {
       long count = changes.count(kind);
-      if (count > 0) parts.add(count + " " + word(kind).toLowerCase(java.util.Locale.ROOT));
+      if (count > 0) parts.add(count + " " + word(kind).toLowerCase(Locale.ROOT));
     }
     if (changes.unchangedElements() > 0) parts.add(changes.unchangedElements() + " unchanged");
     return plural(total, "element", "elements") + " changed: " + String.join(", ", parts);

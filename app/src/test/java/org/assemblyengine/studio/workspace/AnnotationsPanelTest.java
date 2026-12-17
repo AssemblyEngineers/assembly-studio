@@ -10,7 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -19,14 +22,21 @@ import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
@@ -34,6 +44,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
@@ -41,6 +52,9 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -49,6 +63,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.view3d.Camera;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,7 +104,7 @@ class AnnotationsPanelTest {
     var area = shape("areas", 0, "box", 4, -64, 2, 11, -56, 13);
     var padBox = shape("pads", 0, "box", -9, -64, -7, -2, -56, 2);
     var pad =
-        new org.assemblyengine.studio.shapes.ElementShapes.Shape(
+        new ElementShapes.Shape(
             padBox.id(), padBox.name(), padBox.role(), padBox.value(), false, true, -60, true);
     var box = shape("bounds", -1, null, 100, 2, 200, 104, 9, 206);
     assertEquals(
@@ -170,7 +185,7 @@ class AnnotationsPanelTest {
   @Test
   void observedRemovalStaysLostWhenTheNameReturnsUntilExplicitRelink() throws Exception {
     open();
-    var present = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var present = new AtomicBoolean(true);
     var target = new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty());
     SwingUtilities.invokeAndWait(() -> {
       var awning = new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null);
@@ -279,7 +294,7 @@ class AnnotationsPanelTest {
   private Annotations.Link recordedLink(Annotation note) {
     try {
       return Annotations.readNotes(root).link(note.id());
-    } catch (java.io.IOException failure) {
+    } catch (IOException failure) {
       throw new AssertionError(failure);
     }
   }
@@ -447,14 +462,14 @@ class AnnotationsPanelTest {
     }
   }
 
-  private static org.assemblyengine.studio.shapes.ElementShapes.Shape shape(
+  private static ElementShapes.Shape shape(
       String member, int row, String field, long x1, long y1, long z1, long x2, long y2, long z2) {
     var box =
-        new org.assemblyengine.studio.serve.MemberValue.BoxValue(
-            new org.assemblyengine.studio.serve.Span(
+        new MemberValue.BoxValue(
+            new Span(
                 new org.assemblyengine.studio.serve.Point(x1, y1, z1),
                 new org.assemblyengine.studio.serve.Point(x2, y2, z2)));
-    return new org.assemblyengine.studio.shapes.ElementShapes.Shape(
+    return new ElementShapes.Shape(
         new ShapeId(member, row, field), member, 1, box, false, false, 0, false);
   }
 
@@ -463,8 +478,8 @@ class AnnotationsPanelTest {
   void emptyAnnotationsExplainTheirPurposeAndAddButtonOpensTheExistingPrompt(Theme theme)
       throws Exception {
     open(theme);
-    ReviewScreenshotTest.shoot("annotations-empty", theme, panel, new java.awt.Dimension(240, 340));
-    var prompted = new java.util.concurrent.atomic.AtomicInteger();
+    ReviewScreenshotTest.shoot("annotations-empty", theme, panel, new Dimension(240, 340));
+    var prompted = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
       assertFalse(findNamed(panel, "annotations.add-at").isVisible());
       assertTrue(findNamed(panel, "annotations.add-by-click").isVisible());
@@ -507,9 +522,9 @@ class AnnotationsPanelTest {
         () -> assertTrue(emptyMessage(panel).getText().contains("Add a note")));
   }
 
-  private static javax.swing.JButton findNamed(Container root, String name) {
+  private static JButton findNamed(Container root, String name) {
     for (var child : root.getComponents()) {
-      if (name.equals(child.getName())) return (javax.swing.JButton) child;
+      if (name.equals(child.getName())) return (JButton) child;
       if (child instanceof Container nested) {
         var found = findNamed(nested, name);
         if (found != null) return found;
@@ -565,9 +580,7 @@ class AnnotationsPanelTest {
       assertEquals(2, find(panel, JList.class).getModel().getSize());
       var camera = view.view3dPane().camera();
       view.view3dPane()
-          .moveTo(
-              new org.assemblyengine.studio.view3d.Camera(
-                  camera.x(), camera.y(), camera.z(), camera.yaw(), -0.2, 2));
+          .moveTo(new Camera(camera.x(), camera.y(), camera.z(), camera.yaw(), -0.2, 2));
       panel.select("a1");
       assertEquals(72, view.view3dPane().camera().x());
       assertEquals(68, view.view3dPane().camera().y());
@@ -608,9 +621,7 @@ class AnnotationsPanelTest {
       panel.select("a1");
       var camera = view.view3dPane().camera();
       view.view3dPane()
-          .moveTo(
-              new org.assemblyengine.studio.view3d.Camera(
-                  0, 0, 0, camera.yaw(), camera.pitch(), camera.distance()));
+          .moveTo(new Camera(0, 0, 0, camera.yaw(), camera.pitch(), camera.distance()));
       assertNull(view.unavailableReason("annotations.frame"));
       view.run("annotations.frame");
       assertEquals(72, view.view3dPane().camera().x());
@@ -921,8 +932,7 @@ class AnnotationsPanelTest {
           panel.select(annotation.id());
           return find(panel, JList.class);
         });
-    ReviewScreenshotTest.shoot(
-        "annotations-addressed", theme, panel, new java.awt.Dimension(340, 320));
+    ReviewScreenshotTest.shoot("annotations-addressed", theme, panel, new Dimension(340, 320));
     var form =
         edt(() -> {
           var row = list.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
@@ -960,9 +970,7 @@ class AnnotationsPanelTest {
       assertEquals("annotations.remove", id);
       list.getActionMap()
           .get(id)
-          .actionPerformed(
-              new java.awt.event.ActionEvent(
-                  list, java.awt.event.ActionEvent.ACTION_PERFORMED, id.toString()));
+          .actionPerformed(new ActionEvent(list, ActionEvent.ACTION_PERFORMED, id.toString()));
     });
     awaitAnnotation(() -> edtUnchecked(() -> !panel.saving() && panel.notes().isEmpty()));
     assertTrue(Annotations.read(site).isEmpty());
@@ -1054,7 +1062,7 @@ class AnnotationsPanelTest {
                 && panel.notes().getFirst().status() == status));
   }
 
-  private static boolean edtUnchecked(java.util.concurrent.Callable<Boolean> condition) {
+  private static boolean edtUnchecked(Callable<Boolean> condition) {
     try {
       return edt(condition);
     } catch (Exception failure) {
@@ -1094,10 +1102,9 @@ class AnnotationsPanelTest {
     return site;
   }
 
-  private static javax.swing.JMenuItem menuItem(javax.swing.JPopupMenu menu, String id) {
+  private static JMenuItem menuItem(JPopupMenu menu, String id) {
     for (var component : menu.getComponents())
-      if (component instanceof javax.swing.JMenuItem item && id.equals(item.getActionCommand()))
-        return item;
+      if (component instanceof JMenuItem item && id.equals(item.getActionCommand())) return item;
     throw new AssertionError("Missing menu action " + id);
   }
 
@@ -1106,23 +1113,18 @@ class AnnotationsPanelTest {
     open();
     SwingUtilities.invokeAndWait(() -> {
       var base = view.view3dPane().camera();
-      view.view3dPane()
-          .moveTo(
-              new org.assemblyengine.studio.view3d.Camera(
-                  800, 70, 800, base.yaw(), base.pitch(), 2));
+      view.view3dPane().moveTo(new Camera(800, 70, 800, base.yaw(), base.pitch(), 2));
       for (int step = 0; step < 8; step++) {
         assertNull(view.unavailableReason("camera.zoom-out"));
-        org.assemblyengine.studio.actions.MenuBars.dispatch(view, "camera.zoom-out");
+        MenuBars.dispatch(view, "camera.zoom-out");
       }
       assertEquals(2 * Math.pow(1.25, 8), view.view3dPane().camera().distance(), 1e-9);
       var key = Actions.get("camera.zoom-out").keyStroke();
-      var id = view.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).get(key);
+      var id = view.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(key);
       assertEquals("camera.zoom-out", id);
       view.getActionMap()
           .get(id)
-          .actionPerformed(
-              new java.awt.event.ActionEvent(
-                  view, java.awt.event.ActionEvent.ACTION_PERFORMED, id.toString()));
+          .actionPerformed(new ActionEvent(view, ActionEvent.ACTION_PERFORMED, id.toString()));
       assertEquals(2 * Math.pow(1.25, 9), view.view3dPane().camera().distance(), 1e-9);
     });
   }

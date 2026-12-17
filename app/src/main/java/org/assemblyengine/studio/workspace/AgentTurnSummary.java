@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.util.List;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -34,9 +35,9 @@ final class AgentTurnSummary extends StudioPanel {
     offersRoute = !files.isEmpty() && simulated.isEmpty();
     int pad = StudioTheme.px("space-8");
     setBorder(
-        javax.swing.BorderFactory.createCompoundBorder(
+        BorderFactory.createCompoundBorder(
             Ui.pad(0, 0, StudioTheme.px("space-12"), 0),
-            javax.swing.BorderFactory.createCompoundBorder(
+            BorderFactory.createCompoundBorder(
                 Ui.outline("border-control", StudioTheme.px("stroke-hairline"), true),
                 Ui.pad(pad, pad, pad, pad))));
     edited.setName("agentTurnSummaryFiles");

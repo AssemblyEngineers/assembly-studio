@@ -2,6 +2,7 @@ package org.assemblyengine.studio.ui.kit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.awt.Container;
 import java.awt.Dimension;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -20,7 +21,7 @@ class CoordinateFieldLayoutTest {
     field.setSize(new Dimension(600, 60));
     field.doLayout();
     field.getComponent(0).doLayout();
-    var row = (java.awt.Container) field.getComponent(0);
+    var row = (Container) field.getComponent(0);
     row.setSize(600, 40);
     row.doLayout();
     int xBefore = field.axis(0).getX();

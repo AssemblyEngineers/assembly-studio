@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
@@ -70,7 +71,7 @@ public final class SolverAcceptance {
   }
 
   // On POSIX, closing a second descriptor for the same inode can release process-owned locks.
-  private static final Set<Path> activeSites = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private static final Set<Path> activeSites = ConcurrentHashMap.newKeySet();
 
   private <T> T locked(Locked<T> call) throws IOException {
     require(activeSites.add(disk.site), "Another window is accepting a result for this site.");

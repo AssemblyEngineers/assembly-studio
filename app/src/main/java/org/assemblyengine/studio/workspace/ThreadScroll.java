@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.util.function.Supplier;
 import javax.swing.BoundedRangeModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -30,7 +32,7 @@ final class ThreadScroll extends StudioPanel {
   private final JComponent slot =
       new StudioPanel(new BorderLayout()) {
         @Override
-        public java.awt.Dimension getPreferredSize() {
+        public Dimension getPreferredSize() {
           var size = super.getPreferredSize();
           size.height = latest.getPreferredSize().height;
           return size;
@@ -42,7 +44,7 @@ final class ThreadScroll extends StudioPanel {
   private int lastRange;
   private int lastValue;
   // The request waiting for an answer, if any. Following the bottom never scrolls its start away.
-  private java.util.function.Supplier<JComponent> pinned = () -> null;
+  private Supplier<JComponent> pinned = () -> null;
 
   ThreadScroll(JComponent content) {
     super(new BorderLayout());
@@ -71,7 +73,7 @@ final class ThreadScroll extends StudioPanel {
   }
 
   /// Keeps the start of a request that is taller than the view in view while following.
-  void pin(java.util.function.Supplier<JComponent> request) {
+  void pin(Supplier<JComponent> request) {
     pinned = request;
   }
 

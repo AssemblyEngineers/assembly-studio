@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
@@ -492,7 +493,7 @@ class FindingRepairNavigationTest {
   }
 
   private static Diagnostic diagnostic(LanguageServer server, String code) {
-    return java.util.Objects.requireNonNull(diagnosticOrNull(server, code), code);
+    return Objects.requireNonNull(diagnosticOrNull(server, code), code);
   }
 
   private static Diagnostic diagnosticOrNull(LanguageServer server, String code) {

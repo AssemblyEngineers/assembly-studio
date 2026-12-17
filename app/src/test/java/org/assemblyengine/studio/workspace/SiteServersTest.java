@@ -9,20 +9,27 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -111,7 +118,7 @@ class SiteServersTest {
     var saved = new ArrayList<String>();
     try (var files = Files.walk(h.config)) {
       for (var path : files.filter(Files::isRegularFile).toList()) {
-        var text = Files.readString(path, java.nio.charset.StandardCharsets.ISO_8859_1);
+        var text = Files.readString(path, StandardCharsets.ISO_8859_1);
         assertFalse(text.contains(StartHarness.KEY), path + " holds the key");
         saved.add(text);
       }
@@ -319,7 +326,7 @@ class SiteServersTest {
     var linked = Files.createSymbolicLink(temp.resolve("link.json"), inside);
     var missing = site.resolve("gone.json");
     var said =
-        java.util.Map.of(
+        Map.of(
             inside,
             inSite(inside),
             linked,
@@ -363,7 +370,7 @@ class SiteServersTest {
     var preferences = preferences();
     var file = Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
     var memory = memory(preferences, site);
-    var pending = new java.util.ArrayList<Runnable>();
+    var pending = new ArrayList<Runnable>();
     var open = new AtomicReference<List<Form>>();
     var facts = new SiteState.ServerFacts(true, 25575);
     try {
@@ -561,7 +568,7 @@ class SiteServersTest {
           assertTrue(visibleIn(form.panel, form.find("ConfigurationProblem")), form.prefix);
           assertEquals(file.toString(), form.text("Configuration"), form.prefix);
           // The one server that lists the site is offered, and the person picks it.
-          var picker = (javax.swing.JComboBox<?>) form.find("ServerPicker");
+          var picker = (JComboBox<?>) form.find("ServerPicker");
           assertTrue(visibleIn(form.panel, picker), form.prefix);
           assertEquals(1, picker.getItemCount(), form.prefix);
           assertNull(picker.getSelectedItem(), form.prefix);
@@ -664,7 +671,7 @@ class SiteServersTest {
     var was = SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(true, 25575));
     for (var state : List.of(was, same)) {
       var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
-      var captures = new java.util.concurrent.atomic.AtomicInteger();
+      var captures = new AtomicInteger();
       var panel = new AtomicReference<MutationPanel>();
       onEdt(() -> {
         panel.set(
@@ -1309,7 +1316,7 @@ class SiteServersTest {
       onEdt(() -> {
         StudioTheme.install(theme);
         var shots =
-            java.util.Map.of(
+            Map.of(
                 "apply-servers-file-gone", fileGone,
                 "apply-server-gone", serverGone,
                 "apply-server-gone-pick", pick,
@@ -1334,12 +1341,11 @@ class SiteServersTest {
                 bounds.x >= 0 && bounds.x + bounds.width <= panel.getWidth(),
                 shot.getKey() + " message stays inside the form: " + bounds);
             var image =
-                new java.awt.image.BufferedImage(
-                    panel.getWidth(), panel.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+                new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
             var graphics = image.createGraphics();
             panel.printAll(graphics);
             graphics.dispose();
-            javax.imageio.ImageIO.write(
+            ImageIO.write(
                 image, "png", output.resolve(shot.getKey() + "-" + theme.id() + ".png").toFile());
           } finally {
             form.close();
@@ -1397,7 +1403,7 @@ class SiteServersTest {
       else ((LocalCommandPanel) panel).refreshDefaults(defaults);
     }
 
-    void onRecovery(java.util.function.Consumer<ServerInputs.Recovery> recover) {
+    void onRecovery(Consumer<ServerInputs.Recovery> recover) {
       inputs().onRecovery(recover);
     }
 
@@ -1664,8 +1670,8 @@ class SiteServersTest {
             SiteMemory.prepare(temp.resolve("config/sites"), site), 10, (failure, retry) -> {});
     var facts = new SiteState.ServerFacts(true, 25575);
     // The checks wait here for the test to run them in the order it wants, on the event thread.
-    var checks = new java.util.ArrayList<Runnable>();
-    var answers = new java.util.ArrayList<String>();
+    var checks = new ArrayList<Runnable>();
+    var answers = new ArrayList<String>();
     var choice = new SiteServerChoice(memory, site, checks::add, Runnable::run);
     SwingUtilities.invokeAndWait(() -> {
       memory.begin(state -> state);

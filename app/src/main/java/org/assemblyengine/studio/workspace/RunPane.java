@@ -22,6 +22,7 @@ import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -92,7 +93,7 @@ final class RunPane extends ToolWindow {
   private final JButton clear;
   private final JButton recover = Buttons.quiet("", Buttons.Height.COMPACT);
   // Says what happened to the selected run, so the answer does not depend on reading its output.
-  private final javax.swing.JLabel outcome = new javax.swing.JLabel();
+  private final JLabel outcome = new JLabel();
   private Consumer<LocalCommandRuns.Entry> localResult;
   private final FocusMemory memory = new FocusMemory(body(), this::defaultFocus);
   private final Timer ticker;

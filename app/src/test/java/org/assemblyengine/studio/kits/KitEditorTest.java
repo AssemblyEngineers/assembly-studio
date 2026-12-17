@@ -9,6 +9,8 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
@@ -148,7 +151,7 @@ class KitEditorTest {
         var preview = named(editor, "kitPreview");
         assertNotNull(preview);
         assertTrue(preview.getWidth() > 0, "the bay preview is laid out");
-        var at = javax.swing.SwingUtilities.convertPoint(preview, 0, 0, editor);
+        var at = SwingUtilities.convertPoint(preview, 0, 0, editor);
         var area = shot.getSubimage(at.x, at.y, preview.getWidth(), preview.getHeight());
         var canvas = StudioTheme.color("surface-canvas");
         var surface = StudioTheme.color("cad-role-2");
@@ -179,8 +182,8 @@ class KitEditorTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(Theme.DARK);
         editor[0] = editor(fixture, format(fixture));
-        var status = (javax.swing.JLabel) named(editor[0], "kitStatus");
-        var cursor = (javax.swing.JLabel) named(editor[0], "kitCursor");
+        var status = (JLabel) named(editor[0], "kitStatus");
+        var cursor = (JLabel) named(editor[0], "kitCursor");
         assertEquals("", status.getText(), "a file just opened has nothing to report");
         assertEquals("Column 1, row 1: Barrier", cursor.getText());
         editor[0].moveTo(2, 1);
@@ -201,8 +204,8 @@ class KitEditorTest {
         saved.set(editor[0].save());
       });
       assertEquals(Optional.empty(), saved.get().get(10, TimeUnit.SECONDS));
-      SwingUtilities.invokeAndWait(() ->
-          assertEquals("Saved", ((javax.swing.JLabel) named(editor[0], "kitStatus")).getText()));
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals("Saved", ((JLabel) named(editor[0], "kitStatus")).getText()));
     }
   }
 
@@ -327,8 +330,8 @@ class KitEditorTest {
               asked.add(path);
               try {
                 Files.writeString(file, later);
-              } catch (java.io.IOException failure) {
-                throw new java.io.UncheckedIOException(failure);
+              } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
               }
               return KitEditor.OVERWRITE;
             },
@@ -490,8 +493,8 @@ class KitEditorTest {
   private static KitEditor editor(SpanTypesFixture fixture, Contributions.KitFormat format) {
     try {
       return new KitEditor(StudioDocument.openInSite(fixture.site, Path.of(KIT)), KIT, format);
-    } catch (java.io.IOException failure) {
-      throw new java.io.UncheckedIOException(failure);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
     }
   }
 
@@ -515,9 +518,9 @@ class KitEditorTest {
   }
 
   private static List<String> rows(Contributions.Section section) {
-    var rows = new java.util.ArrayList<String>();
+    var rows = new ArrayList<String>();
     for (int row = 0; row < section.height(); row++) {
-      var words = new java.util.ArrayList<String>();
+      var words = new ArrayList<String>();
       for (int column = 0; column < section.width(); column++) {
         var cell = section.cell(column, row);
         words.add(cell.isEmpty() ? "." : cell);

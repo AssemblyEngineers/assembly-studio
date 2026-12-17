@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -15,6 +16,8 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 /// for the latest lookup, the engine still reads the same world snapshot, and the window is open,
 /// so a slow answer never names solvers for an element no longer selected.
 final class SolveOwnerLookup {
+  private static final System.Logger LOG = System.getLogger(SolveOwnerLookup.class.getName());
+
   /// What to look up: the selected declaration, and the snapshot its reply was read from.
   record Lookup(String element, Path file, String snapshot) {}
 
@@ -29,7 +32,8 @@ final class SolveOwnerLookup {
 
   /// @param finder starts a lookup, or returns null when the declaration cannot be resolved
   /// @param stillRead whether the engine still reads the snapshot a lookup was made from
-  /// @param marks tells the preview whether it is looking, and the solvers it found
+  /// @param marks tells the preview whether the selected element has no solve of its own, and the
+  ///   solvers found for it
   /// @param changed runs when the solve status may have changed
   /// @param found runs when a lookup found solvers, which can make actions available
   SolveOwnerLookup(
@@ -72,6 +76,7 @@ final class SolveOwnerLookup {
     long asked = request;
     answer.whenComplete((solvers, failure) ->
         SwingUtilities.invokeLater(() -> {
+          if (failure != null) logFailure(failure);
           if (closed
               || asked != request
               || !stillRead.test(lookup.snapshot())
@@ -82,6 +87,19 @@ final class SolveOwnerLookup {
           changed.run();
           found.run();
         }));
+  }
+
+  // The selection shows no solvers, as when none were found. The element's name and the message
+  // can carry design text, so only the kind of failure is recorded.
+  private static void logFailure(Throwable failure) {
+    var cause =
+        failure instanceof CompletionException wrapped && wrapped.getCause() != null
+            ? wrapped.getCause()
+            : failure;
+    LOG.log(
+        System.Logger.Level.WARNING,
+        "Studio couldn’t look up the elements that solve the selection: {0}",
+        cause.getClass().getName());
   }
 
   /// Drops any answer still on its way.

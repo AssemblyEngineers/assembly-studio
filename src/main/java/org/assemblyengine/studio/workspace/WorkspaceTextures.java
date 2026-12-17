@@ -1,9 +1,13 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -95,21 +99,19 @@ final class WorkspaceTextures {
       var digest = MessageDigest.getInstance("SHA-256");
       byte[] before;
       try (var input = Files.newInputStream(target.registry())) {
-        input.transferTo(
-            new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest));
+        input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
         before = digest.digest();
       }
       var game = target.game().orElse(null);
       digest.reset();
       byte[] after;
       try (var input = Files.newInputStream(target.registry())) {
-        input.transferTo(
-            new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest));
+        input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
         after = digest.digest();
       }
       if (game == null || !MessageDigest.isEqual(before, after)) return null;
-      return new Registry(game, java.util.HexFormat.of().formatHex(after));
-    } catch (IOException | java.security.NoSuchAlgorithmException | RuntimeException failure) {
+      return new Registry(game, HexFormat.of().formatHex(after));
+    } catch (IOException | NoSuchAlgorithmException | RuntimeException failure) {
       return null;
     }
   }

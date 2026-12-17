@@ -8,14 +8,20 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
@@ -26,10 +32,13 @@ import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.PopupMenuEvent;
@@ -55,10 +64,9 @@ final class WorkspaceToolbar extends StudioPanel {
   private static final String CANCEL_SOLVE = "solve.cancel";
   // Selects and solves the element last selected, while none is.
   private static final String LAST_SOLVE = "solve.last-element";
-  private static final javax.swing.KeyStroke ESCAPE =
-      javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0);
+  private static final KeyStroke ESCAPE = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
   private final ToolRail extensionArea = new ToolRail();
-  private final javax.swing.AbstractButton select = Buttons.quietToggle("");
+  private final AbstractButton select = Buttons.quietToggle("");
   private final JButton solve = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
   private JPopupMenu solvePopup;
@@ -68,7 +76,7 @@ final class WorkspaceToolbar extends StudioPanel {
         if (solveMenu.isShowing()) menu.show(solveMenu, 0, solveMenu.getHeight());
         else retireSolvePopup(menu);
       };
-  private final javax.swing.JLabel solveStanding = new javax.swing.JLabel();
+  private final JLabel solveStanding = new JLabel();
   private final JPanel runWidget =
       new StudioPanel(new BorderLayout()) {
         @Override
@@ -80,10 +88,8 @@ final class WorkspaceToolbar extends StudioPanel {
   private String solveBlocked;
   private boolean solveWaiting;
   private String solveTarget;
-  private final javax.swing.JLabel solveWait =
-      Ui.small(EditorPanel.SOLVE_ADMISSION_WAIT, "text-secondary");
-  private final java.util.Map<ExtensionCommand, ToolEntry> extensionButtons =
-      new java.util.LinkedHashMap<>();
+  private final JLabel solveWait = Ui.small(EditorPanel.SOLVE_ADMISSION_WAIT, "text-secondary");
+  private final Map<ExtensionCommand, ToolEntry> extensionButtons = new LinkedHashMap<>();
   private final ButtonGroup extensionTools = new ButtonGroup();
   private Runnable drawingToolsChanged = () -> {};
   private boolean drawingTools;
@@ -94,7 +100,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private String shownSelector;
   private StoredInputs.Stored shownSnapshot;
   private boolean shownLoading;
-  private final java.util.Map<String, JButton> steps = new java.util.LinkedHashMap<>();
+  private final Map<String, JButton> steps = new LinkedHashMap<>();
   private final Mode mode;
   private List<ExtensionGroup> extensionGroups = List.of();
 
@@ -104,7 +110,7 @@ final class WorkspaceToolbar extends StudioPanel {
       String description,
       String icon,
       String shortcut,
-      java.util.function.BooleanSupplier active) {}
+      BooleanSupplier active) {}
 
   record ExtensionGroup(String componentId, String title, List<ExtensionCommand> commands) {
     ExtensionGroup {
@@ -217,7 +223,7 @@ final class WorkspaceToolbar extends StudioPanel {
             CANCEL_SOLVE,
             new AbstractAction() {
               @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
+              public void actionPerformed(ActionEvent event) {
                 MenuBars.dispatch(context, CANCEL_SOLVE);
               }
             });
@@ -315,7 +321,7 @@ final class WorkspaceToolbar extends StudioPanel {
       snapshot.setToolTipText("The saved file for world snapshot " + selector + " is unavailable.");
     } else {
       String date =
-          file.modified() == null || java.time.Instant.EPOCH.equals(file.modified())
+          file.modified() == null || Instant.EPOCH.equals(file.modified())
               ? "file date unavailable"
               // Every fetch of a day had the same label with the day alone.
               : "file modified " + Dates.dayAndTime(file.modified());
@@ -329,7 +335,7 @@ final class WorkspaceToolbar extends StudioPanel {
     var menu = new JPopupMenu();
     for (Path path : recents) {
       var row =
-          new javax.swing.JRadioButtonMenuItem(
+          new JRadioButtonMenuItem(
               path.getFileName() == null ? path.toString() : path.getFileName().toString(),
               path.equals(current));
       row.setToolTipText(path.toString());
@@ -353,9 +359,9 @@ final class WorkspaceToolbar extends StudioPanel {
 
   private boolean groupSnapshots;
 
-  private java.util.function.Predicate<String> promoted = id -> true;
+  private Predicate<String> promoted = id -> true;
 
-  void focusCurrentDesign(java.util.function.Predicate<String> promoted) {
+  void focusCurrentDesign(Predicate<String> promoted) {
     this.promoted = promoted;
     groupSnapshots = true;
     refreshAvailability();
@@ -366,14 +372,13 @@ final class WorkspaceToolbar extends StudioPanel {
     var menu = new JPopupMenu();
     var reason = context.unavailableReason("engine.change-snapshot");
     var selected = CommandFlowFacts.acceptedSnapshot(files, selector);
-    var history =
-        groupSnapshots && selected != null ? new javax.swing.JMenu("Other saved snapshots") : null;
+    var history = groupSnapshots && selected != null ? new JMenu("Other saved snapshots") : null;
     var ids = new TreeSet<String>();
     for (var file : files) ids.add(file.digest());
     var group = new ButtonGroup();
     for (var file : files) {
       var item =
-          new javax.swing.JRadioButtonMenuItem(
+          new JRadioButtonMenuItem(
               ArtifactDate.fileTime(file.modified())
                   + " · "
                   + (file.kind().equals("manifest") ? "Whole site" : "Tile")
@@ -773,9 +778,8 @@ final class WorkspaceToolbar extends StudioPanel {
     /// the others' alignment can be given less than the rail's width; every child lines up on the
     /// leading edge and gets the whole of it.
     @Override
-    protected void addImpl(java.awt.Component component, Object constraints, int index) {
-      if (component instanceof JComponent child)
-        child.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+    protected void addImpl(Component component, Object constraints, int index) {
+      if (component instanceof JComponent child) child.setAlignmentX(Component.LEFT_ALIGNMENT);
       super.addImpl(component, constraints, index);
     }
 

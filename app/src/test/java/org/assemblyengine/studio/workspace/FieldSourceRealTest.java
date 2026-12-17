@@ -34,14 +34,17 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.kit.FormRow;
 import org.assemblyengine.studio.ui.kit.NumberField;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.View3dPane;
@@ -220,7 +223,7 @@ class FieldSourceRealTest {
         field.setText("111");
         field.postActionEvent();
         for (int pass = 0; pass < 4; pass++) layout(view);
-        var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+        var number = (NumberField) field.getParent();
         assertEquals("111", field.getText(), "A refused edit stays in its field");
         assertEquals("Enter a value from 0 to 15.", number.invalidMessage());
         assertFalse(number.isPending(), "Range validation refused the edit before saving");
@@ -233,7 +236,7 @@ class FieldSourceRealTest {
       SwingUtilities.invokeAndWait(() -> {
         live.window().pressEscape(field);
         assertEquals("10", field.getText(), "Escape gives back the design's value");
-        var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+        var number = (NumberField) field.getParent();
         assertNull(number.invalidMessage(), "The refusal no longer applies");
       });
       ReviewScreenshotTest.shoot("refusal-cleared-with-escape", theme, view, WINDOW);
@@ -320,9 +323,7 @@ class FieldSourceRealTest {
       SwingUtilities.invokeAndWait(() -> {
         var earthworks = earthworks(view);
         var real = earthworks.levelRange(padLevel, Optional.empty());
-        var range =
-            assertInstanceOf(
-                org.assemblyengine.studio.api.Contributions.LevelRange.class, real.orElseThrow());
+        var range = assertInstanceOf(Contributions.LevelRange.class, real.orElseThrow());
         expectedRange[0] = range.lowest() + " to " + range.highest();
         var field = numberField(named(view.elementInspector(), "field-pads-0-level"));
         assertNotNull(field);
@@ -473,7 +474,7 @@ class FieldSourceRealTest {
         () -> assertFalse(preview.readoutText().contains(" move "), preview.readoutText()));
   }
 
-  private static org.assemblyengine.studio.extensions.ModuleContext earthworks(WorkspaceView view) {
+  private static ModuleContext earthworks(WorkspaceView view) {
     return view.extensionSession().loadedModules().stream()
         .filter(module -> module.name().equals("earthworks"))
         .findFirst()
@@ -485,10 +486,7 @@ class FieldSourceRealTest {
   private static boolean beside(WorkspaceView view, String name) {
     var field = (JComponent) named(view.elementInspector(), name);
     assertNotNull(field, name);
-    var row =
-        (org.assemblyengine.studio.ui.kit.FormRow)
-            SwingUtilities.getAncestorOfClass(
-                org.assemblyengine.studio.ui.kit.FormRow.class, field);
+    var row = (FormRow) SwingUtilities.getAncestorOfClass(FormRow.class, field);
     assertNotNull(row, name);
     var label = row.label();
     assertSame(field, label.getLabelFor(), name);

@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.actions.Actions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,13 +18,12 @@ class CommandRemedyTest {
   @Test
   void aRemedyIsNamedAsItsActionIsEverywhereElse() {
     for (var remedy :
-        java.util.List.of(
+        List.of(
             CommandRemedy.CREATE_PLAN,
             CommandRemedy.RENDER,
             CommandRemedy.APPLY,
             CommandRemedy.FETCH_WORLD)) {
-      assertEquals(
-          org.assemblyengine.studio.actions.Actions.get(remedy.actionId()).name(), remedy.label());
+      assertEquals(Actions.get(remedy.actionId()).name(), remedy.label());
     }
   }
 

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
@@ -13,13 +14,14 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 
-/// Keeps the picture beside the sample on Welcome true to what Studio's 3D preview draws.
+/// Checks that the picture beside the sample on Welcome is small and the shape Welcome lays out.
 ///
-/// The checked-in picture is `shell/sample-preview.png` in the application resources. To regenerate
-/// it, run this test with `STUDIO_WRITE_SAMPLE_PREVIEW` set to that file's path; it renders the
-/// recorded Pavilion sample in the dark theme and overwrites the file. Without the variable it only
-/// checks the picture that is there.
-class SamplePreviewImageTest {
+/// It does not compare the picture with what the 3D preview draws now: a headless render of the
+/// scene is neither cheap nor stable enough to compare pixel for pixel. The checked-in picture is
+/// `shell/sample-preview.png` in the application resources. To regenerate it from the preview, run
+/// this test with `STUDIO_WRITE_SAMPLE_PREVIEW` set to that file's path; it renders the recorded
+/// Pavilion sample in the dark theme and overwrites the file before checking it.
+class SamplePreviewPictureSizeTest {
   private static final Path STARTER =
       Path.of(System.getProperty("studio.root", ".")).resolve("demo/starter");
   private static final Path PICTURE =
@@ -65,7 +67,7 @@ class SamplePreviewImageTest {
       View3dPaneTest.awaitFrame(pane[0]);
       Thread.sleep(1500);
       var image = View3dPaneTest.paint(pane[0]).getSubimage(0, TOP_CHROME, WIDTH, HEIGHT);
-      var out = new java.io.ByteArrayOutputStream();
+      var out = new ByteArrayOutputStream();
       ImageIO.write(image, "png", out);
       return out.toByteArray();
     }

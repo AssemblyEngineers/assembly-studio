@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -29,19 +30,24 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.DesignLayer;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileMesh;
 import org.assemblyengine.studio.view3d.TileStreamer;
+import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.WorldCellPick;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Checked;
 import org.assemblyengine.studio.workspace.ArchiveSelection.Surface;
 
@@ -432,7 +438,7 @@ final class LocalScene implements AutoCloseable {
     long now = nanoTime.getAsLong();
     var stage = opening.stage();
     if (stage != OpeningStage.WORLD && now - lastAdvancement >= TimeUnit.SECONDS.toNanos(60)) {
-      endLoading("Timed out while " + stage.label.toLowerCase(java.util.Locale.ROOT) + ".", true);
+      endLoading("Timed out while " + stage.label.toLowerCase(Locale.ROOT) + ".", true);
       return;
     }
     int total = opening.total(), completed = opening.completed();
@@ -667,37 +673,27 @@ final class LocalScene implements AutoCloseable {
   /// The search for the cell a ray reaches first among `meshes` and the design's cell on it. Every
   /// scene's pointer is answered here, so what is and is not a cell is decided once.
   static View3dPane.PointerPick pointerPick(
-      org.assemblyengine.studio.view3d.Ray ray,
+      Ray ray,
       Integer cut,
       List<org.assemblyengine.studio.view3d.TileMesh> meshes,
-      Optional<org.assemblyengine.studio.view3d.DesignLayer.Picked> design) {
-    return cancelled ->
-        nearest(
-            ray,
-            org.assemblyengine.studio.view3d.WorldCellPick.pick(ray, cut, meshes, cancelled),
-            design);
+      Optional<DesignLayer.Picked> design) {
+    return cancelled -> nearest(ray, WorldCellPick.pick(ray, cut, meshes, cancelled), design);
   }
 
   /// A cell of the design in front of the world's face is what the builder sees there, and one
   /// behind it is hidden by the ground. The floor under a tile hides what is behind it as the
   /// ground does, and is no cell itself.
   static Optional<View3dPane.Pointed> nearest(
-      org.assemblyengine.studio.view3d.Ray ray,
-      org.assemblyengine.studio.view3d.WorldCellPick.Hit world,
-      Optional<org.assemblyengine.studio.view3d.DesignLayer.Picked> design) {
+      Ray ray, WorldCellPick.Hit world, Optional<DesignLayer.Picked> design) {
     if (design.isPresent()) {
       var cell = design.get();
       if (world == null
-          || org.assemblyengine.studio.view3d.WorldCellPick.distance(
-                  ray, cell.x(), cell.y(), cell.z())
-              <= world.distance())
+          || WorldCellPick.distance(ray, cell.x(), cell.y(), cell.z()) <= world.distance())
         return Optional.of(
-            new View3dPane.Pointed(
-                new org.assemblyengine.studio.serve.Point(cell.x(), cell.y(), cell.z()),
-                cell.owner()));
+            new View3dPane.Pointed(new Point(cell.x(), cell.y(), cell.z()), cell.owner()));
     }
     return Optional.ofNullable(world)
-        .flatMap(org.assemblyengine.studio.view3d.WorldCellPick.Hit::named)
+        .flatMap(WorldCellPick.Hit::named)
         .map(hit -> new View3dPane.Pointed(hit.cell(), null, hit.exact()));
   }
 
@@ -721,16 +717,13 @@ final class LocalScene implements AutoCloseable {
         : "There are no design cells or outlines to select in the 3D view.";
   }
 
-  Optional<org.assemblyengine.studio.proposal.Annotation.Position> annotationAt(
-      org.assemblyengine.studio.view3d.Ray ray) {
+  Optional<Annotation.Position> annotationAt(Ray ray) {
     if (closed || active == null || designPickPending(active) || !pane.canPickSceneCells())
       return Optional.empty();
     return active
         .design
         .pickCell(ray)
-        .map(cell ->
-            new org.assemblyengine.studio.proposal.Annotation.Position(
-                cell.x(), cell.y(), cell.z()));
+        .map(cell -> new Annotation.Position(cell.x(), cell.y(), cell.z()));
   }
 
   private static boolean designPickPending(Active current) {
@@ -1374,7 +1367,7 @@ final class LocalScene implements AutoCloseable {
       int offset = start + quad * 4 * TileMesh.VERTEX_BYTES;
       // The floor under a tile looks up and spans all of it, so over a hole in the ground it
       // would be the nearest surface and the view would be framed on the bottom of the world.
-      if (org.assemblyengine.studio.view3d.VertexLayout.isBackstop(vertices, offset)) continue;
+      if (VertexLayout.isBackstop(vertices, offset)) continue;
       double y = vertices.getShort(offset + 2) / 64.0;
       double minX = Double.POSITIVE_INFINITY;
       double minZ = Double.POSITIVE_INFINITY;

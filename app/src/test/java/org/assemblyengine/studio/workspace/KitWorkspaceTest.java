@@ -7,20 +7,28 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.TestKitFormat;
 import org.assemblyengine.studio.kits.KitEditor;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -166,7 +174,7 @@ class KitWorkspaceTest {
     var format = new TestKitFormat();
     var offers =
         ExtensionUiFixture.edt(() ->
-            java.util.List.of(
+            List.of(
                 view.kitPanes().offer("fixture.one", "One", () -> Optional.of(format)),
                 view.kitPanes().offer("fixture.two", "Two", () -> Optional.of(format))));
     try {
@@ -467,7 +475,7 @@ class KitWorkspaceTest {
     var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
     try {
       openAndPaint(view, extra);
-      var asked = new java.util.ArrayList<String>();
+      var asked = new ArrayList<String>();
       ExtensionUiFixture.edt(() -> {
         view.kitPanes()
             .unsavedDecisionForTest(message -> {
@@ -479,7 +487,7 @@ class KitWorkspaceTest {
         return null;
       });
       assertEquals(
-          java.util.List.of(
+          List.of(
               "Save changes to data/kits/stone.testkit? Its extension is turning off, so the kit"
                   + " closes."),
           asked);
@@ -502,8 +510,8 @@ class KitWorkspaceTest {
 
   /// Only an explicit Save writes the kit: Don't save (1) drops the painting, and so does a dialog
   /// that somehow ends without an answer (-1).
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(ints = {1, -1})
+  @ParameterizedTest
+  @ValueSource(ints = {1, -1})
   void onlyAnExplicitSaveWritesAKitWhoseExtensionTurnsOff(int answer) throws Exception {
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
     var view = opened.view();
@@ -534,17 +542,17 @@ class KitWorkspaceTest {
   @Test
   void theUnloadQuestionOffersOnlySaveAndDontSaveAndEscapeAnswersNeither() throws Exception {
     ExtensionUiFixture.edt(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(Theme.DARK);
-      var answers = new java.util.ArrayList<Integer>();
+      StudioTheme.install(Theme.DARK);
+      var answers = new ArrayList<Integer>();
       var dialog = WorkspaceView.unsavedKitChoice("Save changes to k?", answers::add);
       assertFalse(dialog.closeButton().isVisible(), "no Cancel");
-      var buttons = new java.util.ArrayList<String>();
+      var buttons = new ArrayList<String>();
       collect(dialog, buttons);
-      assertEquals(java.util.List.of("Don’t save", "Save"), buttons);
+      assertEquals(List.of("Don’t save", "Save"), buttons);
       var escape =
           dialog
-              .getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
-              .get(javax.swing.KeyStroke.getKeyStroke("ESCAPE"));
+              .getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+              .get(KeyStroke.getKeyStroke("ESCAPE"));
       dialog.getActionMap().get(escape).actionPerformed(null);
       assertFalse(dialog.dismissed(), "Escape keeps the question open");
       assertTrue(answers.isEmpty(), "Escape answers neither");
@@ -553,11 +561,10 @@ class KitWorkspaceTest {
     });
   }
 
-  private static void collect(java.awt.Container container, java.util.List<String> labels) {
+  private static void collect(Container container, List<String> labels) {
     for (var child : container.getComponents()) {
-      if (child instanceof javax.swing.JButton button && button.isVisible())
-        labels.add(button.getText());
-      else if (child instanceof java.awt.Container inner) collect(inner, labels);
+      if (child instanceof JButton button && button.isVisible()) labels.add(button.getText());
+      else if (child instanceof Container inner) collect(inner, labels);
     }
   }
 
@@ -568,7 +575,7 @@ class KitWorkspaceTest {
     var kit = copyKit(opened);
     var before = Files.readString(kit);
     var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.kits"));
-    var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+    var closed = new CompletableFuture<Boolean>();
     var asked = new int[1];
     try {
       openAndPaint(view, extra);
@@ -580,7 +587,7 @@ class KitWorkspaceTest {
         view.requestClose(() -> closed.complete(true), () -> closed.complete(false));
         return null;
       });
-      assertTrue(closed.get(10, java.util.concurrent.TimeUnit.SECONDS), "the site closes");
+      assertTrue(closed.get(10, TimeUnit.SECONDS), "the site closes");
       assertEquals(1, asked[0], "the builder is asked about the kit");
       assertEquals(
           before.replace("\nbarrier . . . . . barrier\n", "\nleg . . . . . barrier\n"),
@@ -607,7 +614,7 @@ class KitWorkspaceTest {
       ExtensionUiFixture.edt(() -> {
         var editor = view.kitPanes().editors().getFirst();
         view.kitPanes().focusOwnerForTest(editor::grid);
-        assertEquals("meta S", org.assemblyengine.studio.actions.Actions.get("file.save").mac());
+        assertEquals("meta S", Actions.get("file.save").mac());
         assertNull(view.unavailableReason("file.save"), "Save is offered for the kit");
         // What Command+S runs.
         view.run("file.save");

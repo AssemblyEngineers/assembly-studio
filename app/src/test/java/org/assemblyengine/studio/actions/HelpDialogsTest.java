@@ -6,13 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.KeyboardFocusManager;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -21,6 +26,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -37,7 +43,7 @@ final class HelpDialogsTest {
 
   @Test
   void shortcutReferenceTracksEveryRegistryActionAndPlatformKeyText() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     var context = context(false);
     SwingUtilities.invokeAndWait(() -> panelRef.set(HelpDialogs.createShortcutsPanel(context)));
     var panel = panelRef.get();
@@ -62,11 +68,11 @@ final class HelpDialogsTest {
     assertTrue(table.getFocusTraversalKeysEnabled());
     assertTrue(
         table
-            .getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS)
+            .getFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS)
             .contains(KeyStroke.getKeyStroke("TAB")));
     assertTrue(
         table
-            .getFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS)
+            .getFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS)
             .contains(KeyStroke.getKeyStroke("shift TAB")));
     assertEquals(
         DialogScaffold.DISMISS,
@@ -80,11 +86,11 @@ final class HelpDialogsTest {
     graphics.dispose();
     assertEquals(StudioTheme.color("border-subtle").getRGB(), pixel.getRGB(0, 16));
     SwingUtilities.invokeAndWait(() -> {
-      var filter = find(panel, javax.swing.JTextField.class);
+      var filter = find(panel, JTextField.class);
       var save = Actions.get("file.save");
       filter.setText(StudioAction.MAC ? "Command+S" : "Ctrl+S");
       assertTrue(
-          java.util.stream.IntStream.range(0, table.getRowCount())
+          IntStream.range(0, table.getRowCount())
               .anyMatch(row -> save.name().equals(table.getValueAt(row, 0))));
       filter.setText("roll back a receipt");
       assertEquals(0, table.getRowCount());
@@ -99,15 +105,15 @@ final class HelpDialogsTest {
   /// that the menu shortcut key and a scroll zoom it.
   @Test
   void viewControlsListWhatThePointerDoesInEveryPreviewMode() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
-    var opened = new java.util.concurrent.atomic.AtomicInteger();
+    var panelRef = new AtomicReference<JPanel>();
+    var opened = new AtomicInteger();
     SwingUtilities.invokeAndWait(
         () -> panelRef.set(HelpDialogs.createViewControlsPanel(opened::incrementAndGet)));
     var table = find(panelRef.get(), JTable.class);
     // The camera's keys are one press away, not a sentence saying where to look.
     SwingUtilities.invokeAndWait(() -> {
       var dialog = (DialogScaffold) panelRef.get();
-      var closed = new java.util.concurrent.atomic.AtomicInteger();
+      var closed = new AtomicInteger();
       dialog.onDismiss(closed::incrementAndGet);
       var keys = named(dialog, "helpOpenShortcutsButton");
       assertEquals("Keyboard shortcuts…", keys.getText());
@@ -118,7 +124,7 @@ final class HelpDialogsTest {
     });
     var rows = ViewControls.all();
     assertEquals(rows.size(), table.getRowCount());
-    assertEquals(java.util.List.of("View", "Control", "What it does"), columns(table));
+    assertEquals(List.of("View", "Control", "What it does"), columns(table));
     for (int row = 0; row < rows.size(); row++) {
       assertEquals(rows.get(row).views(), table.getValueAt(row, 0));
       assertEquals(rows.get(row).control(), table.getValueAt(row, 1));
@@ -164,27 +170,27 @@ final class HelpDialogsTest {
       assertFalse(hint.contains(command + "-scroll"), hint);
       assertEquals(mac, hint.contains("pinch"), hint);
       for (var row : listed)
-        for (String text : java.util.List.of(row.control(), row.result()))
+        for (String text : List.of(row.control(), row.result()))
           assertTrue(text.indexOf('\u2014') < 0 && text.indexOf('\u2013') < 0, text);
     }
     assertEquals("Mouse and trackpad controls…", Actions.get("help.view-controls").name());
   }
 
-  private static void layout(java.awt.Component component) {
+  private static void layout(Component component) {
     component.doLayout();
-    if (component instanceof java.awt.Container container)
+    if (component instanceof Container container)
       for (var child : container.getComponents()) layout(child);
   }
 
-  private static java.util.List<String> columns(JTable table) {
-    var names = new java.util.ArrayList<String>();
+  private static List<String> columns(JTable table) {
+    var names = new ArrayList<String>();
     for (int column = 0; column < table.getColumnCount(); column++)
       names.add(table.getColumnName(column));
     return names;
   }
 
   private static boolean has(
-      java.util.List<ViewControls.Control> rows, String views, String control, String result) {
+      List<ViewControls.Control> rows, String views, String control, String result) {
     return rows.stream()
         .anyMatch(row ->
             row.views().equals(views)
@@ -194,7 +200,7 @@ final class HelpDialogsTest {
 
   @Test
   void aboutExplainsTheLocalEditorAndAeBoundaryWithoutInventingVersion() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     SwingUtilities.invokeAndWait(() -> panelRef.set(HelpDialogs.createAboutPanel()));
     var description =
         findAll(panelRef.get(), JTextArea.class).stream()
@@ -217,7 +223,7 @@ final class HelpDialogsTest {
 
   @Test
   void engineHelpExplainsOfflineBoundariesAndOffersPublicCopyableSources() throws Exception {
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     SwingUtilities.invokeAndWait(() -> panelRef.set(HelpDialogs.createEngineDocumentationPanel()));
     var panel = panelRef.get();
     var descriptions = findAll(panel, JTextArea.class);
@@ -248,7 +254,7 @@ final class HelpDialogsTest {
   void engineHelpExplainsBrowserFailureWithManualCopyRecovery() throws Exception {
     var browserStarted = new CountDownLatch(1);
     var finishBrowser = new CountDownLatch(1);
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     var pendingState = new AtomicBoolean();
     SwingUtilities.invokeAndWait(() ->
         panelRef.set(
@@ -290,7 +296,7 @@ final class HelpDialogsTest {
   void engineHelpReportsBrowserSuccessAfterBackgroundRequestCompletes() throws Exception {
     var browserStarted = new CountDownLatch(1);
     var finishBrowser = new CountDownLatch(1);
-    var panelRef = new java.util.concurrent.atomic.AtomicReference<JPanel>();
+    var panelRef = new AtomicReference<JPanel>();
     SwingUtilities.invokeAndWait(() ->
         panelRef.set(
             HelpDialogs.createEngineDocumentationPanel(uri -> {
@@ -320,7 +326,7 @@ final class HelpDialogsTest {
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
     for (var theme : Theme.values()) {
-      var imageRef = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
+      var imageRef = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var panel = HelpDialogs.createEngineDocumentationPanel();
@@ -374,10 +380,9 @@ final class HelpDialogsTest {
     };
   }
 
-  private static javax.swing.JButton named(Container root, String name) {
+  private static JButton named(Container root, String name) {
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.JButton button && name.equals(button.getName()))
-        return button;
+      if (child instanceof JButton button && name.equals(button.getName())) return button;
       if (child instanceof Container inner) {
         var found = named(inner, name);
         if (found != null) return found;
@@ -407,7 +412,7 @@ final class HelpDialogsTest {
   private static void awaitStatus(JLabel status, String expected) throws Exception {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
     while (System.nanoTime() < deadline) {
-      var text = new java.util.concurrent.atomic.AtomicReference<String>();
+      var text = new AtomicReference<String>();
       SwingUtilities.invokeAndWait(() -> text.set(status.getText()));
       if (text.get().contains(expected)) return;
       Thread.sleep(20);
@@ -415,8 +420,8 @@ final class HelpDialogsTest {
     throw new AssertionError("Expected status to contain: " + expected);
   }
 
-  private static <T extends Component> java.util.List<T> findAll(Container root, Class<T> type) {
-    var found = new java.util.ArrayList<T>();
+  private static <T extends Component> List<T> findAll(Container root, Class<T> type) {
+    var found = new ArrayList<T>();
     if (type.isInstance(root)) found.add(type.cast(root));
     for (var child : root.getComponents()) {
       if (child instanceof Container container) found.addAll(findAll(container, type));

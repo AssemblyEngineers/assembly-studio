@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -15,9 +16,12 @@ import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -140,7 +144,7 @@ class WorkspaceStartupStatusTest {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     var store = site.resolve(".ae/snapshots");
     Files.createDirectories(store);
-    var rejectFirstRead = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var rejectFirstRead = new AtomicBoolean(true);
     var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
     preferences.setSiteTrust(site, true);
     var installed =
@@ -168,8 +172,7 @@ class WorkspaceStartupStatusTest {
                       (asked, reply) -> fail("a trusted site is not asked"),
                       task -> {
                         if (rejectFirstRead.getAndSet(false))
-                          throw new java.util.concurrent.RejectedExecutionException(
-                              "Saved file read");
+                          throw new RejectedExecutionException("Saved file read");
                         task.run();
                       },
                       SwingUtilities::invokeLater,
@@ -193,7 +196,7 @@ class WorkspaceStartupStatusTest {
           "status-saved-files-failure",
           theme,
           view.statusBar(),
-          new java.awt.Dimension(960, view.statusBar().getPreferredSize().height));
+          new Dimension(960, view.statusBar().getPreferredSize().height));
       var digest = "a".repeat(64);
       Files.writeString(store.resolve(digest + ".json"), "{}");
       SwingUtilities.invokeAndWait(() -> view.run("language.retry-saved-files"));
@@ -372,7 +375,7 @@ class WorkspaceStartupStatusTest {
     return null;
   }
 
-  private static <T> T onEventThread(java.util.function.Supplier<T> read) {
+  private static <T> T onEventThread(Supplier<T> read) {
     var result = new AtomicReference<T>();
     try {
       SwingUtilities.invokeAndWait(() -> result.set(read.get()));

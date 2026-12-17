@@ -14,8 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
+import java.awt.event.ComponentEvent;
 import java.awt.event.FocusEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -30,6 +33,7 @@ import javax.accessibility.AccessibleState;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.Action;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -273,7 +277,7 @@ class StudioDeskLayoutTest {
   }
 
   private static Component comboIn(Component root) {
-    if (root instanceof javax.swing.JComboBox<?>) return root;
+    if (root instanceof JComboBox<?>) return root;
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
         var found = comboIn(child);
@@ -282,9 +286,9 @@ class StudioDeskLayoutTest {
     return null;
   }
 
-  private static final class GrantingFocus extends java.awt.DefaultKeyboardFocusManager
+  private static final class GrantingFocus extends DefaultKeyboardFocusManager
       implements FocusReturn.Grants, AutoCloseable {
-    private final java.awt.KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
     private Component granted;
 
     GrantingFocus() {
@@ -320,14 +324,13 @@ class StudioDeskLayoutTest {
       Object key = button.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
       Action action = button.getActionMap().get(key);
       assertNotNull(action);
-      action.actionPerformed(new java.awt.event.ActionEvent(button, 0, key.toString()));
+      action.actionPerformed(new ActionEvent(button, 0, key.toString()));
     }
   }
 
   private void notifyDeskResized() {
     var desk = owner.dockHost().component();
-    var resized =
-        new java.awt.event.ComponentEvent(desk, java.awt.event.ComponentEvent.COMPONENT_RESIZED);
+    var resized = new ComponentEvent(desk, ComponentEvent.COMPONENT_RESIZED);
     for (var listener : desk.getComponentListeners()) listener.componentResized(resized);
     layout(owner);
   }

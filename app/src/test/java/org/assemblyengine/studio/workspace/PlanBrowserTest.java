@@ -28,6 +28,8 @@ import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -122,7 +124,7 @@ class PlanBrowserTest {
       assertTrue(listed.await(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() -> plans(browser.get()).setSelectedIndex(0));
       assertTrue(read.await(5, TimeUnit.SECONDS));
-      var image = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
+      var image = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         var panel = browser.get();
         assertFalse(details(panel).getText().contains("site-lead"));
@@ -212,7 +214,7 @@ class PlanBrowserTest {
     SwingUtilities.invokeAndWait(() -> {
       var panel = new PlanBrowser(path, () -> {});
       panel.attachActions(
-          new org.assemblyengine.studio.actions.ActionContext() {
+          new ActionContext() {
             public void run(String id) {
               dispatched.set(id);
             }
@@ -524,8 +526,7 @@ class PlanBrowserTest {
 
   @SuppressWarnings("unchecked")
   private static JList<String> plans(PlanBrowser panel) {
-    return (JList<String>)
-        org.assemblyengine.studio.WorkspaceTestSupport.component(panel, JList.class);
+    return (JList<String>) WorkspaceTestSupport.component(panel, JList.class);
   }
 
   private static JTextArea details(PlanBrowser panel) {

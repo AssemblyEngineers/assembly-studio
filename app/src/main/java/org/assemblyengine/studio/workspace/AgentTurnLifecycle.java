@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -50,7 +51,7 @@ final class AgentTurnLifecycle implements AutoCloseable {
     }
 
     private List<String> blocks(String subject) {
-      var blocks = new java.util.ArrayList<String>();
+      var blocks = new ArrayList<String>();
       blocks.add(subject);
       for (var attachment : attachments) blocks.add(attachment.text());
       blocks.add(text);

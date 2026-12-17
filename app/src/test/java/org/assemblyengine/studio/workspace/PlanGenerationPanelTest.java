@@ -14,8 +14,10 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -29,10 +31,13 @@ import javax.swing.JComponent;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
@@ -53,22 +58,15 @@ class PlanGenerationPanelTest {
 
   @Test
   void missingWorldFilesOfferAWorkingFetchButton() throws Exception {
-    var requested = new java.util.ArrayList<String>();
-    var defaults =
-        CommandDefaults.load(
-            temporary,
-            null,
-            null,
-            null,
-            null,
-            org.assemblyengine.studio.settings.SiteState.empty());
+    var requested = new ArrayList<String>();
+    var defaults = CommandDefaults.load(temporary, null, null, null, null, SiteState.empty());
     SwingUtilities.invokeAndWait(() -> {
       var panel = new PlanGenerationPanel(temporary, () -> {});
       try {
         setEngine(panel, temporary.resolve("ae"));
         LocalCommandPanel.withDefaults(panel, defaults);
         panel.attachActions(
-            new org.assemblyengine.studio.actions.ActionContext() {
+            new ActionContext() {
               public void run(String id) {
                 requested.add(id);
               }
@@ -497,7 +495,7 @@ class PlanGenerationPanelTest {
           assertTrue(
               end.getMaxY() <= boundary.getHeight() - boundary.getInsets().bottom,
               "boundary text is clipped");
-        } catch (javax.swing.text.BadLocationException e) {
+        } catch (BadLocationException e) {
           fail(e);
         }
         paint(panel.get(), "plan-generation-" + theme.id());
@@ -611,7 +609,7 @@ class PlanGenerationPanelTest {
       Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
       Files.createDirectories(output);
       ImageIO.write(image, "png", output.resolve(name + ".png").toFile());
-    } catch (java.io.IOException failure) {
+    } catch (IOException failure) {
       throw new AssertionError(failure);
     }
   }

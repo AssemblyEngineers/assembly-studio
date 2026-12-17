@@ -479,7 +479,7 @@ class ToolPanelTest {
   }
 
   private static List<Component> descendants(Container parent) {
-    var result = new java.util.ArrayList<Component>();
+    var result = new ArrayList<Component>();
     for (var child : parent.getComponents()) {
       result.add(child);
       if (child instanceof Container container) result.addAll(descendants(container));

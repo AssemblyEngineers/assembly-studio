@@ -21,10 +21,12 @@ import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
@@ -34,10 +36,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JRootPane;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -143,7 +149,7 @@ class RunPaneTest {
               new ProcessRunner.Nonzero(1, "", "", lifecycle),
               new ProcessRunner.Cancelled(evidence, lifecycle),
               new ProcessRunner.StartupFailure(
-                  new java.io.IOException("no"), ProcessRunner.Lifecycle.notLaunched()));
+                  new IOException("no"), ProcessRunner.Lifecycle.notLaunched()));
       var expected =
           List.of(
               RunLog.State.FINISHED,
@@ -527,7 +533,7 @@ class RunPaneTest {
         pane.flush();
         layout(pane);
         layout(pane);
-        var command = (javax.swing.JTextArea) find(pane, "runCommand");
+        var command = (JTextArea) find(pane, "runCommand");
         assertEquals(line, command.getText());
         assertTrue(command.getLineWrap());
         var events = (JList<?>) find(pane, "runEvents");
@@ -536,9 +542,7 @@ class RunPaneTest {
             events.getCellBounds(0, 0).height > StudioTheme.px("row-height-compact"),
             "an event spanning several visual lines gets a taller row");
         for (var view : List.of(command, events)) {
-          var scroll =
-              (javax.swing.JScrollPane)
-                  SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, view);
+          var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, view);
           assertFalse(scroll.getHorizontalScrollBar().isVisible());
         }
       } finally {
@@ -608,8 +612,8 @@ class RunPaneTest {
 
   private static String textIn(Component root) {
     var text = new StringBuilder();
-    if (root instanceof javax.swing.text.JTextComponent area) text.append(area.getText());
-    if (root instanceof javax.swing.JLabel label) text.append(label.getText());
+    if (root instanceof JTextComponent area) text.append(area.getText());
+    if (root instanceof JLabel label) text.append(label.getText());
     if (root instanceof Container container)
       for (var child : container.getComponents()) text.append(' ').append(textIn(child));
     return text.toString().replaceAll("\\s+", " ");
@@ -831,7 +835,7 @@ class RunPaneTest {
     var graphics = image.createGraphics();
     pane.printAll(graphics);
     graphics.dispose();
-    var colors = new java.util.HashSet<Integer>();
+    var colors = new HashSet<Integer>();
     for (int y = 0; y < size.height; y += 3) {
       for (int x = 0; x < size.width; x += 3) colors.add(image.getRGB(x, y));
     }

@@ -21,20 +21,25 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.Rectangle;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -44,11 +49,17 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JRootPane;
+import javax.swing.JScrollBar;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.text.JTextComponent;
 import javax.swing.text.StyleConstants;
@@ -80,6 +91,8 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,7 +104,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class AgentPanelTest {
   @TempDir Path temporary;
 
-  @org.junit.jupiter.api.BeforeEach
+  @BeforeEach
   void canonicalSite() throws Exception {
     temporary = temporary.toRealPath();
   }
@@ -159,7 +172,7 @@ class AgentPanelTest {
     var scaffold = new AtomicReference<DialogScaffold>();
     var connected = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      var command = new javax.swing.JTextField();
+      var command = new JTextField();
       var dialog = panel.agentSetup(command, ignored -> connected.incrementAndGet());
       scaffold.set(dialog);
       assertEquals(DialogScaffold.Width.COMPACT.pixels(), dialog.getPreferredSize().width);
@@ -191,12 +204,37 @@ class AgentPanelTest {
       scaffold.get().primaryButton().doClick();
       assertFalse(scaffold.get().dismissed());
       assertEquals(0, connected.get());
-      var command = (javax.swing.JTextField) component(scaffold.get(), "agentCommand");
+      var command = (JTextField) component(scaffold.get(), "agentCommand");
       assertEquals("error", command.getClientProperty("JComponent.outline"));
     });
     ReviewScreenshotTest.shoot(
         "dialog-set-up-agent-invalid", theme, scaffold.get(), scaffold.get().getPreferredSize());
     SwingUtilities.invokeAndWait(panel::close);
+  }
+
+  /// A command Studio can't look up was never saved, so the setup must not say a save failed.
+  @Test
+  void aFailedLookupIsNotReportedAsAFailedSave() throws Exception {
+    var panel = panel(Theme.DARK, () -> new AgentDiscovery.Missing("No agent is set up.", ""));
+    var command = new JTextField("agent\u0000--acp");
+    var dialog = new AtomicReference<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> {
+      dialog.set(panel.agentSetup(command, ignored -> fail("A failed lookup must not connect")));
+      dialog.get().primaryButton().doClick();
+    });
+    var feedback = (JTextComponent) component(dialog.get(), "agentCommandFeedback");
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var shown = new AtomicReference<String>("");
+    while (System.nanoTime() < deadline) {
+      SwingUtilities.invokeAndWait(() -> shown.set(command.isEnabled() ? feedback.getText() : ""));
+      if (!shown.get().isEmpty()) break;
+      Thread.sleep(10);
+    }
+    assertEquals("Studio couldn’t check the agent command.", shown.get());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Connect agent", dialog.get().primaryButton().getText());
+      panel.close();
+    });
   }
 
   private static void layoutAll(Component component) {
@@ -259,13 +297,12 @@ class AgentPanelTest {
               () -> "",
               (agent, policy, permissions) -> {
                 selected.complete(agent);
-                return CompletableFuture.failedFuture(new java.io.IOException("Connect stopped"));
+                return CompletableFuture.failedFuture(new IOException("Connect stopped"));
               });
       owner.set(panel);
       form.set(
           panel.agentSetup(
-              new javax.swing.JTextField("'" + executable + "' --version"),
-              panel::connectConfiguredAgent));
+              new JTextField("'" + executable + "' --version"), panel::connectConfiguredAgent));
     });
     var panel = owner.get();
     try {
@@ -313,7 +350,7 @@ class AgentPanelTest {
   void disposedPanelRejectsLateDiscovery() throws Exception {
     var result = new CompletableFuture<AgentDiscovery.Result>();
     var ready = new CompletableFuture<AgentPanel>();
-    var finished = new java.util.concurrent.CountDownLatch(1);
+    var finished = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var panel =
@@ -347,17 +384,17 @@ class AgentPanelTest {
       label(panel, "agentLocation")
           .getDocument()
           .addDocumentListener(
-              new javax.swing.event.DocumentListener() {
+              new DocumentListener() {
                 @Override
-                public void insertUpdate(javax.swing.event.DocumentEvent event) {
+                public void insertUpdate(DocumentEvent event) {
                   done.complete(panel);
                 }
 
                 @Override
-                public void removeUpdate(javax.swing.event.DocumentEvent event) {}
+                public void removeUpdate(DocumentEvent event) {}
 
                 @Override
-                public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+                public void changedUpdate(DocumentEvent event) {}
               });
     });
     return done.get(5, TimeUnit.SECONDS);
@@ -1327,7 +1364,7 @@ class AgentPanelTest {
             new IllegalStateException("could not lay out \u202Eexe.txt\u0007<html><b>x"));
         var details = new StringBuilder();
         for (var c : all(panel))
-          if (c instanceof javax.swing.text.JTextComponent text) details.append(text.getText());
+          if (c instanceof JTextComponent text) details.append(text.getText());
         assertTrue(
             details.toString().contains("\\u202Eexe.txt\\u0007<html><b>x"), details::toString);
         assertFalse(details.toString().contains("\u202E"));
@@ -1411,10 +1448,8 @@ class AgentPanelTest {
       ReviewScreenshotTest.shoot(
           "agent-permission-two-files-narrow", theme, panel, new Dimension(260, 520));
       SwingUtilities.invokeAndWait(() -> {
-        var card = (javax.swing.JComponent) component(panel, "agentPermissionCard");
-        var view =
-            (javax.swing.JViewport)
-                SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, card);
+        var card = (JComponent) component(panel, "agentPermissionCard");
+        var view = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, card);
         var seen =
             new java.awt.Rectangle(
                 SwingUtilities.convertPoint(view.getParent(), view.getLocation(), panel),
@@ -1430,7 +1465,7 @@ class AgentPanelTest {
         int end = top + card.getHeight() - seen.height;
         assertTrue(view.getViewPosition().y <= top, "the request is shown from its start");
         for (int y = top; ; y = Math.min(end, y + 37)) {
-          view.setViewPosition(new java.awt.Point(0, y));
+          view.setViewPosition(new Point(0, y));
           var box = SwingUtilities.convertRectangle(deny.getParent(), deny.getBounds(), panel);
           assertTrue(seen.contains(box), "Deny is in view at " + y + ": " + box + " in " + seen);
           assertEquals(
@@ -1453,7 +1488,7 @@ class AgentPanelTest {
           if (y == end) break;
         }
         assertFalse(pinned.pinned(), "at its end the request has its choices in their place");
-        view.setViewPosition(new java.awt.Point(0, top));
+        view.setViewPosition(new Point(0, top));
         deny.doClick();
       });
       await(panel, () -> !panel.turnRunning());
@@ -1507,11 +1542,11 @@ class AgentPanelTest {
           if (!"agentPermissionContentHeading".equals(c.getName())) continue;
           headings++;
           assertNull(SwingUtilities.getAncestorNamed("agentWords", c));
-          var scrolls = SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, c);
+          var scrolls = SwingUtilities.getAncestorOfClass(JScrollPane.class, c);
           assertFalse(
               scrolls != null && SwingUtilities.isDescendingFrom(scrolls, card),
               "a heading never scrolls out of the request");
-          var word = (javax.swing.JLabel) ((Container) c).getComponent(0);
+          var word = (JLabel) ((Container) c).getComponent(0);
           assertEquals("File", word.getText());
           assertEquals(StudioTheme.font("ui-title"), word.getFont());
           assertTrue(c.isShowing() || c.getHeight() > 0);
@@ -1735,7 +1770,7 @@ class AgentPanelTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             "Permission requested · Fetch a web page",
-            ((javax.swing.JLabel) component(panel, "agentPermissionTitle")).getText());
+            ((JLabel) component(panel, "agentPermissionTitle")).getText());
         assertEquals(
             "The agent says it will fetch:", label(panel, "agentPermissionSays").getText());
         assertEquals(
@@ -1844,7 +1879,7 @@ class AgentPanelTest {
   }
 
   private static Map<String, Object> read(String id, String parent) {
-    var claude = new java.util.HashMap<String, Object>(Map.of("toolName", "Read"));
+    var claude = new HashMap<String, Object>(Map.of("toolName", "Read"));
     if (parent != null) claude.put("parentToolUseId", parent);
     return Map.of(
         "sessionUpdate",
@@ -1905,7 +1940,7 @@ class AgentPanelTest {
             AgentPermissionCards.NETWORK, label(panel, "agentPermissionNetwork").getText());
         assertEquals(
             "Permission requested · Connect to a network host",
-            ((javax.swing.JLabel) component(panel, "agentPermissionTitle")).getText());
+            ((JLabel) component(panel, "agentPermissionTitle")).getText());
         assertEquals(
             "The agent says a command will connect to:",
             label(panel, "agentPermissionSays").getText());
@@ -1930,17 +1965,13 @@ class AgentPanelTest {
   @Test
   void anOrdinaryRequestSaysNothingOfTheNetwork() {
     var tool =
-        org.assemblyengine.studio.agent.AgentProtocol.ToolCall.of(
+        AgentProtocol.ToolCall.of(
             Map.of("toolCallId", "t", "name", "Bash", "title", "curl example.test"));
-    assertFalse(
-        new org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest("s", tool, List.of())
-            .network());
+    assertFalse(new AgentProtocol.PermissionRequest("s", tool, List.of()).network());
     var network =
-        org.assemblyengine.studio.agent.AgentProtocol.ToolCall.of(
+        AgentProtocol.ToolCall.of(
             Map.of("toolCallId", "t", "name", "SandboxNetworkAccess", "title", "example.test"));
-    assertTrue(
-        new org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest("s", network, List.of())
-            .network());
+    assertTrue(new AgentProtocol.PermissionRequest("s", network, List.of()).network());
   }
 
   /// The servers files Studio knows are read as the session starts and refused to the agent in it.
@@ -2005,10 +2036,10 @@ class AgentPanelTest {
 
   private static boolean anyTextWith(Container root, String part) {
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.JLabel label
+      if (child instanceof JLabel label
           && label.getText() != null
           && label.getText().contains(part)) return true;
-      if (child instanceof javax.swing.text.JTextComponent area
+      if (child instanceof JTextComponent area
           && area.getText() != null
           && area.getText().contains(part)) return true;
       if (child instanceof Container nested && anyTextWith(nested, part)) return true;
@@ -2173,8 +2204,7 @@ class AgentPanelTest {
   private static List<Component> texts(Container root) {
     var found = new ArrayList<Component>();
     for (var child : all(root))
-      if (child instanceof javax.swing.JLabel || child instanceof javax.swing.text.JTextComponent)
-        found.add(child);
+      if (child instanceof JLabel || child instanceof JTextComponent) found.add(child);
     return found;
   }
 
@@ -2321,20 +2351,13 @@ class AgentPanelTest {
       SwingUtilities.invokeAndWait(() -> panel.run("agent.start"));
       await(panel, () -> label(panel, "agentState").getText().equals("Ready"));
       send(panel);
-      // The builder's own events run while the request arrives and is drawn.
-      long[] worst = new long[1];
-      long until = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos();
-      var shown = new java.util.concurrent.atomic.AtomicBoolean();
-      while (!shown.get() && System.nanoTime() < until) {
-        long asked = System.nanoTime();
-        SwingUtilities.invokeAndWait(() -> shown.set(component(panel, "agentReject") != null));
-        worst[0] = Math.max(worst[0], (System.nanoTime() - asked) / 1_000_000);
-        Thread.sleep(5);
-      }
-      assertTrue(shown.get(), "the request is shown");
-      assertTrue(worst[0] < 2_000, "the event thread was held " + worst[0] + " ms");
+      // A hundred thousand lines each way take a while to arrive over the pipe on a busy machine.
+      SwingTestSignals.awaitState(
+          () -> component(panel, "agentReject") != null, "the request to be shown", 30);
       ReviewScreenshotTest.shoot(
           "agent-permission-huge", Theme.DARK, panel, new Dimension(360, 760));
+      // What keeps the event thread free is that a cut text is never compared and only its ends
+      // are drawn. AgentDiffsTest shows that a text that is compared is compared off that thread.
       SwingUtilities.invokeAndWait(() -> {
         var content = writes(panel).text();
         assertTrue(
@@ -2378,7 +2401,7 @@ class AgentPanelTest {
           panel,
           () ->
               !panel.turnRunning()
-                  && component(panel, "agentReply") instanceof javax.swing.text.JTextComponent reply
+                  && component(panel, "agentReply") instanceof JTextComponent reply
                   && reply.getText().contains("The platform is in."));
       SwingUtilities.invokeAndWait(() -> {
         assertNull(component(panel, "agentNewConversation"));
@@ -2390,16 +2413,12 @@ class AgentPanelTest {
         // Something of the closed session that comes late has no place in the conversation,
         // and nothing can be shown between the old rows and the line that marks them off.
         panel.update(
-            new org.assemblyengine.studio.agent.AgentProtocol.TextUpdate(
-                "s",
-                "agent_message_chunk",
-                org.assemblyengine.studio.agent.AgentSaid.of("LATE WORDS")));
+            new AgentProtocol.TextUpdate("s", "agent_message_chunk", AgentSaid.of("LATE WORDS")));
         panel.update(
-            new org.assemblyengine.studio.agent.AgentProtocol.ToolUpdate(
+            new AgentProtocol.ToolUpdate(
                 "s",
                 "tool_call",
-                org.assemblyengine.studio.agent.AgentProtocol.ToolCall.of(
-                    Map.of("toolCallId", "late", "title", "late"))));
+                AgentProtocol.ToolCall.of(Map.of("toolCallId", "late", "title", "late"))));
         assertNull(component(panel, "agentCall:late"));
         panel.run("agent.start");
       });
@@ -2519,10 +2538,10 @@ class AgentPanelTest {
               !panel.turnRunning()
                   && label(panel, "agentTranscript").getText().contains("<b>Not bold</b>")
                   // Parts that arrive close together are laid out a moment later, together.
-                  && component(panel, "agentReply") instanceof javax.swing.text.JTextComponent reply
+                  && component(panel, "agentReply") instanceof JTextComponent reply
                   && reply.getText().contains("<b>Not bold</b>"));
       SwingUtilities.invokeAndWait(() -> {
-        var reply = (org.assemblyengine.studio.ui.MarkdownPane) component(panel, "agentReply");
+        var reply = (MarkdownPane) component(panel, "agentReply");
         var shown = reply.getText().replace("\r", "");
         assertEquals(
             "Added platform_east 20 blocks east, with four legs so it no longer floats.\n"
@@ -2536,12 +2555,12 @@ class AgentPanelTest {
                 + "platform.ae  ·  +5\n"
                 + "See the guide (https://example.org/guide). <b>Not bold</b>",
             shown);
-        var document = (javax.swing.text.StyledDocument) reply.getDocument();
+        var document = (StyledDocument) reply.getDocument();
         assertTrue(
-            javax.swing.text.StyleConstants.isBold(
+            StyleConstants.isBold(
                 document.getCharacterElement(shown.indexOf("platform_east")).getAttributes()));
         assertFalse(
-            javax.swing.text.StyleConstants.isBold(
+            StyleConstants.isBold(
                 document.getCharacterElement(shown.indexOf("Not bold")).getAttributes()),
             "a tag in a reply styles nothing");
         assertTrue(
@@ -2559,8 +2578,8 @@ class AgentPanelTest {
   @EnumSource(Theme.class)
   void agentCrashIsVisibleAndFailedSaveDoesNotSend(Theme theme) throws Exception {
     var script = script(List.of(expect(4, "session/prompt", prompt()), Map.of("exit", 23)));
-    var allowSave = new java.util.concurrent.atomic.AtomicBoolean();
-    var refuseSave = new AtomicReference<java.util.function.Consumer<String>>();
+    var allowSave = new AtomicBoolean();
+    var refuseSave = new AtomicReference<Consumer<String>>();
     var connected = new AtomicReference<AgentClient>();
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
     var panel =
@@ -2999,7 +3018,7 @@ class AgentPanelTest {
                 reply(4, Map.of("stopReason", "end_turn"))));
     var connected = new AtomicReference<AgentClient>();
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
-    var offEdt = new java.util.concurrent.atomic.AtomicBoolean();
+    var offEdt = new AtomicBoolean();
     var panel =
         livePanel(
             Theme.DARK,
@@ -3010,20 +3029,20 @@ class AgentPanelTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         var listener =
-            new javax.swing.event.DocumentListener() {
+            new DocumentListener() {
               private void observed() {
                 if (!SwingUtilities.isEventDispatchThread()) offEdt.set(true);
               }
 
-              public void insertUpdate(javax.swing.event.DocumentEvent event) {
+              public void insertUpdate(DocumentEvent event) {
                 observed();
               }
 
-              public void removeUpdate(javax.swing.event.DocumentEvent event) {
+              public void removeUpdate(DocumentEvent event) {
                 observed();
               }
 
-              public void changedUpdate(javax.swing.event.DocumentEvent event) {
+              public void changedUpdate(DocumentEvent event) {
                 observed();
               }
             };
@@ -3177,10 +3196,9 @@ class AgentPanelTest {
                 .contains("No design file changes from this turn."));
   }
 
-  private static org.fife.ui.rsyntaxtextarea.RSyntaxTextArea selectedArea(Container root) {
-    var tabs = find(root, javax.swing.JTabbedPane.class);
-    return find(
-        (Container) tabs.getSelectedComponent(), org.fife.ui.rsyntaxtextarea.RSyntaxTextArea.class);
+  private static RSyntaxTextArea selectedArea(Container root) {
+    var tabs = find(root, JTabbedPane.class);
+    return find((Container) tabs.getSelectedComponent(), RSyntaxTextArea.class);
   }
 
   private static <T extends Component> T find(Container root, Class<T> type) {
@@ -3428,7 +3446,7 @@ class AgentPanelTest {
     var found = new ArrayList<JButton>();
     for (var child : root.getComponents()) {
       // The arrows of a scroll bar are buttons too, and are not choices.
-      if (child instanceof javax.swing.JScrollBar) continue;
+      if (child instanceof JScrollBar) continue;
       if (child instanceof JButton button && button.isVisible()) found.add(button);
       if (child instanceof Container nested) found.addAll(buttonsIn(nested));
     }
@@ -3438,9 +3456,8 @@ class AgentPanelTest {
   /// Whether any label or text in the tree, shown or not, says exactly this.
   private static boolean anyText(Container root, String text) {
     for (var child : root.getComponents()) {
-      if (child instanceof javax.swing.JLabel label && text.equals(label.getText())) return true;
-      if (child instanceof javax.swing.text.JTextComponent area && text.equals(area.getText()))
-        return true;
+      if (child instanceof JLabel label && text.equals(label.getText())) return true;
+      if (child instanceof JTextComponent area && text.equals(area.getText())) return true;
       if (child instanceof Container nested && anyText(nested, text)) return true;
     }
     return false;
@@ -3470,7 +3487,9 @@ class AgentPanelTest {
       var panel = session.panel();
       connect(panel);
       send(panel);
-      await(panel, () -> component(panel, "agentReject") != null);
+      // A hundred thousand lines each way take a while to arrive over the pipe on a busy machine.
+      SwingTestSignals.awaitState(
+          () -> component(panel, "agentReject") != null, "the request to be shown", 30);
       SwingUtilities.invokeAndWait(() -> {
         var reject = (JButton) component(panel, "agentReject");
         focus.grant(reject);

@@ -8,9 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Point;
+import java.awt.event.FocusEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -33,15 +38,21 @@ import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.forms.EarthworkFixture;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.FakeServers;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -57,6 +68,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -67,6 +79,9 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.HandleLayer;
+import org.assemblyengine.studio.view3d.SwitchingScene;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -428,7 +443,7 @@ public class ElementInspectorTest {
     String message =
         "The solved data for grade is stale.\nRun the solver again and accept its new result.";
     var finding =
-        new org.assemblyengine.studio.findings.Findings.Finding(
+        new Findings.Finding(
             "grade.ae", "error", "AE3005", "", "stale", message, "grade.ae:1:11", null);
     assertEquals("Changed since the last solve", FindingCopy.title(finding));
     assertTrue(FindingCopy.details(finding).contains(message), "Details keeps the exact message");
@@ -594,12 +609,12 @@ public class ElementInspectorTest {
                   new Class<?>[] {LanguageServer.class},
                   (proxy, method, args) ->
                       method.getName().equals("state") ? state[0] : method.invoke(delegate, args));
-      var runs = new java.util.ArrayList<String>();
+      var runs = new ArrayList<String>();
       var inspector =
           new ElementInspector(
               lsp, new SchematicView(), new ElementSelection(), null, null, runs::add);
       var fix =
-          components(inspector, javax.swing.JButton.class)
+          components(inspector, JButton.class)
               .filter(button -> "Go to element…".equals(button.getText()))
               .findFirst()
               .orElseThrow();
@@ -715,7 +730,7 @@ public class ElementInspectorTest {
   void warningKeepsPlacementAndUsesTheSharedRepairMessage(Theme theme) throws Exception {
     var warning =
         new Diagnostic("grade.ae", 0, 0, 0, 2, "AE5007", "", "sets_no_cells", "Sets no cells.");
-    var actions = new java.util.ArrayList<String>();
+    var actions = new ArrayList<String>();
     var inspector =
         ExtensionUiFixture.edt(() -> {
           StudioTheme.install(theme);
@@ -730,7 +745,7 @@ public class ElementInspectorTest {
                   null,
                   actions::add);
           selection.select("grade");
-          var finding = org.assemblyengine.studio.findings.Findings.fromDiagnostic(warning);
+          var finding = Findings.fromDiagnostic(warning);
           panel.showDesignMessage(
               new DesignMessagePanel(
                   new DesignMessage(
@@ -781,10 +796,7 @@ public class ElementInspectorTest {
                   workspace,
                   null,
                   action -> {});
-          components(panel, javax.swing.JTabbedPane.class)
-              .findFirst()
-              .orElseThrow()
-              .setSelectedIndex(1);
+          components(panel, JTabbedPane.class).findFirst().orElseThrow().setSelectedIndex(1);
           return panel;
         });
     try {
@@ -794,10 +806,10 @@ public class ElementInspectorTest {
             components(inspector, JButton.class)
                 .anyMatch(b -> "Add site setting…".equals(b.getText())));
         assertTrue(
-            components(inspector, javax.swing.JTextField.class)
+            components(inspector, JTextField.class)
                 .anyMatch(f -> "field-clearance".equals(f.getName()) && "3".equals(f.getText())));
         assertFalse(
-            components(inspector, javax.swing.JTextField.class)
+            components(inspector, JTextField.class)
                 .anyMatch(f -> "field-slope".equals(f.getName())));
       });
     } finally {
@@ -833,8 +845,8 @@ public class ElementInspectorTest {
         var panel = new ElementInspector(lsp, new SchematicView(), selection);
         selection.select(elementName);
 
-        var name = (javax.swing.JLabel) ExtensionUiFixture.named(panel, "inspectorElementName");
-        var source = (javax.swing.JLabel) ExtensionUiFixture.named(panel, "inspectorElementSource");
+        var name = (JLabel) ExtensionUiFixture.named(panel, "inspectorElementName");
+        var source = (JLabel) ExtensionUiFixture.named(panel, "inspectorElementSource");
         assertTrue(source.getToolTipText().contains(invalidPath));
         assertEquals(elementName, name.getAccessibleContext().getAccessibleName());
 
@@ -892,7 +904,7 @@ public class ElementInspectorTest {
                 fakeLanguageServer(element, null, path), new SchematicView(), selection);
         selection.select("site");
         var what =
-            components(inspector, javax.swing.JLabel.class)
+            components(inspector, JLabel.class)
                 .filter(label -> "inspectorElementSource".equals(label.getName()))
                 .findFirst()
                 .orElseThrow();
@@ -939,18 +951,18 @@ public class ElementInspectorTest {
         });
     try {
       ReviewScreenshotTest.shoot(
-          "extension-inspector-selected", theme, inspector, new java.awt.Dimension(500, 300));
+          "extension-inspector-selected", theme, inspector, new Dimension(500, 300));
       ExtensionUiFixture.edt(() -> {
         var heading =
             assertInstanceOf(
-                javax.swing.JLabel.class,
+                JLabel.class,
                 ExtensionUiFixture.named(inspector, "extension-inspector-heading-details"));
         String attribution = "From the Test extension";
         assertEquals("Test extension details", heading.getText());
         assertEquals(attribution, heading.getToolTipText());
         assertEquals(attribution, heading.getAccessibleContext().getAccessibleDescription());
         assertTrue(
-            components(inspector, javax.swing.JLabel.class)
+            components(inspector, JLabel.class)
                 .noneMatch(label -> "fixture.test".equals(label.getText())));
         for (var area : components(inspector, JTextArea.class).toList()) {
           if (area.getText().isBlank()) continue;
@@ -1068,7 +1080,7 @@ public class ElementInspectorTest {
       assertNull(inspector.shownElement());
       assertTrue(labelTexts(inspector).contains("No element selected"));
       assertTrue(
-          components(inspector, javax.swing.JLabel.class)
+          components(inspector, JLabel.class)
               .anyMatch(label ->
                   "Select an element to see its settings, cells and findings."
                       .equals(label.getAccessibleContext().getAccessibleName())));
@@ -1080,7 +1092,7 @@ public class ElementInspectorTest {
       assertNull(inspector.shownElement());
       assertTrue(labelTexts(inspector).contains("Element not found"));
       assertTrue(
-          components(inspector, javax.swing.JLabel.class)
+          components(inspector, JLabel.class)
               .anyMatch(label ->
                   "The engine does not list gone."
                       .equals(label.getAccessibleContext().getAccessibleName())));
@@ -1108,7 +1120,7 @@ public class ElementInspectorTest {
                 0,
                 0,
                 new LanguageServer.Box(0, 0, 0, 0, 0, 0));
-        var actionsRun = new java.util.ArrayList<String>();
+        var actionsRun = new ArrayList<String>();
         var inspector =
             new ElementInspector(
                 fakeLanguageServer(element, null, "site.ae"),
@@ -1118,7 +1130,7 @@ public class ElementInspectorTest {
                 null,
                 actionsRun::add);
         var goToElement =
-            components(inspector, javax.swing.JButton.class)
+            components(inspector, JButton.class)
                 .filter(button -> "Go to element…".equals(button.getText()))
                 .findFirst()
                 .orElseThrow();
@@ -1126,14 +1138,13 @@ public class ElementInspectorTest {
         goToElement.doClick();
         assertEquals(List.of("go.element"), actionsRun);
         inspector.hideTitle();
-        var host = new javax.swing.JPanel(new java.awt.BorderLayout());
-        host.add(
-            org.assemblyengine.studio.ui.Ui.toolHeader("Inspector"), java.awt.BorderLayout.NORTH);
-        host.add(inspector, java.awt.BorderLayout.CENTER);
+        var host = new JPanel(new BorderLayout());
+        host.add(Ui.toolHeader("Inspector"), BorderLayout.NORTH);
+        host.add(inspector, BorderLayout.CENTER);
         host.setSize(320, 500);
         layoutTree(host);
         var reason =
-            components(inspector, javax.swing.JLabel.class)
+            components(inspector, JLabel.class)
                 .filter(label ->
                     "Select an element to see its settings, cells and findings."
                         .equals(label.getAccessibleContext().getAccessibleName()))
@@ -1396,13 +1407,13 @@ public class ElementInspectorTest {
   void realOutsideAreasStopDoesNotOfferACollectionAsARepair() throws Exception {
     // Captured from ae solve grade on the Earthworks fixture with Area 1 min Y at -61.
     var event =
-        org.assemblyengine.studio.json.Json.object(
-            org.assemblyengine.studio.json.Json.parse(
+        Json.object(
+            Json.parse(
                 """
                 {"event":"refused","findings":[{"cause":"stopped","code":"AE8026","message":"The solve for grade cannot finish: stopped.","name":"grade"}],"result":{"edit":null,"files":[],"job":"4178d9d1080467903c67a299dc657b3a497b94f10ecbd9f6d352cf5a1c47afed","outcome":"stopped","refused":null,"report":{"stops":[{"box":{"max":[5,-63,5],"min":[5,-63,5]},"reason":"The terrain change is outside Areas.","subject":{"element":"grade","member":"areas"}}],"summary":"The terrain change is outside Areas."}}}
                 """));
     // CLI writes refused:null; the serve result omits that optional field.
-    var wireResult = org.assemblyengine.studio.json.Json.object(event.get("result"));
+    var wireResult = Json.object(event.get("result"));
     wireResult.remove("refused");
     var channel =
         (ServeChannel)
@@ -1452,10 +1463,8 @@ public class ElementInspectorTest {
   }
 
   private static void assertRealStopGoesToAreaBox(String cliEvent, String job) throws Exception {
-    var event =
-        org.assemblyengine.studio.json.Json.object(
-            org.assemblyengine.studio.json.Json.parse(cliEvent));
-    var wireResult = org.assemblyengine.studio.json.Json.object(event.get("result"));
+    var event = Json.object(Json.parse(cliEvent));
+    var wireResult = Json.object(event.get("result"));
     wireResult.remove("refused");
     var channel =
         (ServeChannel)
@@ -1493,7 +1502,7 @@ public class ElementInspectorTest {
             List.of());
     var address = DesignMessages.stopAddress("grade", members, stop);
     assertEquals(new ElementShapes.ShapeId("areas", 0, "box"), address.part());
-    var selected = new AtomicReference<org.assemblyengine.studio.shapes.DesignAddress>();
+    var selected = new AtomicReference<DesignAddress>();
     var actionId = new AtomicReference<String>();
     var messages =
         new DesignMessages(
@@ -1559,13 +1568,11 @@ public class ElementInspectorTest {
     var preview =
         ExtensionUiFixture.edt(() -> {
           StudioTheme.install(Theme.DARK);
-          return new org.assemblyengine.studio.view3d.View3dPane(
-              new org.assemblyengine.studio.view3d.SwitchingScene(null), s -> {});
+          return new View3dPane(new SwitchingScene(null), s -> {});
         });
     var handles =
-        ExtensionUiFixture.edt(() ->
-            new org.assemblyengine.studio.view3d.HandleLayer(
-                preview, shapes, p -> "", (n, v, g, d) -> fail()));
+        ExtensionUiFixture.edt(
+            () -> new HandleLayer(preview, shapes, p -> "", (n, v, g, d) -> fail()));
     var inspector =
         ExtensionUiFixture.edt(
             () -> earthworkExample("summary", shapes, preview.sliceView(), handles));
@@ -1575,15 +1582,15 @@ public class ElementInspectorTest {
         layoutTree(inspector);
         var area = new ElementShapes.ShapeId("areas", 0, "box");
         var pad = new ElementShapes.ShapeId("pads", 0, "box");
-        var row = (javax.swing.JPanel) ExtensionUiFixture.named(inspector, "shape-areas-0-box");
+        var row = (JPanel) ExtensionUiFixture.named(inspector, "shape-areas-0-box");
         var name = ExtensionUiFixture.named(row, "shape-summary-name");
         var size =
-            components(row, javax.swing.JLabel.class)
+            components(row, JLabel.class)
                 .filter(l -> "7×9×7".equals(l.getText()))
                 .findFirst()
                 .orElseThrow();
         var start =
-            components(row, javax.swing.JLabel.class)
+            components(row, JLabel.class)
                 .filter(l -> l.getText().startsWith("from "))
                 .findFirst()
                 .orElseThrow();
@@ -1606,12 +1613,10 @@ public class ElementInspectorTest {
         }
         var expanded = ExtensionUiFixture.named(inspector, "shape-areas-0-box");
         assertTrue(expanded.isFocusable());
-        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
-            .redispatchEvent(
-                expanded,
-                new java.awt.event.FocusEvent(expanded, java.awt.event.FocusEvent.FOCUS_GAINED));
+        KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            .redispatchEvent(expanded, new FocusEvent(expanded, FocusEvent.FOCUS_GAINED));
         assertEquals(Optional.of(area), shapes.current());
-        preview.setMode(org.assemblyengine.studio.view3d.ViewMode.PLAN);
+        preview.setMode(ViewMode.PLAN);
         preview.sliceView().setLayerY(-62);
         inspector.refresh();
         assertEquals(
@@ -1637,23 +1642,18 @@ public class ElementInspectorTest {
     assertNotNull(hit);
     var local = SwingUtilities.convertPoint(root, point, hit);
     for (int type :
-        List.of(
-            java.awt.event.MouseEvent.MOUSE_PRESSED,
-            java.awt.event.MouseEvent.MOUSE_RELEASED,
-            java.awt.event.MouseEvent.MOUSE_CLICKED)) {
+        List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
       hit.dispatchEvent(
-          new java.awt.event.MouseEvent(
+          new MouseEvent(
               hit,
               type,
               System.currentTimeMillis(),
-              type == java.awt.event.MouseEvent.MOUSE_PRESSED
-                  ? java.awt.event.MouseEvent.BUTTON1_DOWN_MASK
-                  : 0,
+              type == MouseEvent.MOUSE_PRESSED ? MouseEvent.BUTTON1_DOWN_MASK : 0,
               local.x,
               local.y,
               1,
               false,
-              java.awt.event.MouseEvent.BUTTON1));
+              MouseEvent.BUTTON1));
     }
   }
 
@@ -1663,9 +1663,7 @@ public class ElementInspectorTest {
   }
 
   private static List<String> labelTexts(Component component) {
-    return components(component, javax.swing.JLabel.class)
-        .map(javax.swing.JLabel::getText)
-        .toList();
+    return components(component, JLabel.class).map(JLabel::getText).toList();
   }
 
   private static LanguageServer fakeLanguageServer(

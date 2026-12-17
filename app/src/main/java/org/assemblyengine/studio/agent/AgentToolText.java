@@ -3,6 +3,7 @@ package org.assemblyengine.studio.agent;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -220,7 +221,7 @@ public final class AgentToolText {
     if (value instanceof AgentSaid said) return said.raw();
     if (value instanceof AgentFields.Cut cut) return "… " + cut.more() + " more";
     if (value instanceof Map<?, ?> map) {
-      var copy = new java.util.LinkedHashMap<String, Object>();
+      var copy = new LinkedHashMap<String, Object>();
       map.forEach((key, item) -> copy.put(String.valueOf(key), plain(item)));
       return copy;
     }

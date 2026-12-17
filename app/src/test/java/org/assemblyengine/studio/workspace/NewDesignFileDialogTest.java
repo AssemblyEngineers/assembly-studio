@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,6 +24,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -220,7 +222,7 @@ class NewDesignFileDialogTest {
       escaped
           .getActionMap()
           .get(DialogScaffold.DISMISS)
-          .actionPerformed(new java.awt.event.ActionEvent(escaped, 0, ""));
+          .actionPerformed(new ActionEvent(escaped, 0, ""));
       assertTrue(escaped.dismissed());
       assertTrue(created.isEmpty());
       assertEquals(List.of("site.ae"), siteFiles());
@@ -824,9 +826,7 @@ class NewDesignFileDialogTest {
 
   /// The line under the field, which explains how to name a file.
   private static Prose hint(Container root) {
-    return ((org.assemblyengine.studio.ui.FormLayout.Form)
-            javax.swing.SwingUtilities.getAncestorOfClass(
-                org.assemblyengine.studio.ui.FormLayout.Form.class, field(root)))
+    return ((FormLayout.Form) SwingUtilities.getAncestorOfClass(FormLayout.Form.class, field(root)))
         .hintAt(0, 0);
   }
 

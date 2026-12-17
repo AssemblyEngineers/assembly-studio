@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JList;
@@ -30,6 +31,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -376,9 +378,7 @@ class ArtifactBrowserRefreshTest {
     Files.createDirectories(output);
     var image = new AtomicReference<BufferedImage>();
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(
-          org.assemblyengine.studio.ui.DialogScaffold.Width.WIDE.pixels(),
-          browser.getPreferredSize().width);
+      assertEquals(DialogScaffold.Width.WIDE.pixels(), browser.getPreferredSize().width);
       var size = browser.getPreferredSize();
       browser.setSize(size);
       layout(browser);
@@ -409,7 +409,7 @@ class ArtifactBrowserRefreshTest {
   }
 
   private static List<String> values(JList<?> list) {
-    return java.util.stream.IntStream.range(0, list.getModel().getSize())
+    return IntStream.range(0, list.getModel().getSize())
         .mapToObj(index -> list.getModel().getElementAt(index).toString())
         .toList();
   }

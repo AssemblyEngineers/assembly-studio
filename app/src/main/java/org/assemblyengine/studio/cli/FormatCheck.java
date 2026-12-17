@@ -3,6 +3,7 @@ package org.assemblyengine.studio.cli;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 
 /** Runs the requested local formatting check through the bounded process adapter. */
@@ -67,7 +68,7 @@ public final class FormatCheck {
       summary = "The engine returned an unreadable result: " + invalid.reason();
     else summary = "Invalid: unsupported formatting event result.";
     return new CommandReport(
-        summary + CommandSupport.exitSuffix(java.util.OptionalInt.of(exitCode)),
+        summary + CommandSupport.exitSuffix(OptionalInt.of(exitCode)),
         stdout,
         "",
         ProcessRunner.Lifecycle.notLaunched(),
@@ -114,7 +115,7 @@ public final class FormatCheck {
 
   /// Files named in a sentence: up to three by path, or two and a count of the rest, so Check
   /// formatting and Format site name them the same way.
-  static String names(java.util.List<String> paths) {
+  static String names(List<String> paths) {
     var named = paths.subList(0, Math.min(paths.size(), paths.size() > NAMED ? NAMED - 1 : NAMED));
     int more = paths.size() - named.size();
     var text = new StringBuilder();
