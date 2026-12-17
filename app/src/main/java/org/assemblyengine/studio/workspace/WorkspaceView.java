@@ -77,7 +77,6 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
-import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -218,8 +217,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final Plans plans;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> seenManualFetches = new HashSet<>();
-  private final SiteOperationVerification operationVerification;
-  private OperationVerificationCommand operationCheck;
+  private final Runs runs;
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
 
@@ -448,7 +446,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       this.engines = resolveWorkspaceEngine(engines);
       startup = createLanguageStartup(startups);
       inputs = new SiteInputs(lsp, startup, site.root());
-      operationVerification = createOperationVerification();
+      runs = createRuns();
       engineIssues = connectEngineStatus();
       banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
       editor = new EditorPanel(site, status::message, banners::bannerFor, operations);
@@ -725,7 +723,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         editor,
         () -> kitPanes,
         operations,
-        operationVerification,
+        runs.verification(),
         this::closePolicy,
         status,
         this::showWorldCloseBlock,
@@ -1351,9 +1349,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void bindWindowActions() {
     if (!site.isDemo()) this.engines.bindSettings(() -> run("engine.settings"));
-    var restored = operationVerification.restorePending();
-    if (startup != null)
-      startup.bindSavedOperation(restored, operationVerification::stagedSnapshot);
+    var restored = runs.verification().restorePending();
+    if (startup != null) startup.bindSavedOperation(restored, runs.verification()::stagedSnapshot);
     plans.comparison().bind(siteActions);
     DockActions.register(
         siteActions,
@@ -2878,7 +2875,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void confirmFollowReadsForTest(Predicate<String> confirm) {
-    operationCheck.confirmForTest(confirm);
+    runs.check().confirmForTest(confirm);
+  }
+
+  /// The owners of what follows a finished command. Only the window holds them together.
+  private record Runs(
+      SiteOperationVerification verification,
+      OperationVerificationCommand check,
+      OperationNotices notices) {}
+
+  private Runs createRuns() {
+    var verification = createOperationVerification();
+    var check = new OperationVerificationCommand(verification, !site.isDemo());
+    var notices = new OperationNotices(status, verification, siteActions, this::run);
+    return new Runs(verification, check, notices);
   }
 
   private SiteOperationVerification createOperationVerification() {
@@ -2908,97 +2918,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// pending when the builder chose to read the world later.
   void operationCompleted(
       OperationFollowThrough.Operation operation, boolean refresh, long settlement) {
-    operationVerification.completed(operation, refresh, settlement);
+    runs.verification().completed(operation, refresh, settlement);
   }
 
   OperationVerificationCommand operationCheck() {
-    return operationCheck;
+    return runs.check();
   }
 
   private void operationChanged(OperationFollowThrough.State state) {
     dock.operationChanged(state);
-    if (!operationVerification.isCurrent(state)) return;
-    status.persistentProblem("verification-load", null, null, null, null);
-    status.clearProblem("verification-save");
-    showOperationStatus(state, state.text());
+    if (!runs.verification().isCurrent(state)) return;
+    runs.notices().changed(state);
     refreshCommandAvailability();
   }
 
   private void operationSaveNotice(SiteOperationVerification.Checkpoint checkpoint) {
-    if (checkpoint.failed()) {
-      status.problem(
-          "verification-save",
-          "Studio could not save verification progress. Check that Studio’s settings folder is writable.",
-          "status.retry",
-          "Retry saving progress",
-          () -> operationVerification.retrySave(checkpoint));
-    } else {
-      status.clearProblem("verification-save");
-      var state = checkpoint.state();
-      showOperationStatus(state, state.text());
-    }
+    runs.notices().saved(checkpoint);
   }
 
   private void operationLoadFailed() {
-    status.persistentProblem(
-        "verification-load",
-        operationVerification.unavailableReason() + " Open Plan to review the receipts.",
-        "view.plan",
-        "Open Plan",
-        () -> run("view.plan"));
+    runs.notices().unreadable();
     refreshCommandAvailability();
-  }
-
-  private void showOperationStatus(OperationFollowThrough.State state, String text) {
-    switch (state.phase()) {
-      case READ_FAILED, CHECK_FAILED, COMPARISON_FAILED ->
-          status.problem(
-              "operation",
-              text,
-              "operation.verify",
-              state.retryLabel(),
-              () -> run("operation.verify"));
-      case DEFERRED, INCOMPLETE, DIFFERENCES -> {
-        status.clearProblem("operation");
-        if (state.phase() == OperationFollowThrough.Phase.INCOMPLETE && state.unchecked().isEmpty())
-          status.result(text);
-        else
-          status.message(
-              text,
-              state.phase() == OperationFollowThrough.Phase.DIFFERENCES
-                  ? "view.runs"
-                  : "operation.verify",
-              state.phase() == OperationFollowThrough.Phase.DIFFERENCES
-                  ? "Open Run"
-                  : "Check completed operation",
-              () ->
-                  run(
-                      state.phase() == OperationFollowThrough.Phase.DIFFERENCES
-                          ? "view.runs"
-                          : "operation.verify"));
-      }
-      case REFRESHING, VERIFYING -> {
-        status.clearProblem("operation");
-        status.message(text);
-      }
-      case MATCH -> {
-        status.clearProblem("operation");
-        status.result(text);
-      }
-      case ROLLED_BACK -> rollbackStatus(state, text);
-    }
-  }
-
-  private void rollbackStatus(OperationFollowThrough.State state, String text) {
-    status.clearProblem("operation");
-    if (state.restoration().orElse(null) instanceof Compared compared
-        && OperationStatusText.fullMatch(compared)) {
-      status.result(text);
-    } else if (siteActions.has("studio.results")) {
-      status.message(text, "studio.results", "Results", () -> run("studio.results"));
-    } else {
-      status.message(text);
-    }
   }
 
   void openReceipt(String id) {
@@ -4157,11 +4097,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "run.clear-finished",
         runLog::clearFinished,
         () -> runLog.hasFinished() ? null : "No finished runs to clear.");
-    operationCheck = new OperationVerificationCommand(operationVerification, !site.isDemo());
     commands.bind(
         OperationVerificationCommand.ID,
-        () -> operationCheck.run(this),
-        operationCheck::unavailableReason);
+        () -> runs.check().run(this),
+        runs.check()::unavailableReason);
   }
 
   private void bindServerCommands() {
@@ -4509,7 +4448,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             built(plans, () -> plans.display().close()),
             built(plans, () -> plans.savedFiles().close()),
             built(plans, () -> plans.extensionReceipts().close()),
-            built(operationVerification, () -> operationVerification.close()),
+            built(runs, () -> runs.verification().close()),
             built(findingFixes, () -> findingFixes.close()),
             built(engineIssues, () -> engineIssues.close()),
             built(siteCommands, () -> siteCommands.snapshots().close()),
