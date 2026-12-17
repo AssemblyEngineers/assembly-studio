@@ -24,6 +24,18 @@ final class ThreadScroll extends StudioPanel {
 
   private final JScrollPane pane;
   private final JButton latest = Buttons.secondary("New messages", Buttons.Height.COMPACT);
+  // The place the button shows in, held for as long as the reader is away from the bottom. Words
+  // that arrive then show the button without moving the foot of the view, where a request's
+  // choices are held.
+  private final JComponent slot =
+      new StudioPanel(new BorderLayout()) {
+        @Override
+        public java.awt.Dimension getPreferredSize() {
+          var size = super.getPreferredSize();
+          size.height = latest.getPreferredSize().height;
+          return size;
+        }
+      };
   private boolean following = true;
   private boolean scrolling;
   private int lastMaximum;
@@ -47,7 +59,10 @@ final class ThreadScroll extends StudioPanel {
     latest.setVisible(false);
     latest.addActionListener(event -> jumpToLatest());
     add(pane, BorderLayout.CENTER);
-    add(latest, BorderLayout.SOUTH);
+    slot.setOpaque(false);
+    slot.setVisible(false);
+    slot.add(latest);
+    add(slot, BorderLayout.SOUTH);
     pane.getVerticalScrollBar().getModel().addChangeListener(event -> moved());
   }
 
@@ -75,8 +90,7 @@ final class ThreadScroll extends StudioPanel {
   }
 
   void jumpToLatest() {
-    following = true;
-    latest.setVisible(false);
+    follow(true);
     scrollToEnd();
   }
 
@@ -91,8 +105,7 @@ final class ThreadScroll extends StudioPanel {
     boolean grew = model.getMaximum() > lastMaximum;
     boolean reshaped = model.getMaximum() - model.getExtent() != lastRange;
     if (valueMoved) {
-      following = atBottom(model);
-      if (following) latest.setVisible(false);
+      follow(atBottom(model));
     } else if (following && reshaped) {
       scrollToEnd();
       return;
@@ -100,6 +113,15 @@ final class ThreadScroll extends StudioPanel {
       latest.setVisible(true);
     }
     remember(model);
+  }
+
+  private void follow(boolean bottom) {
+    following = bottom;
+    if (bottom) latest.setVisible(false);
+    if (slot.isVisible() == bottom) {
+      slot.setVisible(!bottom);
+      revalidate();
+    }
   }
 
   private void remember(BoundedRangeModel model) {
