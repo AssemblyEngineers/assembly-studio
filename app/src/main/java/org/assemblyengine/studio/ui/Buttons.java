@@ -286,15 +286,34 @@ public final class Buttons {
   ///
   /// A blocked button stays focusable, so a keyboard user reaches it and hears why. It does not act
   /// on a click, Space or Enter, it looks blocked, and it carries the reason as its tooltip and
-  /// accessible description. Use it in place of `setEnabled(false)` wherever a reason exists; a
-  /// button with no reason to give can still be disabled. Only for a button made by this class.
+  /// accessible description. Unblocking gives back the tooltip and description the button had
+  /// before it was blocked, such as an icon button's name. Use it in place of `setEnabled(false)`
+  /// wherever a reason exists; a button with no reason to give can still be disabled. Only for a
+  /// button made by this class.
+  ///
+  /// Code that asks whether a button would act must ask [#isBlocked] as well as `isEnabled()`.
   public static void block(JButton button, String reason) {
     boolean blocked = reason != null && !reason.isBlank();
-    button.putClientProperty(BLOCKED, blocked ? reason : null);
-    button.setToolTipText(blocked ? reason : null);
-    button.getAccessibleContext().setAccessibleDescription(blocked ? reason : null);
+    var accessible = button.getAccessibleContext();
+    var own = button.getClientProperty(BLOCKED) instanceof Blocked was ? was.own() : null;
+    if (blocked) {
+      if (own == null)
+        own = new Own(button.getToolTipText(), accessible.getAccessibleDescription());
+      button.putClientProperty(BLOCKED, new Blocked(reason, own));
+      button.setToolTipText(reason);
+      accessible.setAccessibleDescription(reason);
+    } else if (own != null) {
+      button.putClientProperty(BLOCKED, null);
+      button.setToolTipText(own.tooltip());
+      accessible.setAccessibleDescription(own.description());
+    }
     button.repaint();
   }
+
+  /// What a blocked button says, and what it said before, to give back when it is unblocked.
+  private record Blocked(String reason, Own own) {}
+
+  private record Own(String tooltip, String description) {}
 
   /// Whether a button is blocked by [#block].
   public static boolean isBlocked(AbstractButton button) {
