@@ -777,6 +777,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       var receipt = savedArtifacts.applyReceipt(id);
       if (receipt != null) receiptCommand(receipt, "server.rollback");
     });
+    pane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
     pane.material().onStateChanged(() -> stateChanged.run());
     return pane;
   }
@@ -808,7 +809,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     panel.onChanged(() -> stateChanged.run());
     new AnnotationLinks(selection, lsp, this::inspectorMembers, () -> inspector.currentAddress())
         .connect(panel, shapes);
-    planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
     panel.onHistory((name, replay) ->
         editor.rememberHistory(
             name, List.of(Annotations.file(Path.of(""))), replay, () -> {}, null));
