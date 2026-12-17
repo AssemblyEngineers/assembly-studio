@@ -486,6 +486,28 @@ class WorkspaceAvailabilityTest {
     view.run("demo.ready");
   }
 
+  /// A new plan is selected before the background read lists it. Render then has a plan to work on,
+  /// so it must not say the site has none. Opening the form still checks the plan's own files.
+  @Test
+  void renderIsOfferedForASelectedPlanTheListDoesNotShowYet() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var view = openWithoutEngine(DemoSite.openLocal(root));
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(view.unavailableReason("plan.render"));
+        view.catalogDeliveryForTest(held -> {});
+
+        view.selectStoredPlan("just-created");
+
+        assertNull(view.unavailableReason("plan.render"));
+        assertNull(view.unavailableReason("plan.note"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   @Test
   void previewActionsZoomTheActiveSliceAndRefuseAfterClose() throws Exception {
     var studioRoot = Path.of(System.getProperty("studio.root", "."));

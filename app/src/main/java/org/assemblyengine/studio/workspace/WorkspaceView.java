@@ -4725,11 +4725,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : savedPlanReason("record renders for"));
   }
 
-  /// A command that works on a saved plan has nothing to work on until the site has one.
+  /// A command that works on a saved plan has nothing to work on until the site has one. The list
+  /// of plans is read in the background, so it can be unread, or trail a plan that was just created
+  /// and selected. Neither is evidence that the site has no plan.
   private String savedPlanReason(String verb) {
-    return savedArtifacts.artifacts().plans().isEmpty()
-        ? "No saved plans to " + verb + " yet. Create a plan first."
-        : null;
+    boolean knownEmpty =
+        savedArtifacts.loaded()
+            && savedArtifacts.artifacts().plans().isEmpty()
+            && selectedPlanId() == null;
+    return knownEmpty ? "No saved plans to " + verb + " yet. Create a plan first." : null;
   }
 
   private String planReadRetryReason() {
