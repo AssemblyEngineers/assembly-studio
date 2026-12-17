@@ -32,8 +32,15 @@ interface WizardStep {
   /// Called each time the step is shown.
   default void enter() {}
 
+  /// Why going on is not possible now, in a sentence that says what to do, or null when it is. The
+  /// dialog blocks its button with this reason rather than disabling it, so a keyboard user still
+  /// reaches the button and hears why.
+  String blocker();
+
   /// Whether going on is possible now.
-  boolean ready();
+  default boolean ready() {
+    return blocker() == null;
+  }
 
   /// The label of the button that goes on.
   String nextLabel();

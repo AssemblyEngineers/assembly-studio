@@ -38,6 +38,9 @@ public final class StartFromServer extends DialogScaffold {
   private static final String CARD_PREFIX = "step";
   private static final String TITLE = "New site from a server";
 
+  /// Why a step cannot go on while one of its commands runs.
+  static final String WAIT_FOR_COMMAND = "Wait for the command in the Run pane to finish.";
+
   private final Journey journey;
   private final SiteStep site;
   private final List<WizardStep> steps;
@@ -236,7 +239,8 @@ public final class StartFromServer extends DialogScaffold {
     var step = steps.get(index);
     boolean running = journey.running();
     next.setText(step.nextLabel());
-    next.setEnabled(step.ready() && !running);
+    // Blocked, not disabled: a keyboard user reaches the button and hears why.
+    Buttons.block(next, running ? WAIT_FOR_COMMAND : step.blocker());
     back.setEnabled(index > 0 && step.mayGoBack() && !running);
     boolean opens = index == steps.size() - 1 && next.getText().equals("Open the site");
     closeLabel(opens ? "Close" : "Cancel");

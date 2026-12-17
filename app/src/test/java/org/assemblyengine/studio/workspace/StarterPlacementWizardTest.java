@@ -146,7 +146,8 @@ class StarterPlacementWizardTest {
           offered);
       wizard.click("startAddExample");
       wizard.await(
-          "the placement result", () -> wizard.find(JButton.class, "startNext").isEnabled());
+          "the placement result",
+          () -> StartHarness.pressable(wizard.find(JButton.class, "startNext")));
       var site = wizard.site();
       var note = wizard.text("startExampleNote");
       assertTrue(note.contains("Added plots/post.ae"), note);

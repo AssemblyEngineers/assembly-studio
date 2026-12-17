@@ -166,8 +166,11 @@ final class FetchStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !journey.running() && (shown != null || journey.destination == null);
+  public String blocker() {
+    if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
+    return shown == null && journey.destination != null
+        ? "Choose an engine to see the command."
+        : null;
   }
 
   @Override

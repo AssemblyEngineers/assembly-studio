@@ -270,8 +270,10 @@ final class RegionStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return region() != null;
+  public String blocker() {
+    var found = new ArrayList<String>();
+    // The first problem is the one shown first under the fields.
+    return read(found) == null ? found.getFirst() : null;
   }
 
   @Override

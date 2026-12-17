@@ -245,10 +245,16 @@ final class SiteStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !busy
-        && !journey.running()
-        && (journey.siteCreated || validatedSite != null && journey.serversFile != null);
+  public String blocker() {
+    if (busy) return "Finish the changes to the servers file first.";
+    if (journey.running()) return StartFromServer.WAIT_FOR_COMMAND;
+    if (journey.siteCreated) return null;
+    if (journey.serversFile == null) return "Go back and choose the server again.";
+    if (validatedSite != null) return null;
+    if (checking) return "Checking the folder and the name…";
+    // The first problem is the one shown first under the fields.
+    var shown = problem.getText().lines().findFirst().orElse("");
+    return shown.isBlank() ? "Choose a folder and a name for the site." : shown;
   }
 
   @Override

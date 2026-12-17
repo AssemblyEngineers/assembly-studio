@@ -501,11 +501,10 @@ final class AssetsStep implements WizardStep {
   }
 
   @Override
-  public boolean ready() {
-    return !journey.closed()
-        && !journey.running()
-        && check == null
-        && buildState == BuildState.IDLE;
+  public String blocker() {
+    if (check != null) return "Wait for the archive check to finish.";
+    if (buildState != BuildState.IDLE) return "Wait for the archive build to finish.";
+    return journey.running() ? StartFromServer.WAIT_FOR_COMMAND : null;
   }
 
   @Override
@@ -517,7 +516,7 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public void next() {
-    if (!ready()) return;
+    if (journey.closed() || !ready()) return;
     if (choice != Choice.SELECTED) continueWithoutTextures();
     else finishChoice();
   }
