@@ -212,7 +212,8 @@ final class ReviewPane extends ToolWindow {
   private final JList<Finding> findingList = fitList(findingModel);
   private final JPanel findingSelection = new StudioPanel(new BorderLayout());
   private final JTextArea comment = new JTextArea(COMMENT_ROWS, 20);
-  private final JLabel about = Ui.small("", "text-secondary");
+  // Wraps: a long file name is read whole, not cut short with the rest on hover.
+  private final Prose about = Prose.small("", "text-secondary");
   private final Map<String, JButton> buttons = new java.util.LinkedHashMap<>();
   private Review review;
   private final ReviewFileComparison fileComparison = new ReviewFileComparison();
@@ -1480,7 +1481,6 @@ final class ReviewPane extends ToolWindow {
                 .or(() -> aboutFile().map(file -> "About " + file.path()))
                 .orElse("About the whole proposal");
     about.setText(text);
-    about.setToolTipText(text);
   }
 
   /// The comment the reviewer wrote, about what is selected in the tab that is showing, or empty

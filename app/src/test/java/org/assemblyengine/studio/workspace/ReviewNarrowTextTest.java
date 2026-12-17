@@ -1,15 +1,18 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.util.ArrayList;
 import java.util.Map;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -31,6 +34,40 @@ class ReviewNarrowTextTest {
           line.getText().endsWith("2 local design files"), "the line is whole: " + line.getText());
       assertTrue(readable(line), "the line is cut off at 300: " + line.component().getBounds());
     });
+  }
+
+  @Test
+  void whatACommentIsAboutCanBeReadWholeForALongFileName() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.LIGHT));
+    var pane = ReviewScreenshotTest.pane();
+    var demo = ReviewPaneTest.demoReview();
+    var files = new ArrayList<>(demo.files());
+    var first = files.getFirst();
+    var path = "plots/eastern_approach/platform_deck_extension_north_side_with_signals.ae";
+    files.set(
+        0,
+        new Review.FileDiff(
+            path, first.kind(), first.data(), first.text(), first.before(), first.after()));
+    var review =
+        new Review(
+            demo.checkpoint(),
+            demo.created(),
+            files,
+            demo.design(),
+            demo.designNote(),
+            demo.before(),
+            demo.after(),
+            demo.annotations());
+    SwingUtilities.invokeAndWait(() -> pane.showAgent(review, 2, Map.of(), "", null, false, false));
+    for (int width : new int[] {300, 480}) {
+      SwingUtilities.invokeAndWait(() -> {
+        ReviewScreenshotTest.capture(pane, new Dimension(width, 820), () -> {});
+        var line = withText(pane, "About ");
+        assertNotNull(line, "the comment box says what it is about");
+        assertEquals("About " + path, line.getText());
+        assertTrue(readable(line), "the line is cut off at " + width);
+      });
+    }
   }
 
   private interface Text {
