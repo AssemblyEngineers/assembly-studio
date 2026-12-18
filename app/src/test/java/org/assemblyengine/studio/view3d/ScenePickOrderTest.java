@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.view3d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.serve.DesignCellsFile.Role;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -103,6 +106,95 @@ class ScenePickOrderTest {
     } finally {
       SwingUtilities.invokeAndWait(view::close);
     }
+  }
+
+  @Test
+  void aClickDuringAComparisonReachesNoPick() throws Exception {
+    var events = new ArrayList<String>();
+    var annotationRays = new ArrayList<Optional<Ray>>();
+    var view = open();
+    try {
+      SwingUtilities.invokeAndWait(() -> listen(view, events, annotationRays));
+      View3dPaneTest.awaitCurrentSceneFrame(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(view.hasSceneDeclarationsToPick(), "the platform's outline can be picked");
+        view.compareReview(review(), List.of(), ReviewMarks.NONE, null, false);
+        assertFalse(view.canPickSceneCells(), "the comparison covers the scene");
+        assertFalse(view.hasSceneDeclarationsToPick(), "the comparison covers the outlines");
+
+        // The two views of the review are the whole preview, so even an armed annotation waits.
+        clickCenter(view);
+        assertEquals(List.of(), annotationRays);
+        assertEquals(List.of(), events);
+
+        view.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
+        clickCenter(view);
+        assertEquals(1, annotationRays.size(), "the annotation takes clicks again");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  @Test
+  void aClickWhileTheSiteOpensPicksOutlinesButNoCells() throws Exception {
+    var events = new ArrayList<String>();
+    var annotationRays = new ArrayList<Optional<Ray>>();
+    var view = open();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        listen(view, events, annotationRays);
+        // No frame has been drawn: the renderer has not started, so the opening stays.
+        view.siteOpening("Site", false, 0, 4);
+        assertFalse(view.canPickSceneCells(), "no frame answers a pick while the site opens");
+        assertTrue(view.hasSceneDeclarationsToPick(), "the placed outlines can be picked");
+
+        // The annotation gets coordinates without a cell.
+        clickCenter(view);
+        assertEquals(List.of(Optional.<Ray>empty()), annotationRays);
+        assertEquals(List.of(), events);
+
+        // Without the annotation, the outline is picked and no claim or cell is offered.
+        view.onAnnotationLocationClick(() -> false, annotationRays::add);
+        clickCenter(view);
+        assertEquals(List.of("declaration platform 3"), events);
+        assertEquals(1, annotationRays.size());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::close);
+    }
+  }
+
+  // Every pick armed: an annotation, a claim that would take any ray, the declaration outlines,
+  // the live design, and a drawn element under every ray.
+  private static void listen(
+      View3dPane view, List<String> events, List<Optional<Ray>> annotationRays) {
+    view.onAnnotationLocationClick(() -> true, annotationRays::add);
+    view.onPickClaim(
+        ray -> {
+          events.add("claim");
+          return true;
+        },
+        () -> false);
+    view.onDeclarationPick(pick -> events.add("declaration " + pick.name() + " " + pick.line()));
+    view.onScenePick((ray, near) -> events.add("design"));
+    view.elementPickSource(
+        () -> List.of("platform"),
+        ray ->
+            Optional.of(
+                new DesignLayer.Picked(7, -60, 7, List.of("platform"), Role.WRITE, false, false)));
+  }
+
+  private static Review review() {
+    return new Review(
+        1,
+        Instant.EPOCH,
+        List.of(),
+        Optional.empty(),
+        "",
+        Optional.empty(),
+        Optional.empty(),
+        List.of());
   }
 
   private View3dPane open() throws Exception {
