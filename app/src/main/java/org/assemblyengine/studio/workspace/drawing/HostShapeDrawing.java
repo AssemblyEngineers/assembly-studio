@@ -15,6 +15,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -35,10 +36,11 @@ public final class HostShapeDrawing implements ShapeDrawing {
   private final Supplier<String> editRefusal;
   private final LevelReaches reaches;
 
-  /// The extension's range reader for this setting, or null when none is registered.
+  /// The extension's range reader for a setting of `element`, or null when none is registered.
   @FunctionalInterface
   public interface LevelReaches {
-    ToolSession.LevelReach forLevel(String member, int row, String field);
+    ToolSession.LevelReach forLevel(
+        WorkspaceClient.ElementRef element, String member, int row, String field);
   }
 
   public HostShapeDrawing(
@@ -106,9 +108,16 @@ public final class HostShapeDrawing implements ShapeDrawing {
     return candidate;
   }
 
+  /// Asks about the element whose members the Inspector reported: the element it shows and the one
+  /// every print here writes, whether or not the workspace still selects it.
+  private ToolSession.LevelReach reach(String member, int row, String field) {
+    var shown = tools.selection();
+    return shown == null ? null : reaches.forLevel(shown.members().element(), member, row, field);
+  }
+
   @Override
   public LevelCheck reachableLevels(LevelId id) {
-    var reader = reaches.forLevel(id.member(), id.row(), id.field());
+    var reader = reach(id.member(), id.row(), id.field());
     return reader == null
         ? new LevelCheck(false, null)
         : new LevelCheck(true, reader.of(Optional.empty()).orElse(null));
@@ -163,7 +172,7 @@ public final class HostShapeDrawing implements ShapeDrawing {
             null,
             MemberNames.pickLevel(level.name()),
             null,
-            reaches.forLevel(id.member(), id.row(), id.field())));
+            reach(id.member(), id.row(), id.field())));
   }
 
   private ElementShapes.Shape shape(ShapeId id) {
@@ -426,7 +435,7 @@ public final class HostShapeDrawing implements ShapeDrawing {
               facts.label(),
               levelField.type(),
               facts.unwrittenValue().orElse(null),
-              reaches.forLevel(added.member(), added.row(), levelField.name()));
+              reach(added.member(), added.row(), levelField.name()));
     }
     return new ToolSession.Footprint(
         level, null, siblingHeights(addition.member(), addition.geometry()));

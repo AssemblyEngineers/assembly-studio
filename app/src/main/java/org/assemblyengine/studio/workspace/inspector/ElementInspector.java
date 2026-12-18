@@ -652,7 +652,8 @@ public final class ElementInspector extends ToolWindow {
             selection,
             id -> {
               if (actions != null) actions.accept(id);
-            });
+            },
+            sections::selectionShown);
     facts = new ElementFacts(lsp, view);
     elementEdits = new ElementEdits(edits, formState, lsp, access, place());
     reads = new MemberReads(lsp, this::current, replies());

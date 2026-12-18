@@ -2494,15 +2494,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return "";
   }
 
-  private ToolSession.LevelReach levelReach(String member, int row, String field) {
-    if (selection.current() == null) return null;
+  /// The extension's reader for a level setting of `element`, the element the Inspector shows. A
+  /// held Inspector's element need not be the selection, so the address never comes from it.
+  private ToolSession.LevelReach levelReach(
+      WorkspaceClient.ElementRef element, String member, int row, String field) {
     var address =
         new Jobs.Subject(
-            selection.current(),
+            element.name(),
             member,
             row < 0 ? OptionalInt.empty() : OptionalInt.of(row),
             Optional.ofNullable(field));
-    return extensions.levelReach(selectedComponent(), address);
+    return extensions.levelReach(element.component(), address);
   }
 
   private void clearSolveOwners() {

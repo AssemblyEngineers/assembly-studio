@@ -37,13 +37,18 @@ final class HeldElement {
   private final ElementSelection selection;
   private InspectorHold hold = InspectorHold.FOLLOWING;
   private Runnable subjectChanged = () -> {};
+  private final Consumer<Boolean> selectionShown;
   private final JPanel bar = new StudioPanel(new BorderLayout());
   private final JLabel note = Ui.small("", "text-secondary");
   private final Prose problem = Prose.small("", "warning-text");
 
   /// @param actions runs the Follow selection command by its action id
-  HeldElement(ElementSelection selection, Consumer<String> actions) {
+  /// @param selectionShown hears, each time the bar is brought up to date, whether the selected
+  ///   element is the one shown, so the parts of the pane that describe the selection can hide
+  HeldElement(
+      ElementSelection selection, Consumer<String> actions, Consumer<Boolean> selectionShown) {
     this.selection = selection;
+    this.selectionShown = selectionShown;
     buildBar(actions);
   }
 
@@ -188,6 +193,8 @@ final class HeldElement {
   /// selection change does not move the settings below. A held element that left the design says so
   /// in words, because its form and any unsaved draft stay in place.
   void showHold() {
+    // Every change to the hold, and every selection change while holding, passes through here.
+    selectionShown.accept(selectedIsShown());
     bar.setVisible(!following());
     if (!(hold instanceof InspectorHold.Holding holding)) {
       problem.setVisible(false);

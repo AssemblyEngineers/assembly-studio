@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace.inspector;
 import java.awt.BorderLayout;
 import java.awt.Container;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -27,6 +28,7 @@ final class ExtensionSections {
   private final MessageSlots slots;
   private final JPanel list = new StudioPanel();
   private final Map<String, JComponent> sections = new LinkedHashMap<>();
+  private boolean selectionShown = true;
 
   ExtensionSections(MessageSlots slots) {
     this.slots = slots;
@@ -65,7 +67,20 @@ final class ExtensionSections {
     };
   }
 
-  private static JComponent wrap(
+  /// Says whether the Inspector shows the selected element. A module's section can only read the
+  /// window's selection, so it describes the selected element: a held Inspector showing another
+  /// element, or nothing selected, hides every section rather than show another element's state
+  /// beside the one held.
+  void selectionShown(boolean shown) {
+    if (selectionShown == shown) return;
+    selectionShown = shown;
+    for (var target : List.of(slots.stateLine(), slots.repairMessage(), list)) {
+      target.revalidate();
+      target.repaint();
+    }
+  }
+
+  private JComponent wrap(
       String id, String componentId, String title, JComponent section, boolean bare) {
     String extensionName =
         MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
@@ -74,7 +89,7 @@ final class ExtensionSections {
         new StudioPanel(new BorderLayout()) {
           @Override
           public boolean isVisible() {
-            return super.isVisible() && section.isVisible();
+            return super.isVisible() && section.isVisible() && selectionShown;
           }
         };
     wrapper.setOpaque(false);

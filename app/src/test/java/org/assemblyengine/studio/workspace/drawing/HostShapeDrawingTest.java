@@ -456,7 +456,7 @@ class HostShapeDrawingTest {
       inspector.onMembers(this::publishMembers);
       drawing =
           new HostShapeDrawing(
-              panel, shapes, inspector, () -> refusal, (member, row, field) -> null);
+              panel, shapes, inspector, () -> refusal, (element, member, row, field) -> null);
       if (scenario.operation == Operation.REMOVE_PATH_POINT)
         inspector.configureShapes(shapes, drawing);
       selection.select("explicit");

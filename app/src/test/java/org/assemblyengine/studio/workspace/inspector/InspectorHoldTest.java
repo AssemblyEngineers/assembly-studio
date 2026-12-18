@@ -171,6 +171,41 @@ class InspectorHoldTest {
     });
   }
 
+  /// A module's section can only read the selection, so it describes the selected element and shows
+  /// only while that is the element on show.
+  @Test
+  void extensionSectionsShowOnlyWhileTheSelectedElementIsShown() throws Exception {
+    onEdt(inspector -> {
+      var state = new JLabel("Solved");
+      var repair = new JLabel("Solve again");
+      inspector.extensionSection("state", "fixture.grades", "Solve", state, true);
+      inspector.extensionSection("repair", "fixture.grades", "Repair", repair, false, true);
+      selection.select("grade", Path.of("grade.ae"));
+      assertTrue(shows(inspector, "extension-inspector-state"));
+      inspector.hold();
+      assertTrue(shows(inspector, "extension-inspector-state"));
+      selection.select("pad", Path.of("pad.ae"));
+      assertFalse(shows(inspector, "extension-inspector-state"));
+      assertFalse(shows(inspector, "extension-inspector-repair"));
+      selection.select(null);
+      assertFalse(shows(inspector, "extension-inspector-state"));
+      selection.select("grade", Path.of("grade.ae"));
+      assertTrue(shows(inspector, "extension-inspector-state"));
+      selection.select("pad", Path.of("pad.ae"));
+      inspector.follow();
+      assertEquals("pad", shownName(inspector));
+      assertTrue(shows(inspector, "extension-inspector-state"));
+    });
+  }
+
+  private static boolean shows(ElementInspector inspector, String name) {
+    var component = find(inspector, name);
+    if (component == null) return false;
+    for (var at = component; at != inspector; at = at.getParent())
+      if (at == null || !at.isVisible()) return false;
+    return true;
+  }
+
   private interface Check {
     void run(ElementInspector inspector) throws Exception;
   }
