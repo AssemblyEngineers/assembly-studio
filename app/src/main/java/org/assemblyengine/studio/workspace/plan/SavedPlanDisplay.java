@@ -6,6 +6,7 @@ import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.PlanProvenance;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection.PlanPresentation;
+import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 
 /// Which saved plan or receipt the Plan pane shows: choosing one, reading its files, publishing
@@ -187,6 +188,42 @@ public final class SavedPlanDisplay {
             freshness.planVersion(selectedPlanId()),
             reads.readingPlan());
     if (plan != null) read(plan, Opening.IN_PLACE, null);
+  }
+
+  /// Binds the commands that choose what the Plan pane shows: the newest plan or receipt, and a
+  /// second read of the plan or receipt on show.
+  public void bind(CommandBindings commands) {
+    commands.bind(
+        "go.newest-plan",
+        () -> {
+          // A completed plan can reuse an older publication, which the catalog lists after newer
+          // files, so the facts' newest plan comes before the first listed.
+          var preferred = saved.facts().newestPlan();
+          open(preferred == null ? saved.artifacts().plans().getFirst().id() : preferred);
+        },
+        () -> saved.artifacts().plans().isEmpty() ? "No saved plans in this site." : null);
+    commands.bind(
+        "go.newest-receipt",
+        () -> openReceipt(saved.artifacts().receipts().getFirst().id()),
+        () -> saved.artifacts().receipts().isEmpty() ? "No saved receipts in this site." : null);
+    commands.bind("plan.retry-read", () -> open(selectedPlanId()), this::planRetryReason);
+    commands.bind(
+        "receipt.retry-read",
+        () -> openReceipt(selectedReceiptId()),
+        () ->
+            selectedReceiptId() != null && receipts.retryAvailable()
+                ? null
+                : "There is no receipt to read again.");
+  }
+
+  private String planRetryReason() {
+    var displayed = displayed();
+    return displayed != null
+            && displayed.id().equals(selectedPlanId())
+            && !reads.readingPlan()
+            && pane.retryReadAvailable()
+        ? null
+        : "There is no plan to read again.";
   }
 
   /// Drops every read still on its way, and ignores later choices.

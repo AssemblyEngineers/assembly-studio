@@ -3595,21 +3595,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::showCaretElement,
         () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
     commands.bind(
-        "go.newest-plan",
-        () -> {
-          var preferred = newestPlanId();
-          selectStoredPlan(
-              preferred == null ? savedArtifacts.artifacts().plans().getFirst().id() : preferred);
-        },
-        () -> savedArtifacts.artifacts().plans().isEmpty() ? "No saved plans in this site." : null);
-    commands.bind(
-        "go.newest-receipt",
-        () -> openReceipt(savedArtifacts.artifacts().receipts().getFirst().id()),
-        () ->
-            savedArtifacts.artifacts().receipts().isEmpty()
-                ? "No saved receipts in this site."
-                : null);
-    commands.bind(
         "go.next-finding",
         () -> findingFixes.navigate(1, inline.finding()),
         this::findingNavigationReason);
@@ -3777,8 +3762,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindPlans() {
     commands.bindPlan(
         "plan.compare", plan -> plans.comparison().open(plan), () -> knownPlans().compareReason());
-    commands.bind(
-        "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
+    plans.display().bind(commands);
     planPane.bind(commands, () -> plans.display().displayed() != null);
     forms.planning().bind(commands);
     commands.bind(CommandFlow.STAGING, forms.staging()::open, this::stagingReason);
@@ -3810,16 +3794,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         selectedPlanId(),
         artifactReads.scanning(),
         () -> localCommandRuns.historyForCanonical(site.root(), "planGeneration"));
-  }
-
-  private String planReadRetryReason() {
-    var displayed = plans.display().displayed();
-    return displayed != null
-            && displayed.id().equals(selectedPlanId())
-            && !artifactReads.readingPlan()
-            && planPane.retryReadAvailable()
-        ? null
-        : "There is no plan to read again.";
   }
 
   private String renderCommandReason() {
@@ -3871,13 +3845,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void bindRuns() {
-    commands.bind(
-        "receipt.retry-read",
-        () -> openReceipt(selectedReceiptId()),
-        () ->
-            selectedReceiptId() != null && receiptSummary.retryAvailable()
-                ? null
-                : "There is no receipt to read again.");
     runLog.bind(commands);
     runs.check().bind(commands, this);
   }
