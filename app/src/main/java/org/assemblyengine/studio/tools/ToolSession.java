@@ -33,7 +33,6 @@ import org.assemblyengine.studio.serve.ToolClient.HandlePoint;
 import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
-import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.LevelValidation;
 
 /// One workspace's worker interaction. All public calls and host calls belong on the EDT. The host
@@ -105,7 +104,6 @@ public final class ToolSession implements AutoCloseable {
   private final DrawingDraft drawingDraft = new DrawingDraft(this::draftKind);
   // A drawing the host writes, or null for a worker tool or none.
   private HostDrawing hostDrawing;
-  private final LevelChoice levelChoice = new LevelChoice();
   private Reopen reopen;
   private Runnable retryStart;
   private String fileToOpen;
@@ -337,37 +335,31 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean footprintLevelStep() {
-    return footprintLevel() != null && drawing().size() == 2;
+    return drawingDraft.footprintLevelStep();
   }
 
   public void footprintGroundAt(BiFunction<Point, Point, Point> sample) {
-    levelChoice.groundAt(sample);
+    drawingDraft.groundAt(sample);
   }
 
   public void refreshFootprintGround() {
-    if (footprintLevelStep()
-        && levelChoice.resample(footprintLevel(), drawing().getFirst(), drawing().getLast()))
-      changed();
-  }
-
-  private void sampleFootprintGround() {
-    levelChoice.sample(footprintLevel(), drawing().getFirst(), drawing().getLast());
+    if (drawingDraft.resampleGround()) changed();
   }
 
   private MemberValue levelValue() {
-    return levelChoice.value(footprintLevel());
+    return drawingDraft.levelValue();
   }
 
   public Point levelPick() {
-    return levelChoice.pickedAt();
+    return drawingDraft.levelPick();
   }
 
   boolean needsFootprintLevelPick() {
-    return !levelChoice.picked();
+    return !drawingDraft.levelPicked();
   }
 
   boolean usesGroundFootprintLevel() {
-    return levelChoice.fromGround(footprintLevel());
+    return drawingDraft.usesGroundLevel();
   }
 
   public String footprintLevelText() {
@@ -375,7 +367,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   boolean usesDefaultFootprintLevel() {
-    return levelChoice.fromDefault(footprintLevel());
+    return drawingDraft.usesDefaultLevel();
   }
 
   public static String levelText(MemberValue level) {
@@ -387,15 +379,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public long footprintY() {
-    var redrawY = hostDraft().footprint().redrawY();
-    if (redrawY != null) return redrawY;
-    if (footprintLevel() != null) {
-      var value = levelValue();
-      if (value instanceof MemberValue.IntegerValue integer) return integer.value();
-      if (value != null) return Math.round(ElementShapes.Level.height(value));
-    }
-    var groundCorner = drawingDraft.groundCorner();
-    return groundCorner == null ? 0 : groundCorner.y();
+    return drawingDraft.footprintY();
   }
 
   public boolean heightStep() {
@@ -588,8 +572,8 @@ public final class ToolSession implements AutoCloseable {
     show(drawingDraft.append(point));
   }
 
-  /// Reports what a change to the draft did. A footprint whose corners changed reads its level
-  /// again, since the ground under it and the levels it can reach are no longer known.
+  /// Reports what a change to the draft did. A footprint whose corners changed asks again which
+  /// levels it can reach.
   private void show(DrawingDraft.DraftChange change) {
     switch (change) {
       case DrawingDraft.DraftChange.Refused refused -> {
@@ -597,11 +581,7 @@ public final class ToolSession implements AutoCloseable {
       }
       case DrawingDraft.DraftChange.Placed placed -> say(placed.message());
       case DrawingDraft.DraftChange.Moved moved -> {
-        if (moved.footprintResized() && footprintLevelStep()) {
-          levelChoice.unpick();
-          sampleFootprintGround();
-          checkFootprintLevel();
-        }
+        if (moved.footprintResized()) checkFootprintLevel();
         changed();
       }
       case DrawingDraft.DraftChange.Same same -> {}
@@ -615,7 +595,7 @@ public final class ToolSession implements AutoCloseable {
       drawingError(reason);
       return;
     }
-    levelChoice.pick(footprintLevel(), point);
+    drawingDraft.pickLevel(point);
     drawingDraft.clearError();
     changed();
   }
@@ -688,7 +668,6 @@ public final class ToolSession implements AutoCloseable {
       returnToRedrawnFootprint();
       return;
     }
-    levelChoice.clear();
     levelCheck.clear();
     show(drawingDraft.removeLast());
   }
@@ -1678,7 +1657,6 @@ public final class ToolSession implements AutoCloseable {
     drawingDraft.clear();
     tool = null;
     hostDrawing = null;
-    levelChoice.clear();
     reopen = null;
     retryStart = null;
     fileToOpen = null;

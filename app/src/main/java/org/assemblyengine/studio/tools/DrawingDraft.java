@@ -3,10 +3,13 @@ package org.assemblyengine.studio.tools;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.shapes.ElementShapes;
 
 /// The points of a drawing in progress, the site they must fit and why they cannot be finished yet.
 ///
@@ -15,6 +18,7 @@ import org.assemblyengine.studio.serve.ToolClient;
 /// - removing the second corner restores the first one to the ground it was picked on
 /// - a height chosen with a click is not picked again by the next click
 /// - an error caused by a refused height stays until a valid height replaces it
+/// - a footprint's level is chosen from its two corners and forgotten whenever they change
 ///
 /// The session decides whether a change is allowed now and reports each [DraftChange]. All calls
 /// belong on the EDT.
@@ -63,8 +67,8 @@ final class DrawingDraft {
     /// The draft says `message`, as when a point is placed.
     record Placed(String message) implements DraftChange {}
 
-    /// The points moved. `footprintResized` says a footprint's corners changed, so its level is
-    /// read again.
+    /// The points moved. `footprintResized` says a footprint's corners changed, so the levels it
+    /// can reach are asked for again.
     record Moved(boolean footprintResized) implements DraftChange {}
 
     /// Nothing changed.
@@ -79,6 +83,7 @@ final class DrawingDraft {
   private boolean heightFixed;
   private boolean refusedHeight;
   private String error;
+  private final LevelChoice levelChoice = new LevelChoice();
 
   DrawingDraft(Supplier<Kind> kind) {
     this.kind = kind;
@@ -115,7 +120,68 @@ final class DrawingDraft {
     heightFixed = false;
     refusedHeight = false;
     groundCorner = null;
+    levelChoice.clear();
     error = null;
+  }
+
+  /// Whether a footprint with a level setting has both corners, so its level is chosen now.
+  boolean footprintLevelStep() {
+    return kind.get().footprintLevel() != null && points.size() == 2;
+  }
+
+  void groundAt(BiFunction<Point, Point, Point> sample) {
+    levelChoice.groundAt(sample);
+  }
+
+  /// Reads the ground under the footprint again and returns whether the level shown changed.
+  boolean resampleGround() {
+    return footprintLevelStep()
+        && levelChoice.resample(kind.get().footprintLevel(), points.getFirst(), points.getLast());
+  }
+
+  /// A footprint resized at its level step asks for its level again.
+  private void footprintResized() {
+    if (!footprintLevelStep()) return;
+    levelChoice.unpick();
+    levelChoice.sample(kind.get().footprintLevel(), points.getFirst(), points.getLast());
+  }
+
+  void pickLevel(Point at) {
+    levelChoice.pick(kind.get().footprintLevel(), at);
+  }
+
+  /// The level the footprint is written at, or null while it has none.
+  MemberValue levelValue() {
+    return levelChoice.value(kind.get().footprintLevel());
+  }
+
+  Point levelPick() {
+    return levelChoice.pickedAt();
+  }
+
+  boolean levelPicked() {
+    return levelChoice.picked();
+  }
+
+  boolean usesGroundLevel() {
+    return levelChoice.fromGround(kind.get().footprintLevel());
+  }
+
+  boolean usesDefaultLevel() {
+    return levelChoice.fromDefault(kind.get().footprintLevel());
+  }
+
+  /// The Y a footprint is shown at: a redrawn box's, else its level's, else the ground's.
+  long footprintY() {
+    var now = kind.get();
+    var redrawY = now.host().footprint().redrawY();
+    if (redrawY != null) return redrawY;
+    if (now.footprintLevel() != null) {
+      var value = levelValue();
+      if (value instanceof MemberValue.IntegerValue integer) return integer.value();
+      if (value != null) return Math.round(ElementShapes.Level.height(value));
+    }
+    return groundCorner == null ? 0 : groundCorner.y();
   }
 
   /// Starts a height change with the box being changed.
@@ -285,6 +351,7 @@ final class DrawingDraft {
   /// The second corner of a footprint, which needs no height step.
   DraftChange footprintCorner(Point corner) {
     points.add(corner);
+    footprintResized();
     error = null;
     return new DraftChange.Moved(true);
   }
@@ -324,6 +391,7 @@ final class DrawingDraft {
     points.set(1, next);
     error = null;
     refusedHeight = false;
+    footprintResized();
     return new DraftChange.Moved(true);
   }
 
@@ -333,6 +401,7 @@ final class DrawingDraft {
     if (points.size() == 2 && groundCorner != null && !kind.get().redrawingBox())
       points.set(0, groundCorner);
     heightFixed = false;
+    levelChoice.clear();
     points.removeLast();
     return new DraftChange.Placed("Last point removed.");
   }
