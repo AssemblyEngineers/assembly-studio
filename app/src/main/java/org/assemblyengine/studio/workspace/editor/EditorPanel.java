@@ -20,8 +20,6 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
 import java.io.IOException;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.AccessDeniedException;
@@ -32,7 +30,6 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -2117,62 +2114,8 @@ public final class EditorPanel extends ToolWindow
           formatEditing(true);
           stateChanged.run();
         };
-    fileQueue.submit(deliver -> {
-      WorkspaceEditApplier.Refused problem = null;
-      List<SolverOffer> accepted = null;
-      try {
-        var acceptance = new SolverAcceptance(site.root());
-        accepted =
-            requests.size() == 1
-                ? List.of(acceptance.accept(requests.getFirst(), host))
-                : acceptance.acceptSet(requests, host);
-      } catch (IOException | RuntimeException e) {
-        String reason = SolverAcceptance.refusalMessage(e);
-        var details = new StringWriter();
-        e.printStackTrace(new PrintWriter(details));
-        var binding = requests.getFirst().binding();
-        String headline =
-            requests.size() > 1
-                ? "Studio couldn’t accept these solves. No files changed."
-                : binding == null
-                    ? "Studio couldn’t accept the solve."
-                    : "Studio couldn’t accept the solve for " + binding.element() + ".";
-        problem =
-            new WorkspaceEditApplier.Refused(
-                reason == null ? headline : headline + " " + reason, details.toString());
-      }
-      var failed = problem;
-      var offers = accepted;
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            // Keep close and quit blocked through publication of the committed decision.
-            try {
-              if (failed == null) recheckSiteFiles(solveDestinations(offers));
-              else recheckSiteFiles();
-              done.accept(offers, failed);
-            } finally {
-              release.run();
-            }
-            if (failed == null)
-              for (var offer : offers)
-                lsp.watchedFileChanged(
-                    offer.solved().to(),
-                    offer.previousFingerprint() == null
-                        ? LanguageServer.FileEvent.CREATED
-                        : LanguageServer.FileEvent.CHANGED);
-          });
-    });
+    new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, release).start(requests, host, done);
     return SolveAdmission.READY;
-  }
-
-  private static List<Path> solveDestinations(List<SolverOffer> offers) {
-    var paths = new LinkedHashSet<Path>();
-    for (var offer : offers) {
-      paths.add(offer.solved().to());
-      for (var companion : offer.companions()) paths.add(companion.to());
-    }
-    return List.copyOf(paths);
   }
 
   @Override
