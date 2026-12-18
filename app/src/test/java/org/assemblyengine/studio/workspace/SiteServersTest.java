@@ -1549,8 +1549,8 @@ class SiteServersTest {
         + "\"]}";
   }
 
-  private static Journey.Browser choosing(Path file) {
-    return new Journey.Browser() {
+  private static FileBrowser choosing(Path file) {
+    return new FileBrowser() {
       public Optional<Path> folder(Component parent, String title, String result, Path start) {
         return Optional.empty();
       }

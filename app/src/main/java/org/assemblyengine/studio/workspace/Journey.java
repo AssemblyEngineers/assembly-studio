@@ -32,7 +32,6 @@ import org.assemblyengine.studio.contracts.SiteFile.FolderIdentity;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteTrust;
-import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection.Problem;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 
@@ -56,38 +55,9 @@ final class Journey {
         Consumer<ServersFile.Plan> written);
   }
 
-  /// Asks for a file or a folder. A test replaces it, since a chooser needs a person.
-  interface Browser {
-    Optional<Path> folder(Component parent, String title, String result, Path start);
-
-    Optional<Path> file(
-        Component parent, String title, String result, Path start, String extension);
-
-    /// Asks for the engine, which is a folder or the `ae` file in it. A test that has no engine to
-    /// choose gives the folder it would.
-    default Optional<Path> engine(Component parent, String title) {
-      return file(parent, title, "Use this engine", null, null);
-    }
-  }
-
-  /// The choosers of the platform.
-  static final Browser CHOOSERS =
-      new Browser() {
-        public Optional<Path> folder(Component parent, String title, String result, Path start) {
-          return FilePickers.folder(parent, title, result, start);
-        }
-
-        public Optional<Path> file(
-            Component parent, String title, String result, Path start, String extension) {
-          return extension == null
-              ? FilePickers.file(parent, title, result, start)
-              : FilePickers.file(parent, title, result, start, extension);
-        }
-      };
-
   final StudioPreferences preferences;
   final Editor editor;
-  final Browser browser;
+  final FileBrowser browser;
   final Supplier<Optional<Engine>> finder;
   final RunLog log = new RunLog();
   final GameAssets games;
@@ -172,7 +142,7 @@ final class Journey {
   Journey(
       StudioPreferences preferences,
       Editor editor,
-      Browser browser,
+      FileBrowser browser,
       Supplier<Optional<Engine>> finder,
       Consumer<Path> openSite) {
     this(preferences, editor, browser, finder, openSite, new SiteCommandOwnership());
@@ -181,7 +151,7 @@ final class Journey {
   Journey(
       StudioPreferences preferences,
       Editor editor,
-      Browser browser,
+      FileBrowser browser,
       Supplier<Optional<Engine>> finder,
       Consumer<Path> openSite,
       SiteCommandOwnership ownership) {

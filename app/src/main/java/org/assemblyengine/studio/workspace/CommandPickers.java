@@ -243,7 +243,7 @@ final class CommandPickers {
       String title,
       String result,
       String extension,
-      Supplier<Journey.Browser> browser,
+      Supplier<FileBrowser> browser,
       Consumer<Path> selected) {
     return fileChoice(
         field,
@@ -263,7 +263,7 @@ final class CommandPickers {
       String title,
       String result,
       String extension,
-      Supplier<Journey.Browser> browser,
+      Supplier<FileBrowser> browser,
       Consumer<Path> selected) {
     if (!(field.getClientProperty(CHOOSE) instanceof JButton button)) {
       throw new IllegalStateException("A file field must be built with CommandPickers.fileField.");

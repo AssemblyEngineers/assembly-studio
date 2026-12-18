@@ -64,7 +64,7 @@ final class ServerInputs {
   private final Consumer<JComponent> register;
   private final BooleanSupplier editable;
   private final Runnable changed;
-  private Journey.Browser browser = Journey.CHOOSERS;
+  private FileBrowser browser = FileBrowser.CHOOSERS;
   private SiteMemory memory;
   private Map<String, SiteState.ServerFacts> facts = Map.of();
   private Consumer<Recovery> recovery;
@@ -113,7 +113,7 @@ final class ServerInputs {
   }
 
   /// Replaces the platform's file chooser, which needs a person.
-  void browser(Journey.Browser replacement) {
+  void browser(FileBrowser replacement) {
     browser = replacement;
   }
 

@@ -129,7 +129,7 @@ public final class StartFromServer extends DialogScaffold {
         new Journey(
             preferences,
             ServerEditPanel::show,
-            Journey.CHOOSERS,
+            FileBrowser.CHOOSERS,
             () -> discover(preferences),
             openSite,
             ownership);

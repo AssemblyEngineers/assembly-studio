@@ -138,7 +138,7 @@ class SceneArchiveIntegrationTest {
     LocalCommandPanel.withDefaults(
         panel, new CommandFixture(root).plans(List.of(PLAN), PLAN).build());
     panel.archiveBrowser(
-        new Journey.Browser() {
+        new FileBrowser() {
           public Optional<Path> folder(Component parent, String title, String result, Path start) {
             return fail("Render chooses an archive file");
           }

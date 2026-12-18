@@ -377,8 +377,8 @@ class RenderDefaultsTest {
     return archive;
   }
 
-  private static Journey.Browser archiveChooser(Deque<Optional<Path>> choices, List<Path> folders) {
-    return new Journey.Browser() {
+  private static FileBrowser archiveChooser(Deque<Optional<Path>> choices, List<Path> folders) {
+    return new FileBrowser() {
       public Optional<Path> folder(Component parent, String title, String result, Path start) {
         return fail("Render needs an archive file");
       }

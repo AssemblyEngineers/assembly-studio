@@ -102,8 +102,8 @@ class CommandPickersTest {
     });
   }
 
-  private static Journey.Browser choosing(Path path) {
-    return new Journey.Browser() {
+  private static FileBrowser choosing(Path path) {
+    return new FileBrowser() {
       public Optional<Path> folder(Component parent, String title, String result, Path start) {
         return fail("A file choice must open a file chooser");
       }

@@ -101,8 +101,8 @@ final class StartHarness {
               + (listsSite ? ",\"" + sites.toRealPath().resolve("harbor") + "\"" : "")
               + "]}}\n");
     }
-    Journey.Browser browser =
-        new Journey.Browser() {
+    FileBrowser browser =
+        new FileBrowser() {
           public Optional<Path> folder(Component parent, String title, String result, Path start) {
             return Optional.ofNullable(chosenFolder);
           }

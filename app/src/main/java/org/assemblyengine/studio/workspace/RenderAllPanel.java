@@ -62,7 +62,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   private JTextField plan, assets;
   private JComboBox<String> image;
   private JComboBox<String> view;
-  private Journey.Browser archiveBrowser = Journey.CHOOSERS;
+  private FileBrowser archiveBrowser = FileBrowser.CHOOSERS;
   private SceneAssets archiveChoices;
   private boolean standaloneArchives;
   private Runnable unsubscribeArchives = () -> {};
@@ -474,7 +474,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     super.close();
   }
 
-  void archiveBrowser(Journey.Browser browser) {
+  void archiveBrowser(FileBrowser browser) {
     archiveBrowser = Objects.requireNonNull(browser);
   }
 
