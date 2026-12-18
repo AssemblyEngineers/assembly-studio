@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.workspace.agent.AgentPanel;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 

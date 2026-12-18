@@ -61,6 +61,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.workspace.agent.AgentPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;

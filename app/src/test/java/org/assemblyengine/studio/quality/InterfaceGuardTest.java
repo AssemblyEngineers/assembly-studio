@@ -56,7 +56,8 @@ class InterfaceGuardTest {
           Map.entry(
               "workspace/inspector/ElementInspector.java",
               List.of("PaneContent", "Tabs", "EmptyState", "Buttons")),
-          Map.entry("workspace/AgentPanel.java", List.of("PaneContent", "EmptyState", "Buttons")),
+          Map.entry(
+              "workspace/agent/AgentPanel.java", List.of("PaneContent", "EmptyState", "Buttons")),
           Map.entry(
               "workspace/review/ReviewPane.java",
               List.of("PaneContent", "ListRows", "EmptyState", "Buttons")),

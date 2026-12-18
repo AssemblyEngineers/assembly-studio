@@ -59,6 +59,8 @@ import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.agent.AgentPanel;
+import org.assemblyengine.studio.workspace.agent.AgentTestHooks;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsTestHooks;
 import org.assemblyengine.studio.workspace.review.ProposalController;
@@ -591,7 +593,7 @@ class AgentTurnTest {
             Map.of("exit", 0)));
     openSession();
     send("Change two files");
-    await(() -> pane.waitingPermissions() == 1);
+    await(() -> AgentTestHooks.waitingPermissions(pane) == 1);
 
     var reviewStarted = new CompletableFuture<Boolean>();
     var releaseReview = new CountDownLatch(1);
@@ -604,8 +606,9 @@ class AgentTurnTest {
             }));
     try {
       Files.createFile(closeOutput);
-      await(
-          () -> pane.waitingPermissions() == 0 && named(pane, "agentProblemDetailsOutput") != null);
+      await(() ->
+          AgentTestHooks.waitingPermissions(pane) == 0
+              && named(pane, "agentProblemDetailsOutput") != null);
       SwingUtilities.invokeAndWait(() -> {
         assertNull(view.unavailableReason("agent.stop"));
         assertEquals("No agent turn is running.", view.unavailableReason("agent.cancel"));
@@ -904,7 +907,7 @@ class AgentTurnTest {
     });
     SwingUtilities.invokeAndWait(() -> {
       area("agentComposer").setText("Check both");
-      assertEquals(AgentDraft.STALE_REASON, pane.unavailableReason("agent.send"));
+      assertEquals(AgentTestHooks.STALE_REASON, pane.unavailableReason("agent.send"));
       assertTrue(
           ((JComponent) named(pane, "agentAttachment:" + first.id()))
               .getToolTipText()

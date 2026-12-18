@@ -14,10 +14,10 @@ import org.assemblyengine.studio.agent.FakeAgent;
 import org.assemblyengine.studio.json.Json;
 
 /// The ACP handshake shared by panel and workspace tests using the scripted adapter.
-final class ScriptedAgent {
+public final class ScriptedAgent {
   private ScriptedAgent() {}
 
-  static List<String> command(Path script) {
+  public static List<String> command(Path script) {
     return List.of(
         Path.of(System.getProperty("java.home"), "bin", "java").toString(),
         "-cp",
@@ -26,7 +26,7 @@ final class ScriptedAgent {
         script.toString());
   }
 
-  static String commandLine(Path script) {
+  public static String commandLine(Path script) {
     return command(script).stream().map(arg -> "\"" + arg + "\"").collect(Collectors.joining(" "));
   }
 
@@ -36,7 +36,7 @@ final class ScriptedAgent {
         .toString();
   }
 
-  static void writeScript(Path script, AgentPolicy policy, List<Map<String, Object>> turns)
+  public static void writeScript(Path script, AgentPolicy policy, List<Map<String, Object>> turns)
       throws IOException {
     var entries = new ArrayList<Map<String, Object>>();
     entries.add(
@@ -65,15 +65,15 @@ final class ScriptedAgent {
     Files.write(script, entries.stream().map(Json::encode).toList());
   }
 
-  static Map<String, Object> expect(int id, String method, Map<String, Object> params) {
+  public static Map<String, Object> expect(int id, String method, Map<String, Object> params) {
     return Map.of("expect", Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params));
   }
 
-  static Map<String, Object> reply(int id, Map<String, Object> result) {
+  public static Map<String, Object> reply(int id, Map<String, Object> result) {
     return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "result", result));
   }
 
-  static Map<String, Object> prompt(String context, String message) {
+  public static Map<String, Object> prompt(String context, String message) {
     return Map.of(
         "sessionId",
         "s",
@@ -81,7 +81,7 @@ final class ScriptedAgent {
         List.of(Map.of("type", "text", "text", context), Map.of("type", "text", "text", message)));
   }
 
-  static Map<String, Object> text(String text) {
+  public static Map<String, Object> text(String text) {
     return update(
         Map.of(
             "sessionUpdate",
@@ -90,7 +90,7 @@ final class ScriptedAgent {
             Map.of("type", "text", "text", text)));
   }
 
-  static Map<String, Object> update(Map<String, Object> update) {
+  public static Map<String, Object> update(Map<String, Object> update) {
     return Map.of(
         "send",
         Map.of(

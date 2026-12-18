@@ -115,14 +115,14 @@ class AgentTextBoundaryTest {
     int read = 0;
     for (var name :
         List.of(
-            "workspace/AgentPanel.java",
-            "workspace/AgentPermissionCards.java",
-            "workspace/AgentThread.java",
-            "workspace/AgentDiffs.java",
-            "workspace/AgentMarkdown.java",
-            "workspace/AgentWrites.java",
-            "workspace/AgentCode.java",
-            "workspace/CodeScroll.java")) {
+            "workspace/agent/AgentPanel.java",
+            "workspace/agent/AgentPermissionCards.java",
+            "workspace/agent/AgentThread.java",
+            "workspace/agent/AgentDiffs.java",
+            "workspace/agent/AgentMarkdown.java",
+            "workspace/agent/AgentWrites.java",
+            "workspace/agent/AgentCode.java",
+            "workspace/agent/CodeScroll.java")) {
       var source = Files.readString(root.resolve(name));
       read++;
       for (var banned :

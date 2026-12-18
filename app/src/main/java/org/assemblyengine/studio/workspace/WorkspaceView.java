@@ -100,6 +100,7 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
+import org.assemblyengine.studio.workspace.agent.AgentPanel;
 import org.assemblyengine.studio.workspace.annotations.AnnotationLinks;
 import org.assemblyengine.studio.workspace.annotations.AnnotationsPanel;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;

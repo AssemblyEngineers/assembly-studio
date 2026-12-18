@@ -30,6 +30,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
+import org.assemblyengine.studio.workspace.agent.AgentTestHooks;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
 import org.assemblyengine.studio.workspace.engine.ServerStatus;
 import org.assemblyengine.studio.workspace.preview.PreviewData;
@@ -57,7 +58,7 @@ class LocalWorkspaceTruthfulnessTest {
     SwingUtilities.invokeAndWait(() -> {
       var toolbar = new WorkspaceToolbar("local-site", WorkspaceToolbar.Mode.LOCAL, context);
       var agent =
-          new AgentPanel(
+          AgentTestHooks.agentPanel(
               false,
               context,
               () -> new AgentDiscovery.Missing("No test agent", "Configure agent.command"));
@@ -149,7 +150,7 @@ class LocalWorkspaceTruthfulnessTest {
       var site = DemoSite.open(root.resolve("demo/sites/neotrains-east"));
       var context = new FakeContext();
       var toolbar = new WorkspaceToolbar(site.name(), WorkspaceToolbar.Mode.RECORDED_DEMO, context);
-      var agent = new AgentPanel(true, context);
+      var agent = AgentTestHooks.agentPanel(true, context);
       var data = new PreviewData(site.lsp(), true);
       assertEquals(site.name(), button(toolbar, "workspaceSite").getText());
       assertFalse(text(toolbar).contains("Recorded session"));
