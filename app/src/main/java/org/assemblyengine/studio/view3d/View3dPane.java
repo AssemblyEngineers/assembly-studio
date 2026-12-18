@@ -376,8 +376,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final List<Runnable> optionListeners = new CopyOnWriteArrayList<>();
 
   private final List<Consumer<Camera>> cameraListeners = new CopyOnWriteArrayList<>();
-  private final ScenePicks picks = new ScenePicks(design, outlines, this::pickNote);
   private final ElementPicker elementPicker;
+  private final ScenePicks picks;
   private final PointerOwnership pointerOwnership = new PointerOwnership();
 
   private final SceneFraming framing;
@@ -965,6 +965,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             this::elementPickNames,
             this::pickDrawnElement,
             new PickPresentation());
+    picks = new ScenePicks(design, outlines, viewport, slices, elementPicker, this::pickNote);
     previewNotices = new PreviewNotices(this, slices, this::dispatchPreviewAction);
     slices.outlines(outlines, this::toggleOutlines);
     slices.overlays(extensionOverlays);
@@ -1362,7 +1363,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// A capture needs the pixels for the pane's current layout and pose. The render mailbox may
   /// contain a newer readback that the event thread has yet to admit.
   boolean hasCurrentSceneFrame() {
-    return sceneAvailableForInput() && rendering.wasDrawnWith(params());
+    return pickContext().sceneInput() && rendering.wasDrawnWith(params());
   }
 
   /// Whether the opening shows in place of the scene, for tests.
@@ -3118,98 +3119,48 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
-    if (!editBounds().contains(x, y)) return;
-    if (elementPicker.isActive()) {
-      if (canClickSceneMeshes()) elementPicker.chooseScene(rayAt(x, y));
-      return;
-    }
-    if (claimAnnotationLocation(x, y)) return;
-    if (!picks.listening()) return;
-    if (!sceneAllowsOverlayPicks()) return;
-    var ray = rayAt(x, y);
-    if (canClickSceneMeshes() && picks.claim(ray)) return;
-    if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
-    if (picks.hasScenePick() && canClickSceneMeshes())
-      picks.pickScene(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+    picks.click(x, y, pickContext());
   }
 
-  private boolean claimAnnotationLocation(int x, int y) {
-    if (!sceneAvailableForInput() || !picks.annotationArmed()) return false;
-    picks.annotationClicked(canClickSceneMeshes() ? Optional.of(rayAt(x, y)) : Optional.empty());
-    return true;
-  }
-
-  private boolean canClickSceneMeshes() {
-    return !picks.claimsBuilding() && canPickSceneCells();
-  }
-
-  private boolean sceneAllowsOverlayPicks() {
-    return sceneAvailableForInput()
-        && openingPreview.drawsLayers(drawingActive)
-        && (!hasShownMesh() || frameMatchesPickInputs());
-  }
-
-  private boolean declarationPickingAllowed() {
-    return !closed
-        && comparison == null
-        && !elementPicker.isActive()
-        && !hasToolSession()
-        && picks.takesDeclarations()
-        && (mode == ViewMode.SCENE ? outlines.hasSceneGeometry() : outlines.visible());
+  // What the picks need to know of the view's state, read now on the event thread.
+  private PickContext pickContext() {
+    return new PickContext(
+        mode,
+        closed,
+        comparison != null,
+        rendering.failed(),
+        openingPreview.picksMeshes(),
+        openingPreview.drawsLayers(drawingActive),
+        hasShownMesh(),
+        viewport.frameMatchesPickInputs(rendering),
+        hasToolSession());
   }
 
   public boolean hasSceneDeclarationsToPick() {
-    return sceneAllowsOverlayPicks()
-        && declarationPickingAllowed()
-        && !picks.declarationLines().isEmpty();
+    return picks.hasSceneDeclarationsToPick(pickContext());
   }
 
   /// The existing camera-target command uses the same declaration geometry as a pointer click.
   public boolean pickDeclarationAtTarget() {
-    return pickSceneDeclaration(getWidth() / 2.0, getHeight() / 2.0, pose.camera().targetRay());
-  }
-
-  private boolean pickSceneDeclaration(double x, double y, Ray ray) {
-    if (!hasSceneDeclarationsToPick() || getWidth() < 1 || getHeight() < 1) return false;
-    var lines = picks.declarationLines();
-    var identity =
-        outlines.pickScene(
-            x, y, ray, pose.camera(), getWidth(), getHeight(), editBounds(), lines::containsKey);
-    // The existing scene picker owns real cells, including their ordering and conflict readout.
-    return identity != null && pickDrawnElement(ray).isEmpty() && picks.chooseDeclaration(identity);
+    return picks.pickDeclarationAtTarget(pickContext());
   }
 
   private boolean pickSliceOutline(MouseEvent event) {
-    if (hasToolSession() || elementPicker.isActive() || slices.isPlanShowing()) return false;
-    int x = event.getX(), y = event.getY();
-    if (declarationPickingAllowed()) {
-      var lines = picks.declarationLines();
-      if (!lines.isEmpty()
-          && picks.chooseDeclaration(slices.pickDeclaration(x, y, lines::containsKey))) return true;
-    }
-    return outlines.protectsSlice(x, y, sliceView().placementCell(x, y));
+    return picks.pickSliceOutline(event, pickContext());
   }
 
   private boolean canPickSceneElementAt(int x, int y) {
-    return canPickSceneCells() && editBounds().contains(x, y);
+    return picks.canPickSceneElementAt(x, y, pickContext());
   }
 
   /// Whether mesh-backed input can read the cells in the current view. It needs a published frame
   /// drawn with the same scene, projection and visibility options as the live cell queries.
   public boolean canPickSceneCells() {
-    return sceneAvailableForInput() && openingPreview.picksMeshes() && frameMatchesPickInputs();
-  }
-
-  private boolean frameMatchesPickInputs() {
-    return viewport.frameMatchesPickInputs(rendering);
-  }
-
-  private boolean sceneAvailableForInput() {
-    return mode == ViewMode.SCENE && !closed && comparison == null && !rendering.failed();
+    return pickContext().picksCells();
   }
 
   private Optional<DesignLayer.Picked> pickDrawnElement(Ray ray) {
-    return canPickSceneCells() ? picks.elementAt(ray) : Optional.empty();
+    return picks.pickDrawnElement(ray, pickContext());
   }
 
   Ray rayAt(int x, int y) {
