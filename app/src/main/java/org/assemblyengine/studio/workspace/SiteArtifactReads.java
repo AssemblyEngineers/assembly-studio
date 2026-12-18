@@ -50,6 +50,16 @@ final class SiteArtifactReads implements AutoCloseable {
 
   record ReceiptDisplay(ReceiptInspection.Result receipt, String rollbackStoreProblem) {}
 
+  /// Where finished reads go on, given each continuation once it is ready. The window passes its
+  /// own deliveries, so these reads need nothing else from it.
+  interface Deliveries {
+    /// Publishes each finished catalog read.
+    Consumer<Runnable> catalog();
+
+    /// Publishes each finished detail read.
+    Consumer<Runnable> detail();
+  }
+
   private final DemoSite site;
   private final LocalCommandRuns local;
   private final MutationRuns mutations;
@@ -62,10 +72,7 @@ final class SiteArtifactReads implements AutoCloseable {
 
   /// @param deliveries publishes each finished catalog and detail read
   SiteArtifactReads(
-      DemoSite site,
-      LocalCommandRuns local,
-      MutationRuns mutations,
-      WorkspaceDeliveries deliveries) {
+      DemoSite site, LocalCommandRuns local, MutationRuns mutations, Deliveries deliveries) {
     this.site = site;
     this.local = local;
     this.mutations = mutations;

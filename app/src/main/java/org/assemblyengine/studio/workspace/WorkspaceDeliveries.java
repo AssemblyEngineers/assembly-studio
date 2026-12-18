@@ -9,7 +9,8 @@ import java.util.function.Consumer;
 /// @param detail publishes a finished read of the plan or receipt on show
 /// @param reloadAfterSave reloads a file once the save its reload asked for has finished
 record WorkspaceDeliveries(
-    Consumer<Runnable> catalog, Consumer<Runnable> detail, Consumer<Runnable> reloadAfterSave) {
+    Consumer<Runnable> catalog, Consumer<Runnable> detail, Consumer<Runnable> reloadAfterSave)
+    implements SiteArtifactReads.Deliveries {
   static final WorkspaceDeliveries IMMEDIATE =
       new WorkspaceDeliveries(Runnable::run, Runnable::run, Runnable::run);
 }
