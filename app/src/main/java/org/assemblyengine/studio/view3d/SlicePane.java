@@ -595,6 +595,11 @@ final class SlicePane extends StudioPanel {
     updateCellNotice();
   }
 
+  /// Whether the last design check reported a design error, for tests.
+  boolean heardFindings() {
+    return findings;
+  }
+
   void onNearestLayer(Consumer<String> action) {
     requestNearest = action;
   }

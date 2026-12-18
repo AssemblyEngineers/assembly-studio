@@ -28,12 +28,14 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -803,6 +805,165 @@ public class View3dPaneTest {
         pane.close();
       }
     });
+  }
+
+  /// The first design error with a position blocks the preview, and its finding is the one opened.
+  /// An error with no position cannot be opened from the preview, though Top and Side still hear
+  /// that the design has findings.
+  @Test
+  void theFirstPositionedDesignErrorBlocksThePreview() throws Exception {
+    var unpositioned = designError("site.ae", false);
+    var first = designError("first.ae", true);
+    var second = designError("second.ae", true);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      var opened = new ArrayList<LanguageServer.Diagnostic>();
+      try {
+        pane.onBlockingFinding(opened::add);
+        pane.refreshDesign(checked(List.of(unpositioned, first, second)), temp, List.of());
+        assertNull(pane.blockingFindingUnavailable());
+        pane.openBlockingFinding();
+        assertEquals(List.of(first), opened);
+        assertTrue(pane.slicePane().heardFindings());
+
+        pane.refreshDesign(checked(List.of(unpositioned)), temp, List.of());
+        assertNotNull(pane.blockingFindingUnavailable());
+        assertTrue(pane.slicePane().heardFindings());
+        pane.openBlockingFinding();
+        assertEquals(List.of(first), opened);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  /// The declaration reader answers on the event thread after the engine replies. A reply that
+  /// comes after the pane closed draws no outline; one before it does.
+  @Test
+  void aDeclarationReadAnsweringAfterCloseDrawsNoOutline() throws Exception {
+    for (boolean closeFirst : List.of(false, true)) {
+      var members = new CompletableFuture<Object>();
+      var pane = new View3dPane[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        pane[0] = new View3dPane(new EmptyScene(), ignored -> {});
+        pane[0].refreshDesign(declaring(members), temp, List.of(Path.of("design.ae")));
+        if (closeFirst) pane[0].close();
+      });
+      try {
+        members.complete(membersReply());
+        SwingUtilities.invokeAndWait(() -> {});
+        SwingUtilities.invokeAndWait(() -> {
+          if (closeFirst) assertNull(pane[0].outlinesExtent(), "a closed pane drew an outline");
+          else assertNotNull(pane[0].outlinesExtent(), "the reply should draw the outline");
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(pane[0]::close);
+      }
+    }
+  }
+
+  private static LanguageServer.Diagnostic designError(String file, boolean positioned) {
+    return new LanguageServer.Diagnostic(
+        file,
+        2,
+        0,
+        5,
+        1,
+        "AE2002",
+        "platform",
+        "not_accepted",
+        "Wrong.",
+        null,
+        "",
+        "",
+        null,
+        positioned,
+        null,
+        null);
+  }
+
+  private static LanguageServer checked(List<LanguageServer.Diagnostic> findings) {
+    var unavailable = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "diagnostics" -> findings;
+                  case "completedDesignCheck" ->
+                      Optional.of(new LanguageServer.DesignCheck(1, true));
+                  default -> method.invoke(unavailable, args);
+                });
+  }
+
+  private static final String DECLARED_SNAPSHOT = "c".repeat(64);
+
+  private static LanguageServer declaring(CompletableFuture<Object> members) {
+    var elements =
+        List.of(
+            new LanguageServer.Element(
+                "platform",
+                "volume",
+                "example",
+                "design.ae",
+                3,
+                5,
+                new LanguageServer.Box(4, -61, 4, 10, -58, 10)));
+    var versions = Map.of("design.ae", 1);
+    var unavailable = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "completedDesignCheck" ->
+                      Optional.of(new LanguageServer.DesignCheck(1, true));
+                  case "elements", "shownElements" -> elements;
+                  case "elementVersions", "fileVersions" -> versions;
+                  case "elementsSnapshot" -> Optional.of(DECLARED_SNAPSHOT);
+                  case "request", "backgroundRequest" ->
+                      "ae/workspace/members".equals(args[0])
+                          ? members
+                          : CompletableFuture.failedFuture(
+                              new UnsupportedOperationException((String) args[0]));
+                  default -> method.invoke(unavailable, args);
+                });
+  }
+
+  private static Map<String, Object> membersReply() {
+    var member = new HashMap<String, Object>();
+    member.put("name", "region");
+    member.put("type", "BOX");
+    member.put("presence", "required");
+    member.put("words", null);
+    member.put("fields", null);
+    member.put(
+        "range",
+        Map.of(
+            "start", Map.of("line", 4L, "character", 11L),
+            "end", Map.of("line", 4L, "character", 54L)));
+    member.put(
+        "value",
+        new MemberValue.BoxValue(new Span(new Point(4, -61, 4), new Point(10, -58, 10))).toJson());
+    return Map.of(
+        "compile",
+        1L,
+        "snapshot",
+        DECLARED_SNAPSHOT,
+        "stale",
+        false,
+        "versions",
+        Map.of("design.ae", 1L),
+        "element",
+        Map.of("name", "platform", "kind", "volume", "component", "example"),
+        "members",
+        List.of(member));
   }
 
   @ParameterizedTest
