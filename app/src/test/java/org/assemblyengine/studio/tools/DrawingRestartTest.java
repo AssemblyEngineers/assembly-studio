@@ -124,6 +124,7 @@ class DrawingRestartTest {
 
       assertNotNull(session.hostDraft());
       assertEquals(List.of(CORNER), session.drawing());
+      assertEquals("The engine connection changed. Your drawing is kept.", session.message());
       session.addCell(OPPOSITE);
       assertEquals(2, session.drawing().size(), "the draft still takes points");
     });
@@ -145,6 +146,42 @@ class DrawingRestartTest {
 
       assertTrue(
           session.hasRedrawHeightOffer(), "the offer is part of the drawing, not the worker");
+    });
+  }
+
+  @Test
+  void backDuringAHeightChangeReturnsToTheRedrawnFootprintsOffer() throws Exception {
+    edt(() -> {
+      var written = new ArrayList<List<Point>>();
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Update pad",
+              "",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, done) -> {
+                written.add(points);
+                done.accept(null);
+              },
+              (footprint, points, done) -> done.accept(null)));
+      session.addCell(CORNER);
+      session.oppositeCorner(OPPOSITE);
+      session.setHeight(20, true);
+      session.commit();
+      assertTrue(session.hasRedrawHeightOffer());
+      assertEquals("Box bottom Y -2 · Box top Y 20", session.redrawHeightFacts());
+
+      session.changeHeight();
+      assertEquals("Change height (pad)", session.hostDraft().title());
+      assertEquals("Update pad", session.hostDraft().finishLabel());
+      assertTrue(session.heightOnly());
+      session.removeCell();
+
+      assertNull(session.hostDraft());
+      assertTrue(session.hasRedrawHeightOffer());
+      assertEquals("Height change cancelled. The redrawn footprint is kept.", session.message());
+      assertEquals(1, written.size(), "going back writes nothing");
     });
   }
 
@@ -175,6 +212,10 @@ class DrawingRestartTest {
 
       assertTrue(session.busy(), "the save is still waiting for its answer");
       assertSaysNothingAboutTheOutcome(session.message());
+      assertEquals(
+          "The engine connection changed while saving. Wait for the result, or cancel to stop"
+              + " waiting.",
+          session.message());
       save.getFirst().accept(null);
 
       assertFalse(session.busy());
