@@ -131,6 +131,8 @@ class LocalSceneTest {
   private final List<TileStreamer> made = new CopyOnWriteArrayList<>();
   // The bytes of the cache of the streamers made, or 0 for the usual.
   private long budget;
+  // How long the camera must be still before the scene tells the streamer where it is.
+  private int pauseMillis = 20;
   private final List<Optional<Path>> openedArchives = new CopyOnWriteArrayList<>();
   private GameAssets games = GameAssets.in(null);
   private final List<LocalScene> scenes = new ArrayList<>();
@@ -1152,6 +1154,11 @@ class LocalSceneTest {
 
   @Test
   void aCameraTheUserMovedBeforeTheMeshesArrivedIsNeverMoved() throws Exception {
+    // The camera is not framed until the meshes arrive, so the move leaves the snapshot's area.
+    // Once the pause after it ends, the streamer is told of the moved camera and drops the tiles
+    // still on their way, which then never arrive. The pause here outlasts the test, so that it is
+    // the meshes asked for before the move that arrive after it, whatever the machine's load.
+    pauseMillis = 3_600_000;
     context.set(selected(SNAPSHOT));
     channel.hold = true;
     start(Optional.of(ARCHIVE));
@@ -1534,7 +1541,7 @@ class LocalSceneTest {
                 made.add(streamer);
                 return streamer;
               },
-              20);
+              pauseMillis);
       scenes.add(scene);
     });
     if (chosen.file() != null
