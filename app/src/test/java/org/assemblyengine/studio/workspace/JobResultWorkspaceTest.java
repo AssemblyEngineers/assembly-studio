@@ -87,6 +87,7 @@ import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.extension.ExtensionTestHooks;
@@ -1341,6 +1342,57 @@ class JobResultWorkspaceTest {
     assertEquals(true, paneClosed.get(), "the pane shows the decision while the editor is held");
     assertEquals(true, confirmed.get(), "Solve accepted is said while the editor is held");
     assertFalse(ui(() -> view.editorPanel().isBusy()));
+  }
+
+  // Plant: an acceptance still queued on the editor's file thread when Review closes writes the
+  // solve anyway, or answers into the closed window.
+  @Test
+  void closingWhileAnAcceptanceWaitsForTheFileThreadWritesNothing() throws Exception {
+    preview(JobSite.DONE);
+    var release = ui(() -> EditorTestHooks.holdFileQueue(view.editorPanel()));
+    String said;
+    try {
+      runWhenAvailable("proposal.accept");
+      until("reserve the editor for the acceptance", () -> ui(view.editorPanel()::isBusy));
+      SwingUtilities.invokeAndWait(() -> view.proposals().close());
+      said = statusText();
+    } finally {
+      release.run();
+    }
+    until("answer the acceptance", () -> !ui(view.editorPanel()::isBusy));
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+    assertFalse(Files.exists(site.resolve(JobSite.DATA)), "the solve is not written");
+    assertLateAnswerChangedNothing(said);
+  }
+
+  // Plant: the acceptance's answer, arriving after Review closed, records the decision in the
+  // history, closes the review again or says what happened on the status bar of a window that
+  // has gone.
+  @Test
+  void anAcceptanceAnsweringAfterCloseChangesNothing() throws Exception {
+    preview(JobSite.DONE);
+    var answer = new CompletableFuture<Runnable>();
+    SwingUtilities.invokeAndWait(
+        () -> EditorTestHooks.solveAcceptanceDelivery(view.editorPanel(), answer::complete));
+    runWhenAvailable("proposal.accept");
+    var late = answer.get(20, TimeUnit.SECONDS);
+    assertTrue(Files.exists(site.resolve(JobSite.DATA)), "the acceptance committed");
+    SwingUtilities.invokeAndWait(() -> view.proposals().close());
+    var said = statusText();
+    SwingUtilities.invokeAndWait(late);
+    assertFalse(ui(view.editorPanel()::isBusy), "the answer still releases the editor");
+    assertLateAnswerChangedNothing(said);
+  }
+
+  private void assertLateAnswerChangedNothing(String said) throws Exception {
+    assertNull(ui(() -> proposals(view.proposals()).lastAcceptanceForTest()), "no history entry");
+    var accepted =
+        ui(() ->
+            component(
+                proposals(view.proposals()).pane().component(), JLabel.class, "solveAcceptedAt"));
+    assertEquals("", accepted.getText(), "the review is not closed a second time");
+    assertNull(ui(this::solveConfirmation));
+    assertEquals(said, statusText(), "the late answer leaves no status");
   }
 
   @Test

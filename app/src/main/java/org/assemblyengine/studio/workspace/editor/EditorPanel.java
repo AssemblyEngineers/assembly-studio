@@ -150,6 +150,7 @@ public final class EditorPanel extends ToolWindow
   private Tab selectedTab;
   private final EditorOpenDelivery openDelivery;
   private Consumer<Runnable> diagnosticDelivery;
+  private Consumer<Runnable> solveAcceptanceDelivery = SwingUtilities::invokeLater;
   private Window focusWindow;
   private final WindowFocusListener followDiskOnFocus =
       new WindowAdapter() {
@@ -503,6 +504,11 @@ public final class EditorPanel extends ToolWindow
     nextReviewAdmission.set(task);
   }
 
+  /// Holds the file worker until the returned release runs.
+  Runnable holdFileQueueForTest() {
+    return fileQueue.hold();
+  }
+
   private static boolean cleanForReview(Tab tab) {
     var buffer = tab.buffer;
     return !buffer.dirty()
@@ -563,6 +569,10 @@ public final class EditorPanel extends ToolWindow
 
   void reloadDeliveryForTest(Consumer<Runnable> delivery) {
     fileOperations.reloadDeliveryForTest(delivery);
+  }
+
+  void solveAcceptanceDeliveryForTest(Consumer<Runnable> delivery) {
+    solveAcceptanceDelivery = delivery;
   }
 
   public void onStateChanged(Runnable listener) {
@@ -1648,7 +1658,8 @@ public final class EditorPanel extends ToolWindow
           workspaceEditing.tabsEditable(true);
           gate.changed();
         };
-    new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, release).start(requests, host, done);
+    new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, solveAcceptanceDelivery, release)
+        .start(requests, host, done);
     return SolveAdmission.READY;
   }
 

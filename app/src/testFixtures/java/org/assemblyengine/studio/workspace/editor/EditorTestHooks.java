@@ -17,6 +17,18 @@ public final class EditorTestHooks {
     editor.afterReviewAdmissionForTest(task);
   }
 
+  /// Holds the editor's file worker, so work queued after this waits until the returned release
+  /// runs. The hold itself does not make the editor busy.
+  public static Runnable holdFileQueue(EditorPanel editor) {
+    return editor.holdFileQueueForTest();
+  }
+
+  /// Hands each solve acceptance's answer to `delivery`, on the file worker, instead of posting it
+  /// to the event thread. The editor stays reserved until the answer runs.
+  public static void solveAcceptanceDelivery(EditorPanel editor, Consumer<Runnable> delivery) {
+    editor.solveAcceptanceDeliveryForTest(delivery);
+  }
+
   /// Hands each finished save to `delivery` instead of running it at once.
   public static void saveDelivery(EditorPanel editor, Consumer<Runnable> delivery) {
     editor.saveDeliveryForTest(delivery);

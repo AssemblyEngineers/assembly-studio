@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BiConsumer;
-import javax.swing.SwingUtilities;
+import java.util.function.Consumer;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
@@ -23,19 +23,23 @@ final class SolveAcceptanceRun {
   private final EditorFileQueue queue;
   private final DiskActivity disk;
   private final LanguageServer lsp;
+  private final Consumer<Runnable> answers;
   private final Runnable release;
 
+  /// @param answers posts the answer to the event thread
   /// @param release ends the editor's reservation, on the event thread, after the answer
   SolveAcceptanceRun(
       Path siteRoot,
       EditorFileQueue queue,
       DiskActivity disk,
       LanguageServer lsp,
+      Consumer<Runnable> answers,
       Runnable release) {
     this.siteRoot = siteRoot;
     this.queue = queue;
     this.disk = disk;
     this.lsp = lsp;
+    this.answers = answers;
     this.release = release;
   }
 
@@ -59,7 +63,7 @@ final class SolveAcceptanceRun {
       }
       var failed = problem;
       var offers = accepted;
-      deliver.accept(SwingUtilities::invokeLater, () -> publish(offers, failed, done));
+      deliver.accept(answers, () -> publish(offers, failed, done));
     });
   }
 

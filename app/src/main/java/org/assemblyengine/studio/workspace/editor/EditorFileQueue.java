@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -91,6 +92,20 @@ final class EditorFileQueue {
         if (!delivered.get()) token.published();
       });
     }
+  }
+
+  /// Holds the worker, for a test, until the returned release runs: work queued meanwhile waits
+  /// behind the hold. The hold takes no session reservation, so it does not keep the editor busy.
+  Runnable hold() {
+    var released = new CountDownLatch(1);
+    worker.execute(() -> {
+      try {
+        released.await();
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    return released::countDown;
   }
 
   /// Accepted work drains normally even when its editor has closed.
