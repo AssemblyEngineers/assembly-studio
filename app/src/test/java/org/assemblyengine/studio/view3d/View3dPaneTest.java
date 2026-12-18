@@ -2418,6 +2418,48 @@ public class View3dPaneTest {
     }
   }
 
+  /// With no world snapshot the empty card offers Fetch world, through its action id. A graphics
+  /// failure that came first keeps its own card and its Show Top.
+  @Test
+  void noWorldSnapshotOffersFetchWorldUnlessGraphicsFailed() throws Exception {
+    var pane = new View3dPane[1];
+    var sink = new RenderThread.Sink[1];
+    var fetched = new AtomicBoolean();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      pane[0] = new View3dPane(new EmptyScene(), ignored -> {});
+      pane[0].setSize(420, 280);
+      layoutAll(pane[0]);
+      pane[0].noWorldSnapshot("Fetch the world to see it.", () -> fetched.set(true));
+      layoutAll(pane[0]);
+      assertTrue(pane[0].showsEmptyState());
+      assertNotNull(find(pane[0], JLabel.class, "No world snapshot yet"));
+      var fetch = find(pane[0], JButton.class, "Fetch world…");
+      assertNotNull(fetch);
+      assertTrue(fetch.isVisible());
+      assertEquals("server.fetch-world", fetch.getClientProperty("studio.actionId"));
+      fetch.doClick();
+      assertTrue(fetched.get());
+      sink[0] = pane[0].attachFrameSinkForTest(frame -> {});
+    });
+    try {
+      sink[0].failed(new IllegalStateException("fixture graphics failure"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(pane[0].failure());
+        pane[0].noWorldSnapshot("Fetch the world to see it.", () -> {});
+        layoutAll(pane[0]);
+        assertNull(find(pane[0], JButton.class, "Fetch world…"));
+        assertNotNull(find(pane[0], JLabel.class, "3D view unavailable"));
+        var showTop = find(pane[0], JButton.class, "Show Top");
+        assertNotNull(showTop);
+        assertTrue(showTop.isVisible());
+        assertEquals("scene.mode-plan", showTop.getClientProperty("studio.actionId"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(Theme.class)
   void graphicsFailureTakesTheLastFrameOffScreen(Theme theme) throws Exception {
