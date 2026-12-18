@@ -14,7 +14,7 @@ sealed interface WorkspaceExtensions extends ElementExtensions, ExtensionJobsSta
   void checkpointsOpened();
 
   /// Gives the modules the window's places, once every one of them exists.
-  void mount(ExtensionHost host);
+  void mount(ExtensionHost host, ExtensionPlaces places);
 
   /// The extensions that answer for solves, or null. Before mount, as in a window with none, no
   /// extension owns a solve.

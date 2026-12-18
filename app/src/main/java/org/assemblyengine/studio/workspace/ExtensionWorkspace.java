@@ -407,10 +407,12 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
   /// Gives the modules the window's places, once every one of them exists. The session starts only
   /// after this, so no module mounts into a window that is still being built.
   @Override
-  public void mount(ExtensionHost host) {
+  public void mount(ExtensionHost host, ExtensionPlaces places) {
     if (this.host != null) throw new IllegalStateException("The extensions are already mounted");
     this.host = host;
-    presentation = new ExtensionPresentation(host, selection, language);
+    presentation =
+        new ExtensionPresentation(
+            places, host.commands(), refreshAvailability, selection, language);
     startWhenReady();
   }
 

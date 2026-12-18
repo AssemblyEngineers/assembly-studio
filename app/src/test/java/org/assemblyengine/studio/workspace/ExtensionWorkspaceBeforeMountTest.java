@@ -44,20 +44,7 @@ class ExtensionWorkspaceBeforeMountTest {
     edt(() -> {
       StudioTheme.install(Theme.DARK);
       var view = new View3dPane(new SwitchingScene(null), text -> {});
-      ActionContext commands =
-          new ActionContext() {
-            @Override
-            public void run(String id) {}
-
-            @Override
-            public String commandLine(String id) {
-              return null;
-            }
-
-            @Override
-            public void status(String text) {}
-          };
-      var toolbar = new WorkspaceToolbar("site", WorkspaceToolbar.Mode.LOCAL, commands);
+      ActionContext commands = commands();
       var host =
           (ExtensionHost)
               Proxy.newProxyInstance(
@@ -66,12 +53,11 @@ class ExtensionWorkspaceBeforeMountTest {
                   (proxy, method, arguments) -> {
                     asked.add(method.getName());
                     return switch (method.getName()) {
-                      case "view" -> view;
                       case "commands" -> commands;
-                      case "toolbar" -> toolbar;
                       default -> null;
                     };
                   });
+      var places = places(new WorkspaceToolbar("site", WorkspaceToolbar.Mode.LOCAL, commands));
       var extensions =
           new ExtensionWorkspace(
               site,
@@ -105,14 +91,43 @@ class ExtensionWorkspaceBeforeMountTest {
         extensions.checkpointsOpened();
         assertFalse(extensions.session().ready().isDone());
         assertEquals(List.of(), asked);
-        extensions.mount(host);
+        extensions.mount(host, places);
         assertTrue(extensions.mounted());
-        assertThrows(IllegalStateException.class, () -> extensions.mount(host));
+        assertThrows(IllegalStateException.class, () -> extensions.mount(host, places));
       } finally {
         extensions.close();
         view.close();
       }
       return null;
     });
+  }
+
+  private static ActionContext commands() {
+    return new ActionContext() {
+      @Override
+      public void run(String id) {}
+
+      @Override
+      public String commandLine(String id) {
+        return null;
+      }
+
+      @Override
+      public void status(String text) {}
+    };
+  }
+
+  /// Places that accept every contribution; no module loads here to make one.
+  private static ExtensionPlaces places(WorkspaceToolbar toolbar) {
+    return new ExtensionPlaces(
+        toolbar,
+        (id, component, title, section, state, message) -> () -> {},
+        (id, overlay) -> () -> {},
+        (id, profile) -> () -> {},
+        null,
+        null,
+        () -> null,
+        id -> null,
+        (key, title, headline, failure, retry) -> {});
   }
 }

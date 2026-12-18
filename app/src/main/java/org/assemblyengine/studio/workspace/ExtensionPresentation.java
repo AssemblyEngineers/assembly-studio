@@ -14,6 +14,7 @@ import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions;
@@ -34,23 +35,31 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Mounts each module's owned records into the same per-window registries as Studio's own UI.
 final class ExtensionPresentation implements AutoCloseable {
-  private final ExtensionHost host;
+  private final ExtensionPlaces places;
+  private final ActionContext commands;
+  private final Runnable refreshAvailability;
   private final Map<String, Mount> modules = new LinkedHashMap<>();
   private final Runnable stopSelection;
   private final Runnable stopLanguage;
   private final Runnable stopToolbarAvailability;
   private boolean closed;
 
-  ExtensionPresentation(ExtensionHost host, ElementSelection selection, LanguageServer language) {
-    this.host = host;
-    stopSelection = selection.onChange(unused -> host.refreshAvailability());
+  ExtensionPresentation(
+      ExtensionPlaces places,
+      ActionContext commands,
+      Runnable refreshAvailability,
+      ElementSelection selection,
+      LanguageServer language) {
+    this.places = places;
+    this.commands = commands;
+    this.refreshAvailability = refreshAvailability;
+    stopSelection = selection.onChange(unused -> refreshAvailability.run());
     stopLanguage =
         language.onChange(() -> {
-          if (SwingUtilities.isEventDispatchThread()) host.refreshAvailability();
-          else SwingUtilities.invokeLater(host::refreshAvailability);
+          if (SwingUtilities.isEventDispatchThread()) refreshAvailability.run();
+          else SwingUtilities.invokeLater(refreshAvailability);
         });
-    stopToolbarAvailability =
-        host.commands().onAvailabilityChanged(this::refreshToolbarAvailability);
+    stopToolbarAvailability = commands.onAvailabilityChanged(this::refreshToolbarAvailability);
   }
 
   void mount(String componentId, ModuleContext context) {
@@ -96,10 +105,10 @@ final class ExtensionPresentation implements AutoCloseable {
         var commands = new ArrayList<ExtensionCommand>();
         for (String localId : group.actionIds()) {
           String id = actionId(module.componentId, localId);
-          var action = host.commands().siteActions().find(id);
+          var action = this.commands.siteActions().find(id);
           if (action.isEmpty()) continue;
           var contribution = module.actions.get(localId);
-          var tool = host.toolCommand(id);
+          var tool = places.toolCommands().apply(id);
           if (tool != null) {
             // Registered tools need their live session state instead of the static action
             // contribution.
@@ -121,13 +130,13 @@ final class ExtensionPresentation implements AutoCloseable {
               new WorkspaceToolbar.ExtensionGroup(module.componentId, group.title(), commands));
       }
     }
-    host.toolbar().extensionGroups(groups);
-    host.refreshAvailability();
+    places.toolbar().extensionGroups(groups);
+    refreshAvailability.run();
   }
 
   private void refreshToolbarAvailability() {
     if (closed) return;
-    if (SwingUtilities.isEventDispatchThread()) host.toolbar().refreshExtensionAvailability();
+    if (SwingUtilities.isEventDispatchThread()) places.toolbar().refreshExtensionAvailability();
     else SwingUtilities.invokeLater(this::refreshToolbarAvailability);
   }
 
@@ -140,7 +149,7 @@ final class ExtensionPresentation implements AutoCloseable {
     stopToolbarAvailability.run();
     for (var module : List.copyOf(modules.values())) module.close();
     modules.clear();
-    host.toolbar().extensionGroups(List.of());
+    places.toolbar().extensionGroups(List.of());
   }
 
   private record Mounted<T>(T value, Registration release) {}
@@ -172,10 +181,9 @@ final class ExtensionPresentation implements AutoCloseable {
       extensionLabel = MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
       this.context = context;
       changes = context.onContributionsChanged(this::refresh);
-      availability = context.onActionAvailabilityChanged(host::refreshAvailability);
+      availability = context.onActionAvailabilityChanged(refreshAvailability);
       profileRequests =
-          context.onProfileRequested(
-              () -> MenuBars.dispatch(host.commands(), "scene.mode-profile"));
+          context.onProfileRequested(() -> MenuBars.dispatch(commands, "scene.mode-profile"));
     }
 
     void refresh() {
@@ -209,8 +217,9 @@ final class ExtensionPresentation implements AutoCloseable {
           overlays,
           context.overlays(),
           (id, supplier) ->
-              host.view()
-                  .extensionOverlay(
+              places
+                  .overlays()
+                  .add(
                       componentId + "/" + id,
                       () ->
                           ExtensionCalls.call(
@@ -230,7 +239,9 @@ final class ExtensionPresentation implements AutoCloseable {
             releaseKit();
           } else if (requested != null) {
             var offer =
-                host.kits()
+                places
+                    .kits()
+                    .get()
                     .offer(
                         componentId,
                         extensionLabel,
@@ -257,8 +268,9 @@ final class ExtensionPresentation implements AutoCloseable {
     }
 
     private Registration profile(String id, ProfileSource source) {
-      return host.view()
-          .extensionProfile(
+      return places
+          .profiles()
+          .add(
               componentId + "/" + id,
               new ProfileSource() {
                 @Override
@@ -294,7 +306,7 @@ final class ExtensionPresentation implements AutoCloseable {
       String key = action.shortcut().orElse(null);
       String mac = key == null ? null : key.replaceAll("\\bprimary\\b", "meta");
       String other = key == null ? null : key.replaceAll("\\bprimary\\b", "ctrl");
-      host.commands()
+      commands
           .siteActions()
           .register(
               new SiteActions.SiteAction(
@@ -315,7 +327,7 @@ final class ExtensionPresentation implements AutoCloseable {
                               () -> action.unavailableReason().get().orElse(null),
                               () ->
                                   "Studio couldn’t check whether this extension action is available.")));
-      return () -> host.commands().siteActions().remove(id);
+      return () -> commands.siteActions().remove(id);
     }
 
     private Registration pane(Contributions.Pane pane) {
@@ -332,7 +344,7 @@ final class ExtensionPresentation implements AutoCloseable {
       }
       var window = new ToolWindow(id, pane.title(), "inspect");
       window.body().add(content(pane.content(), "pane " + pane.title()), BorderLayout.CENTER);
-      host.commands()
+      commands
           .siteActions()
           .register(
               SiteActions.SiteAction.of(
@@ -346,27 +358,29 @@ final class ExtensionPresentation implements AutoCloseable {
                           + extensionLabel
                           + ")",
                       () -> {
-                        host.dock().focusPane(id);
+                        places.dock().focusPane(id);
                       })
                   .inMenu("View"));
       try {
-        host.panes()
+        places
+            .panes()
             .register(
                 new PaneSpec(
                     id, pane.title(), "inspect", region, 1_000, true, true, action, window));
       } catch (RuntimeException | LinkageError failure) {
-        host.commands().siteActions().remove(action);
+        commands.siteActions().remove(action);
         throw failure;
       }
       return () -> {
-        host.panes().remove(id);
-        host.commands().siteActions().remove(action);
+        places.panes().remove(id);
+        commands.siteActions().remove(action);
       };
     }
 
     private Registration section(Contributions.InspectorSection section) {
-      return host.inspector()
-          .extensionSection(
+      return places
+          .sections()
+          .add(
               componentId + "/" + section.id(),
               componentId,
               section.title(),
@@ -387,13 +401,15 @@ final class ExtensionPresentation implements AutoCloseable {
         fallbackSolve = Ui.label("", "text-primary");
         fallbackSolve.setName("inspectorFallbackSolveState");
         fallbackRegistration =
-            host.inspector()
-                .extensionSection(
+            places
+                .sections()
+                .add(
                     "host-fallback/" + componentId,
                     componentId,
                     "Solve state",
                     fallbackSolve,
-                    true);
+                    true,
+                    false);
       }
       fallbackSolve.setVisible(standing != null);
       if (standing != null) {
@@ -470,12 +486,14 @@ final class ExtensionPresentation implements AutoCloseable {
     try {
       registration.close();
     } catch (RuntimeException | LinkageError failure) {
-      host.showProblem(
-          "extension-remove-" + componentId,
-          "Extension controls",
-          "Studio couldn’t remove the extension’s controls.",
-          failure,
-          null);
+      places
+          .problems()
+          .report(
+              "extension-remove-" + componentId,
+              "Extension controls",
+              "Studio couldn’t remove the extension’s controls.",
+              failure,
+              null);
     }
   }
 }

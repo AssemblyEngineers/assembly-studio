@@ -12,19 +12,15 @@ import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
-import org.assemblyengine.studio.view3d.View3dPane;
-import org.assemblyengine.studio.workspace.dock.DockHost;
-import org.assemblyengine.studio.workspace.dock.PaneRegistry;
-import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.run.RunLog;
 
-/// What a window offers the extension modules it hosts. The extensions reach the window only
-/// through this: the places their contributions appear, the review and editor their work goes
-/// through, and the decisions the window keeps. Every method runs on the event thread.
+/// What a window offers the extension modules it hosts, besides the places their contributions
+/// appear: the review and editor their work goes through, and the decisions the window keeps. Every
+/// method runs on the event thread.
 interface ExtensionHost {
   /// The window's commands, status line and command availability.
   ActionContext commands();
@@ -32,22 +28,8 @@ interface ExtensionHost {
   /// What an extension's prompt opens over.
   Component window();
 
-  /// Where an extension's toolbar group appears.
-  WorkspaceToolbar toolbar();
-
   /// Where an extension's Inspector sections appear.
   ElementInspector inspector();
-
-  /// Where an extension's overlays, profiles and element picks appear.
-  View3dPane view();
-
-  /// Where an extension's panes are listed, and the dock that shows them.
-  PaneRegistry panes();
-
-  DockHost dock();
-
-  /// The kit files an extension's formats open.
-  KitPanes kits();
 
   /// The design an extension's edits and solves change.
   EditorPanel editor();
@@ -63,12 +45,6 @@ interface ExtensionHost {
 
   /// Shows what went wrong with the extensions above the workspace, or nothing for an empty list.
   void showNotices(List<? extends JComponent> notices);
-
-  /// Reports a failure the person can retry, as the window reports its own.
-  void showProblem(String key, String title, String headline, Throwable failure, Runnable retry);
-
-  /// The drawing tool `id` as the toolbar shows it, or null when no tool has that id.
-  ExtensionCommand toolCommand(String id);
 
   /// Starts an extension's solve, which supersedes the window's own pending solves.
   Jobs.OwnedJob startJob(ExtensionJobs jobs, Jobs.Request request);

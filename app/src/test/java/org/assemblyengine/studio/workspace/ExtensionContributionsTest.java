@@ -690,8 +690,13 @@ class ExtensionContributionsTest {
     var element = recorded.lsp().elements().getFirst();
     var selected = new ElementSelection();
     var presentation =
-        ExtensionUiFixture.edt(
-            () -> new ExtensionPresentation(view.extensionHost(), selected, recorded.lsp()));
+        ExtensionUiFixture.edt(() ->
+            new ExtensionPresentation(
+                view.extensionPlaces(),
+                view,
+                view::refreshExtensionAvailability,
+                selected,
+                recorded.lsp()));
     var primary =
         ExtensionUiFixture.edt(
             () -> ExtensionUiFixture.extra(opened, element.component(), presentation));

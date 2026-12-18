@@ -66,7 +66,7 @@ final class NoExtensions implements WorkspaceExtensions {
   public void checkpointsOpened() {}
 
   @Override
-  public void mount(ExtensionHost host) {}
+  public void mount(ExtensionHost host, ExtensionPlaces places) {}
 
   @Override
   public ExtensionWorkspace solving() {

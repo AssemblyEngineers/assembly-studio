@@ -1800,7 +1800,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Every part exists now, so the extensions get their places before anything starts.
   private void startWorkspace() {
-    extensions.mount(extensionHost);
+    extensions.mount(extensionHost, extensionPlaces());
     presentation.restore(dock);
     workspaceLayout.restore();
     scheduleWorkspaceStartup();
@@ -4082,6 +4082,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return kitPanes;
   }
 
+  /// Where loaded modules' contributions appear in this window.
+  ExtensionPlaces extensionPlaces() {
+    return new ExtensionPlaces(
+        toolbar,
+        inspector::extensionSection,
+        view3d::extensionOverlay,
+        view3d::extensionProfile,
+        panes,
+        dock,
+        this::kitPanes,
+        this::toolCommand,
+        problems::report);
+  }
+
   private KitPlaces kitPlaces() {
     return new KitPlaces(
         panes,
@@ -4178,33 +4192,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public WorkspaceToolbar toolbar() {
-      return toolbar;
-    }
-
-    @Override
     public ElementInspector inspector() {
       return inspector;
-    }
-
-    @Override
-    public View3dPane view() {
-      return view3d;
-    }
-
-    @Override
-    public PaneRegistry panes() {
-      return panes;
-    }
-
-    @Override
-    public DockHost dock() {
-      return dock;
-    }
-
-    @Override
-    public KitPanes kits() {
-      return kitPanes();
     }
 
     @Override
@@ -4230,17 +4219,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void showNotices(List<? extends JComponent> notices) {
       showExtensionNotices(notices);
-    }
-
-    @Override
-    public void showProblem(
-        String key, String title, String headline, Throwable failure, Runnable retry) {
-      showWorkspaceProblem(key, title, headline, failure, retry);
-    }
-
-    @Override
-    public ExtensionCommand toolCommand(String id) {
-      return WorkspaceView.this.toolCommand(id);
     }
 
     @Override
