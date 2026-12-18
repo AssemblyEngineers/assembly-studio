@@ -4,16 +4,12 @@ import java.awt.BorderLayout;
 import java.awt.event.ActionListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -21,14 +17,10 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.cli.Engine;
@@ -37,7 +29,6 @@ import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
-import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
@@ -52,9 +43,7 @@ import org.assemblyengine.studio.workspace.command.CommandConfirmation;
 import org.assemblyengine.studio.workspace.command.CommandDefaults;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
 import org.assemblyengine.studio.workspace.command.CommandForm;
-import org.assemblyengine.studio.workspace.command.CommandPickers;
 import org.assemblyengine.studio.workspace.command.CommandTarget;
-import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.LocalCommandRuns;
 import org.assemblyengine.studio.workspace.command.ServerInputs;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -91,12 +80,8 @@ public final class MutationPanel extends DialogScaffold {
   private final Runnable unsubscribeEngine;
   private final Prose engineLine = Prose.small("", "text-secondary");
   private final JButton chooseEngine = Buttons.secondary("Choose engine…");
-  private final JTextField config = new JTextField(),
-      server = new JTextField(),
-      artifact = new JTextField();
   private final MutationReview.Mode mode;
-  private final JCheckBox stagedRollback =
-      new JCheckBox("Roll back all completed stages of the plan, last stage first");
+  private final MutationInputs inputs;
   private final ReviewDryRun dryRun;
   private final FrozenReviewFacts facts = new FrozenReviewFacts();
   private final JPanel outcomeBanner = new StudioPanel(new BorderLayout());
@@ -131,8 +116,6 @@ public final class MutationPanel extends DialogScaffold {
   private OperationFollowThrough.State displayedState;
   private Runnable unsubscribeAvailability = () -> {};
   private final Prose buttonReason = Prose.small("", "text-secondary");
-  private final Prose artifactHint;
-  private final Prose selectedPlanNotice = Prose.small("", "warning-text");
   private final Prose summary = Prose.of("", "text-primary");
   private final FormLayout.Form inputFields;
   private final MutationHistory history;
@@ -153,14 +136,6 @@ public final class MutationPanel extends DialogScaffold {
   private MutationRuns.Run shown;
   private boolean followingRun;
   private boolean closed;
-  private CommandDefaults defaults;
-  private CommandDefaults waitingDefaults;
-  // The fields the user has changed since the site's choices were last put in them. Choices that
-  // had to wait are not put over these: what a person typed while a review was being prepared is
-  // newer than what the site offered before they typed it.
-  private final Set<JTextField> edited = new HashSet<>();
-  private boolean choosing;
-  private final List<JComponent> pickers = new ArrayList<>();
 
   /// The current snapshot and block list, which describe an Apply review when it is shown.
   public void siteUses(Supplier<CommandFlow.Inputs> uses) {
@@ -171,7 +146,7 @@ public final class MutationPanel extends DialogScaffold {
   /// block list. Refreshed plan details can still be shown on the same Apply review.
   public void siteInputsMayHaveChanged() {
     if (closed) return;
-    if (inputFields.isVisible() && updateSelectedPlanNotice()) fit();
+    if (inputFields.isVisible() && inputs.updatePlanNotice(planNotice)) fit();
     var reviewed = lifetime.current();
     if (reviewed == null || endChangedReview()) return;
     var command = reviewed.command();
@@ -240,38 +215,21 @@ public final class MutationPanel extends DialogScaffold {
             this::updateButtons,
             reviewed -> lifetime.current() == reviewed);
     configureFields();
-    inputFields = FormLayout.form();
-    serverInputs =
-        new ServerInputs(
-            inputFields,
+    inputs =
+        new MutationInputs(
             this.site,
-            config,
-            server,
-            picker -> {
-              if (!pickers.contains(picker)) pickers.add(picker);
-            },
+            mode,
             this::canChooseDefaults,
-            this::serverInputsChanged);
-    inputFields.field(
-        mode == MutationReview.Mode.APPLY ? "Plan" : "Receipt", FormLayout.slot(artifact), "");
-    artifactHint = inputFields.hintAt(ServerInputs.ROWS, 0);
-    artifactHint.setName("mutationArtifactHint");
-    if (mode == MutationReview.Mode.APPLY) {
-      selectedPlanNotice.setName("mutationSelectedPlanNotice");
-      selectedPlanNotice.setVisible(false);
-      inputFields.full(selectedPlanNotice);
-    } else {
-      stagedRollback.setSelected(mode == MutationReview.Mode.ROLLBACK_STAGED);
-      stagedRollback.addItemListener(e -> invalidateReview());
-      inputFields.full(stagedRollback);
-    }
-    inputFields.setName("mutationInputFields");
+            this::invalidateReview,
+            this::serverInputsChanged,
+            this::updateButtons);
+    inputFields = inputs.form();
+    serverInputs = inputs.serverInputs();
     configureCommands();
     layoutReview();
     configureDryRun();
     bindRelatedCommands();
     configureButtons();
-    observeInputs();
     bindReviewActions();
     unsubscribeEngine = engines.onChange(() -> SwingUtilities.invokeLater(this::engineChanged));
     showEngine();
@@ -295,10 +253,6 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void configureFields() {
-    // The pickers find a field by its name and its place in the form, so both come first.
-    config.setName("mutationConfiguration");
-    server.setName("mutationServer");
-    artifact.setName("mutationArtifact");
     engineLine.setName("mutationEngine");
     summary.setName("mutationSummary");
     chooseEngine.setName("mutationChooseEngine");
@@ -398,38 +352,6 @@ public final class MutationPanel extends DialogScaffold {
     acknowledge.setName("mutationAcknowledgement");
   }
 
-  private void observeInputs() {
-    var changes =
-        new DocumentListener() {
-          public void insertUpdate(DocumentEvent e) {
-            changed(e);
-          }
-
-          public void removeUpdate(DocumentEvent e) {
-            changed(e);
-          }
-
-          public void changedUpdate(DocumentEvent e) {
-            changed(e);
-          }
-
-          private void changed(DocumentEvent e) {
-            if (!choosing)
-              for (var field : new JTextField[] {config, server, artifact})
-                if (field.getDocument() == e.getDocument()) edited.add(field);
-            invalidateReview();
-          }
-        };
-    for (var field : new JTextField[] {config, server, artifact})
-      field.getDocument().addDocumentListener(changes);
-    CommandPickers.onTargetVersionChanged(
-        artifact,
-        () -> {
-          if (!choosing) edited.add(artifact);
-          invalidateReview();
-        });
-  }
-
   private void bindReviewActions() {
     review.addActionListener(e -> prepare());
     edit.addActionListener(e -> {
@@ -479,7 +401,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   public void openSelection(CommandForm.Selection selection) {
-    if (selection.target() != null) CommandPickers.attachTarget(artifact, selection.target());
+    if (selection.target() != null) inputs.attachTarget(selection.target());
     open(selection.choices());
   }
 
@@ -487,9 +409,8 @@ public final class MutationPanel extends DialogScaffold {
   /// A notice is something to read before a server is trusted, so the review waits for it.
   void open(CommandDefaults defaults) {
     refreshDefaults(defaults);
-    if (defaults.serverChoices().notice() == null
-        && review.isEnabled()
-        && !artifact.getText().isBlank()) prepare();
+    if (defaults.serverChoices().notice() == null && review.isEnabled() && inputs.hasArtifact())
+      prepare();
   }
 
   /// The form's servers file and server inputs.
@@ -536,30 +457,7 @@ public final class MutationPanel extends DialogScaffold {
   /// never offers what the site had before.
   public void refreshDefaults(CommandDefaults defaults) {
     if (closed) return;
-    if (showingRun() || !canChooseDefaults()) {
-      waitingDefaults = defaults;
-      endChangedReview();
-      return;
-    }
-    waitingDefaults = null;
-    edited.clear();
-    choose(defaults, true, true);
-  }
-
-  /// Puts the site's choices in the form.
-  ///
-  /// @param servers whether the servers file and server take them
-  /// @param artifacts whether the plan or receipt takes them
-  private void choose(CommandDefaults defaults, boolean servers, boolean artifacts) {
-    this.defaults = defaults;
-    choosing = true;
-    try {
-      if (servers) serverInputs.show(defaults.serverChoices());
-      if (artifacts) updateArtifactChoices();
-    } finally {
-      choosing = false;
-    }
-    updateButtons();
+    if (inputs.offer(defaults, showingRun())) endChangedReview();
   }
 
   /// Whether the form is away and a submitted command, running or finished, is in its place.
@@ -567,31 +465,8 @@ public final class MutationPanel extends DialogScaffold {
     return lifetime.idle() && shown != null && followingRun && !inputFields.isVisible();
   }
 
-  /// Takes the choices that came while the form could not, once it can.
-  private void takeWaitingDefaults() {
-    var waited = waitingDefaults;
-    if (waited == null || showingRun() || !canChooseDefaults()) return;
-    waitingDefaults = null;
-    boolean servers = !edited.contains(config) && !edited.contains(server);
-    boolean artifacts = !edited.contains(artifact);
-    if (servers) {
-      edited.remove(config);
-      edited.remove(server);
-    }
-    if (artifacts) edited.remove(artifact);
-    choose(waited, servers, artifacts);
-  }
-
   private boolean canChooseDefaults() {
     return !closed && lifetime.idle() && !siteBusy();
-  }
-
-  private void updateArtifactChoices() {
-    if (defaults == null || !canChooseDefaults()) return;
-    boolean apply = mode == MutationReview.Mode.APPLY;
-    var options = apply ? defaults.plans() : defaults.receipts().forRollback(artifact.getText());
-    var picker = CommandPickers.identities(artifact, options, defaults);
-    if (!pickers.contains(picker)) pickers.add(picker);
   }
 
   /// Names the engine, or says there is none and offers the chooser.
@@ -625,14 +500,8 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void lockInputs(boolean locked) {
-    for (var f : new JTextField[] {config, server, artifact}) {
-      f.setEnabled(!locked);
-      if (f.getClientProperty("commandPicker") == null
-          && f.getClientProperty("commandFilePicker") == null) f.setEditable(!locked);
-    }
+    inputs.lock(locked);
     chooseEngine.setEnabled(!locked);
-    stagedRollback.setEnabled(!locked);
-    pickers.forEach(picker -> picker.setEnabled(!locked));
   }
 
   /// A change to the site's files refreshes the server choices, often with the same ones. That must
@@ -643,7 +512,6 @@ public final class MutationPanel extends DialogScaffold {
     else invalidateReview();
   }
 
-  // Said beside a review that is still on show, where Edit inputs is the way back to the inputs.
   // Said once a review has been ended by a fetch or a block list choice. No file changed, and
   // ReviewInputCheck.SITE_CHANGED would send the builder looking for an edit nobody made.
   static final String INPUTS_MOVED = Refusal.SITE_INPUTS_CHANGED.reason();
@@ -688,19 +556,10 @@ public final class MutationPanel extends DialogScaffold {
     else updateButtons();
   }
 
-  /// Picker reads can be behind the region already remembered by another form on this EDT. The
-  /// latest picker region still supplies the site's declared bounds when none is remembered.
-  private SiteState.Region currentRegion() {
-    var state = serverInputs.remembered();
-    if (state != null && state.region() != null) return state.region();
-    var choices = waitingDefaults == null ? defaults : waitingDefaults;
-    return choices == null ? null : choices.regions().current();
-  }
-
   private ReviewInputs currentReviewInputs() {
     return new ReviewInputs(
         engines.current().map(Engine::executable).orElse(null),
-        currentRegion(),
+        inputs.region(),
         mode == MutationReview.Mode.APPLY ? siteUses.get() : CommandFlow.Inputs.UNKNOWN);
   }
 
@@ -755,7 +614,7 @@ public final class MutationPanel extends DialogScaffold {
     inputFields.setVisible(true);
     summary.setVisible(false);
     // The form is back, so it offers what the site has now and not what it had before the run.
-    takeWaitingDefaults();
+    inputs.takeWaiting(showingRun());
     previewInputs();
     updateButtons();
   }
@@ -773,7 +632,7 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void updateButtons() {
-    takeWaitingDefaults();
+    inputs.takeWaiting(showingRun());
     Step step = currentStep();
     // Read job state once. A command can finish while the event thread updates the form.
     boolean busy = siteBusy();
@@ -813,13 +672,13 @@ public final class MutationPanel extends DialogScaffold {
 
   private String reviewReason(Engine engine, Activity activity) {
     if (lifetime.preparing()) return "Preparing the review…";
-    var storeProblem = rollbackStoreProblem();
+    var storeProblem = inputs.storeProblem();
     if (storeProblem != null) return storeProblem;
     if (engine == null) return WorkspaceEngine.NO_ENGINE;
     if (serverInputs.blocked()) return "Resolve the server setup shown above.";
     if (activity != Activity.IDLE)
       return "Check the earlier command before preparing another review.";
-    return inputProblem();
+    return inputs.problem();
   }
 
   private void updatePrimary(Step step, Activity activity, MutationAdmission admission) {
@@ -859,11 +718,11 @@ public final class MutationPanel extends DialogScaffold {
     edit.setVisible(confirming || (step == Step.HISTORY && !busy));
     edit.setEnabled(canEdit(step, busy, drying));
     if (inputFields.isVisible()) {
-      updateArtifactHint();
-      updateSelectedPlanNotice();
+      inputs.updateArtifactHint(buttonReason.isVisible() ? buttonReason.getText() : null);
+      inputs.updatePlanNotice(planNotice);
     }
     commandBlock.setVisible(
-        !inputFields.isVisible() || (!serverInputs.blocked() && inputProblem() == null));
+        !inputFields.isVisible() || (!serverInputs.blocked() && inputs.problem() == null));
     facts.setVisible(confirming);
     boolean hasFollowUp = hasFollowReads();
     followCommand.setVisible(hasFollowUp);
@@ -898,7 +757,7 @@ public final class MutationPanel extends DialogScaffold {
   private void updateNextStep(boolean busy, boolean active) {
     boolean inspect =
         inspectionNeeded || (needsRecovery(shown) && !inputFields.isVisible()) || (busy && !active);
-    boolean missingPlans = defaults != null && defaults.plans().ids().isEmpty();
+    boolean missingPlans = inputs.missingPlans();
     if (inspect) {
       nextAction = "server.recovery";
       next.setText("Inspect records");
@@ -912,8 +771,8 @@ public final class MutationPanel extends DialogScaffold {
     boolean missingInput =
         inputFields.isVisible()
             && !serverInputs.blocked()
-            && rollbackStoreProblem() == null
-            && (missingPlans || noReceipts());
+            && inputs.storeProblem() == null
+            && (missingPlans || inputs.missingReceipts());
     next.setVisible(canSuggestNextStep() && (inspect || missingInput));
   }
 
@@ -950,81 +809,9 @@ public final class MutationPanel extends DialogScaffold {
     return refusal == null ? null : refusal.reason();
   }
 
-  private String inputProblem() {
-    try {
-      if (!Path.of(config.getText()).isAbsolute())
-        return "Choose an absolute path to a servers file.";
-    } catch (InvalidPathException invalid) {
-      return "Choose a valid servers file.";
-    }
-    if (!ServerConfiguration.validName(server.getText())) return "Choose a server.";
-    return artifactProblem();
-  }
-
-  private String artifactProblem() {
-    boolean apply = mode == MutationReview.Mode.APPLY;
-    var text = artifact.getText();
-    if (text.isBlank()) {
-      return !apply
-          ? noReceipts() ? NO_RECEIPT : "Choose a saved receipt."
-          : noPlans() ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
-    }
-    if (text.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}")) return null;
-    return apply ? "Enter a full plan ID." : "Enter a full receipt ID.";
-  }
-
-  // An empty receipt list with only "Choose a saved receipt." gave no reason, and an Apply… button
-  // beside it no sense. Roll back undoes a finished Apply, once, so with none left Apply is next.
-  static final String NO_RECEIPT =
-      "Nothing is left to roll back. Only a completed Apply can be rolled back, and only once."
-          + " To change the world again, apply a plan.";
+  static final String NO_RECEIPT = MutationInputs.NO_RECEIPT;
 
   static final String APPLY_A_PLAN = "Apply a plan…";
-
-  private boolean noReceipts() {
-    return mode != MutationReview.Mode.APPLY
-        && defaults != null
-        && rollbackStoreProblem() == null
-        && defaults.receipts().rollbackIds().isEmpty();
-  }
-
-  private String rollbackStoreProblem() {
-    return mode == MutationReview.Mode.APPLY || defaults == null
-        ? null
-        : defaults.receipts().rollbackStoreProblem();
-  }
-
-  private boolean noPlans() {
-    return mode == MutationReview.Mode.APPLY
-        && defaults != null
-        && defaults.plans().ids().isEmpty();
-  }
-
-  private void updateArtifactHint() {
-    // With no plan or receipt to choose, the line beside the buttons says so, next to the button
-    // for the step before. Saying it under the empty field as well would be the same sentence
-    // twice.
-    var reason =
-        noPlans() || noReceipts() || rollbackStoreProblem() != null ? null : artifactProblem();
-    LocalCommandPanel.inputHint(
-        artifactHint, artifact, reason, reason != null && !artifact.getText().isBlank());
-    // The same holds when the field itself is what blocks the review. The field keeps its outline
-    // and its description, and the line beside the buttons, set before this, says the sentence.
-    if (buttonReason.isVisible() && buttonReason.getText().equals(reason))
-      artifactHint.setVisible(false);
-  }
-
-  private boolean updateSelectedPlanNotice() {
-    if (mode != MutationReview.Mode.APPLY) return false;
-    String text =
-        artifactProblem() == null
-            ? planNotice.apply(CommandPickers.currentTarget(site, artifact))
-            : "";
-    if (text.equals(selectedPlanNotice.getText())) return false;
-    say(selectedPlanNotice, text);
-    selectedPlanNotice.setVisible(!text.isEmpty());
-    return true;
-  }
 
   private static Optional<CommandTarget> reviewedPlan(MutationReview review) {
     return review
@@ -1049,21 +836,10 @@ public final class MutationPanel extends DialogScaffold {
       return;
     }
     followUp.setSelected(true);
-    var configuration = Path.of(config.getText());
-    var name = server.getText();
-    var target = CommandPickers.currentTarget(site, artifact);
-    final MutationReview.Mode selected =
-        mode == MutationReview.Mode.APPLY
-            ? mode
-            : stagedRollback.isSelected()
-                ? MutationReview.Mode.ROLLBACK_STAGED
-                : MutationReview.Mode.ROLLBACK;
-    var remembered = serverInputs.remembered();
-    var request = lifetime.begin(engine.executable(), currentRegion());
+    var inputsNow = inputs.request(engine);
+    var request = lifetime.begin(engine.executable(), inputs.region());
     updateButtons();
-    preparation.start(
-        new ReviewPreparation.Request(selected, engine, configuration, name, target, remembered),
-        outcome -> completePreparation(request, outcome));
+    preparation.start(inputsNow, outcome -> completePreparation(request, outcome));
   }
 
   /// Shows what a preparation found, when the review it was for is still the one being prepared.
@@ -1093,18 +869,18 @@ public final class MutationPanel extends DialogScaffold {
       Preparation request, ReviewPreparation.PreparedReview review) {
     var current = currentReviewInputs();
     var command = review.command();
-    var inputs = request.inputs(command, current);
-    var changed = inputs.changedTo(current);
+    var frozenInputs = request.inputs(command, current);
+    var changed = frozenInputs.changedTo(current);
     if (changed != null) {
       lifetime.finishPreparation(request);
       endReview(changed.reason());
       return null;
     }
-    var reads = FollowUpReads.planned(command, engines.current(), inputs.region());
-    var reviewed = lifetime.publish(request, command, inputs, reads.invocations());
+    var reads = FollowUpReads.planned(command, engines.current(), frozenInputs.region());
+    var reviewed = lifetime.publish(request, command, frozenInputs, reads.invocations());
     if (reviewed == null) return null;
     // The review includes the edits already made. Waiting choices may replace later inputs.
-    edited.clear();
+    inputs.reviewed();
     if (reviewed.check() != null) inputCheck.start(reviewed.check());
     lockInputs(true);
     inputFields.setVisible(false);
@@ -1387,24 +1163,13 @@ public final class MutationPanel extends DialogScaffold {
   }
 
   private void previewInputs() {
-    if (engines.current().isEmpty()
-        || config.getText().isBlank()
-        || server.getText().isBlank()
-        || artifact.getText().isBlank()) {
+    if (engines.current().isEmpty() || !inputs.filled()) {
       commandBlock.show("Choose the server and plan or receipt to see the command.", "");
       commandBlock.setDetails("");
       return;
     }
     try {
-      var args = new ArrayList<String>();
-      args.add("--json");
-      args.add(mode == MutationReview.Mode.APPLY ? "apply" : "rollback");
-      if (mode != MutationReview.Mode.APPLY && stagedRollback.isSelected()) args.add("--stage");
-      args.add(artifact.getText());
-      args.add("--servers");
-      args.add(Path.of(config.getText()).toString());
-      args.add("--server");
-      args.add(server.getText());
+      var args = inputs.previewArguments();
       var engine = engines.current().orElseThrow();
       var invocation =
           new org.assemblyengine.studio.cli.Invocation(engine.executable(), site, args, engine);
