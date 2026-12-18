@@ -61,7 +61,6 @@ class MutationConfirmationScreenshotTest {
           var panel =
               new MutationPanel(
                   temp,
-                  null,
                   new MutationRuns(),
                   mode,
                   WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),

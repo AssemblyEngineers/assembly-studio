@@ -568,7 +568,7 @@ class MutationAuthorizationTest {
   }
 
   private void open(MutationReview.Mode mode, MutationPanel.Capture capture) {
-    panel = new MutationPanel(site, null, runs, mode, engines, capture);
+    panel = new MutationPanel(site, runs, mode, engines, capture);
     panel.serverInputs().rememberIn(memory);
     panel.refreshDefaults(
         new CommandFixture(site)

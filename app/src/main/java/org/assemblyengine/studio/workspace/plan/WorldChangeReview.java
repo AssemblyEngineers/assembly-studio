@@ -83,9 +83,7 @@ public final class WorldChangeReview implements AutoCloseable {
         form,
         target,
         selection -> {
-          var panel =
-              new MutationPanel(
-                  root, preferences, mutations, mode, engines, MutationReview::capture);
+          var panel = new MutationPanel(root, mutations, mode, engines, MutationReview::capture);
           connect.accept(panel);
           panel.openSelection(selection);
           var dialog =

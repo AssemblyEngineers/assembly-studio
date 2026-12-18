@@ -91,7 +91,6 @@ class ServerInputsTest {
       var form =
           new MutationPanel(
               site,
-              preferences,
               new MutationRuns(),
               mode,
               engine,

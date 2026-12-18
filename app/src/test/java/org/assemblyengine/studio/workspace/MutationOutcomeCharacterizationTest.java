@@ -143,7 +143,6 @@ class MutationOutcomeCharacterizationTest {
         panel.set(
             new MutationPanel(
                 fixture.site,
-                null,
                 runs,
                 MutationReview.Mode.APPLY,
                 fixture.engines,
@@ -445,7 +444,6 @@ class MutationOutcomeCharacterizationTest {
       panel.set(
           new MutationPanel(
               site,
-              null,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -536,7 +534,6 @@ class MutationOutcomeCharacterizationTest {
         panel.set(
             new MutationPanel(
                 fixture.site,
-                null,
                 runs,
                 MutationReview.Mode.APPLY,
                 fixture.engines,

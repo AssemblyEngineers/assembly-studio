@@ -121,7 +121,6 @@ class MutationPanelTest {
       var panel =
           new MutationPanel(
               Path.of("/site"),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.none(),
@@ -187,7 +186,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               Path.of("/site"),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               engines,
@@ -232,7 +230,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               Path.of("/site"),
-              null,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
@@ -292,7 +289,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -330,7 +326,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -391,7 +386,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   fixture.site(),
-                  null,
                   new MutationRuns(),
                   MutationReview.Mode.APPLY,
                   WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -461,7 +455,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -522,7 +515,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -617,7 +609,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -673,7 +664,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               site,
-              null,
               runs,
               MutationReview.Mode.APPLY,
               engines,
@@ -908,7 +898,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               fixture.site(),
-              null,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
@@ -967,7 +956,6 @@ class MutationPanelTest {
       panel[0] =
           new MutationPanel(
               site,
-              null,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -1007,7 +995,6 @@ class MutationPanelTest {
         panel[0] =
             new MutationPanel(
                 site,
-                null,
                 runs,
                 MutationReview.Mode.APPLY,
                 WorkspaceEngine.fixed(new Engine(exe)),
@@ -1092,7 +1079,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   site,
-                  null,
                   new MutationRuns(),
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
@@ -1153,7 +1139,6 @@ class MutationPanelTest {
       var p =
           new MutationPanel(
               site,
-              null,
               new MutationRuns(),
               MutationReview.Mode.ROLLBACK,
               WorkspaceEngine.fixed(new Engine(engine)),
@@ -1216,7 +1201,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   site,
-                  null,
                   runs,
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
@@ -1391,7 +1375,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   site,
-                  null,
                   new MutationRuns(),
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
@@ -1458,7 +1441,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   site,
-                  null,
                   new MutationRuns(),
                   MutationReview.Mode.ROLLBACK,
                   WorkspaceEngine.fixed(new Engine(engine)),
@@ -1909,7 +1891,6 @@ class MutationPanelTest {
           panel[0] =
               new MutationPanel(
                   site,
-                  null,
                   new MutationRuns(),
                   mode,
                   WorkspaceEngine.fixed(new Engine(engine)),
@@ -2043,7 +2024,6 @@ class MutationPanelTest {
         var panel =
             new MutationPanel(
                 Path.of("/site"),
-                null,
                 new MutationRuns(),
                 MutationReview.Mode.APPLY,
                 WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
@@ -2083,7 +2063,6 @@ class MutationPanelTest {
         var panel =
             new MutationPanel(
                 Path.of("/site"),
-                null,
                 new MutationRuns(),
                 mode,
                 WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),

@@ -111,7 +111,6 @@ class FrozenReviewSiteChangeTest {
       panel.set(
           new MutationPanel(
               site,
-              preferences,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),

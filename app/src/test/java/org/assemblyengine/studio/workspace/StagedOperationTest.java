@@ -1236,8 +1236,7 @@ class StagedOperationTest {
   }
 
   private MutationPanel mutationPanel(MutationReview.Mode mode, MutationRuns runs) {
-    return new MutationPanel(
-        fixture.site, null, runs, mode, fixture.engines, MutationReview::capture);
+    return new MutationPanel(fixture.site, runs, mode, fixture.engines, MutationReview::capture);
   }
 
   private static void changeScope(MutationPanel panel, boolean all) throws Exception {

@@ -267,7 +267,6 @@ class StartFromServerSelectionTest {
           var apply =
               new MutationPanel(
                   site,
-                  harness.preferences,
                   new MutationRuns(),
                   MutationReview.Mode.APPLY,
                   WorkspaceEngine.fixed(harness.journey.engine),

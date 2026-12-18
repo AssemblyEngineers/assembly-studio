@@ -492,7 +492,6 @@ public class RecoveryPanelTest {
           var review =
               new MutationPanel(
                   fixture.site,
-                  preferences,
                   runs,
                   MutationReview.Mode.APPLY,
                   fixture.engines,

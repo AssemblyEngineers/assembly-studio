@@ -77,7 +77,7 @@ class WorldChangeReviewTest {
       SwingUtilities.invokeAndWait(() -> {
         var panel =
             new MutationPanel(
-                site, null, runs, MutationReview.Mode.APPLY, engines, MutationReview::capture);
+                site, runs, MutationReview.Mode.APPLY, engines, MutationReview::capture);
         var reads =
             CommandTestHooks.formReads(
                 forms -> () -> CommandFixture.recorded(site, Map.of()), (failure, retry) -> {});

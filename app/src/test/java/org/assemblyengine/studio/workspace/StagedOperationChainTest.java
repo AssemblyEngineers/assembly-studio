@@ -291,7 +291,6 @@ class StagedOperationChainTest {
           var review =
               new MutationPanel(
                   fixture.site,
-                  preferences,
                   runs,
                   apply ? MutationReview.Mode.APPLY : MutationReview.Mode.ROLLBACK,
                   fixture.engines,

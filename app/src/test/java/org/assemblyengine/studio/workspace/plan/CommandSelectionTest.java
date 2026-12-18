@@ -405,7 +405,7 @@ class CommandSelectionTest {
       MutationRuns runs,
       CommandForm.Selection selection,
       MutationPanel.Capture capture) {
-    var review = new MutationPanel(site, null, runs, mode, engines, capture);
+    var review = new MutationPanel(site, runs, mode, engines, capture);
     review.openSelection(selection);
     return review;
   }

@@ -699,7 +699,6 @@ class SiteServersTest {
         panel.set(
             new MutationPanel(
                 site,
-                preferences,
                 new MutationRuns(),
                 MutationReview.Mode.APPLY,
                 WorkspaceEngine.fixed(new Engine(exe)),
@@ -824,7 +823,6 @@ class SiteServersTest {
       panel.set(
           new MutationPanel(
               site,
-              preferences,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -891,7 +889,6 @@ class SiteServersTest {
       panel.set(
           new MutationPanel(
               site,
-              preferences,
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -949,7 +946,6 @@ class SiteServersTest {
       var panel =
           new MutationPanel(
               site,
-              preferences,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -1131,7 +1127,6 @@ class SiteServersTest {
       panel.set(
           new MutationPanel(
               site,
-              preferences,
               runs,
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
@@ -1461,7 +1456,6 @@ class SiteServersTest {
             prefix,
             new MutationPanel(
                 site,
-                preferences,
                 new MutationRuns(),
                 prefix.equals("mutation")
                     ? MutationReview.Mode.APPLY

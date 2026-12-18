@@ -109,7 +109,6 @@ class MutationDefaultsTest {
   private MutationPanel panel(MutationPanel.Capture capture) {
     return new MutationPanel(
         temp,
-        null,
         new MutationRuns(),
         MutationReview.Mode.APPLY,
         WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
@@ -147,7 +146,6 @@ class MutationDefaultsTest {
       var rollback =
           new MutationPanel(
               temp,
-              null,
               new MutationRuns(),
               MutationReview.Mode.ROLLBACK,
               WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),

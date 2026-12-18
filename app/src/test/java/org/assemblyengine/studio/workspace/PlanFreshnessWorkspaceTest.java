@@ -500,7 +500,6 @@ class PlanFreshnessWorkspaceTest {
       var panel =
           new MutationPanel(
               fixture.site(),
-              fixture.preferences(),
               new MutationRuns(),
               MutationReview.Mode.APPLY,
               view.engines(),

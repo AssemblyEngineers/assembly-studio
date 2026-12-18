@@ -647,7 +647,6 @@ class PlanSnapshotLineTest {
         panel[0] =
             new MutationPanel(
                 site,
-                preferences,
                 new MutationRuns(),
                 MutationReview.Mode.APPLY,
                 WorkspaceEngine.fixed(new Engine(exe)),

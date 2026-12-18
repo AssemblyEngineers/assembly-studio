@@ -56,7 +56,6 @@ import org.assemblyengine.studio.cli.MutationRuns.ReadChoice;
 import org.assemblyengine.studio.cli.StagePresentation;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.settings.SiteState;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -282,17 +281,15 @@ public final class MutationPanel extends DialogScaffold {
 
   public MutationPanel(
       Path site,
-      StudioPreferences prefs,
       MutationRuns runs,
       MutationReview.Mode initialMode,
       WorkspaceEngine engines,
       Capture capture) {
-    this(site, prefs, runs, initialMode, engines, capture, JButton::requestFocusInWindow);
+    this(site, runs, initialMode, engines, capture, JButton::requestFocusInWindow);
   }
 
   MutationPanel(
       Path site,
-      StudioPreferences prefs,
       MutationRuns runs,
       MutationReview.Mode initialMode,
       WorkspaceEngine engines,

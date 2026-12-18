@@ -264,7 +264,7 @@ class CompactCommandConfirmationTest {
     for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
       var mutation =
           new MutationPanel(
-              defaults.site(), null, new MutationRuns(), mode, engines(), MutationReview::capture);
+              defaults.site(), new MutationRuns(), mode, engines(), MutationReview::capture);
       mutation.refreshDefaults(defaults);
       assertFalse(((JComboBox<?>) named(mutation, "mutationArtifactPicker")).isEditable());
       assertEquals(
