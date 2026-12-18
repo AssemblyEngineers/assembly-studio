@@ -155,6 +155,7 @@ public final class MemberForm extends StudioPanel {
   private RenderedControls controls = new RenderedControls(this);
 
   private final FieldRefusals refusals;
+  private final ShapeAddresses addresses;
   private final EditSubmissions submissions;
 
   private ShapeId lastSelection;
@@ -192,7 +193,7 @@ public final class MemberForm extends StudioPanel {
     Member.Field missingShapeField(MemberValue value) {
       var field = field();
       return field != null
-              && spatialType(field.type())
+              && ShapeAddresses.spatial(field.type())
               && value instanceof MemberValue.RecordsValue
               && hasRow(value)
               && !FormValues.recordAt(value, row()).containsKey(field.name())
@@ -329,6 +330,7 @@ public final class MemberForm extends StudioPanel {
     if (localShapes)
       this.shapes.rebuild(
           members, (m, s) -> s ? p(m).singularLabel() : p(m).label(), m -> p(m)::level);
+    addresses = new ShapeAddresses(this.shapes, values);
     setName("memberForm");
     setOpaque(false);
     body.setOpaque(false);
@@ -493,7 +495,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean canRevealPickerShape(ShapeId id) {
-    var shape = geometryAt(id);
+    var shape = addresses.geometryAt(id);
     return shape != null && shape.id().equals(id);
   }
 
@@ -1279,13 +1281,13 @@ public final class MemberForm extends StudioPanel {
     controls.putAddress(address, target);
     target.putClientProperty("address", address);
     String hint = besideDescription(fp);
-    track(target, m, index, shapeOf(m, index), hint);
+    track(target, m, index, addresses.shapeOf(m, index), hint);
     var inheritance = FormValues.inherited(fp, value);
     if (inheritance.isPresent() && !(control instanceof NumberField))
       showPlaceholder(control, fp, field.type(), fp.inheritedValue().orElseThrow(), true);
     title.setLabelFor(control);
     title.putClientProperty("address", address);
-    track(title, m, index, shapeOf(m, index), hint);
+    track(title, m, index, addresses.shapeOf(m, index), hint);
     var parts = new ArrayList<Component>(List.of(title, control));
     if (!(control instanceof NumberField))
       fp.unit().ifPresent(u -> parts.add(Ui.small(Html.literal(u), "text-secondary")));
@@ -1299,7 +1301,7 @@ public final class MemberForm extends StudioPanel {
           Ui.row(
               StudioTheme.px("space-4"), parts.subList(2, parts.size()).toArray(Component[]::new)));
     line.label().putClientProperty("address", address);
-    track(line.label(), m, index, shapeOf(m, index), hint);
+    track(line.label(), m, index, addresses.shapeOf(m, index), hint);
     // A record's fields sit in the record's own column, like its box, so labels share one edge.
     var row = inactive == null ? line : Ui.column(0, line, note(inactive));
     row.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1322,7 +1324,7 @@ public final class MemberForm extends StudioPanel {
         reference,
         field.member(),
         row,
-        shapeOf(field.member(), row),
+        addresses.shapeOf(field.member(), row),
         besideDescription(field.presentation()));
     inputs.references.trackTarget(reference, reference);
   }
@@ -1354,7 +1356,7 @@ public final class MemberForm extends StudioPanel {
     var next = edit.value();
     var records = (MemberValue.RecordsValue) value(m);
     boolean structural =
-        shapeOf(m, address.row()) != null
+        addresses.shapeOf(m, address.row()) != null
             || m.fields().stream().anyMatch(f -> p(m).field(f.name()).appliesWhen().isPresent())
             || p(m).field(address.field()).inherits().isPresent()
             || next instanceof MemberValue.BoxValue
@@ -1384,7 +1386,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private JButton listAdd(Member m) {
-    boolean draw = draws(m) && drawing != null;
+    boolean draw = ShapeAddresses.draws(m) && drawing != null;
     String label = values.listAddLabel(m);
     var button = Buttons.link(Html.literal(label), Buttons.Height.COMPACT);
     button.getAccessibleContext().setAccessibleName(label);
@@ -1396,14 +1398,6 @@ public final class MemberForm extends StudioPanel {
     controls.putFocusIfAbsent(m.name(), button);
     track(button, m, -1, null, besideDescription(p(m)));
     return button;
-  }
-
-  private static boolean draws(Member m) {
-    return spatialType(m.type()) || m.fields().stream().anyMatch(f -> spatialType(f.type()));
-  }
-
-  private static boolean spatialType(MemberType type) {
-    return type == MemberType.BOX || type == MemberType.POSITIONS;
   }
 
   private JButton remove(Member m, int index) {
@@ -1424,19 +1418,11 @@ public final class MemberForm extends StudioPanel {
     }
     button.setFocusable(true);
     button.setName("remove-" + m.name() + "-" + index);
-    var shape = shapeOf(m, index);
+    var shape = addresses.shapeOf(m, index);
     onRowAction(button, shape == null ? new ShapeId(m.name(), index, null) : shape, id);
     track(button, m, index, shape, besideDescription(p(m)));
     bind(button, "DELETE", id, () -> button.doClick(0));
     return button;
-  }
-
-  private ShapeId shapeOf(Member m, int row) {
-    return shapes.shapes().stream()
-        .map(ElementShapes.Shape::id)
-        .filter(id -> id.member().equals(m.name()) && id.row() == row)
-        .findFirst()
-        .orElse(null);
   }
 
   private JComponent shapeRow(Member m, ShapeId id, String fallbackName, MemberValue geometry) {
@@ -1444,7 +1430,9 @@ public final class MemberForm extends StudioPanel {
     String name = shape.map(ElementShapes.Shape::name).orElse(fallbackName);
     int role = shape.map(ElementShapes.Shape::role).orElse(1);
     boolean footprint =
-        geometry instanceof MemberValue.BoxValue ? boxFootprint(m, id) : horizontalPath(m);
+        geometry instanceof MemberValue.BoxValue
+            ? addresses.boxFootprint(m, id)
+            : addresses.horizontalPath(m);
 
     var summary = ShapeNumbers.parts(geometry, footprint);
     var record = values.record(m, id.row());
@@ -1724,22 +1712,6 @@ public final class MemberForm extends StudioPanel {
     mountSelection.accept(null);
   }
 
-  private boolean boxFootprint(Member m, ShapeId id) {
-    return (id.field() == null ? p(m) : p(m).field(id.field())).footprint();
-  }
-
-  private boolean horizontalPath(Member member) {
-    return !values.siteSettings() && member.type() == MemberType.POSITIONS && p(member).footprint();
-  }
-
-  private boolean pathPoint(Member member, ShapeId address) {
-    return address != null
-        && address.row() >= 0
-        && address.field() == null
-        && address.member().equals(member.name())
-        && horizontalPath(member);
-  }
-
   private static void gate(JButton button, String reason, String label) {
     Buttons.block(button, reason);
     if (reason == null) button.setToolTipText(label);
@@ -1879,52 +1851,12 @@ public final class MemberForm extends StudioPanel {
       target(null);
       return;
     }
-    var geometry = geometryAt(current);
+    var geometry = addresses.geometryAt(current);
     var row = geometry == null ? controls.address(current) : controls.shapeRow(geometry.id());
     if (row != null) {
       showShapeTab.run();
       revealAfterLayout(row, false);
     }
-  }
-
-  private ElementShapes.Shape geometryAt(ShapeId address) {
-    var m = values.member(address);
-    return m == null ? null : geometryAt(m, address, values.levelAt(m, address) != null);
-  }
-
-  private ElementShapes.Shape geometryAt(Member m, ShapeId address, boolean recordLevel) {
-    if (!values.applies(m)) return null;
-    for (var shape : shapes.shapes()) {
-      var id = shape.id();
-      if (!matchesShapeAddress(shape, address, recordLevel)) continue;
-      if (id.field() != null) {
-        var field =
-            m.fields().stream().filter(f -> f.name().equals(id.field())).findFirst().orElse(null);
-        if (field == null || values.unusedWhen(m, field, values.record(m, id.row())) != null)
-          continue;
-      }
-      var geometry = values.valueAt(m, id);
-      if (geometry instanceof MemberValue.BoxValue
-          || geometry instanceof MemberValue.PositionsValue) return shape;
-    }
-    return null;
-  }
-
-  private static boolean matchesShapeAddress(
-      ElementShapes.Shape shape, ShapeId address, boolean recordLevel) {
-    var id = shape.id();
-    // A grip on one vertex addresses that point; its strip is the point list's.
-    boolean vertex =
-        shape.kind() == ElementShapes.ShapeKind.POINTS
-            && id.row() < 0
-            && address.row() >= 0
-            && address.field() == null
-            && id.member().equals(address.member());
-    return id.equals(address)
-        || vertex
-        || (id.row() == address.row()
-            && id.member().equals(address.member())
-            && (address.field() == null || recordLevel));
   }
 
   private boolean selectAddress(ShapeId id) {
@@ -1942,7 +1874,7 @@ public final class MemberForm extends StudioPanel {
     target(selection);
     var member = selection.member();
     boolean level = values.levelAt(member, previewAddress) != null;
-    select(previewAddress, level || geometryAt(member, previewAddress, false) != null);
+    select(previewAddress, level || addresses.geometryAt(member, previewAddress, false) != null);
   }
 
   private ActionTarget targetAt(ShapeId address) {
@@ -1978,7 +1910,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void highlight() {
-    var geometry = geometryAt(shapes.current().orElse(null));
+    var geometry = addresses.geometryAt(shapes.current().orElse(null));
     var selected = geometry == null ? null : geometry.id();
     var hover = shapes.hovered().orElse(null);
     controls.forEachShapeRow((id, row) -> {
@@ -2077,7 +2009,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private boolean shortenedPath(Member member, MemberValue next) {
-    return horizontalPath(member)
+    return addresses.horizontalPath(member)
         && next instanceof MemberValue.PositionsValue positions
         && positions.points().size() < values.rowCount(member);
   }
@@ -2112,14 +2044,17 @@ public final class MemberForm extends StudioPanel {
       Member m, boolean removedPoints, FocusedControl focused) {
     if (focused == null) return null;
     var target = focused.target();
-    if (removedPoints && target.pointInPath() && pathPoint(m, target.address()))
+    if (removedPoints && target.pointInPath() && addresses.pathPoint(m, target.address()))
       return controls.address(target.row());
     return controls.focusDestination(target);
   }
 
   private void resetPointSelection(Member member) {
     var path = new ShapeId(member.name(), -1, null);
-    shapes.current().filter(id -> pathPoint(member, id)).ifPresent(id -> shapes.select(path, this));
+    shapes
+        .current()
+        .filter(id -> addresses.pathPoint(member, id))
+        .ifPresent(id -> shapes.select(path, this));
   }
 
   private void expireShortenedListTarget(Member member, MemberValue next) {
@@ -2249,7 +2184,7 @@ public final class MemberForm extends StudioPanel {
       return new SettingChoice.OverrideInherited(
           m, p(m).inherits().orElseThrow(), p(m).inheritedValue().orElseThrow());
     if (values.visible(m)) return new SettingChoice.RevealExisting(m);
-    if (drawing != null && draws(m) && p(m).defaultValue().isEmpty())
+    if (drawing != null && ShapeAddresses.draws(m) && p(m).defaultValue().isEmpty())
       return new SettingChoice.StartDrawing(m);
     return draftChoice(m);
   }
@@ -2518,7 +2453,9 @@ public final class MemberForm extends StudioPanel {
                 ? () -> change(member, p(member).initial(member.type(), member.words()), true)
                 : () -> editList(member, current, target.row(), true))
         .when(() ->
-            (first || isRowList(current)) && canSet(member) && (drawing == null || !draws(member)));
+            (first || isRowList(current))
+                && canSet(member)
+                && (drawing == null || !ShapeAddresses.draws(member)));
   }
 
   private static boolean isRowList(MemberValue value) {
@@ -2561,7 +2498,7 @@ public final class MemberForm extends StudioPanel {
         .when(() ->
             drawing != null
                 && canSet(member)
-                && draws(member)
+                && ShapeAddresses.draws(member)
                 && drawing.addReason(member.name()) == null);
   }
 
@@ -2595,14 +2532,15 @@ public final class MemberForm extends StudioPanel {
       var member = target.member();
       var address = target.address();
       boolean recordLevel = address.field() != null && values.levelAt(member, address) != null;
-      var shape = geometryAt(member, address, recordLevel);
+      var shape = addresses.geometryAt(member, address, recordLevel);
       return shape != null && allowed.test(member, shape) ? () -> draw.accept(shape.id()) : null;
     });
   }
 
   private boolean canChangeHeight(Member member, ElementShapes.Shape geometry) {
-    return !(geometry.kind() == ElementShapes.ShapeKind.BOX && boxFootprint(member, geometry.id()))
-        && !horizontalPath(member)
+    return !(geometry.kind() == ElementShapes.ShapeKind.BOX
+            && addresses.boxFootprint(member, geometry.id()))
+        && !addresses.horizontalPath(member)
         && drawing.changeHeightReason(geometry.id()) == null;
   }
 
@@ -2612,7 +2550,7 @@ public final class MemberForm extends StudioPanel {
     var member = target.member();
     var level = values.levelAt(member, target.address());
     if (level == null && selection != null) {
-      var geometry = geometryAt(member, target.address(), false);
+      var geometry = addresses.geometryAt(member, target.address(), false);
       if (geometry != null) level = values.rowLevel(member, geometry.id());
     }
     if (level == null) return null;
