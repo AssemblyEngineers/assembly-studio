@@ -299,11 +299,13 @@ class ConnectionLifetimeTest {
     time.advance(Duration.ofSeconds(150));
 
     assertInstanceOf(LiveLanguageServer.RequestTimeout.class, failure(asked));
-    // The elements query the handshake began is unanswered too, and times out with it.
+    // The elements queries the handshake began are unanswered too, and time out with it. There can
+    // be two of them, and the cancellations of requests that time out together come in no set
+    // order, so read them until the question's comes. The wait for each fails if it never does.
     var cancelled = new ArrayList<Object>();
-    for (int i = 0; i < 2 && !cancelled.contains(question.get("id")); i++)
+    while (!cancelled.contains(question.get("id")))
       cancelled.add(Json.object(serve.next("$/cancelRequest").get("params")).get("id"));
-    assertTrue(cancelled.contains(question.get("id")), "cancelled: " + cancelled);
+    assertTrue(cancelled.size() <= 3, "cancelled: " + cancelled);
     serve.reply(question, "too late");
     var next = server.request("ae/test", Map.of());
     serve.reply(serve.next("ae/test"), "next");
