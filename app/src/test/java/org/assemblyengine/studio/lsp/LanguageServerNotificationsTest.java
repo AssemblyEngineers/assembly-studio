@@ -153,6 +153,31 @@ class LanguageServerNotificationsTest {
   }
 
   @Test
+  void aFailingListenerStopsNeitherTheNextOneNorTheConnection() throws Exception {
+    var heard = new LinkedBlockingQueue<Map<String, Object>>();
+    try (var server = new LiveLanguageServer(command(), directory)) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> server.subscribe("ae/status", value -> fail("Not a public subscription")));
+      server.subscribe(
+          "ae/job/progress",
+          value -> {
+            throw new IllegalStateException("listener fault");
+          });
+      server.subscribe("ae/job/progress", heard::add);
+      EngineWaits.awaitReady(server);
+      long generation = server.connectionGeneration();
+      assertEquals("sent", server.request("test/events", Map.of()).get(5, TimeUnit.SECONDS));
+      var progress = heard.poll(5, TimeUnit.SECONDS);
+      assertNotNull(progress);
+      assertThrows(
+          UnsupportedOperationException.class, () -> progress.put("added", "by a listener"));
+      assertEquals("received", server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS));
+      assertEquals(generation, server.connectionGeneration());
+    }
+  }
+
+  @Test
   void delayedRequestsCannotCrossATransportRestart() throws Exception {
     try (var server = new LiveLanguageServer(command(), directory)) {
       EngineWaits.awaitReady(server);
