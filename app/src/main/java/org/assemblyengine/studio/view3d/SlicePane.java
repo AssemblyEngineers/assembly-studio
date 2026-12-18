@@ -312,7 +312,7 @@ final class SlicePane extends StudioPanel {
     emptyCards.setOpaque(false);
     emptyCards.add(PaneContent.fill(empty), "no-cells");
     emptyCards.add(
-        PaneContent.fill(View3dPane.slowEngineLink(() -> engineDetails.run())), "slow-engine");
+        PaneContent.fill(SceneCards.slowEngineLink(() -> engineDetails.run())), "slow-engine");
     cards.add(emptyCards, EMPTY);
     add(cards, BorderLayout.CENTER);
   }

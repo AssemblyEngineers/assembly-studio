@@ -75,7 +75,6 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EditSaveProgress;
-import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
@@ -108,10 +107,10 @@ import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 /// takes a pointer event, [ModeBar] the header row, [ReadoutNotes] and [ReadoutRow] what the
 /// readout says and how it fits, [PreviewNotices] and [OpeningPreview] the footer notices and the
 /// opening, [AccessibleGrips] the grips that assistive technology sees, [ProfileFeeds] the
-/// profile's sources, and [CanvasHints], [LegendShelf] and [ElementPickBanner] what floats over the
-/// canvas. The pane keeps the mode, the render thread's lifetime, and the order in which one change
-/// reaches each part, which is why the overlay painting and the empty and opening cards stay here:
-/// each reads several parts at once and owns no state of its own.
+/// profile's sources, [CanvasHints], [LegendShelf] and [ElementPickBanner] what floats over the
+/// canvas, and [SceneCards] what stands in for the scene. The pane keeps the mode, the render
+/// thread's lifetime, which card shows, and the order in which one change reaches each part, which
+/// is why the overlay painting stays here: it reads several parts at once and owns no state.
 public final class View3dPane extends StudioPanel implements CameraMouse.Target {
   // Terrain within this many blocks of the camera's target is drawn translucent when see-through
   // is on, which is wide enough to show a tunnel the camera is inside and narrow enough that the
@@ -127,16 +126,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final Consumer<String> status;
   private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame, this::fail);
   private final DisplayedFrame displayed = new DisplayedFrame();
-  private final JLabel emptyTitle = Ui.title("No scene yet");
-  private final JLabel emptyText = Ui.small("", "text-secondary");
-  private final JButton emptyAction = Buttons.secondary("", Buttons.Height.COMPACT);
-  private final EmptyState emptyState = new EmptyState("axes", emptyTitle, emptyText, emptyAction);
-  // Says in the middle of the view, as an empty state does, that none of the site is in the frame.
-  // The message sits where the scene would be so it stays visible when the view is blank.
-  private final JButton offSiteAction =
-      Buttons.secondary(Actions.get("view.zoom-reset").name(), Buttons.Height.COMPACT);
-  private final EmptyState offSiteState =
-      new EmptyState("axes", Ui.title(SITE_OUT_OF_VIEW), null, offSiteAction);
+  private final SceneCards cards =
+      new SceneCards(
+          this::dispatchPreviewAction,
+          () -> runPreviewProgress(PreviewLoading.CANCEL),
+          this::zoomFit,
+          this::openEngineDetails);
   private final PreviewNotices previewNotices;
   private final NewElementsNotice newElementsNotice =
       new NewElementsNotice(
@@ -154,7 +149,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private Runnable disconnectAvailability = () -> {};
-  private Runnable emptyCallback = () -> {};
   private final JLabel planState = Ui.small("", "text-secondary");
 
   public enum SliceNotice {
@@ -169,10 +163,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel sourceRow = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
   private final PaneContent planStateBar =
       StudioTheme.bg(PaneContent.bar(sourceRow), "surface-header");
-  private final JLabel openingText = Ui.small("", "text-secondary");
-  private final JButton openingStop = Buttons.secondary("Cancel", Buttons.Height.COMPACT);
-  private final PaneContent opening =
-      PaneContent.fill(new EmptyState("axes", null, openingText, openingStop));
   private final JLabel outlineSetupNotice = Ui.small(null, "text-secondary");
   private final OlderPreviewNotice checkedBar =
       new OlderPreviewNotice(this::previewContentWidth, this::showCheckedFinding);
@@ -694,7 +684,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private Sight sceneSight(SliceSource.Extent box) {
-    boolean awaitingDrawing = emptyState.isVisible() || openingShown();
+    boolean awaitingDrawing = cards.emptyShowing() || openingShown();
     if (failure != null || awaitingDrawing && !framing.moved()) return Sight.UNKNOWN;
     var sight = sceneProjection().sight(box, StudioTheme.px("icon-sm"));
     // The builder's pose can tell what is outside the view before it can show what is inside.
@@ -920,7 +910,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         mode == ViewMode.SCENE
             && comparison == null
             && failure == null
-            && !opening.getParent().isVisible()
+            && !cards.showing()
             && !hints.gripVisible()
             && (toolPrompt == null || !toolPrompt.isVisible())
             && !elementPicker.isActive()
@@ -1048,8 +1038,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private StudioPanel buildSceneCard() {
-    emptyAction.setVisible(false);
-    emptyAction.addActionListener(event -> emptyCallback.run());
     // The empty state sits on a card of its own: a card layout shows and hides its cards, and the
     // empty state's visibility belongs to the scene.
     var sceneCard =
@@ -1093,21 +1081,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     sceneHeader.add(sceneTools, BorderLayout.NORTH);
     sceneHeader.add(checkedBar, BorderLayout.SOUTH);
     sceneCard.add(sceneHeader, BorderLayout.NORTH);
-    var sceneStates = new StudioPanel(new CardLayout());
-    sceneStates.setOpaque(false);
-    openingText.setName("previewOpeningText");
-    openingStop.setVisible(false);
-    openingStop.setName("previewOpeningStop");
-    openingStop.getAccessibleContext().setAccessibleName("Cancel preview loading");
-    openingStop.putClientProperty("studio.actionId", PreviewLoading.CANCEL);
-    openingStop.addActionListener(event ->
-        dispatchPreviewAction(
-            PreviewLoading.CANCEL, () -> runPreviewProgress(PreviewLoading.CANCEL)));
-    sceneStates.add(PaneContent.fill(emptyState), "empty");
-    sceneStates.add(PaneContent.fill(slowEngineLink(this::openEngineDetails)), "slow-engine");
-    sceneStates.add(opening, "opening");
-    sceneStates.add(PaneContent.fill(offSiteState), "off-site");
-    sceneCard.add(sceneStates, BorderLayout.CENTER);
+    sceneCard.add(cards.component(), BorderLayout.CENTER);
     return sceneCard;
   }
 
@@ -1217,11 +1191,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void mountFooterNotices() {
     previewNotices.bindActions(
         this::showSelectionInView, this::retryEdit, this::mode, this::toggleBuriedCells);
-    offSiteState.setName("previewSiteOutOfView");
-    offSiteAction.setName("previewFitToSite");
-    offSiteAction.putClientProperty("studio.actionId", "view.zoom-reset");
-    offSiteAction.addActionListener(
-        event -> dispatchPreviewAction("view.zoom-reset", this::zoomFit));
     footer.add(previewNotices.slot(), BorderLayout.CENTER);
   }
 
@@ -1455,7 +1424,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Whether the empty state is showing in place of a frame, for tests.
   boolean showsEmptyState() {
-    return emptyState.isVisible();
+    return cards.emptyShowing();
   }
 
   /// The failure that stopped the render thread from starting, or null, for tests.
@@ -1638,13 +1607,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Says in the empty state why there is nothing to draw and what to do about it. A graphics
   /// failure keeps its own text.
   public void showEmpty(String title, String reason) {
-    if (failure != null) return;
-    emptyTitle.setText(title);
-    showEmptyReason(reason);
-    emptyState.setIcon("axes", "text-secondary");
+    if (!cards.emptyText(title, reason)) return;
     refreshEmptyState();
-    emptyAction.setVisible(false);
-    emptyAction.putClientProperty("studio.actionId", null);
+    cards.clearEmptyAction();
   }
 
   /// Shows the command that supplies the missing scene input.
@@ -1654,19 +1619,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void showEmpty(
       String title, String reason, String action, String actionId, Runnable callback) {
-    if (failure != null) return;
+    if (cards.failed()) return;
     showEmpty(title, reason);
-    emptyCallback = callback;
-    emptyAction.setText(action);
-    emptyAction.getAccessibleContext().setAccessibleName(action);
-    emptyAction.putClientProperty("studio.actionId", actionId);
-    emptyAction.setVisible(true);
+    cards.emptyAction(action, actionId, callback);
     syncOpeningActions();
   }
 
   public void noWorldSnapshot(String reason, Runnable fetch) {
     showEmpty("No world snapshot yet", reason, "Fetch world…", "server.fetch-world", fetch);
-    if (failure == null) emptyState.setIcon("snapshot", "text-secondary");
+    cards.emptyIcon("snapshot");
   }
 
   /// A preview input can be missing even while the declaration outlines hide the empty state.
@@ -2508,7 +2469,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         cells == SceneSource.DesignCells.OLDER
             || cells == SceneSource.DesignCells.CURRENT && olderBinding;
     boolean oldShapes = olderBinding && outlines.visible();
-    boolean older = failure == null && !emptyState.isVisible() && (oldCells || oldShapes);
+    boolean older = failure == null && !cards.emptyShowing() && (oldCells || oldShapes);
     var caption =
         older
             ? OlderPreviewNotice.Caption.describing(
@@ -3520,18 +3481,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     failure = cause.toString();
     if (mode == ViewMode.SCENE) elementPicker.clearTarget();
     previewNotices.loading().graphicsFailed(failure);
-    showEmptyReason("Switch to Top to inspect the design without 3D graphics.");
+    cards.graphicsFailed();
     refreshPreviewProgress();
-    emptyTitle.setText("3D view unavailable");
-    emptyAction.setText("Show Top");
-    emptyAction.getAccessibleContext().setAccessibleName("Show Top");
-    emptyAction.putClientProperty("studio.actionId", "scene.mode-plan");
-    emptyCallback =
+    cards.emptyAction(
+        "Show Top",
+        "scene.mode-plan",
         () -> {
           if (actions != null) MenuBars.dispatch(actions, "scene.mode-plan");
           else setMode(ViewMode.PLAN);
-        };
-    emptyAction.setVisible(true);
+        });
     finishSceneOpening();
     refreshEmptyState();
   }
@@ -3541,18 +3499,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         openingPreview.presentation(
             hasShownMesh(), outlines.hasSceneGeometry(), drawingActive, updating);
     boolean blank = failure != null || presentation.empty();
-    var cards = opening.getParent();
     boolean loading = failure == null && presentation.preparing();
-    String card = loading ? "opening" : emptySceneCard();
+    var card = loading ? SceneCards.Card.OPENING : emptySceneCard();
     boolean offSite = !blank && siteOutOfView && !loading;
-    if (offSite) card = "off-site";
-    ((CardLayout) cards.getLayout()).show(cards, card);
-    cards.setVisible(blank || offSite || loading);
-    boolean wasEmpty = emptyState.isVisible();
-    emptyState.setVisible(blank && "empty".equals(card));
+    if (offSite) card = SceneCards.Card.OFF_SITE;
     // While the empty state shows, the view cannot tell where anything is, so the notice is read
     // again once it goes: a new element marked meanwhile would otherwise never be named.
-    if (wasEmpty != emptyState.isVisible()) SwingUtilities.invokeLater(this::refreshOutOfView);
+    if (cards.show(card, blank || offSite || loading))
+      SwingUtilities.invokeLater(this::refreshOutOfView);
     refreshOutlineSetupNotice();
     refreshSceneCaption();
     sceneTools.setVisible(actions != null && failure == null && (!blank || outlines.available()));
@@ -3563,32 +3517,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean openingShown() {
-    return mode == ViewMode.SCENE
-        && comparison == null
-        && opening.isVisible()
-        && opening.getParent().isVisible();
+    return mode == ViewMode.SCENE && comparison == null && cards.openingVisible();
   }
 
-  private String emptySceneCard() {
-    return engineStartingSlowly && actions != null && failure == null ? "slow-engine" : "empty";
+  private SceneCards.Card emptySceneCard() {
+    return engineStartingSlowly && actions != null && failure == null
+        ? SceneCards.Card.SLOW_ENGINE
+        : SceneCards.Card.EMPTY;
   }
 
   private void openEngineDetails() {
     if (actions != null) MenuBars.dispatch(actions, "engine.details");
-  }
-
-  static EmptyState slowEngineLink(Runnable openDetails) {
-    var link = Buttons.link(DesignState.SLOW_ENGINE_START, Buttons.Height.COMPACT);
-    link.putClientProperty("studio.actionId", "engine.details");
-    link.setToolTipText("Show engine details");
-    link.getAccessibleContext().setAccessibleDescription("Show engine details");
-    link.addActionListener(event -> openDetails.run());
-    return new EmptyState("engine", link);
-  }
-
-  private void showEmptyReason(String text) {
-    emptyText.setText(text);
-    emptyText.setVisible(text != null && !text.isEmpty());
   }
 
   private void syncReadoutVisibility() {
@@ -3610,27 +3549,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     previewNotices.terrainNotice(terrainNotice());
     previewNotices.refresh(context, statusRow.getParent());
     syncOpeningActions();
-    keepLoadingFocus(owner, openingStop, previewNotices.cancelLoadingButton());
-    if (offersOpeningRetry())
-      keepLoadingFocus(owner, emptyAction, previewNotices.retryLoadingButton());
+    cards.keepLoadingFocus(
+        owner, previewNotices.cancelLoadingButton(), previewNotices.retryLoadingButton());
   }
 
   private void syncOpeningActions() {
     boolean footerHasProgress = previewNotices.showsWorldProgress();
-    if (openingShown()) openingText.setText(openingPreview.caption(footerHasProgress));
-    openingStop.setVisible(openingShown() && openingPreview.canStop() && !footerHasProgress);
-    if (offersOpeningRetry()) emptyAction.setVisible(!footerHasProgress);
-  }
-
-  private boolean offersOpeningRetry() {
-    return PreviewLoading.RETRY.equals(emptyAction.getClientProperty("studio.actionId"));
-  }
-
-  private static void keepLoadingFocus(Component previous, JButton center, JButton footer) {
-    if (previous == center && !center.isShowing() && footer.isShowing())
-      footer.requestFocusInWindow();
-    else if (previous == footer && !footer.isShowing() && center.isShowing())
-      center.requestFocusInWindow();
+    boolean shown = openingShown();
+    cards.syncOpening(
+        shown ? openingPreview.caption(footerHasProgress) : null,
+        shown && openingPreview.canStop(),
+        footerHasProgress);
   }
 
   private void syncGripHint(boolean eligible) {
