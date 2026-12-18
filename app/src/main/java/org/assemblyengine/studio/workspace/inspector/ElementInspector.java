@@ -6,7 +6,6 @@ import static org.assemblyengine.studio.workspace.inspector.DesignMessagePanel.r
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -14,7 +13,6 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,13 +47,9 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
-import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
-import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.schematic.SchematicView;
-import org.assemblyengine.studio.schematic.SchematicView.Role;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -89,7 +83,6 @@ import org.assemblyengine.studio.workspace.inspector.ElementFormState.Read;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Failure;
 import org.assemblyengine.studio.workspace.inspector.InspectorEdits.Request;
 import org.assemblyengine.studio.workspace.preview.LocalScene;
-import org.assemblyengine.studio.workspace.preview.PreviewData;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.EngineReadiness;
 import org.assemblyengine.studio.workspace.site.SaveClock;
@@ -112,6 +105,7 @@ public final class ElementInspector extends ToolWindow {
   private final Runnable unsubscribe;
   private final Runnable unsubscribePicks;
   private final HeldElement held;
+  private final ElementFacts facts;
   private Path shownFile;
   private final Runnable unsubscribeTheme;
   private final JPanel content = new StudioPanel(new BorderLayout());
@@ -130,9 +124,6 @@ public final class ElementInspector extends ToolWindow {
   private String emptyActionId = "go.element";
   private String shown;
   private boolean disposed;
-  private final JLabel name = Ui.label("", "text-primary");
-  private final JLabel what = Ui.small("", "text-secondary");
-  private Diagnostic firstFinding;
   private WorkspaceClient workspace;
 
   @FunctionalInterface
@@ -167,10 +158,6 @@ public final class ElementInspector extends ToolWindow {
   private MemberForm retiredForm;
   private MemberForm.CellControls cellControls;
   private final Prose settingHelp = Prose.small("", "text-secondary");
-  private final JPanel settingAction = new StudioPanel(new BorderLayout());
-
-  /// The height the header keeps for Add setting between two forms, or zero while one is shown.
-  private int loadingActionHeight;
 
   private final EditNotice memberEditNotice = new EditNotice();
   private DesignMessage.Action memberLoadRecovery;
@@ -756,6 +743,7 @@ public final class ElementInspector extends ToolWindow {
             id -> {
               if (actions != null) actions.accept(id);
             });
+    facts = new ElementFacts(lsp, view);
     buildElementHeader();
 
     emptyPage.setOpaque(false);
@@ -789,7 +777,7 @@ public final class ElementInspector extends ToolWindow {
         lsp.elements().stream()
             .filter(el -> shown.equals(el.name()))
             .findFirst()
-            .ifPresent(this::showPlacement);
+            .ifPresent(facts::showPlacement);
     });
     show(selection.current());
   }
@@ -860,7 +848,7 @@ public final class ElementInspector extends ToolWindow {
     line.gridwidth = GridBagConstraints.REMAINDER;
     line.fill = GridBagConstraints.HORIZONTAL;
     line.weightx = 1;
-    elementFacts.add(headerFacts(), line);
+    elementFacts.add(facts.component(), line);
     line.insets = new Insets(StudioTheme.px("space-2"), 0, 0, 0);
     slots.mount(elementFacts, line);
     elementFacts.add(memberEditNotice, line);
@@ -869,9 +857,11 @@ public final class ElementInspector extends ToolWindow {
     fixed.add(held.bar(), BorderLayout.NORTH);
     fixed.add(elementFacts, BorderLayout.CENTER);
     elementTab.add(fixed, BorderLayout.NORTH);
-    name.setName("inspectorElementName");
-    name.setFont(StudioTheme.font("code").deriveFont(Font.BOLD));
-    what.setName("inspectorElementSource");
+  }
+
+  /// The most severe finding on the element shown, or null.
+  public Diagnostic firstFinding() {
+    return facts.firstFinding();
   }
 
   public void showElementTab() {
@@ -889,10 +879,10 @@ public final class ElementInspector extends ToolWindow {
     if (!read.equals(lastRead)) {
       show(held.subject(), read, false);
     } else if (shown != null) {
-      firstFinding = null;
+      facts.forgetFinding();
       for (var element : lsp.elements())
         if (shown.equals(element.name())) {
-          showPlacement(element);
+          facts.showPlacement(element);
           break;
         }
     }
@@ -949,7 +939,7 @@ public final class ElementInspector extends ToolWindow {
       resetDeclaration();
       elementScroll.getViewport().setViewPosition(new Point());
     }
-    firstFinding = null;
+    facts.forgetFinding();
     var publication = formState.publication();
     if (publication != null && !editable(publication.source())) clearMembers();
     var snapshot = workspace == null ? Optional.<String>empty() : read.snapshot();
@@ -1039,13 +1029,7 @@ public final class ElementInspector extends ToolWindow {
     shownFile = sourcePath(el);
     settingHelp.setVisible(workspace != null && tabs.getSelectedIndex() == 0);
 
-    name.setText(Html.literal(el.name()));
-    name.getAccessibleContext().setAccessibleName(el.name());
-    String sourceText = el.kind() + " · " + fileAndLine(el);
-    what.setText(Html.literal(sourceText));
-    what.setToolTipText(Html.literal(whatText(el)));
-    what.getAccessibleContext().setAccessibleName(whatText(el));
-    showPlacement(el);
+    facts.show(el);
     addressChanged.run();
   }
 
@@ -1119,8 +1103,7 @@ public final class ElementInspector extends ToolWindow {
     // The strip belongs to a loaded form. A placeholder here would push the settings down and back
     // while the next form loads, so a recompile keeps the strip and a new subject clears it.
     if (!retain) slots.mountSelectionStrip(null);
-    loadingActionHeight = Math.max(loadingActionHeight, settingAction.getPreferredSize().height);
-    replace(settingAction, null);
+    facts.holdActionSlot();
     settingHelp.setText(" ");
     settingHelp.setToolTipText(null);
   }
@@ -1303,7 +1286,7 @@ public final class ElementInspector extends ToolWindow {
     if (elementForm != null) elementForm.dispose();
     elementForm = form;
     retiredForm = null;
-    loadingActionHeight = 0;
+    facts.releaseActionSlot();
     replace(memberArea, formContent(form));
   }
 
@@ -1335,7 +1318,7 @@ public final class ElementInspector extends ToolWindow {
         repairable ? choiceRepair : null,
         siteBounds,
         gripFocusReason,
-        button -> replace(settingAction, button),
+        facts::action,
         slots::mountSelectionStrip,
         selected::printUnavailable);
   }
@@ -1612,134 +1595,5 @@ public final class ElementInspector extends ToolWindow {
           && getParent() != null
           && getPreferredSize().height <= getParent().getHeight();
     }
-  }
-
-  private String whatText(Element el) {
-    var component =
-        lsp.components().stream()
-            .filter(c -> c.id().equals(el.component()))
-            .map(c -> c.id() + " " + c.version())
-            .findFirst()
-            .orElse(el.component());
-    return el.kind() + " · " + component + " · " + fileAndLine(el);
-  }
-
-  private static String fileAndLine(Element el) {
-    return DesignNames.fileName(el.path()) + ":" + (el.first() + 1);
-  }
-
-  private static String boxText(Box b) {
-    if (b == null) return "";
-
-    return "X " + b.minX() + ".." + b.maxX() + "  Y " + b.minY() + ".." + b.maxY() + "  Z "
-        + b.minZ() + ".." + b.maxZ();
-  }
-
-  private String countsText(Element element, ElementCells cells) {
-    long writes = 0, clears = 0, adopts = 0;
-    for (var run : cells.runs()) {
-      switch (run.role()) {
-        case "write" -> writes += run.length();
-        case "clear" -> clears += run.length();
-        case "adopt" -> adopts += run.length();
-        default -> {}
-      }
-    }
-    if (writes == 0 && clears == 0 && adopts == 0) return "";
-    long inSection = 0;
-    for (var mark : view.visible()) {
-      if (mark.element().equals(element.name()) && mark.role() != Role.CONFLICT)
-        inSection += mark.run().length();
-    }
-    var totals =
-        new StringBuilder("Writes ")
-            .append(writes)
-            .append(writes == 1 ? " cell, clears " : " cells, clears ")
-            .append(clears)
-            .append(clears == 1 ? " cell, adopts " : " cells, adopts ")
-            .append(adopts)
-            .append(adopts == 1 ? " cell." : " cells.");
-    if (inSection > 0)
-      totals
-          .append(' ')
-          .append(inSection)
-          .append(inSection == 1 ? " visible cell" : " visible cells")
-          .append(" in this section.");
-    return totals.toString();
-  }
-
-  private void showPlacement(Element element) {
-    boolean blocked = false;
-    for (var diagnostic : lsp.diagnostics()) {
-      if (SolveStanding.of(diagnostic).needed()) continue;
-      if ((diagnostic.file().equals(element.path())
-              && diagnostic.line() >= element.first()
-              && diagnostic.line() <= element.last())
-          || PreviewData.isConflictOn(diagnostic, element.name())) {
-        if (firstFinding == null || (!firstFinding.error() && diagnostic.error())) {
-          firstFinding = diagnostic;
-        }
-        blocked |= diagnostic.error();
-      }
-    }
-    String extent = !blocked && element.box() != null ? boxText(element.box()) : "";
-    var totals =
-        blocked
-            ? ""
-            : lsp.elementCells(element.name()).map(cells -> countsText(element, cells)).orElse("");
-    var tooltip = new ArrayList<String>(4);
-    tooltip.add(element.name());
-    tooltip.add(whatText(element));
-    if (!extent.isEmpty()) tooltip.add(extent);
-    if (!totals.isEmpty()) tooltip.add(totals);
-    name.setToolTipText(
-        "<html>" + String.join("<br>", tooltip.stream().map(Html::escape).toList()) + "</html>");
-    name.getAccessibleContext()
-        .setAccessibleDescription(String.join(". ", tooltip.subList(1, tooltip.size())));
-  }
-
-  public Diagnostic firstFinding() {
-    return firstFinding;
-  }
-
-  private JComponent headerFacts() {
-    settingAction.setOpaque(false);
-    var facts =
-        new StudioPanel(null) {
-          @Override
-          public Dimension getPreferredSize() {
-            int height = Math.max(name.getPreferredSize().height, what.getPreferredSize().height);
-            // The button leaves while the next element loads. Holding its height until then keeps
-            // the settings below from moving up and back.
-            int action = Math.max(settingAction.getPreferredSize().height, loadingActionHeight);
-            return new Dimension(StudioTheme.px("space-8"), Math.max(height, action));
-          }
-
-          @Override
-          public Dimension getMaximumSize() {
-            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-          }
-
-          @Override
-          public void doLayout() {
-            var action = settingAction.getPreferredSize();
-            int gap = StudioTheme.px("space-8");
-            int width = getWidth();
-            int height = getHeight();
-            int titleWidth = Math.min(width, name.getPreferredSize().width);
-            int actionWidth = Math.min(action.width, Math.max(0, width - titleWidth - gap));
-            name.setBounds(0, 0, titleWidth, height);
-            settingAction.setBounds(
-                width - actionWidth, (height - action.height) / 2, actionWidth, action.height);
-            int x = titleWidth + gap;
-            int end = width - (actionWidth > 0 ? actionWidth + gap : 0);
-            what.setBounds(x, 0, Math.max(0, end - x), height);
-          }
-        };
-    facts.setOpaque(false);
-    facts.add(name);
-    facts.add(what);
-    facts.add(settingAction);
-    return facts;
   }
 }
