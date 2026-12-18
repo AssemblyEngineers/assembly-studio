@@ -61,8 +61,6 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.event.PopupMenuEvent;
-import javax.swing.event.PopupMenuListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.JTextComponent;
@@ -165,7 +163,7 @@ public final class EditorPanel extends ToolWindow
   private Runnable placeChanged = () -> {};
   private Restoration tabRestoration;
   private ActionContext actionContext;
-  private SourceMenu actionSource;
+  private final SourceMenu.MenuSource menuSource = new SourceMenu.MenuSource();
   private Tab selectedTab;
   private final EditorOpenDelivery openDelivery;
   private Consumer<Runnable> diagnosticDelivery;
@@ -730,106 +728,21 @@ public final class EditorPanel extends ToolWindow
   }
 
   public JPopupMenu contextMenuAt(AeEditor editor, int offset, Point point) {
-    return new SourceMenu(editor, offset, point);
-  }
-
-  private static int actionLine(AeEditor editor, int offset) {
-    return editor.area().getDocument().getDefaultRootElement().getElementIndex(offset);
-  }
-
-  /// Dispatch through this menu uses the clicked position, even if the caret is at the other end of
-  /// a selection. Keyboard and palette commands retain their normal source.
-  private final class SourceMenu extends JPopupMenu implements ActionContext, PopupMenuListener {
-    private final AeEditor editor;
-    private final int offset;
-    private final long editRevision;
-    private final EditorLanguageActions.Menu query;
-
-    SourceMenu(AeEditor editor, int offset, Point point) {
-      this.editor = editor;
-      this.offset = offset;
-      var tab = current();
-      editRevision = tab == null ? -1 : tab.buffer.editRevision();
-      query = editor.isDesignFile() ? language.menu(editor, offset, point) : null;
-      addPopupMenuListener(this);
-      group("edit.undo", "edit.redo");
-      group("edit.cut", "edit.copy", "edit.paste", "edit.select-all");
-      if (!editor.isDesignFile()) return;
-      group("go.definition", "go.references", "go.hover");
-      group("edit.toggle-comment", "edit.format-document");
-      if (editor.hasFindingAt(actionLine(editor, offset)))
-        group("finding.open-line", "go.next-finding", "go.prev-finding");
-      if (caret.elementAt(editor, offset).isPresent()) group("go.select-element-in-preview");
-    }
-
-    private void group(String... ids) {
-      if (getComponentCount() > 0) addSeparator();
-      for (var id : ids) {
-        var item = MenuBars.contextItem(id, this, editor.area());
-        add(item);
-        var action = PositionalAction.fromId(id);
-        if (item.isEnabled() && query != null && action != null) query.probe(action, item);
-      }
-    }
-
-    @Override
-    public String unavailableReason(String id) {
-      var tab = current();
-      if (disposed
-          || tab == null
-          || tab.editor != editor
-          || tab.buffer.editRevision() != editRevision)
-        return "The editor has changed. Open the menu again.";
-      var action = PositionalAction.fromId(id);
-      if (query != null && action != null) {
-        var reason = query.unavailableReason(action);
-        if (reason != null) return reason;
-      }
-      var previous = actionSource;
-      actionSource = this;
-      try {
-        var reason = actionContext.unavailableReason(id);
-        return reason == null && action != null && query == null
-            ? "The editor has changed. Open the menu again."
-            : reason;
-      } finally {
-        actionSource = previous;
-      }
-    }
-
-    @Override
-    public void run(String id) {
-      var previous = actionSource;
-      actionSource = this;
-      try {
-        actionContext.run(id);
-      } finally {
-        actionSource = previous;
-      }
-    }
-
-    @Override
-    public String commandLine(String id) {
-      return actionContext.commandLine(id);
-    }
-
-    @Override
-    public void status(String text) {
-      actionContext.status(text);
-    }
-
-    @Override
-    public void popupMenuWillBecomeVisible(PopupMenuEvent event) {}
-
-    @Override
-    public void popupMenuWillBecomeInvisible(PopupMenuEvent event) {
-      if (query != null) query.dismiss();
-    }
-
-    @Override
-    public void popupMenuCanceled(PopupMenuEvent event) {
-      if (query != null) query.cancel();
-    }
+    var tab = current();
+    long editRevision = tab == null ? -1 : tab.buffer.editRevision();
+    var query = editor.isDesignFile() ? language.menu(editor, offset, point) : null;
+    boolean onElement = editor.isDesignFile() && caret.elementAt(editor, offset).isPresent();
+    Supplier<String> stale =
+        () -> {
+          var now = current();
+          return disposed
+                  || now == null
+                  || now.editor != editor
+                  || now.buffer.editRevision() != editRevision
+              ? "The editor has changed. Open the menu again."
+              : null;
+        };
+    return new SourceMenu(editor, offset, query, onElement, () -> actionContext, menuSource, stale);
   }
 
   private BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
@@ -898,7 +811,8 @@ public final class EditorPanel extends ToolWindow
   }
 
   private EditorLanguageActions.Menu clickedLanguageMenu() {
-    return actionSource == null ? null : actionSource.query;
+    var menu = menuSource.active();
+    return menu == null ? null : menu.query();
   }
 
   public void hover() {
@@ -3347,7 +3261,8 @@ public final class EditorPanel extends ToolWindow
   }
 
   private JTextComponent clipboardTarget() {
-    if (actionSource != null) return actionSource.editor.area();
+    var menu = menuSource.active();
+    if (menu != null) return menu.editor().area();
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     if (focus instanceof JTextComponent text && SwingUtilities.isDescendingFrom(text, this))
       return text;
@@ -3398,16 +3313,17 @@ public final class EditorPanel extends ToolWindow
 
   public boolean hasFindingAtAction() {
     var editor = selectedEditor();
-    return editor != null && editor.hasFindingAt(actionLine(editor, actionOffset(editor)));
+    return editor != null && editor.hasFindingAt(SourceMenu.line(editor, actionOffset(editor)));
   }
 
   public void openFindingAtAction() {
     var editor = selectedEditor();
-    if (editor != null) editor.openFindingAt(actionLine(editor, actionOffset(editor)));
+    if (editor != null) editor.openFindingAt(SourceMenu.line(editor, actionOffset(editor)));
   }
 
   private int actionOffset(AeEditor editor) {
-    return actionSource == null ? editor.area().getCaretPosition() : actionSource.offset;
+    var menu = menuSource.active();
+    return menu == null ? editor.area().getCaretPosition() : menu.offset();
   }
 
   public Optional<LanguageServer.Element> editorElementAtAction() {
