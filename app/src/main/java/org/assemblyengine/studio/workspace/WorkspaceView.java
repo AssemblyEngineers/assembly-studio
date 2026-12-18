@@ -651,7 +651,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             editor, annotations, inspector, messages, status, this::refreshCommandAvailability);
     var rename =
         new ElementRenameWorkflow(
-            site, selection, editor, proposals, this::agentWriting, operations, renameDialog);
+            site,
+            selection,
+            editor,
+            proposals::isOpen,
+            this::agentWriting,
+            operations,
+            renameDialog);
     var format =
         new FormatCommands(
             this,
@@ -985,7 +991,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             editor,
             tree,
             elementDiscovery,
-            proposals,
+            proposals::isOpen,
             plans.savedFiles(),
             status,
             this,

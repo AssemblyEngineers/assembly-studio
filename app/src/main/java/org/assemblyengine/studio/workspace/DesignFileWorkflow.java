@@ -19,7 +19,6 @@ import org.assemblyengine.studio.workspace.editor.BlockMove;
 import org.assemblyengine.studio.workspace.editor.DesignFileEditing;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.plan.SavedFileRefresh;
-import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.setup.ExampleDesign;
 import org.assemblyengine.studio.workspace.site.CommandBindings;
 import org.assemblyengine.studio.workspace.site.SiteDiskChange;
@@ -47,7 +46,7 @@ final class DesignFileWorkflow {
   private final DesignFileEditing editor;
   private final SiteTree tree;
   private final ElementDiscovery elements;
-  private final ProposalController proposals;
+  private final BooleanSupplier reviewOpen;
   private final SavedFileRefresh savedFiles;
   private final StatusBar status;
   private final Component parent;
@@ -61,7 +60,7 @@ final class DesignFileWorkflow {
   private boolean closed;
 
   /// @param elements where a moved block's element is noted as new in its file
-  /// @param proposals the review, which a new file must not join while it is open
+  /// @param reviewOpen whether a review is open, which a new file must not join
   /// @param savedFiles reads the site's saved files again once a file is listed
   /// @param parent what the prompts open over
   /// @param surface the world's surface height at a column, which an example design is placed on
@@ -71,7 +70,7 @@ final class DesignFileWorkflow {
       DesignFileEditing editor,
       SiteTree tree,
       ElementDiscovery elements,
-      ProposalController proposals,
+      BooleanSupplier reviewOpen,
       SavedFileRefresh savedFiles,
       StatusBar status,
       Component parent,
@@ -82,7 +81,7 @@ final class DesignFileWorkflow {
     this.editor = editor;
     this.tree = tree;
     this.elements = elements;
-    this.proposals = proposals;
+    this.reviewOpen = reviewOpen;
     this.savedFiles = savedFiles;
     this.status = status;
     this.parent = parent;
@@ -113,7 +112,7 @@ final class DesignFileWorkflow {
     // A file that appears during a turn or an open review would be counted as the agent's change.
     if (coordination.agentWriting())
       return "Wait for the agent to finish before creating a design file.";
-    if (proposals.isOpen()) return "Finish the open review before creating a design file.";
+    if (reviewOpen.getAsBoolean()) return "Finish the open review before creating a design file.";
     return null;
   }
 

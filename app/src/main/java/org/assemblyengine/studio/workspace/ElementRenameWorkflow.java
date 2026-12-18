@@ -24,7 +24,6 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.ElementRename;
 import org.assemblyengine.studio.workspace.editor.RetainedDeclaration;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
-import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Owns one rename prompt and its confirmation on the event thread. The editor owns the accepted
@@ -36,7 +35,7 @@ final class ElementRenameWorkflow {
   private final LanguageServer lsp;
   private final ElementSelection selection;
   private final EditorPanel editor;
-  private final ProposalController review;
+  private final BooleanSupplier reviewOpen;
   private final BooleanSupplier agentWriting;
   private final SessionOperations operations;
   private RenameDialog open;
@@ -47,7 +46,7 @@ final class ElementRenameWorkflow {
       DemoSite site,
       ElementSelection selection,
       EditorPanel editor,
-      ProposalController review,
+      BooleanSupplier reviewOpen,
       BooleanSupplier agentWriting,
       SessionOperations operations,
       Consumer<DialogScaffold> display) {
@@ -55,7 +54,7 @@ final class ElementRenameWorkflow {
     this.lsp = site.lsp();
     this.selection = selection;
     this.editor = editor;
-    this.review = review;
+    this.reviewOpen = reviewOpen;
     this.agentWriting = agentWriting;
     this.operations = operations;
     this.display = display;
@@ -79,7 +78,7 @@ final class ElementRenameWorkflow {
     if (problem != null) return problem;
     if (agentWriting.getAsBoolean())
       return "Wait for the agent to finish before renaming an element.";
-    if (review.isOpen()) return "Finish the open review before renaming an element.";
+    if (reviewOpen.getAsBoolean()) return "Finish the open review before renaming an element.";
     return null;
   }
 

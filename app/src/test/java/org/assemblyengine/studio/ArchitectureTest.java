@@ -152,7 +152,7 @@ class ArchitectureTest {
         Map.of(
             STUDIO + ".workspace.editor.EditorPanel", 22,
             STUDIO + ".view3d.View3dPane", 18,
-            STUDIO + ".workspace.review.ProposalController", 6);
+            STUDIO + ".workspace.review.ProposalController", 4);
     List<String> problems = new ArrayList<>();
     for (Map.Entry<String, Integer> entry : budget.entrySet()) {
       Set<String> holders = new java.util.TreeSet<>(holders(main, entry.getKey()));
