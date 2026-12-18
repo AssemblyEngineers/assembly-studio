@@ -1310,6 +1310,39 @@ class JobResultWorkspaceTest {
     assertFalse(ui(() -> view.editorPanel().isBusy()));
   }
 
+  // Plant: closing the review after the editor releases (a later event, say) lets a close or
+  // another solve start while Review still shows the decided solve as open and offers it again.
+  // `isOpen` turns false as soon as the solve is cleared, so this watches what the review itself
+  // shows: the pane's accepted solve and the status bar's Solve accepted.
+  @Test
+  void theReviewClosesOnScreenBeforeTheEditorIsReleased() throws Exception {
+    preview(JobSite.DONE);
+    // Whether the editor still held its reservation when each first showed.
+    var paneClosed = new AtomicReference<Boolean>();
+    var confirmed = new AtomicReference<Boolean>();
+    var unsubscribe =
+        ui(() ->
+            view.onAvailabilityChanged(() -> {
+              var accepted =
+                  component(
+                      proposals(view.proposals()).pane().component(),
+                      JLabel.class,
+                      "solveAcceptedAt");
+              if (paneClosed.get() == null && accepted != null && !accepted.getText().isEmpty())
+                paneClosed.set(view.editorPanel().isBusy());
+              if (confirmed.get() == null && solveConfirmation() != null)
+                confirmed.set(view.editorPanel().isBusy());
+            }));
+    try {
+      acceptSolve();
+    } finally {
+      SwingUtilities.invokeAndWait(unsubscribe);
+    }
+    assertEquals(true, paneClosed.get(), "the pane shows the decision while the editor is held");
+    assertEquals(true, confirmed.get(), "Solve accepted is said while the editor is held");
+    assertFalse(ui(() -> view.editorPanel().isBusy()));
+  }
+
   @Test
   void acceptKeepsTheChangesAndSendsDiscardForTheJob() throws Exception {
     var decisions = new ArrayList<String>();
