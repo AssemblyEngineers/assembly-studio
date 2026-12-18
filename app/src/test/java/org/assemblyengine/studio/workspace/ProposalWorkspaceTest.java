@@ -1715,6 +1715,41 @@ class ProposalWorkspaceTest {
     assertEquals(proposed, read("gate.ae"));
   }
 
+  // Plant: a step whose continuation throws leaves the commands as the step's start disabled them.
+  // Preparing a whole-checkpoint reject is a step that reserves no files, so nothing but the end of
+  // the step itself refreshes the pane once its continuation fails.
+  @Test
+  void aStepWhoseContinuationThrowsStillRefreshesTheCommandsAndFreesTheLane() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var gold = GATE.replace("deck", "gold");
+    startProposal();
+    write("gate.ae", gold);
+    run("proposal.refresh");
+    awaitReviewedFiles("gate.ae");
+    var controller = proposals(view.proposals());
+    var reject = ui(() -> controller.pane().button("proposal.reject"));
+    var asked = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() ->
+        controller.confirmationForTest((plan, unsaved) -> {
+          if (!asked.isDone()) {
+            asked.complete(null);
+            throw new IllegalStateException("The confirmation failed.");
+          }
+          return false;
+        }));
+    assertFalse(ui(() -> Buttons.isBlocked(reject)));
+
+    run("proposal.reject");
+    asked.get(20, TimeUnit.SECONDS);
+
+    until(() -> !controller.busy() && !Buttons.isBlocked(reject));
+    assertEquals(gold, read("gate.ae"));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    // The lane takes the next step.
+    step("proposal.reject");
+    assertTrue(statusText().contains("Checkpoint restore cancelled."), statusText());
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"proposal.reject", ReviewTestHooks.RECOVER})
   void checkpointCommandsExplainWhenTheLocalBackupCannotBeSaved(String command) throws Exception {
