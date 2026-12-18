@@ -645,6 +645,29 @@ public class View3dPaneTest {
     });
   }
 
+  /// Finishing the opening ends the wait for outlines, so nothing is left to place the held frame
+  /// at a deadline afterwards.
+  @Test
+  void finishingTheOpeningDuringAHeldWaitStopsItsDeadline() throws Exception {
+    var framing = new Camera(7.5, -61, 7.5, 2.5, 0.5, 33);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new EmptyScene(), ignored -> {});
+      try {
+        pane.siteBounds(OutlineFramingTest.SITE);
+        pane.setSize(400, 820);
+        layoutAll(pane);
+        pane.siteOpening("site", false, 0, 0);
+        pane.frameCamera(framing, -61, true);
+        assertTrue(pane.heldFrameDeadlinePending(), "the held frame waits for its outlines");
+        pane.finishSceneOpening();
+        assertFalse(pane.heldFrameDeadlinePending());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
   @Test
   void findingFramesFitCellsAndContextWithinTheUsableViewport() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

@@ -1571,6 +1571,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     heldFrameDeadline.setInitialDelay(millis);
   }
 
+  /// Whether the first frame's wait for the design's outlines has a deadline running, for tests.
+  boolean heldFrameDeadlinePending() {
+    return heldFrameDeadline.isRunning();
+  }
+
   private void finishFrameWait() {
     if (framing.waitingForOutlines()) return;
     heldFrameDeadline.stop();
