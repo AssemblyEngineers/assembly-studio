@@ -6,7 +6,6 @@ import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
-import java.awt.GraphicsEnvironment;
 import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
@@ -197,6 +196,7 @@ public final class EditorPanel extends ToolWindow
   /// The settings files edits made here created, which an edit that empties one removes again.
   private final Set<Path> createdSettings = ConcurrentHashMap.newKeySet();
 
+  private final HistoryConfirmations confirmations;
   private final DesignHistory designHistory =
       new DesignHistory(
           this::openEditor,
@@ -204,13 +204,23 @@ public final class EditorPanel extends ToolWindow
           this::historyBusyReason,
           this::reportHistory,
           this::historySavedText,
-          this::confirmHistoryUndo,
-          this::confirmHistoryDiscard);
-  private Consumer<DialogScaffold> historyConfirmation =
-      sheet -> {
-        if (GraphicsEnvironment.isHeadless()) sheet.dismiss();
-        else sheet.show(this, "Undo design edit");
-      };
+          this::confirmUndo,
+          this::confirmDiscard);
+
+  // The constructor builds the confirmations before anything can undo.
+  private void confirmUndo(
+      String name, List<Path> files, DesignHistory.CheckDiscard check, Consumer<String> decision) {
+    confirmations.undo(name, files, check, decision);
+  }
+
+  private void confirmDiscard(
+      String name,
+      DesignHistory.Discard discard,
+      DesignHistory.CheckDiscard check,
+      Consumer<String> decision) {
+    confirmations.discard(name, discard, check, decision);
+  }
+
   private final JPanel authoring = new StudioPanel(new BorderLayout());
   private final MoveNotice moveNotice = new MoveNotice(() -> actionContext);
   private final EditorComparison comparison = new EditorComparison(this, authoring);
@@ -304,6 +314,7 @@ public final class EditorPanel extends ToolWindow
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
+    confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
     fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
     elementRename = new EditorElementRename(this, site.root(), languageServer, operations);
     this.site = site;
@@ -1354,104 +1365,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void onHistoryConfirmation(Consumer<DialogScaffold> show) {
-    historyConfirmation = show;
-  }
-
-  private void confirmHistoryUndo(
-      String name, List<Path> files, DesignHistory.CheckDiscard check, Consumer<String> decision) {
-    var saved = new HashMap<Path, String>();
-    for (var path : files) saved.put(path, historySavedText(path));
-    checkHistoryDecision(
-        name,
-        () -> {
-          for (var path : files) {
-            if (!StudioDocument.openInSite(site.root(), path).text().equals(saved.get(path)))
-              throw new IOException(path + " changed on disk. Your changes are kept.");
-          }
-          if (check != null) check.check(null);
-        },
-        decision,
-        () -> {
-          String paths = String.join(", ", files.stream().map(Path::toString).toList());
-          var sheet =
-              new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-                  .heading("Undoing " + name + " also undoes your later typing in " + paths + ".")
-                  .intro(
-                      "While this site stays open, Redo restores both the design edit and your typing.")
-                  .closeLabel("Cancel")
-                  .cancelByDefault();
-          showUndoDecision(sheet, "Undo both", decision);
-        });
-  }
-
-  private void confirmHistoryDiscard(
-      String name,
-      DesignHistory.Discard discard,
-      DesignHistory.CheckDiscard check,
-      Consumer<String> decision) {
-    checkHistoryDecision(
-        name,
-        () -> check.check(discard),
-        decision,
-        () -> {
-          var sheet =
-              new DialogScaffold(
-                      DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
-                  .heading(
-                      "Undo "
-                          + name
-                          + " and put "
-                          + discard.file()
-                          + " back to how it was before it?")
-                  .intro("Your later changes to " + discard.file() + " will be lost.")
-                  .closeLabel("Cancel");
-          showUndoDecision(sheet, "Undo and discard later changes", decision);
-        });
-  }
-
-  @FunctionalInterface
-  private interface HistoryCheck {
-    void run() throws IOException;
-  }
-
-  private void checkHistoryDecision(
-      String name, HistoryCheck check, Consumer<String> decision, Runnable show) {
-    fileQueue.submit(deliver -> {
-      String blocker = null;
-      try {
-        check.run();
-      } catch (IOException refused) {
-        blocker = "Undo " + name + ": " + refused.getMessage();
-      } catch (RuntimeException failed) {
-        blocker = "Studio couldn’t check the files for Undo " + name + ". Nothing changed.";
-      }
-      var reason = blocker;
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (disposed || reason != null) {
-              decision.accept(disposed ? UNDO_CANCELED : reason);
-              return;
-            }
-            show.run();
-          });
-    });
+    confirmations.onConfirmation(show);
   }
 
   /// What an undo says when the builder dismisses its confirmation: a choice, not a refusal.
-  public static final String UNDO_CANCELED = "Undo cancelled.";
-
-  private void showUndoDecision(DialogScaffold sheet, String confirm, Consumer<String> decision) {
-    sheet.onDismiss(() -> decision.accept(UNDO_CANCELED));
-    var primary = sheet.primary(confirm);
-    primary.setActionCommand("edit.undo-workspace-edit");
-    primary.addActionListener(event -> {
-      sheet.onDismiss(() -> {});
-      sheet.dismiss();
-      decision.accept(null);
-    });
-    historyConfirmation.accept(sheet);
-  }
+  public static final String UNDO_CANCELED = HistoryConfirmations.UNDO_CANCELED;
 
   private String historyBusyReason() {
     return isBusy()
@@ -3300,6 +3218,7 @@ public final class EditorPanel extends ToolWindow
     openFiles.clear();
     editing.clearRecovery();
     openFiles.disposeDetached();
+    confirmations.close();
     designHistory.close();
     fileQueue.shutdown();
     openFiles.close();
