@@ -206,6 +206,82 @@ class ToolSessionTest {
   }
 
   @Test
+  void aBoxEdgeStaysOnItsSideOfTheOtherAndInsideTheSite() throws Exception {
+    edt(() -> {
+      session.siteBounds(new Span(new Point(0, -64, 0), new Point(10, 20, 10)));
+      session.beginDrawing(new ToolSession.HostDraft("Add pad", box(), List.of(), (p, d) -> {}));
+      session.addCell(new Point(1, 4, 1));
+      session.oppositeCorner(new Point(5, 6, 5));
+      var drawn = List.of(new Point(1, 0, 1), new Point(5, 14, 5));
+      assertEquals(drawn, session.drawing());
+
+      session.adjustBoxEdge(true, 15);
+      assertEquals("Choose a bottom below the top.", session.drawingError());
+      session.adjustBoxEdge(true, 14);
+      assertEquals("Choose a bottom below the top.", session.drawingError());
+      session.adjustBoxEdge(false, 0);
+      assertEquals("Choose a top above the bottom.", session.drawingError());
+      session.adjustBoxEdge(false, 21);
+      assertEquals("Choose a height from Y -64 to 20.", session.drawingError());
+      assertEquals(drawn, session.drawing());
+
+      session.adjustBoxEdge(true, -2);
+      assertNull(session.drawingError());
+      assertEquals(List.of(new Point(1, -2, 1), new Point(5, 14, 5)), session.drawing());
+    });
+  }
+
+  @Test
+  void aHeightOnlyDrawingMayGiveItsBoxEqualEdges() throws Exception {
+    edt(() -> {
+      var box = List.of(new Point(1, 0, 1), new Point(5, 14, 5));
+      session.beginHeight(new ToolSession.HostDraft("Height", box(), List.of(), (p, d) -> {}), box);
+      session.adjustBoxEdge(true, 14);
+      assertNull(session.drawingError());
+      assertEquals(List.of(new Point(1, 14, 1), new Point(5, 14, 5)), session.drawing());
+    });
+  }
+
+  @Test
+  void aRepeatedHeightRefusalIsReportedOnce() throws Exception {
+    edt(() -> {
+      session.siteBounds(new Span(new Point(0, -64, 0), new Point(10, 20, 10)));
+      session.beginDrawing(new ToolSession.HostDraft("Add pad", box(), List.of(), (p, d) -> {}));
+      session.addCell(new Point(1, 4, 1));
+      session.oppositeCorner(new Point(5, 6, 5));
+      int before = changes;
+      session.setHeight(30, true);
+      assertEquals(before + 1, changes);
+      session.setHeight(30, true);
+      session.adjustBoxEdge(false, 30);
+      assertEquals(before + 1, changes, "the same refusal is not reported again");
+      assertEquals("Choose a height from Y -64 to 20.", session.drawingError());
+    });
+  }
+
+  @Test
+  void nudgingABoxEdgeAtTheEndOfTheCoordinateRangeDoesNothing() throws Exception {
+    edt(() -> {
+      session.beginDrawing(new ToolSession.HostDraft("Add pad", box(), List.of(), (p, d) -> {}));
+      session.addCell(new Point(1, Long.MIN_VALUE, 1));
+      session.oppositeCorner(new Point(5, Long.MIN_VALUE, 5));
+      session.setHeight(Long.MAX_VALUE, false);
+      var drawn = List.of(new Point(1, Long.MIN_VALUE, 1), new Point(5, Long.MAX_VALUE, 5));
+      assertEquals(drawn, session.drawing());
+      int before = changes;
+      session.nudgeBoxEdge(false, 1);
+      session.nudgeBoxEdge(true, -1);
+      assertEquals(drawn, session.drawing());
+      assertEquals(before, changes);
+      assertNull(session.drawingError());
+    });
+  }
+
+  private static ToolClient.Box box() {
+    return new ToolClient.Box();
+  }
+
+  @Test
   void pickingALevelOutsideTheReachableRangeIsRefusedAtTheClick() throws Exception {
     edt(() -> {
       StudioTheme.install(Theme.DARK);
