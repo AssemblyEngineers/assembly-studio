@@ -6,8 +6,6 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.shapes.AddressChanges;
-import org.assemblyengine.studio.workspace.editor.DesignHistory;
-import org.assemblyengine.studio.workspace.review.ProposedFileCheck.SavedText;
 
 /// The questions Review asks the engine about a review's changes by address, and their answers.
 ///
@@ -16,45 +14,22 @@ import org.assemblyengine.studio.workspace.review.ProposedFileCheck.SavedText;
 /// thread turns later, after the review moved on or the window closed, so each answer is matched to
 /// its request through [ReviewSession] and dropped once [#close] has run.
 final class ReviewAddressRequests {
-  /// What of the displayed review the requests read, and where an answer is shown.
-  interface Shown {
-    /// Whether a review is open.
-    boolean open();
-
-    /// Whether the builder's open edits and the agent's changes touch the same file.
-    boolean conflicted();
-
-    /// Whether the open review is a kept decision brought back by Undo.
-    boolean reopened();
-
-    /// Whether the review compares the site's saved files rather than the agent's.
-    boolean reviewingSaved();
-
-    /// Whether the saved text of `made`'s files is what the builder sees.
-    SavedText savedText(Review made);
-
-    /// The kept decision an Undo brought back, or null.
-    DesignHistory.Step held();
-
-    /// Lists `found` in the pane and brings the comparison up to date.
-    void shown(List<AddressChanges.Change> found);
-  }
-
   private final ReviewAddresses addresses;
   private final ReviewSession session;
   private final SavedReviewEvidence evidence;
   private final LanguageServer lsp;
   private final ProposalFiles files;
-  private final Shown review;
+  private final DisplayedReview review;
   private boolean closed;
 
+  /// @param review the review on screen, which builds these requests and shows their answers
   ReviewAddressRequests(
       ReviewAddresses addresses,
       ReviewSession session,
       SavedReviewEvidence evidence,
       LanguageServer lsp,
       ProposalFiles files,
-      Shown review) {
+      DisplayedReview review) {
     this.addresses = addresses;
     this.session = session;
     this.evidence = evidence;

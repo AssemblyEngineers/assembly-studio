@@ -8,7 +8,6 @@ import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
-import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -27,7 +26,6 @@ import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
-import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -72,18 +70,15 @@ import org.assemblyengine.studio.workspace.review.DecisionSubject.Outcome;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorApproval;
 import org.assemblyengine.studio.workspace.review.ProposalWork.EditorCommit;
 import org.assemblyengine.studio.workspace.review.ProposalWork.PreparedKeep;
-import org.assemblyengine.studio.workspace.review.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Command;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Decision;
-import org.assemblyengine.studio.workspace.review.ReviewDecisions.Finish;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.KeepAdmission;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.KeepDecision;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.ReinstateKeep;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Target;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.UndoKeep;
-import org.assemblyengine.studio.workspace.review.ReviewScene.CellNotice;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
@@ -102,10 +97,6 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// checkpoint through [#prepareAgentTurn] until [#finishAgentTurn] has inspected the disk.
 public final class ProposalController implements AutoCloseable {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
-  private static final String REVIEW_FILE_CHANGED = "The selected review changed.";
-  private static final String REVIEW_CHANGED = "The review changed.";
-  private static final DisplayedTarget NO_REVIEW_FILE = DisplayedTarget.absent(REVIEW_FILE_CHANGED);
-  private static final DisplayedTarget NO_REVIEW = DisplayedTarget.absent(REVIEW_CHANGED);
   public static final String SAVE_CHECKPOINT = "checkpoint.save";
   public static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
@@ -230,31 +221,16 @@ public final class ProposalController implements AutoCloseable {
   private final AgentReviewTurn agent = new AgentReviewTurn();
   private Supplier<AgentHandoff> handoff = () -> AgentHandoff.NONE;
   private Consumer<String> agentReviewNotice = notice -> {};
-
-  /// The review's lifetime ends when the agent takes ownership, even if the checkpoint stays.
-  private long agentReviewGeneration;
-
-  /// One redo for the current settled review.
-  private RedoKeep redoKeep;
-
-  private ProposalView displayedAgentProposal;
-  // Menu items can outlive the comparison. Its revision identifies the displayed files and inputs.
-  private long reviewComparisonRevision;
-  // An old comparison can stay visible after a read fails. Finishing needs a successful read.
-  private boolean finishNeedsRefresh;
   // Where the Agent pane hears what became of the agent's changes.
   private Consumer<String> agentOutcome = says -> {};
   private final ReviewSession reviewSession = new ReviewSession();
-  private CellNotice cellNotice = CellNotice.SHARED;
-  private final SavedReviewEvidence savedEvidence;
   private final ReviewAddresses addresses;
-  private final ReviewAddressRequests addressRequests;
   private final CheckpointReview checkpoints;
   private final ReviewNavigation reviewNavigation;
   private final ReviewReturn reviewReturn;
   private final ReviewComparison comparison;
+  private final DisplayedReview displayed;
   private final CheckpointRestore restores;
-  private ReviewView view = ReviewView.CHANGES;
 
   public ProposalController(
       DemoSite site,
@@ -270,7 +246,6 @@ public final class ProposalController implements AutoCloseable {
     previews = results.previews();
     this.preferences = preferences;
     this.lsp = lsp;
-    this.savedEvidence = new SavedReviewEvidence(lsp);
     this.editor = editor;
     this.status = status;
     this.selection = selection;
@@ -301,9 +276,6 @@ public final class ProposalController implements AutoCloseable {
             this::reviewStepStarted,
             this::reviewStepSettled);
     this.solveView = new SolvePresentation(solves, pane, status, links);
-    this.addressRequests =
-        new ReviewAddressRequests(
-            addresses, reviewSession, savedEvidence, lsp, pane.proposalFiles, new AddressView());
     this.comparison =
         new ReviewComparison(
             pane,
@@ -316,6 +288,7 @@ public final class ProposalController implements AutoCloseable {
             () -> proposal().reopened(),
             () -> reviewCommandReason(RETURN_TO_CHAT),
             this::updateSourceCellNotice);
+    this.displayed = displayedReview();
     this.reviewReturn =
         new ReviewReturn(
             reviewNavigation,
@@ -342,6 +315,30 @@ public final class ProposalController implements AutoCloseable {
     scene.onPick(this::picked);
     if (!site.isDemo() && preferences != null) results.connect();
     followPaneVisibility();
+  }
+
+  /// Built once the comparison exists, which it shows the review in.
+  private DisplayedReview displayedReview() {
+    return new DisplayedReview(
+        pane,
+        comparison,
+        scene,
+        open,
+        reviewSession,
+        steps,
+        history,
+        editor::dirtyFiles,
+        site,
+        lsp,
+        addresses,
+        solves,
+        links::findings);
+  }
+
+  /// The comparison was built before the review it shows, so it reaches the review on screen
+  /// through here.
+  private void updateSourceCellNotice(boolean reviewVisible) {
+    displayed.updateSourceCellNotice(reviewVisible);
   }
 
   /// Built once Review can be brought forward and the solve view exists. Whether a result may open
@@ -609,7 +606,7 @@ public final class ProposalController implements AutoCloseable {
       case UNDO_KEEP, REDO_KEEP -> keepChangeReason(id.equals(REDO_KEEP));
       case CLOSE_UNCHANGED -> closeUnchangedReason();
       case REVEAL_CHANGE ->
-          !reviewEvidenceAvailable()
+          !displayed.evidenceAvailable()
                   || (pane.addresses().selected() == null && pane.changeTree().selected().isEmpty())
               ? "Select a change to show it in the preview."
               : null;
@@ -699,7 +696,7 @@ public final class ProposalController implements AutoCloseable {
       case REVIEW -> open || proposal().manualCheckpoint() ? null : NO_PROPOSAL;
       case REFRESH, REVIEW_FILES -> open ? null : NO_PROPOSAL;
       case "proposal.open-conflicting-file" ->
-          reviewDecisions().conflict(editor.dirtyFiles()) == null
+          displayed.decisions().conflict(editor.dirtyFiles()) == null
               ? "No file has both your edits and the agent’s changes."
               : editorReason(false);
       case "proposal.accept-file", "proposal.reject-file", ACCEPT, REJECT ->
@@ -732,15 +729,9 @@ public final class ProposalController implements AutoCloseable {
     };
   }
 
-  private ReviewDecisions reviewDecisions() {
-    var state = proposal().view();
-    boolean waiting =
-        state.agentProposal() && pane.showingAgent() && displayedAgentProposal != state;
-    return new ReviewDecisions(state, review(), waiting);
-  }
-
   private String decisionReason(Command command) {
-    return switch (reviewDecisions()
+    return switch (displayed
+        .decisions()
         .admit(command, pane.proposalFiles.selectedPath(), editor.dirtyFiles())) {
       case Block block -> block.reason();
       case Decision decision -> decisionEditorReason(decision);
@@ -749,13 +740,13 @@ public final class ProposalController implements AutoCloseable {
 
   private String closeUnchangedReason() {
     if (solves.open() || !pane.showingAgent()) return "Open the agent’s changes in Review.";
-    var block = reviewDecisions().closeUnchangedBlock();
+    var block = displayed.decisions().closeUnchangedBlock();
     return block == null ? agentFinishReason() : block.reason();
   }
 
   private String agentFinishReason() {
     if (agentOwnsDisk()) return "Wait for Studio to finish opening the agent’s changes.";
-    if (finishNeedsRefresh) return "Refresh Review before finishing this review.";
+    if (displayed.needsRefresh()) return "Refresh Review before finishing this review.";
     return editorReason(false);
   }
 
@@ -770,8 +761,10 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private KeepAdmission keepChange(boolean redo) {
-    return reviewDecisions()
-        .admitKeep(redo, pane.proposalFiles.selectedRow(), redoKeep, editor.dirtyFiles());
+    return displayed
+        .decisions()
+        .admitKeep(
+            redo, pane.proposalFiles.selectedRow(), displayed.redoKeep(), editor.dirtyFiles());
   }
 
   public String keepActionName(String id, String name) {
@@ -786,109 +779,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   public CommandTargets captureReviewFileTarget() {
-    var sameReview = captureReviewPublication();
-    var file = captureSelectedReviewFile(sameReview);
-    var displayedRedo = captureRedoKeep(file);
-    var wholeReview = captureWholeReview(sameReview);
-    var decision = captureSolveDecision(wholeReview);
-    return id ->
-        switch (id) {
-          case "proposal.accept-file",
-              "proposal.reject-file",
-              ACCEPT_CHANGE,
-              REJECT_CHANGE,
-              UNDO_KEEP ->
-              file;
-          case REDO_KEEP -> displayedRedo;
-          case CLOSE_UNCHANGED, REVIEW_FILES -> wholeReview;
-          case ACCEPT, REJECT -> decision;
-          default -> null;
-        };
-  }
-
-  private BooleanSupplier captureReviewPublication() {
-    var owner = proposal();
-    var publication = owner == null ? null : owner.view();
-    if (publication == null || !publication.isOpen()) return null;
-    var generation = agentReviewGeneration;
-    var savedOwner = new WeakReference<>(owner);
-    var shown = new WeakReference<>(publication);
-    return () ->
-        !open.closed()
-            && proposal() != null
-            && savedOwner.get() == proposal()
-            && proposal().view() == shown.get()
-            && generation == agentReviewGeneration;
-  }
-
-  private DisplayedTarget captureSelectedReviewFile(BooleanSupplier sameReview) {
-    // The publication fixes the checkpoint side. The path and digest identify the saved side
-    // even when a refresh replaces the row.
-    if (sameReview == null || !pane.showingAgent()) return NO_REVIEW_FILE;
-    var row = pane.proposalFiles.selectedRow();
-    if (row == null) return NO_REVIEW_FILE;
-    var file = new ReviewFileVersion(row.path(), row.digest());
-    boolean visible = comparison.reviewSelected();
-    return new DisplayedTarget(
-        () ->
-            pane.showingAgent()
-                && visible == comparison.reviewSelected()
-                && sameReview.getAsBoolean()
-                && file.matches(pane.proposalFiles.selectedRow()),
-        REVIEW_FILE_CHANGED);
-  }
-
-  private DisplayedTarget captureRedoKeep(DisplayedTarget file) {
-    if (file == NO_REVIEW_FILE || redoKeep == null) return NO_REVIEW_FILE;
-    var redo = new WeakReference<>(redoKeep);
-    return new DisplayedTarget(
-        () -> file.current().getAsBoolean() && redoKeep != null && redo.get() == redoKeep,
-        REVIEW_FILE_CHANGED);
-  }
-
-  private DisplayedTarget captureWholeReview(BooleanSupplier sameReview) {
-    if (sameReview == null || solves.open()) return NO_REVIEW;
-    var finish = agentFinish();
-    var revision = reviewComparisonRevision;
-    return new DisplayedTarget(
-        () ->
-            !solves.open()
-                && sameReview.getAsBoolean()
-                && revision == reviewComparisonRevision
-                && finish == agentFinish(),
-        REVIEW_CHANGED);
-  }
-
-  private DisplayedTarget captureSolveDecision(DisplayedTarget proposalDecision) {
-    var offer = activeSolveOffer();
-    if (offer == null) return proposalDecision;
-    var shown = new WeakReference<>(offer);
-    return new DisplayedTarget(
-        () -> {
-          var current = activeSolveOffer();
-          return !open.closed() && current != null && current == shown.get();
-        },
-        proposalDecision.changedReason());
-  }
-
-  private SolveReviews.Offer activeSolveOffer() {
-    var single = solves.single();
-    return single != null ? single : solves.batch();
-  }
-
-  private record ReviewFileVersion(String path, String digest) {
-    private boolean matches(Review.FileDiff row) {
-      return row != null && path.equals(row.path()) && digest.equals(row.digest());
-    }
-  }
-
-  private Finish agentFinish() {
-    return proposal() == null ? null : reviewDecisions().agentFinish();
-  }
-
-  private void retireReviewFileChoices() {
-    agentReviewGeneration++;
-    redoKeep = null;
+    return displayed.captureTargets();
   }
 
   private String decisionEditorReason(Decision decision) {
@@ -937,7 +828,7 @@ public final class ProposalController implements AutoCloseable {
     var why = agentTurnUnavailableReason();
     if (why != null) return CompletableFuture.failedFuture(new IllegalStateException(why));
     agent.reserve();
-    retireReviewFileChoices();
+    displayed.retireChoices();
     var boundaries = editor.historyBoundaries();
     var prepared = agent.<AgentTurn>begin();
     steps.siteWrite(
@@ -991,7 +882,7 @@ public final class ProposalController implements AutoCloseable {
             if (!reviewSession.finishAdoption(adopting) || open.closed() || !isOpen()) return;
             links.sitePublished(finished.files());
             refreshSoon();
-            if (review() != null) addressRequests.load(review());
+            if (review() != null) displayed.requests().load(review());
           });
       show(finished.review(), finished.compile(), proposal().view());
       if (openNow) reviewReturn.showReview(false);
@@ -1175,7 +1066,7 @@ public final class ProposalController implements AutoCloseable {
       case "proposal.accept-file", "proposal.reject-file", ACCEPT, REJECT ->
           decide(decisionCommand(id));
       case "proposal.open-conflicting-file" -> {
-        var path = reviewDecisions().conflict(editor.dirtyFiles());
+        var path = displayed.decisions().conflict(editor.dirtyFiles());
         comparison.pause();
         links.showPane("inspector");
         editor.selectPath(path);
@@ -1214,7 +1105,7 @@ public final class ProposalController implements AutoCloseable {
               .thenRun(() -> {
                 var made = review();
                 if (!open.closed() && made != null && made.checkpoint() == idSaved)
-                  present(() -> addressRequests.load(made));
+                  present(() -> displayed.requests().load(made));
               });
           showIdleReview();
           status.message("Checkpoint " + idSaved + " saved.");
@@ -1375,7 +1266,7 @@ public final class ProposalController implements AutoCloseable {
     steps.retireRefresh();
     var preview = solveView.attachPreview(review, data, prepared.preview());
     pane.showStore(
-        reviewSource(review.origin().source(), ReviewPane.Source.JOB),
+        DisplayedReview.reviewSource(review.origin().source(), ReviewPane.Source.JOB),
         fetched.report(),
         review.offer(),
         review.files(),
@@ -1669,7 +1560,7 @@ public final class ProposalController implements AutoCloseable {
 
   public void fileOperationsChanged() {
     if (open.closed()) return;
-    invalidateSavedEvidence();
+    displayed.invalidateSavedEvidence();
     staleRun.noteChanged();
     solveView.designEdited(editor.designEditGeneration());
     noteDesignChangedAfterSolve();
@@ -1702,7 +1593,8 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void decide(Command command) {
-    switch (reviewDecisions()
+    switch (displayed
+        .decisions()
         .admit(command, pane.proposalFiles.selectedPath(), editor.dirtyFiles())) {
       case Block block -> {
         endReviewDecision();
@@ -1714,7 +1606,7 @@ public final class ProposalController implements AutoCloseable {
             DecisionSubject.capture(
                 command.keeps() ? Outcome.KEEP : Outcome.UNDO,
                 subjectFiles(decision),
-                reviewComparisonRevision,
+                displayed.revision(),
                 editor);
         if (command.keeps()) keep(decision, subject);
         else undo(decision, subject);
@@ -1747,7 +1639,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void closeUnchangedReview() {
     var owner = proposal();
-    var shown = displayedAgentProposal;
+    var shown = displayed.agentPublication();
     beginReviewDecision();
     steps.checkpointStep(
         () -> {
@@ -1783,7 +1675,7 @@ public final class ProposalController implements AutoCloseable {
       steps.failed(problem);
       return;
     }
-    finishNeedsRefresh = true;
+    displayed.refreshFailed();
     if (decisionMoved(problem)) return;
     if (problem instanceof CheckpointStore.StaleReview) {
       status.message(problem.getMessage());
@@ -1797,7 +1689,7 @@ public final class ProposalController implements AutoCloseable {
     boolean agent = decision.view().agentReview();
     // The check can become usable between publishing Review and pressing Keep. Give history the
     // address request while the accepted files still describe that check.
-    if (!agent) present(() -> addressRequests.loadBeforeKeep(published));
+    if (!agent) present(() -> displayed.requests().loadBeforeKeep(published));
     keepWithEditorApproval(
         subject,
         Set.copyOf(subject.paths()),
@@ -1807,7 +1699,7 @@ public final class ProposalController implements AutoCloseable {
               return checkpoints.accept(owner, published);
             },
         kept -> {
-          if (!agent) present(() -> addressRequests.loadAccepted(published));
+          if (!agent) present(() -> displayed.requests().loadAccepted(published));
           history.remember(owner, kept.value(), List.of(), kept.admission());
           closeReview();
           decided(agent, "Changes kept.");
@@ -1902,7 +1794,7 @@ public final class ProposalController implements AutoCloseable {
     var owner = proposal();
     var subject =
         DecisionSubject.capture(
-            Outcome.CHANGE_KEEP, List.of(decision.file()), reviewComparisonRevision, editor);
+            Outcome.CHANGE_KEEP, List.of(decision.file()), displayed.revision(), editor);
     keepWithEditorApproval(
         subject,
         Set.of(),
@@ -1921,7 +1813,7 @@ public final class ProposalController implements AutoCloseable {
       ProposalWork.Operation<PreparedKeep<T>> prepare,
       Consumer<EditorCommit<T>> done,
       Consumer<Throwable> failed) {
-    long generation = agentReviewGeneration;
+    long generation = displayed.generation();
     var root = site.root();
     EditorApproval approval =
         () -> {
@@ -1930,8 +1822,8 @@ public final class ProposalController implements AutoCloseable {
               editor.reserveReviewedRevisions(
                   subject.editor(),
                   () -> {
-                    if (open.closed() || generation != agentReviewGeneration) return false;
-                    var moved = subject.movedOnScreen(reviewComparisonRevision);
+                    if (open.closed() || generation != displayed.generation()) return false;
+                    var moved = subject.movedOnScreen(displayed.revision());
                     moved.ifPresent(screen::set);
                     return moved.isEmpty();
                   },
@@ -1957,7 +1849,7 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void finishKeepChange(KeepDecision decision, RedoKeep token) {
-    redoKeep = token;
+    displayed.offerRedo(token);
     // The old rows stay mounted until a fresh comparison can publish with the committed decisions.
     refresh();
     var file = decision.file().path();
@@ -1980,7 +1872,7 @@ public final class ProposalController implements AutoCloseable {
     if (decisionMoved(failure)) return;
     if (failure instanceof CheckpointStore.StaleReview) {
       if (failure instanceof CheckpointStore.StaleReview && decision instanceof ReinstateKeep)
-        redoKeep = null;
+        displayed.offerRedo(null);
       refreshAfterKeepRefusal(failure);
     } else steps.failed(failure);
   }
@@ -2034,12 +1926,12 @@ public final class ProposalController implements AutoCloseable {
   /// must still be the one on screen and in the editor before the restore is queued.
   private boolean currentUndo(Decision decision, DecisionSubject subject) {
     if (open.closed()) return false;
-    if (reviewDecisions().recheck(decision, editor.dirtyFiles()) instanceof Block block) {
+    if (displayed.decisions().recheck(decision, editor.dirtyFiles()) instanceof Block block) {
       endReviewDecision();
       status.message(block.reason());
       return false;
     }
-    var moved = subject.movedOnScreen(reviewComparisonRevision);
+    var moved = subject.movedOnScreen(displayed.revision());
     if (moved.isEmpty()) moved = subject.movedInEditor(editor);
     if (moved.isPresent()) {
       endReviewDecision();
@@ -2185,14 +2077,13 @@ public final class ProposalController implements AutoCloseable {
 
   /// The proposal ended, so the pane, the 3D view and the findings stop showing it.
   private void closeReview() {
-    retireReviewFileChoices();
-    displayedAgentProposal = null;
-    finishNeedsRefresh = false;
+    displayed.retireChoices();
+    displayed.ended();
     var returning = reviewReturn.closing();
     solveView.clear();
     jobs.scheduleWaiting();
     reviewSession.closeReview();
-    savedEvidence.clear();
+    displayed.clearEvidence();
     comparison.clear();
     editor.resetComparisonSearch();
     checkpoints.closeCells();
@@ -2249,7 +2140,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void publishRefresh(ReviewRead result, Throwable problem) {
     if (problem != null) {
-      finishNeedsRefresh = true;
+      displayed.refreshFailed();
       steps.problem(
           "Studio couldn’t refresh Review.",
           problem.getMessage() == null ? problem.toString() : problem.getMessage(),
@@ -2269,201 +2160,18 @@ public final class ProposalController implements AutoCloseable {
   public void languageChanged() {
     if (open.closed()) return;
     previews.languageChanged(lsp);
-    addressRequests.languageChanged();
-    invalidateSavedEvidence();
+    displayed.requests().languageChanged();
+    displayed.invalidateSavedEvidence();
     if (isOpen() && (proposal().reopened() || comparison.reviewSelected() || pane.showingAgent()))
       refreshSoon();
-    addressRequests.askAgainIfStale(review());
+    displayed.requests().askAgainIfStale(review());
   }
 
+  /// Shows `made` and tells the agent's notice and the window, in the order they have always heard.
   private void show(Review made, Optional<ReviewCompile> cellsCompile, ProposalView state) {
-    // Selection callbacks can run while the pane installs new rows. Keep the gate closed until the
-    // displayed rows and decisions agree, including when the ledger stayed the same.
-    var previous = review();
-    if (previous == null || !previous.compared().equals(made.compared())) {
-      reviewComparisonRevision++;
-      displayedAgentProposal = null;
-    }
-    if (displayedAgentProposal != state) displayedAgentProposal = null;
-    if (redoKeep != null && made.files().stream().noneMatch(file -> redoKeep.matches(state, file)))
-      redoKeep = null;
-    boolean reopened = state.reopened();
-    var decisions = new ReviewDecisions(state, made);
-    if (decisions.showsAgentFiles()) {
-      savedEvidence.clear();
-      cellNotice = CellNotice.SHARED;
-      var observed = ProposedFileCheck.observe(lsp, links::findings);
-      made = observed.caution(made, cellsCompile, reopened);
-      reviewSession.show(made, reopened);
-      if (reviewSession.changes().isEmpty() && !reviewSession.readingSaved())
-        pane.proposalFiles.savedAddressesNote("");
-      presentAgentReview(
-          made, decisions, observed, observed.inFiles(made), observed.earlierCells(cellsCompile));
-      displayedAgentProposal = state;
-      if (finishNeedsRefresh) steps.clearProblem();
-      finishNeedsRefresh = false;
-    } else if (reopened) {
-      savedEvidence.clear();
-      if (!state.agentReview())
-        made = ReviewSolveStanding.project(made, true, history.reopenedStanding(), lsp);
-      reviewSession.show(made, true);
-      // Undo restores the Before files. The findings of their check do not belong to held After.
-      presentCheckpointReview(made, Optional.empty(), CellNotice.IN_REVIEW);
-    } else {
-      presentSavedEvidence(
-          savedEvidence.publish(
-              made,
-              cellsCompile,
-              ProposedFileCheck.observe(lsp, links::findings),
-              savedReviewText(made),
-              !state.agentReview()));
-    }
-    addressRequests.load(review());
-    comparison.show();
+    displayed.show(made, cellsCompile, state);
     updateAgentReviewNotice();
     open.changed();
-  }
-
-  private void presentSavedEvidence(SavedReviewEvidence.Update evidence) {
-    if (evidence.retireAddresses()) reviewSession.discardLiveAddresses();
-    reviewSession.show(evidence.review(), false);
-    presentCheckpointReview(
-        evidence.review(),
-        evidence.findings(),
-        evidence.unsaved() ? CellNotice.UNSAVED : CellNotice.IN_REVIEW);
-  }
-
-  private SavedText savedReviewText(Review review) {
-    return ProposedFileCheck.savedText(
-        review, proposal().decidedFiles(), dirtyDesign(), lsp::buffer);
-  }
-
-  private boolean reviewingSavedFiles() {
-    return review() != null && !pane.showingAgent() && !proposal().reopened();
-  }
-
-  private boolean reviewEvidenceAvailable() {
-    return !reviewingSavedFiles() || savedEvidence.current(savedReviewText(review()));
-  }
-
-  /// Keep the saved diff and the checkpoint's cells visible while the next check is pending. Retire
-  /// the address request as well, so an answer cannot republish spatial evidence.
-  private void invalidateSavedEvidence() {
-    if (!reviewingSavedFiles()) return;
-    var compared = review();
-    savedEvidence
-        .invalidate(compared, savedReviewText(compared))
-        .ifPresent(evidence -> {
-          presentSavedEvidence(evidence);
-          refreshSoon();
-        });
-  }
-
-  private void presentAgentReview(
-      Review made,
-      ReviewDecisions decisions,
-      ProposedFileCheck.Publication observed,
-      List<Finding> findings,
-      boolean earlierCells) {
-    var state = decisions.view();
-    boolean reopened = state.reopened();
-    if (!pane.showingAgent()) scene.clear();
-    var conflict = decisions.conflict(editor.dirtyFiles());
-    var check = agentCheck(made, state, observed, findings);
-    boolean cellsPending = check.cellsPending() && conflict == null && !earlierCells;
-    var cells = check.comparison(made, conflict != null);
-    comparison.compareCells(cells);
-    scene.prepareComparison(cells, cellsPending);
-    pane.proposalFiles.redoKeepPath(redoKeep == null ? null : redoKeep.path());
-    pane.showAgent(
-        made,
-        state.checkpoint().orElseThrow().designFiles().size(),
-        decisions.presentation(),
-        check.message(),
-        check.action(),
-        cellsPending);
-    pane.proposalFiles.setFindings(
-        findings,
-        ProposedFileCheck.stoppingElsewhere(observed.findings(), findings),
-        check.standing());
-    pane.proposalFiles.reviewNotices(
-        conflict,
-        made.files().stream().anyMatch(file -> !file.data() && file.text())
-            && !addresses.canCompare(made.checkpoint()));
-    pane.setAddresses(reviewSession.changes());
-  }
-
-  private ProposedFileCheck agentCheck(
-      Review review,
-      ProposalView state,
-      ProposedFileCheck.Publication observed,
-      List<Finding> findings) {
-    if (state.reopened()) return ProposedFileCheck.held();
-    if (reviewSession.adopting()) return ProposedFileCheck.adopting();
-    return observed.assessFiles(review, state.decidedFiles(), dirtyDesign(), lsp::buffer, findings);
-  }
-
-  private List<Path> dirtyDesign() {
-    return editor.dirtyFiles().stream()
-        .filter(path -> site.designFiles().contains(path) || lsp.buffer(path).isPresent())
-        .toList();
-  }
-
-  private void presentCheckpointReview(
-      Review made, Optional<List<Finding>> findings, CellNotice checkpointNotice) {
-    comparison.compareCells(null);
-    var fallback =
-        proposal().agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
-    var source = reviewSource(proposal().namedSource().orElse(null), fallback);
-    cellNotice =
-        source != ReviewPane.Source.CHECKPOINT && checkpointNotice == CellNotice.IN_REVIEW
-            ? CellNotice.SHARED
-            : checkpointNotice;
-    pane.showReview(made, source, cellNotice);
-    view = pane.view();
-    showReviewScene(view, made);
-    pane.setFindings(findings.orElseGet(List::of), findings.isPresent());
-    pane.setAddresses(reviewSession.changes());
-  }
-
-  private void showReviewScene(ReviewView next, Review made) {
-    scene.show(next, made, cellNotice);
-    updateSourceCellNotice(comparison.reviewSelected());
-  }
-
-  private void updateSourceCellNotice(boolean reviewVisible) {
-    scene.showUnsavedNotice(
-        !open.closed() && !reviewVisible && review() != null && cellNotice == CellNotice.UNSAVED);
-  }
-
-  private static ReviewPane.Source reviewSource(
-      Proposal.NamedSource source, ReviewPane.Source fallback) {
-    return source == null ? fallback : new ReviewPane.Source(source.title(), source.extension());
-  }
-
-  private void revealCheckpointSource(String name, DiffView.Side side) {
-    if (!pane.showingCheckpoint() || !comparison.reviewSelected()) return;
-    if (revealCheckpointSide(name, side)) return;
-    // An added or removed declaration can only be found on the side where it exists.
-    if (side == DiffView.Side.AFTER) revealCheckpointSide(name, DiffView.Side.BEFORE);
-    else if (reviewEvidenceAvailable()) revealCheckpointSide(name, DiffView.Side.AFTER);
-  }
-
-  private boolean revealCheckpointSide(String name, DiffView.Side side) {
-    var element =
-        addresses.sourceElement(review().checkpoint(), name, side == DiffView.Side.BEFORE);
-    if (element.isEmpty()) return false;
-    var target = element.get();
-    var diff = pane.selectCheckpointSource(target.path());
-    if (diff == null) return false;
-    comparison.resume();
-    diff.revealLines(side, target.first() + 1, target.last() + 1);
-    open.changed();
-    return true;
-  }
-
-  private DiffView.Side checkpointSourceSide() {
-    return view == ReviewView.BEFORE ? DiffView.Side.BEFORE : DiffView.Side.AFTER;
   }
 
   // ---- what the pane's rows do ----
@@ -2487,20 +2195,20 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public void changeSelected(ChangeTree.Target target) {
-      if (!reviewEvidenceAvailable()) return;
+      if (!displayed.evidenceAvailable()) return;
       reviewNavigation.reveal(() -> {
         selection.select(target.element(), null, ElementSelection.Origin.PICKED);
         boolean framed = scene.lookAt(target);
         // Selecting checkpoint source in a folded task pane must leave its navigator open.
         if (pane.showingCheckpoint())
-          revealCheckpointSource(target.element(), checkpointSourceSide());
+          displayed.revealCheckpointSource(target.element(), displayed.checkpointSourceSide());
         else if (framed) links.showPane("view3d");
       });
     }
 
     @Override
     public void changeActivated(ChangeTree.Target target) {
-      if (!reviewEvidenceAvailable()) return;
+      if (!displayed.evidenceAvailable()) return;
       var element =
           lsp.elements().stream().filter(e -> e.name().equals(target.element())).findFirst();
       if (element.isEmpty()) {
@@ -2544,26 +2252,23 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public void findingActivated(Finding finding) {
-      if (reviewEvidenceAvailable())
+      if (displayed.evidenceAvailable())
         reviewNavigation.revealSource(() -> links.openFinding(finding));
     }
 
     @Override
     public void viewChosen(ReviewView next) {
-      invalidateSavedEvidence();
-      if (pane.view() != next) return;
-      view = next;
-      if (review() != null) showReviewScene(next, review());
+      displayed.viewChosen(next);
     }
 
     @Override
     public void addressSelected(AddressChanges.Change change) {
-      if (!reviewEvidenceAvailable() || !reviewSession.changes().contains(change)) return;
+      if (!displayed.evidenceAvailable() || !reviewSession.changes().contains(change)) return;
       reviewNavigation.reveal(() -> {
         links.showAddress(change.designAddress());
         if (pane.showingAgent()) comparison.show();
         scene.lookAt(change);
-        revealCheckpointSource(
+        displayed.revealCheckpointSource(
             change.element(),
             change.kind() == AddressChanges.Kind.REMOVED
                 ? DiffView.Side.BEFORE
@@ -2574,14 +2279,14 @@ public final class ProposalController implements AutoCloseable {
 
   /// A click on drawn cells in the 3D view selects their row, and does not move the camera.
   private boolean picked(ChangeTree.Target target) {
-    if (view != ReviewView.BEFORE && !reviewEvidenceAvailable()) return false;
+    if (displayed.view() != ReviewView.BEFORE && !displayed.evidenceAvailable()) return false;
     pane.showChangesTab();
     if (target instanceof ChangeTree.Target.OfCells row)
       pane.selectCellsQuietly(row.element(), row.cells());
     else pane.selectElementQuietly(target.element());
     reviewNavigation.reveal(() -> {
       selection.select(target.element(), null, ElementSelection.Origin.PICKED);
-      revealCheckpointSource(target.element(), checkpointSourceSide());
+      displayed.revealCheckpointSource(target.element(), displayed.checkpointSourceSide());
     });
     return true;
   }
@@ -2641,49 +2346,6 @@ public final class ProposalController implements AutoCloseable {
 
   private void endReviewDecision() {
     reviewReturn.endDecision();
-  }
-
-  private boolean conflicted() {
-    return review() != null && reviewDecisions().conflict(editor.dirtyFiles()) != null;
-  }
-
-  /// What the address requests read of the displayed review, and where their answers go.
-  private final class AddressView implements ReviewAddressRequests.Shown {
-    @Override
-    public boolean open() {
-      return isOpen();
-    }
-
-    @Override
-    public boolean conflicted() {
-      return ProposalController.this.conflicted();
-    }
-
-    @Override
-    public boolean reopened() {
-      return proposal().reopened();
-    }
-
-    @Override
-    public boolean reviewingSaved() {
-      return reviewingSavedFiles();
-    }
-
-    @Override
-    public SavedText savedText(Review made) {
-      return savedReviewText(made);
-    }
-
-    @Override
-    public DesignHistory.Step held() {
-      return history.reopened();
-    }
-
-    @Override
-    public void shown(List<AddressChanges.Change> found) {
-      pane.setAddresses(found);
-      comparison.show();
-    }
   }
 
   // ---- helpers and test hooks ----
@@ -2767,7 +2429,7 @@ public final class ProposalController implements AutoCloseable {
   public void close() {
     if (open.closed()) return;
     open.close();
-    retireReviewFileChoices();
+    displayed.retireChoices();
     reviewReturn.close();
     editor.reviewDiff(null);
     jobs.close();
@@ -2775,7 +2437,7 @@ public final class ProposalController implements AutoCloseable {
     solves.cancelDeferred();
     solves.clear();
     solveView.clear();
-    addressRequests.close();
+    displayed.requests().close();
     checkpoints.closeCells();
     previews.discardAll();
     history.close();
