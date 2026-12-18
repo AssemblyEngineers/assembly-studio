@@ -957,7 +957,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         runs.verification(),
         this::closePolicy,
         status,
-        this::showWorldCloseBlock,
+        () -> worldCloseBlock().show(),
         () -> run("app.quit"));
   }
 
@@ -2852,7 +2852,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public void ownershipChanged(boolean worldCommandActive) {
-      if (!worldCommandActive) status.clearProblem("close-world");
+      if (!worldCommandActive) status.clearProblem(WorldCloseBlock.KEY);
       var form = forms.review().panel();
       // The review's admission follows ownership even when no catalog refresh is due.
       if (form != null) form.siteFilesMayHaveChanged(List.of());
@@ -3971,56 +3971,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         kitPanes != null && kitPanes.saving());
   }
 
-  private void showWorldCloseBlock() {
-    var local = localCommandRuns.leaseHolder(site.root());
-    if (local != null) {
-      String text =
-          local.running()
-              ? "A local command is still running, so this site can’t close yet."
-              : "Studio can’t close this site until it can confirm the local command has stopped.";
-      status.problem(
-          "close-world", text, "view.runs", "Open run", () -> showBlockingLocalRun(local));
-      return;
-    }
-    var holder = mutationRuns.leaseHolder(site.root());
-    if (holder.isEmpty() && mutationRuns.ownership().blocked(site.root())) {
-      status.problem(
-          "close-world", "A command is using this site. Wait for it to finish.", null, null, null);
-      return;
-    }
-    boolean running =
-        holder
-            .map(MutationRuns.Run::running)
-            .orElseGet(() ->
-                mutationRuns.history(site.root()).stream().anyMatch(MutationRuns.Run::running));
-    String text =
-        running
-            ? "A world command is still running, so this site can’t close yet."
-            : "Studio can’t close this site until it can confirm the world command has stopped.";
-    var dialog = forms.review().busy();
-    if (running && dialog != null) {
-      status.problem("close-world", text, "status.retry", "Show running command", dialog::toFront);
-    } else {
-      status.problem(
-          "close-world",
-          text,
-          "server.recovery",
-          "Inspect saved command results",
-          () -> run("server.recovery"));
-    }
+  /// What holds the site when it can't close. It keeps nothing, so each use reads the runs afresh.
+  private WorldCloseBlock worldCloseBlock() {
+    return new WorldCloseBlock(
+        site.root(),
+        localCommandRuns,
+        mutationRuns,
+        status,
+        () -> forms.review().busy(),
+        this::showFindingRun,
+        () -> run("server.recovery"));
   }
 
   /// Opens the local command that owns the site when quit is unavailable.
   public boolean showBlockingLocalRun() {
-    var entry = localCommandRuns.leaseHolder(site.root());
-    if (entry == null) return false;
-    showBlockingLocalRun(entry);
-    return true;
-  }
-
-  private void showBlockingLocalRun(LocalCommandRuns.Entry entry) {
-    entry.openInRun();
-    showFindingRun(entry);
+    return worldCloseBlock().showLocalRun();
   }
 
   static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
