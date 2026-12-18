@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.StudioDocument;
@@ -21,19 +23,74 @@ public final class EditorElementRename {
   private static final String CLOSED = "The workspace is closed.";
   private static final String BUSY = "Wait for the current design edit to finish.";
 
-  private final EditorPanel editor;
+  /// What a rename asks of the editor that shows its files. Calls are made on the event thread.
+  interface Writes {
+    /// Whether another file operation, or the editor closing, keeps a rename from writing now.
+    boolean blocked();
+
+    /// Holds the editor's tabs read-only while a rename writes, and gives them back after.
+    void setWriting(boolean writing);
+
+    /// Something a command's availability depends on changed.
+    void changed();
+
+    /// Puts the written documents in the open tabs that show them.
+    ///
+    /// @param replay whether this is an undo or redo, which shared history records the text of
+    /// @param forward whether the files now hold the new name
+    void publish(
+        ElementRename edit, Map<Path, StudioDocument> documents, boolean replay, boolean forward);
+
+    /// Selects the tab of the file that declares the renamed element.
+    void select(Path file);
+
+    /// Records a finished rename as one step of the design history.
+    void remember(
+        String title,
+        Collection<Path> files,
+        DesignHistory.Replay replay,
+        DesignHistory.CheckDiscard checkDiscard);
+
+    /// Opens the declaration's file at the declaration, for a rename that starts before it is open.
+    void openDeclaration(
+        RetainedDeclaration declaration,
+        BooleanSupplier current,
+        Runnable opened,
+        Runnable refused);
+  }
+
   private final Path site;
   private final LanguageServer lsp;
   private final SessionOperations operations;
+  private final EditorFileQueue queue;
+  private final OpenFiles files;
+  private final DiskActivity disk;
+  private final Writes writes;
   private Opening opening;
   private volatile boolean closed;
 
   EditorElementRename(
-      EditorPanel editor, Path site, LanguageServer lsp, SessionOperations operations) {
-    this.editor = editor;
+      Path site,
+      LanguageServer lsp,
+      SessionOperations operations,
+      EditorFileQueue queue,
+      OpenFiles files,
+      DiskActivity disk,
+      Writes writes) {
     this.site = site;
     this.lsp = lsp;
     this.operations = operations;
+    this.queue = queue;
+    this.files = files;
+    this.disk = disk;
+    this.writes = writes;
+  }
+
+  /// Why no rename can start now, or null.
+  String unavailableReason() {
+    if (awaitingSource() || writes.blocked()) return BUSY;
+    if (files.hasUnsavedDesign()) return "Save all design files before renaming an element.";
+    return null;
   }
 
   /// The design source a rename starts from: the engine connection, its source revision and the
@@ -101,7 +158,7 @@ public final class EditorElementRename {
       BiConsumer<String, Path> select,
       Consumer<Refused> done) {
     var problem = ElementRename.nameProblem(element.name(), name, lsp.elements());
-    if (problem == null) problem = editor.elementRenameUnavailableReason();
+    if (problem == null) problem = unavailableReason();
     if (problem != null) {
       done.accept(new Refused(problem));
       return;
@@ -124,11 +181,11 @@ public final class EditorElementRename {
       return;
     }
     var request = new Request(binding, name, select, done);
-    if (editor.renameTab(file) != null) acquire(request, binding);
+    if (files.tab(file) != null) acquire(request, binding);
     else {
       var pending = new Opening(request);
       opening = pending;
-      editor.openRenameDeclaration(
+      writes.openDeclaration(
           binding.declaration(), () -> binding.current(lsp), pending::opened, pending::unavailable);
     }
   }
@@ -148,7 +205,7 @@ public final class EditorElementRename {
     void opened() {
       if (opening != this) return;
       var file = request.declaration().file();
-      tab = editor.renameTab(file);
+      tab = files.tab(file);
       if (tab == null) {
         unavailable();
         return;
@@ -173,7 +230,7 @@ public final class EditorElementRename {
       var others = new HashMap<>(versions);
       others.remove(path);
       if (!original.source().current(lsp)
-          || tab != editor.renameTab(declaration.file())
+          || tab != files.tab(declaration.file())
           || editRevision != tab.buffer.editRevision()
           || !versions.equals(lsp.fileVersions())
           || openCheck != lsp.designCheckRevision()
@@ -228,13 +285,13 @@ public final class EditorElementRename {
   }
 
   private void acquire(Request request, Binding binding) {
-    var problem = editor.elementRenameUnavailableReason();
+    var problem = unavailableReason();
     if (problem != null) {
       request.done().accept(new Refused(problem));
       return;
     }
     var saved = new HashMap<Path, String>();
-    for (var tab : editor.openTabs()) saved.put(tab.editor.file(), tab.buffer.savedText());
+    for (var tab : files.all()) saved.put(tab.editor.file(), tab.buffer.savedText());
     write(
         Direction.RENAME,
         () -> {
@@ -286,12 +343,12 @@ public final class EditorElementRename {
 
   private void replay(
       Committed rename, boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
-    if (editor.renameWriteBlocked() || awaitingSource()) {
+    if (writes.blocked() || awaitingSource()) {
       done.accept(BUSY);
       return;
     }
     var edit = rename.edit();
-    for (var tab : editor.openTabs()) {
+    for (var tab : files.all()) {
       var file = tab.editor.file();
       if (!edit.files().contains(file)) continue;
       if (!edit.expected(file, redo).equals(tab.buffer.liveText()) || tab.buffer.dirty()) {
@@ -320,14 +377,14 @@ public final class EditorElementRename {
   private record Result(Written written, Refused failure) {}
 
   private void write(Direction direction, Write work, Consumer<Refused> done) {
-    editor.setRenameWriting(true);
+    writes.setWriting(true);
     try {
-      editor.siteIo(() -> attempt(direction, work), result -> finish(direction, result, done));
+      queue.submit(() -> attempt(direction, work), result -> finish(direction, result, done));
     } catch (RuntimeException failure) {
       finish(direction, new Result(null, refusal(failure, direction)), done);
       return;
     }
-    editor.notifyStateChanged();
+    writes.changed();
   }
 
   private static Result attempt(Direction direction, Write work) {
@@ -345,10 +402,10 @@ public final class EditorElementRename {
     }
     try {
       if (result.written() != null) publish(direction, result.written());
-      else editor.recheckSiteFiles();
+      else disk.recheck();
     } finally {
-      editor.setRenameWriting(false);
-      editor.notifyStateChanged();
+      writes.setWriting(false);
+      writes.changed();
       done.accept(result.failure());
     }
   }
@@ -357,18 +414,17 @@ public final class EditorElementRename {
     var rename = written.rename();
     var edit = rename.edit();
     boolean initial = direction == Direction.RENAME;
-    editor.publishRenameFiles(edit, written.documents(), !initial, direction.forward());
-    if (initial) editor.selectPath(rename.file());
+    writes.publish(edit, written.documents(), !initial, direction.forward());
+    if (initial) writes.select(rename.file());
     rename.select().accept(direction.forward() ? edit.newName() : edit.oldName(), rename.file());
     lsp.watchedFilesChanged();
     // Named data and annotations are outside the design file edit list.
-    editor.recheckSiteFiles();
+    disk.recheck();
     if (initial)
-      editor.rememberHistory(
+      writes.remember(
           "Rename " + edit.oldName(),
           edit.files(),
           (redo, discard, done) -> replay(rename, redo, discard, done),
-          () -> {},
           edit::checkDiscard);
   }
 

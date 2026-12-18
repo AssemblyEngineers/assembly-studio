@@ -351,7 +351,15 @@ public final class EditorPanel extends ToolWindow
     fileQueue = new EditorFileQueue(operations);
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
     fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
-    elementRename = new EditorElementRename(this, site.root(), languageServer, operations);
+    elementRename =
+        new EditorElementRename(
+            site.root(),
+            languageServer,
+            operations,
+            fileQueue,
+            openFiles,
+            disk,
+            new RenameWrites());
     this.site = site;
     editing = new EditorEditingState(site.root());
     this.lsp = languageServer;
@@ -370,27 +378,7 @@ public final class EditorPanel extends ToolWindow
             caretStatus);
     this.bannerFor = bannerFor;
     StudioTheme.bg(this, "surface-editor");
-    tabs.addChangeListener(e -> {
-      if (openFiles.keepingSelection()) return;
-      if (selectedTab != current()) {
-        navigation.tabChanged();
-        language.sourceChanged();
-      }
-      if (!navigation.changingSelection() && !disposed) {
-        stopRestoringTabs();
-        navigation.advance();
-        rememberCurrentPosition(selectedTab);
-        selectedTab = current();
-        recordLocation(location(selectedTab));
-      } else {
-        selectedTab = current();
-      }
-      comparison.refreshDisk();
-      search.documentChanged();
-      caretMoved();
-      caret.selectedFileChanged();
-      contentCards.show(content, tabs.getTabCount() == 0 ? "empty" : "files");
-    });
+    tabs.addChangeListener(e -> selectionChanged());
     authoring.add(search, BorderLayout.NORTH);
     openDesign.setName("editorOpenDesign");
     openDesign.setEnabled(false);
@@ -411,6 +399,29 @@ public final class EditorPanel extends ToolWindow
     authoring.add(files, BorderLayout.CENTER);
     body().add(comparison.view(), BorderLayout.CENTER);
     OPEN_EDITORS.add(this);
+  }
+
+  /// The strip selected another file, or Swing moved the selection while the order changed.
+  private void selectionChanged() {
+    if (openFiles.keepingSelection()) return;
+    if (selectedTab != current()) {
+      navigation.tabChanged();
+      language.sourceChanged();
+    }
+    if (!navigation.changingSelection() && !disposed) {
+      stopRestoringTabs();
+      navigation.advance();
+      rememberCurrentPosition(selectedTab);
+      selectedTab = current();
+      recordLocation(location(selectedTab));
+    } else {
+      selectedTab = current();
+    }
+    comparison.refreshDisk();
+    search.documentChanged();
+    caretMoved();
+    caret.selectedFileChanged();
+    contentCards.show(content, tabs.getTabCount() == 0 ? "empty" : "files");
   }
 
   /// Runs work on the site's files on the worker the saves use, one piece at a time, and hands its
@@ -1850,14 +1861,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public String elementRenameUnavailableReason() {
-    if (elementRename.awaitingSource() || renameWriteBlocked())
-      return "Wait for the current design edit to finish.";
-    if (hasUnsavedDesignFiles()) return "Save all design files before renaming an element.";
-    return null;
-  }
-
-  boolean renameWriteBlocked() {
-    return disposed || disposeRequested || isBusy() || drawingEdit != null || operations.pending();
+    return elementRename.unavailableReason();
   }
 
   public void renameElement(
@@ -1877,42 +1881,76 @@ public final class EditorPanel extends ToolWindow
     elementRename.start(declaration.element(), declaration.key(), source, name, select, done);
   }
 
-  Tab renameTab(Path file) {
-    return openTab(file);
-  }
-
-  void openRenameDeclaration(
-      RetainedDeclaration declaration, BooleanSupplier current, Runnable opened, Runnable refused) {
-    var key = declaration.key();
-    beginLocation(
-        new Rename(
-            new Location(declaration.file(), key.line() + 1, key.character() + 1),
-            current,
-            opened,
-            refused));
-  }
-
-  void setRenameWriting(boolean writing) {
-    busy = writing;
-    formatEditing(!writing);
-  }
-
-  void publishRenameFiles(
-      ElementRename edit, Map<Path, StudioDocument> documents, boolean replay, boolean forward) {
-    for (var tab : openTabs) {
-      var file = tab.editor.file();
-      var document = documents.get(file);
-      if (document == null) continue;
-      tab.buffer.replaceDocument(document);
-      var editor = tab.editor;
-      editor.withoutHistory(() ->
-          replaceChangedMiddle(
-              editor.area(), edit.expected(file, forward), tab.buffer.savedText()));
-      refreshTab(tab);
-      lsp.saveDocument(file, tab.buffer.savedText());
+  /// The editor as an element rename writes through it.
+  private final class RenameWrites implements EditorElementRename.Writes {
+    @Override
+    public boolean blocked() {
+      return disposed
+          || disposeRequested
+          || isBusy()
+          || drawingEdit != null
+          || operations.pending();
     }
-    if (replay)
-      documents.forEach((file, document) -> designHistory.replayedRevision(file, document.text()));
+
+    @Override
+    public void setWriting(boolean writing) {
+      busy = writing;
+      formatEditing(!writing);
+    }
+
+    @Override
+    public void changed() {
+      stateChanged.run();
+    }
+
+    @Override
+    public void publish(
+        ElementRename edit, Map<Path, StudioDocument> documents, boolean replay, boolean forward) {
+      for (var tab : openTabs) {
+        var file = tab.editor.file();
+        var document = documents.get(file);
+        if (document == null) continue;
+        tab.buffer.replaceDocument(document);
+        var editor = tab.editor;
+        editor.withoutHistory(() ->
+            replaceChangedMiddle(
+                editor.area(), edit.expected(file, forward), tab.buffer.savedText()));
+        refreshTab(tab);
+        lsp.saveDocument(file, tab.buffer.savedText());
+      }
+      if (replay)
+        documents.forEach(
+            (file, document) -> designHistory.replayedRevision(file, document.text()));
+    }
+
+    @Override
+    public void select(Path file) {
+      selectPath(file);
+    }
+
+    @Override
+    public void remember(
+        String title,
+        Collection<Path> files,
+        DesignHistory.Replay replay,
+        DesignHistory.CheckDiscard checkDiscard) {
+      rememberHistory(title, files, replay, () -> {}, checkDiscard);
+    }
+
+    @Override
+    public void openDeclaration(
+        RetainedDeclaration declaration,
+        BooleanSupplier current,
+        Runnable opened,
+        Runnable refused) {
+      var key = declaration.key();
+      beginLocation(
+          new Rename(
+              new Location(declaration.file(), key.line() + 1, key.character() + 1),
+              current,
+              opened,
+              refused));
+    }
   }
 
   private static void replaceChangedMiddle(RSyntaxTextArea area, String before, String after) {
