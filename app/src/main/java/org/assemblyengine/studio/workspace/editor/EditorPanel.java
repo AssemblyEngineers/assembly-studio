@@ -158,6 +158,7 @@ public final class EditorPanel extends ToolWindow
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
+  private final DiskActivity disk = new DiskActivity();
   private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
@@ -516,33 +517,29 @@ public final class EditorPanel extends ToolWindow
     placeChanged = listener;
   }
 
-  // Review already reports an agent turn's writes against the builder's edits.
-  private BooleanSupplier diskOwnedElsewhere = () -> false;
-  private Consumer<SiteDiskChange> siteDiskChanged = change -> {};
-
   /// Reports editor disk activity on the event thread.
   public void onSiteDiskChange(Consumer<SiteDiskChange> listener) {
-    siteDiskChanged = listener;
+    disk.onSiteDiskChange(listener);
   }
 
   void recheckSiteFiles() {
-    siteDiskChanged.accept(SiteDiskChange.Recheck.REQUIRED);
+    disk.recheck();
   }
 
   void recheckSiteFiles(List<Path> paths) {
-    siteDiskChanged.accept(new SiteDiskChange.Recheck(paths));
+    disk.recheck(paths);
   }
 
   void publishDiskWrites(List<Path> paths) {
-    if (!paths.isEmpty()) siteDiskChanged.accept(new SiteDiskChange.Written(paths));
+    disk.written(paths);
   }
 
   public void diskOwnedElsewhere(BooleanSupplier owned) {
-    diskOwnedElsewhere = owned;
+    disk.ownedElsewhere(owned);
   }
 
   boolean diskOwnedElsewhere() {
-    return diskOwnedElsewhere.getAsBoolean();
+    return disk.ownedElsewhere();
   }
 
   // Another program may write a file while Studio is in the background without the watcher
@@ -1333,7 +1330,7 @@ public final class EditorPanel extends ToolWindow
         listed = true;
       }
     }
-    if (listed) siteFilesChanged.run();
+    if (listed) disk.filesChanged();
   }
 
   private void parkDetachedWorkspaceTab(Tab tab) {
@@ -1353,12 +1350,10 @@ public final class EditorPanel extends ToolWindow
     tab.buffer.removedDuringEdit();
   }
 
-  private Runnable siteFilesChanged = () -> {};
-
   /// Sets what is told, on the event thread, when an undo or redo removed or made a file, so the
   /// site's file list is read again.
   public void onSiteFilesChanged(Runnable told) {
-    siteFilesChanged = told;
+    disk.onSiteFilesChanged(told);
   }
 
   public DesignHistory.Step rememberHistory(
