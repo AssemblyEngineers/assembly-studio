@@ -17,6 +17,7 @@ final class OpenReview {
   private final Runnable windowChanged;
   private final List<Runnable> actions = new ArrayList<>();
   private final List<Runnable> stale = new ArrayList<>();
+  private final List<Runnable> ended = new ArrayList<>();
   private Proposal proposal;
   private boolean closed;
 
@@ -65,6 +66,17 @@ final class OpenReview {
   /// Tells the window that what the commands can do may have changed.
   void changed() {
     windowChanged.run();
+  }
+
+  /// Adds what takes the review down when it ends.
+  void onEnd(Runnable listener) {
+    ended.add(Objects.requireNonNull(listener));
+  }
+
+  /// The open review ended without a decision of Review's own, because a new run replaced it or its
+  /// result was rejected: the pane, the 3D view and the findings stop showing it.
+  void end() {
+    for (var listener : ended) listener.run();
   }
 
   /// Adds what reads the open review again when it may be out of date.

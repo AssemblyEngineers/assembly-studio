@@ -5,7 +5,6 @@ import java.util.Locale;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
-import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -16,30 +15,6 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel;
 /// window closing, stops the command, and a cancelled run opens nothing. Once a set is open, a
 /// design edit makes it out of date at once, so Review offers to solve again.
 final class StaleSolveRun {
-  /// What of Review the run reads and changes.
-  interface Review {
-    /// Why the run cannot start now, or null when it can.
-    String reason(boolean engineReady);
-
-    /// A solve started, so an earlier accepted solve's notice ends.
-    void solveStarted();
-
-    /// Closes the open review, which shows a set the new run replaces.
-    void closeOpenSet();
-
-    /// Brings Review forward with keyboard focus.
-    void opened();
-
-    /// Brings Review's commands up to date with the set.
-    void refreshActions();
-
-    /// The proposal the set's files are checked against.
-    Proposal proposal();
-
-    /// Tells the window that what the commands can do may have changed.
-    void changed();
-  }
-
   private final SolveResults results;
   private final SolveReviews solves;
   private final EditorPanel editor;
@@ -47,9 +22,11 @@ final class StaleSolveRun {
   private final ReviewSteps steps;
   private final ReviewPane pane;
   private final ReviewScene scene;
-  private final Review review;
-  private boolean closed;
+  private final SolvePresentation solveView;
+  private final OpenReview review;
+  private final ReviewReturn tabs;
 
+  /// @param tabs brings Review forward once a set opens
   StaleSolveRun(
       SolveResults results,
       SolveReviews solves,
@@ -58,7 +35,9 @@ final class StaleSolveRun {
       ReviewSteps steps,
       ReviewPane pane,
       ReviewScene scene,
-      Review review) {
+      SolvePresentation solveView,
+      OpenReview review,
+      ReviewReturn tabs) {
     this.results = results;
     this.solves = solves;
     this.editor = editor;
@@ -66,23 +45,24 @@ final class StaleSolveRun {
     this.steps = steps;
     this.pane = pane;
     this.scene = scene;
+    this.solveView = solveView;
     this.review = review;
+    this.tabs = tabs;
   }
 
-  /// Runs `ae solve --stale` and opens its review set. A set that can no longer be accepted is
-  /// replaced; nothing is written until Accept.
+  /// Runs `ae solve --stale` and opens its review set, once Review's commands have said it may
+  /// start. A set that can no longer be accepted is replaced; nothing is written until Accept.
+  ///
+  /// The run's progress is reported off the event thread, while the worker runs the command. It
+  /// reads whether the window closed without waiting for the event thread, so a late report may
+  /// still reach the status bar of a window that is closing.
   void start(Invocation invocation) {
-    var why = review.reason(invocation != null);
-    if (why != null) {
-      status.message(why);
-      return;
-    }
     if (solves.batch() != null) {
       solves.clear();
-      review.closeOpenSet();
+      review.end();
     }
     var run = results.startRun(editor.designEditGeneration(), System.nanoTime());
-    review.solveStarted();
+    solveView.clearAccepted();
     status.message("Checking what is out of date.");
     steps.background(
         () ->
@@ -91,7 +71,8 @@ final class StaleSolveRun {
                 run,
                 invocation,
                 progress -> {
-                  if (!closed && results.running() == run) status.message(progressText(progress));
+                  if (!review.closed() && results.running() == run)
+                    status.message(progressText(progress));
                 }),
         prepared -> {
           if (results.finishRun(run)) show(prepared.afterCancellation(run), run);
@@ -117,7 +98,7 @@ final class StaleSolveRun {
   void cancel() {
     var run = results.running();
     if (run == null) return;
-    if (!closed) status.message("Cancelling the solve.");
+    if (!review.closed()) status.message("Cancelling the solve.");
     run.command().cancel();
   }
 
@@ -171,7 +152,7 @@ final class StaleSolveRun {
               member.offer().store(),
               member.files()));
     pane.showStoreSet(entries);
-    review.opened();
+    tabs.showReview(true);
     status.message(
         set.jobs().size() == 1
             ? "1 solve is ready for review."
@@ -233,7 +214,7 @@ final class StaleSolveRun {
   /// Rejects the whole set, saying `outcome`.
   void decline(String outcome) {
     solves.clear();
-    review.closeOpenSet();
+    review.end();
     status.message(outcome);
     review.changed();
   }
@@ -256,9 +237,9 @@ final class StaleSolveRun {
     return run != null && run.command().cancelled();
   }
 
-  /// The window closed: the run's command stops and its answer opens nothing.
+  /// The window closed, which [OpenReview#close] has already recorded: the run's command stops and
+  /// its answer opens nothing.
   void close() {
-    closed = true;
     cancel();
   }
 }

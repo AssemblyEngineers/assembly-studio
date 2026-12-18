@@ -90,6 +90,7 @@ final class ReviewReturn {
   private final Predicate<Component> reviewOwns;
   private final BooleanSupplier returnAvailable;
   private final Panes panes;
+  private final ReviewComparison comparison;
   private Place place;
   private ReviewNavigation.Revision endingAt;
   private boolean closed;
@@ -106,7 +107,8 @@ final class ReviewReturn {
       Supplier<List<Path>> designFiles,
       Predicate<Component> reviewOwns,
       BooleanSupplier returnAvailable,
-      Panes panes) {
+      Panes panes,
+      ReviewComparison comparison) {
     this.navigation = navigation;
     this.editor = editor;
     this.selection = selection;
@@ -115,6 +117,18 @@ final class ReviewReturn {
     this.reviewOwns = reviewOwns;
     this.returnAvailable = returnAvailable;
     this.panes = panes;
+    this.comparison = comparison;
+  }
+
+  /// Remembers where the builder is, then brings Review forward, with keyboard focus when `focus`,
+  /// and resumes its comparison once the navigation it starts is Review's own.
+  void showReview(boolean focus) {
+    remember();
+    navigation.activate(() -> {
+      if (focus) panes.focusPane("review");
+      else panes.showPane("review");
+      comparison.resume();
+    });
   }
 
   /// Remembers where the builder is, unless a place is already remembered.

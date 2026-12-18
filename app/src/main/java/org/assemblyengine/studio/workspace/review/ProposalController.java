@@ -300,9 +300,6 @@ public final class ProposalController implements AutoCloseable {
             open::closed,
             this::reviewStepStarted,
             this::reviewStepSettled);
-    this.jobs = new JobResultOpening(results, solves, lsp, status, steps, pane, new JobReview());
-    this.staleRun =
-        new StaleSolveRun(results, solves, editor, status, steps, pane, scene, new StaleReview());
     this.solveView = new SolvePresentation(solves, pane, status, links);
     this.addressRequests =
         new ReviewAddressRequests(
@@ -328,7 +325,12 @@ public final class ProposalController implements AutoCloseable {
             site::designFiles,
             this::reviewOwns,
             this::agentReturnAvailable,
-            links);
+            links,
+            comparison);
+    this.jobs = new JobResultOpening(results, solves, lsp, status, steps, pane, new JobReview());
+    this.staleRun =
+        new StaleSolveRun(
+            results, solves, editor, status, steps, pane, scene, solveView, open, reviewReturn);
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
     this.restores = restores(dialogs);
@@ -370,6 +372,7 @@ public final class ProposalController implements AutoCloseable {
   /// What Review's commands show, in the order they have always been brought up to date, and what
   /// reads the review again when it may be out of date.
   private void followActions() {
+    open.onEnd(this::closeReview);
     open.onStale(this::refreshSoon);
     open.onActionsChanged(pane::refreshActions);
     open.onActionsChanged(comparison::refreshActions);
@@ -608,7 +611,7 @@ public final class ProposalController implements AutoCloseable {
       case UNDO_KEEP, REDO_KEEP -> changeKeep(id.equals(REDO_KEEP));
       case CLOSE_UNCHANGED -> closeUnchangedReview();
       case REVEAL_CHANGE -> {
-        if (pane.showingAgent() && comparison.paused()) showReviewTab(false);
+        if (pane.showingAgent() && comparison.paused()) reviewReturn.showReview(false);
         var address = pane.addresses().selected();
         if (address != null) {
           links.showPane("view3d");
@@ -974,7 +977,7 @@ public final class ProposalController implements AutoCloseable {
             if (review() != null) addressRequests.load(review());
           });
       show(finished.review(), finished.compile(), proposal().view());
-      if (openNow) showReviewTab(false);
+      if (openNow) reviewReturn.showReview(false);
       comparison.show();
     } else if (turn.created()) closeReview();
     status.message(finished.message());
@@ -1127,7 +1130,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void runSetCommand(String id) {
     switch (id) {
-      case REVIEW -> showReviewTab(true);
+      case REVIEW -> reviewReturn.showReview(true);
       case ACCEPT -> acceptSolve(solves.batch(), editor.designEditGeneration());
       case REJECT -> staleRun.decline("Solves rejected. No files changed.");
       default -> {}
@@ -1136,7 +1139,7 @@ public final class ProposalController implements AutoCloseable {
 
   private void runStoreCommand(String id) {
     switch (id) {
-      case REVIEW, PREVIEW_JOB -> showReviewTab(true);
+      case REVIEW, PREVIEW_JOB -> reviewReturn.showReview(true);
       case REJECT -> declineStore();
       case CANCEL_ACCEPT -> {
         clearDeferredSolveAcceptance();
@@ -1213,29 +1216,20 @@ public final class ProposalController implements AutoCloseable {
   }
 
   private void showReviewFiles() {
-    showReviewTab(true);
+    reviewReturn.showReview(true);
     if (!pane.showingAgent()) pane.showFilesTab();
     if (editor.comparing()) editor.focusText();
   }
 
   private void openReview() {
     checkpoints.openCells();
-    showReviewTab(true);
+    reviewReturn.showReview(true);
     refresh();
   }
 
   public void focusReviewTab() {
-    if (isOpen()) showReviewTab(true);
+    if (isOpen()) reviewReturn.showReview(true);
     else links.focusPane("review");
-  }
-
-  private void showReviewTab(boolean focus) {
-    reviewReturn.remember();
-    reviewNavigation.activate(() -> {
-      if (focus) links.focusPane("review");
-      else links.showPane("review");
-      comparison.resume();
-    });
   }
 
   // ---- a job's result ----
@@ -1262,7 +1256,7 @@ public final class ProposalController implements AutoCloseable {
 
     @Override
     public void showOpen() {
-      showReviewTab(true);
+      reviewReturn.showReview(true);
     }
 
     @Override
@@ -1343,7 +1337,7 @@ public final class ProposalController implements AutoCloseable {
           steps.endFileChange();
           reviewSession.clearReview();
           links.sitePublished(files);
-          showReviewTab(true);
+          reviewReturn.showReview(true);
           status.message(
               result
                   .refusal()
@@ -1410,7 +1404,7 @@ public final class ProposalController implements AutoCloseable {
         prepared.previewFailed());
     noteDesignChangedAfterSolve();
     if (open.closed() || solves.single() != review) return;
-    showReviewTab(true);
+    reviewReturn.showReview(true);
     reviewNavigation.reveal(() -> solveView.reveal(review));
     open.changed();
   }
@@ -1660,6 +1654,11 @@ public final class ProposalController implements AutoCloseable {
   /// Runs `ae solve --stale` and opens its review set. A set that can no longer be accepted is
   /// replaced; nothing is written until Accept.
   public void solveOutOfDate(Invocation invocation) {
+    var why = solveOutOfDateReason(invocation != null);
+    if (why != null) {
+      status.message(why);
+      return;
+    }
     staleRun.start(invocation);
   }
 
@@ -1671,44 +1670,6 @@ public final class ProposalController implements AutoCloseable {
   /// Stops a running solve of everything out of date, from Cancel solve.
   public void cancelStaleSolve() {
     staleRun.cancel();
-  }
-
-  /// What a solve of everything out of date reads and changes of Review.
-  private final class StaleReview implements StaleSolveRun.Review {
-    @Override
-    public String reason(boolean engineReady) {
-      return solveOutOfDateReason(engineReady);
-    }
-
-    @Override
-    public void solveStarted() {
-      ProposalController.this.solveStarted();
-    }
-
-    @Override
-    public void closeOpenSet() {
-      closeReview();
-    }
-
-    @Override
-    public void opened() {
-      showReviewTab(true);
-    }
-
-    @Override
-    public void refreshActions() {
-      open.refreshActions();
-    }
-
-    @Override
-    public Proposal proposal() {
-      return open.proposal();
-    }
-
-    @Override
-    public void changed() {
-      open.changed();
-    }
   }
 
   private SetBlock setAcceptBlock() {
@@ -1940,7 +1901,7 @@ public final class ProposalController implements AutoCloseable {
   private void sendBack() {
     var comment = pane.comment();
     if (comment.isEmpty()) {
-      showReviewTab(true);
+      reviewReturn.showReview(true);
       pane.focusComment();
       status.message("Write a comment in the review pane, then send the proposal back.");
       return;
@@ -2261,7 +2222,7 @@ public final class ProposalController implements AutoCloseable {
       } else {
         // The decision comes back where the builder is working: Command Z does not
         // move focus into Review.
-        showReviewTab(false);
+        reviewReturn.showReview(false);
         refresh();
         decided(decision.agent(), ProposalHistory.reopenedReviewMessage(decision));
       }
