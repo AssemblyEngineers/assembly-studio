@@ -2135,7 +2135,7 @@ public final class ProposalController implements AutoCloseable {
   private void confirmUndo(CheckpointReview.Undo undo, DecisionSubject subject) {
     var decision = undo.decision();
     var plan = undo.plan();
-    var approval = new RestoreApproval(editor, plan, decision.view().checkpoint());
+    var approval = new RestoreApproval(editor.openTabs(), plan, decision.view().checkpoint());
     var rejection = decision.rejection(plan);
     if (!plan.empty()
         && !reviewNavigation.confirm(() -> undoConfirmation.test(rejection, approval.unsaved()))) {
@@ -2863,7 +2863,7 @@ public final class ProposalController implements AutoCloseable {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var approval = new RestoreApproval(editor, plan, proposal.checkpoint());
+    var approval = new RestoreApproval(editor.openTabs(), plan, proposal.checkpoint());
     var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(

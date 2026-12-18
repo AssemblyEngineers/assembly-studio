@@ -1823,7 +1823,7 @@ public final class EditorPanel extends ToolWindow
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
   /// typing remains available. File commands, closing and formatting must wait.
   public boolean beginRestore(RestoreApproval approval) {
-    if (disposed || isBusy() || writes().pending() || !approval.current(this)) return false;
+    if (disposed || isBusy() || writes().pending() || !approval.current(openTabs)) return false;
     busy = true;
     stateChanged.run();
     return true;

@@ -19,18 +19,23 @@ public final class RestoreApproval {
   private final TabRevisions revisions;
   private final List<Path> unsaved;
 
-  public RestoreApproval(EditorPanel editor, Restoration plan, Optional<Checkpoint> current) {
+  /// @param open the editor's open tabs, in strip order
+  public RestoreApproval(List<Tab> open, Restoration plan, Optional<Checkpoint> current) {
     checkpoint = current.map(Checkpoint::id);
     affected =
         Stream.concat(plan.written().stream(), plan.deleted().stream())
             .map(Path::of)
             .collect(Collectors.toUnmodifiableSet());
-    revisions = TabRevisions.capture(tabs(editor));
-    unsaved = editor.dirtyFiles().stream().filter(affected::contains).toList();
+    revisions = TabRevisions.capture(affected(open));
+    unsaved = unsaved(open);
   }
 
-  private List<Tab> tabs(EditorPanel editor) {
-    return editor.openTabs().stream().filter(tab -> affected.contains(tab.editor.file())).toList();
+  private List<Tab> affected(List<Tab> open) {
+    return open.stream().filter(tab -> affected.contains(tab.editor.file())).toList();
+  }
+
+  private List<Path> unsaved(List<Tab> open) {
+    return affected(open).stream().filter(OpenFiles::dirty).map(tab -> tab.editor.file()).toList();
   }
 
   public List<Path> unsaved() {
@@ -42,9 +47,8 @@ public final class RestoreApproval {
     return checkpoint.equals(current.map(Checkpoint::id));
   }
 
-  boolean current(EditorPanel editor) {
-    return revisions.matchesOpenTabs(tabs(editor))
-        && unsaved.equals(editor.dirtyFiles().stream().filter(affected::contains).toList());
+  boolean current(List<Tab> open) {
+    return revisions.matchesOpenTabs(affected(open)) && unsaved.equals(unsaved(open));
   }
 
   public TabRevisions revisions() {
