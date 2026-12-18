@@ -1,11 +1,6 @@
 package org.assemblyengine.studio.workspace.drawing;
 
 import java.awt.Component;
-import java.awt.KeyEventDispatcher;
-import java.awt.KeyboardFocusManager;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,18 +16,13 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import javax.swing.AbstractAction;
-import javax.swing.AbstractButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.KeyStroke;
-import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
-import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -56,7 +46,6 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.DrawingShape;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
@@ -98,8 +87,7 @@ public final class ToolPanel {
   private Supplier<String> externalJobName = () -> null;
   private static final String TOOL_JOB_RUNNING = "A tool job is running.";
   private static final String CANCEL_SOLVE = "Cancel solve";
-  private KeyboardFocusManager escapeFocus;
-  private KeyEventDispatcher escapeDrawing;
+  private final DrawingKeys keys;
   private Runnable cancelExternalJobs = () -> {};
   private PointEntry pointEntry;
   private final ToolDrawingEditor drawingEditor;
@@ -192,7 +180,29 @@ public final class ToolPanel {
     layer.notices(this::externalNotice);
     session.onFinished(this::finished);
     session.onChange(this::sessionChanged);
-    bindDrawingKeys();
+    keys =
+        new DrawingKeys(
+            view,
+            session,
+            layer,
+            drawingEditor,
+            context,
+            new DrawingKeys.Commands() {
+              @Override
+              public String unavailableReason(String id) {
+                return ToolPanel.this.unavailableReason(id);
+              }
+
+              @Override
+              public boolean picking() {
+                return pickEditor != null;
+              }
+
+              @Override
+              public void openEditor(String initial) {
+                openDrawingEditor(initial);
+              }
+            });
     catalog.refresh();
   }
 
@@ -287,98 +297,6 @@ public final class ToolPanel {
     }
   }
 
-  private void bindDrawingKeys() {
-    var drawingKeys =
-        new KeyAdapter() {
-          @Override
-          public void keyPressed(KeyEvent event) {
-            drawingKeyPressed(event);
-          }
-
-          @Override
-          public void keyTyped(KeyEvent event) {
-            drawingKeyTyped(event);
-          }
-        };
-    view.addKeyListener(drawingKeys);
-    view.sliceView().addKeyListener(drawingKeys);
-    bindDrawingEscape(view);
-    bindDrawingEscape(view.sliceView());
-    bindDrawingReturn(view);
-    bindDrawingReturn(view.sliceView());
-  }
-
-  /// The viewport pick binds its own keys, which Swing checks after these listeners.
-  private void drawingKeyPressed(KeyEvent event) {
-    if (view.isPickingElement()
-        || hasCommandModifier(event)
-        || dispatchPickKey(event)
-        || dispatchPlacementKey(event)) return;
-
-    int key = event.getKeyCode();
-    String id = drawingAction(key, event.isShiftDown());
-    if (id != null) {
-      event.consume();
-      MenuBars.dispatch(context, id);
-    } else if (key == KeyEvent.VK_ESCAPE
-        && !event.isShiftDown()
-        && session.placement() == null
-        && session.canDismissError()) {
-      event.consume();
-      MenuBars.dispatch(context, "tools.dismiss-notice");
-    }
-  }
-
-  private boolean dispatchPickKey(KeyEvent event) {
-    if (pickEditor == null || event.isShiftDown()) return false;
-    String action =
-        switch (event.getKeyCode()) {
-          case KeyEvent.VK_ENTER -> "tools.pick";
-          case KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
-          case KeyEvent.VK_ESCAPE -> "tools.cancel";
-          default -> null;
-        };
-    if (action == null) return false;
-    event.consume();
-    MenuBars.dispatch(context, action);
-    return true;
-  }
-
-  private boolean dispatchPlacementKey(KeyEvent event) {
-    int key = event.getKeyCode();
-    if (key == KeyEvent.VK_TAB
-        && drawingEditor.editingHeight()
-        && unavailableReason("tools.draw") == null) {
-      event.consume();
-      if (event.isShiftDown()) event.getComponent().transferFocusBackward();
-      else MenuBars.dispatch(context, "tools.draw");
-      return true;
-    }
-    if ((key != KeyEvent.VK_ENTER && key != KeyEvent.VK_ESCAPE)
-        || event.isShiftDown()
-        || session.placement() == null) return false;
-    event.consume();
-    if (key == KeyEvent.VK_ENTER) {
-      confirmDrawing();
-    } else if (!layer.escapeMeasurement()) {
-      MenuBars.dispatch(context, "tools.cancel");
-    }
-    return true;
-  }
-
-  private void drawingKeyTyped(KeyEvent event) {
-    char character = event.getKeyChar();
-    if (!hasCommandModifier(event) && layer.typeMeasurement(character)) {
-      event.consume();
-      return;
-    }
-    if (unavailableReason("tools.draw") != null
-        || hasCommandModifier(event)
-        || (character != '-' && (character < '0' || character > '9'))) return;
-    event.consume();
-    openDrawingEditor(String.valueOf(character));
-  }
-
   private void openDrawingEditor(String initial) {
     drawingEditor.open(initial);
     focus.request(drawingEditor);
@@ -390,16 +308,6 @@ public final class ToolPanel {
     else focusCanvas();
   }
 
-  private static boolean hasCommandModifier(KeyEvent event) {
-    return event.isAltDown() || event.isControlDown() || event.isMetaDown();
-  }
-
-  /// An in-progress measurement consumes Return before the drawing can finish.
-  private void confirmDrawing() {
-    if (measurementTyping()) layer.acceptMeasurement();
-    else layer.finishDrawing();
-  }
-
   boolean measurementTyping() {
     return layer.measurementTyping();
   }
@@ -408,124 +316,10 @@ public final class ToolPanel {
     return layer.measurementDisplayValue();
   }
 
-  private void bindDrawingEscape(JComponent canvas) {
-    var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
-    var keys = canvas.getInputMap(JComponent.WHEN_FOCUSED);
-    var previousKey = keys.get(stroke);
-    var previous = previousKey == null ? null : canvas.getActionMap().get(previousKey);
-    keys.put(stroke, "tools.drawingEscape");
-    canvas
-        .getActionMap()
-        .put(
-            "tools.drawingEscape",
-            new AbstractAction() {
-              @Override
-              public void actionPerformed(ActionEvent event) {
-                if (session.placement() != null && layer.escapeMeasurement()) return;
-                if (session.placement() != null && unavailableReason("tools.cancel") == null)
-                  MenuBars.dispatch(context, "tools.cancel");
-                else if (previous != null && previous.isEnabled()) previous.actionPerformed(event);
-              }
-            });
-  }
-
-  private void bindDrawingReturn(JComponent canvas) {
-    var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
-    var keys = canvas.getInputMap(JComponent.WHEN_FOCUSED);
-    var previousKey = keys.get(stroke);
-    var previous = previousKey == null ? null : canvas.getActionMap().get(previousKey);
-    keys.put(stroke, "tools.drawingReturn");
-    canvas
-        .getActionMap()
-        .put(
-            "tools.drawingReturn",
-            new AbstractAction() {
-              @Override
-              public void actionPerformed(ActionEvent event) {
-                if (session.placement() != null) {
-                  confirmDrawing();
-                } else if (previous != null && previous.isEnabled())
-                  previous.actionPerformed(event);
-              }
-            });
-  }
-
+  /// Lets Return and Escape drive an open drawing from anywhere in `workspace`'s window, until the
+  /// panel closes.
   public void watchDrawingEscape(JComponent workspace) {
-    escapeFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-    escapeDrawing = event -> dispatchWorkspaceDrawingKey(event, workspace);
-    escapeFocus.addKeyEventDispatcher(escapeDrawing);
-  }
-
-  /// Workspace shortcuts stay with the focused window and leave open menus in control.
-  private boolean dispatchWorkspaceDrawingKey(KeyEvent event, JComponent workspace) {
-    if (view.isPickingElement()
-        || event.getID() != KeyEvent.KEY_PRESSED
-        || event.getModifiersEx() != 0
-        || session.placement() == null
-        || !inWorkspaceWindow(event.getComponent(), workspace)
-        || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) return false;
-
-    return switch (event.getKeyCode()) {
-      case KeyEvent.VK_ENTER -> finishDrawingFrom(event.getComponent());
-      case KeyEvent.VK_ESCAPE -> escapeDrawingFrom(event);
-      default -> false;
-    };
-  }
-
-  /// Submit controls handle Return before it can finish the drawing.
-  private boolean finishDrawingFrom(Component source) {
-    if (source instanceof JTextComponent
-        || SwingUtilities.isDescendingFrom(source, drawingEditor.component())
-        || !(source == view || SwingUtilities.isDescendingFrom(source, view))
-        || (source instanceof AbstractButton
-            && SwingUtilities.getAncestorOfClass(DrawingPrompt.class, source) == null)) {
-      return false;
-    }
-    confirmDrawing();
-    return true;
-  }
-
-  private boolean escapeDrawingFrom(KeyEvent event) {
-    if (layer.escapeMeasurement()) return true;
-    if (unavailableReason("tools.cancel") != null) return false;
-    // An editor can revert its own input without abandoning the drawing.
-    if (event.getComponent() instanceof JComponent control
-        && (control instanceof JTextComponent
-            || SwingUtilities.isDescendingFrom(control, drawingEditor.component()))) {
-      var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
-      var key = control.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
-      return key != null
-          && SwingUtilities.notifyAction(
-              control.getActionMap().get(key), stroke, event, control, 0);
-    }
-    MenuBars.dispatch(context, "tools.cancel");
-    return true;
-  }
-
-  private static boolean inWorkspaceWindow(Component source, JComponent workspace) {
-    var window = SwingUtilities.getWindowAncestor(workspace);
-    return window != null
-        ? SwingUtilities.getWindowAncestor(source) == window
-        : source == workspace || SwingUtilities.isDescendingFrom(source, workspace);
-  }
-
-  private String drawingAction(int key, boolean shift) {
-    if (session.adjustableHeight()) {
-      if (key == KeyEvent.VK_UP) return shift ? "tools.raise-box-bottom" : "tools.raise-box-top";
-      if (key == KeyEvent.VK_DOWN) return shift ? "tools.lower-box-bottom" : "tools.lower-box-top";
-    }
-    if (shift) return null;
-    if (session.hasRedrawHeightOffer()) {
-      if (key == KeyEvent.VK_H) return "inspector.changeHeight";
-      if (key == KeyEvent.VK_ESCAPE) return "tools.dismiss-notice";
-    }
-    if (session.placement() == null)
-      return key == KeyEvent.VK_ESCAPE && session.tool() != null ? "tools.cancel" : null;
-    return switch (key) {
-      case KeyEvent.VK_ESCAPE -> "tools.cancel";
-      case KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
-      default -> null;
-    };
+    keys.watch(workspace);
   }
 
   public ToolLayer layer() {
@@ -1792,7 +1586,7 @@ public final class ToolPanel {
 
   public void close() {
     if (closed) return;
-    if (escapeFocus != null) escapeFocus.removeKeyEventDispatcher(escapeDrawing);
+    keys.close();
     focus.close();
     closed = true;
     nextDrawingRequest();
