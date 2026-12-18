@@ -147,12 +147,9 @@ public final class EditorPanel extends ToolWindow
   private final AtomicReference<Runnable> nextReviewAdmission = new AtomicReference<>();
   private final DiskActivity disk;
   private final EditorElementRename elementRename;
-  private boolean disposeRequested;
-  private boolean disposed;
-  private boolean busy;
   private boolean softWrap;
   private final EditorNavigation navigation = new EditorNavigation();
-  private Runnable stateChanged = () -> {};
+  private final EditorGate gate;
   private Runnable placeChanged = () -> {};
   private Restoration tabRestoration;
   private ActionContext actionContext;
@@ -185,14 +182,18 @@ public final class EditorPanel extends ToolWindow
   private final DesignHistory designHistory =
       new DesignHistory(
           this::openEditor,
-          () -> stateChanged.run(),
+          this::historyChanged,
           this::historyBusyReason,
           this::reportHistory,
           this::historySavedText,
           this::confirmUndo,
           this::confirmDiscard);
 
-  // The constructor builds the confirmations before anything can undo.
+  // The constructor builds the gate and the confirmations before anything can undo.
+  private void historyChanged() {
+    gate.changed();
+  }
+
   private void confirmUndo(
       String name, List<Path> files, DesignHistory.CheckDiscard check, Consumer<String> decision) {
     confirmations.undo(name, files, check, decision);
@@ -245,7 +246,7 @@ public final class EditorPanel extends ToolWindow
 
     @Override
     public void stateChanged() {
-      stateChanged.run();
+      gate.changed();
     }
   }
 
@@ -328,13 +329,14 @@ public final class EditorPanel extends ToolWindow
       LanguageServer languageServer,
       EditorOpenDelivery openDelivery) {
     super("editor", null, "design-file");
-    openFiles = new OpenFiles(site.root(), () -> disposed, () -> stateChanged.run());
+    this.operations = Objects.requireNonNull(operations);
+    gate = new EditorGate(operations, navigation, this::disposeNow);
+    openFiles = new OpenFiles(site.root(), gate::closed, gate::changed);
     tabs = openFiles.strip();
     openTabs = openFiles.all();
     openFiles.onCloseRequested(tab -> {
       if (!dirty(tab)) removeTab(tab);
     });
-    this.operations = Objects.requireNonNull(operations);
     this.openDelivery = openDelivery;
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
@@ -342,11 +344,17 @@ public final class EditorPanel extends ToolWindow
     confirmations = new HistoryConfirmations(site.root(), fileQueue, this::historySavedText, this);
     workspaceEditing =
         new WorkspaceEditing(
-            site.root(), this::historyReplaying, fileQueue, disk, new WorkspaceEditHost());
-    var shown = new FileOperationTabs();
+            site.root(), this::historyReplaying, fileQueue, disk, gate, new WorkspaceEditHost());
     fileOperations =
         new EditorFileOperations(
-            fileQueue, languageServer, operations, openFiles, disk, shown, shown);
+            fileQueue,
+            languageServer,
+            operations,
+            openFiles,
+            disk,
+            new FileOperationTabs(),
+            gate,
+            navigation);
     elementRename =
         new EditorElementRename(
             site.root(),
@@ -369,7 +377,7 @@ public final class EditorPanel extends ToolWindow
             editing,
             this::comparing,
             () -> {
-              if (!disposed) placeChanged.run();
+              if (!gate.closed()) placeChanged.run();
             },
             caretStatus);
     this.bannerFor = bannerFor;
@@ -404,7 +412,7 @@ public final class EditorPanel extends ToolWindow
       navigation.tabChanged();
       language.sourceChanged();
     }
-    if (!navigation.changingSelection() && !disposed) {
+    if (!navigation.changingSelection() && !gate.closed()) {
       stopRestoringTabs();
       navigation.advance();
       rememberCurrentPosition(selectedTab);
@@ -452,7 +460,7 @@ public final class EditorPanel extends ToolWindow
       ReviewedFiles approved, BooleanSupplier active, Set<Path> historyFiles) {
     var admission =
         onEventThread(() -> {
-          if (disposed || disposeRequested || !active.getAsBoolean()) return null;
+          if (gate.closing() || !active.getAsBoolean()) return null;
           var tabs = reviewTabs(approved.paths());
           if (!approved.revisions().matchesOpenTabs(tabs)
               || !tabs.stream().allMatch(EditorPanel::cleanForReview)) return null;
@@ -536,7 +544,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void onStateChanged(Runnable listener) {
-    stateChanged = listener;
+    gate.onChanged(listener);
   }
 
   public void onExternalReload(BiConsumer<Path, String> listener) {
@@ -618,7 +626,7 @@ public final class EditorPanel extends ToolWindow
   /// Opens the saved tabs one at a time and selects the saved active tab when they are all open. A
   /// failed open pauses the sequence so Retry can resume it at the same tab.
   public void restore(SiteState.Tabs saved, Runnable done) {
-    if (saved.open().isEmpty() || disposed) {
+    if (saved.open().isEmpty() || gate.closed()) {
       done.run();
       return;
     }
@@ -630,8 +638,7 @@ public final class EditorPanel extends ToolWindow
   private boolean restoring(Restoration restoration) {
     return restoration != null
         && tabRestoration == restoration
-        && !disposed
-        && !disposeRequested
+        && !gate.closing()
         && navigation.current(restoration.intent());
   }
 
@@ -655,7 +662,7 @@ public final class EditorPanel extends ToolWindow
     if (tabRestoration == restoration) stopRestoringTabs();
     if (arrived
         && tabRestoration == null
-        && !disposed
+        && !gate.closed()
         && navigation.current(restoration.intent())
         && selection == navigation.selectionRevision()) restoration.done();
   }
@@ -729,7 +736,7 @@ public final class EditorPanel extends ToolWindow
     Supplier<String> stale =
         () -> {
           var now = current();
-          return disposed
+          return gate.closed()
                   || now == null
                   || now.editor != editor
                   || now.buffer.editRevision() != editRevision
@@ -757,7 +764,7 @@ public final class EditorPanel extends ToolWindow
     @Override
     public EditorLanguageActions.Source source() {
       var tab = current();
-      if (disposed || disposeRequested || tab == null || !tab.editor.isDesignFile()) return null;
+      if (gate.closing() || tab == null || !tab.editor.isDesignFile()) return null;
       return new EditorLanguageActions.Source(
           tab.editor,
           tab.buffer.editRevision(),
@@ -908,11 +915,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean ownsFindingFixSite(LanguageServer server, Path root) {
-    return !disposed
-        && !disposeRequested
-        && !site.isDemo()
-        && lsp == server
-        && site.root().equals(root);
+    return !gate.closing() && !site.isDemo() && lsp == server && site.root().equals(root);
   }
 
   /// Identity of the selected source and its revisions. An intent can advance navigation before it
@@ -964,7 +967,7 @@ public final class EditorPanel extends ToolWindow
     }
     BooleanSupplier verified =
         () ->
-            !disposeRequested
+            !gate.closeRequested()
                 && active.getAsBoolean()
                 && target.selection().equals(sourceRevision())
                 && tab.editor.area().getText().equals(target.text())
@@ -1052,16 +1055,6 @@ public final class EditorPanel extends ToolWindow
     }
 
     @Override
-    public boolean blocked() {
-      return disposed || isBusy();
-    }
-
-    @Override
-    public void release(Tab tab) {
-      tab.editor.area().setEditable(!disposed && !operations.formatLocked());
-    }
-
-    @Override
     public DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
       return rememberWorkspaceEdit(title, edit);
     }
@@ -1107,7 +1100,7 @@ public final class EditorPanel extends ToolWindow
   /// them. A newer revision stays in its tab above the exact saved version.
   public void saveReviewDraft(
       WorkspaceEdit edit, BooleanSupplier active, Consumer<ReviewDraft> done) {
-    if (disposed || isBusy() || workspaceEditing.drawing() || designHistory.replaying()) {
+    if (gate.closed() || isBusy() || workspaceEditing.drawing() || designHistory.replaying()) {
       done.accept(
           ReviewDraft.refused(
               new WorkspaceEditApplier.Refused("Finish the current edit before starting Review.")));
@@ -1115,13 +1108,14 @@ public final class EditorPanel extends ToolWindow
     }
     var revisions = TabRevisions.capture(openTabs);
     var applier = new WorkspaceEditApplier(site.root(), this::openBuffer);
-    busy = true;
-    stateChanged.run();
+    gate.setBusy(true);
+    gate.changed();
     fileQueue.submit(
         () ->
-            applier.saveDraft(edit, () -> onEventThread(() -> !disposed && active.getAsBoolean())),
+            applier.saveDraft(
+                edit, () -> onEventThread(() -> !gate.closed() && active.getAsBoolean())),
         draft -> {
-          if (disposed) return;
+          if (gate.closed()) return;
           if (draft.refusal().isPresent()) {
             finishFileReconciliation();
             recheckSiteFiles();
@@ -1303,7 +1297,7 @@ public final class EditorPanel extends ToolWindow
 
   private String historyBusyReason() {
     return isBusy()
-            || disposed
+            || gate.closed()
             || workspaceEditing.drawing()
             || operations.writing()
             || designHistory.replaying()
@@ -1457,7 +1451,7 @@ public final class EditorPanel extends ToolWindow
     @Override
     public String moveBlocked() {
       if (site.isDemo()) return "A recorded site’s files are not changed.";
-      if (disposed || disposeRequested) return "This site is closed.";
+      if (gate.closing()) return "This site is closed.";
       if (isBusy() || workspaceEditing.drawing() || designHistory.replaying())
         return "Wait for the current file operation.";
       return null;
@@ -1465,12 +1459,12 @@ public final class EditorPanel extends ToolWindow
 
     @Override
     public boolean closing() {
-      return disposed || disposeRequested;
+      return gate.closing();
     }
 
     @Override
     public boolean closed() {
-      return disposed;
+      return gate.closed();
     }
 
     @Override
@@ -1480,13 +1474,12 @@ public final class EditorPanel extends ToolWindow
 
     @Override
     public void setBusy(boolean value) {
-      busy = value;
+      gate.setBusy(value);
     }
 
     @Override
     public void unlock(Tab tab) {
-      if (openFiles.contains(tab))
-        tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+      if (openFiles.contains(tab)) gate.release(tab);
     }
 
     /// The owner of an operation that locked the tab decides when it is writable.
@@ -1595,8 +1588,12 @@ public final class EditorPanel extends ToolWindow
     public boolean editable() {
       return onEventThread(() ->
           canEdit(tab)
-              || designHistory.replaying() && !isBusy() && !disposed
-              || group != null && group.active() && group.holds(tab) && !isBusy() && !disposed);
+              || designHistory.replaying() && !isBusy() && !gate.closed()
+              || group != null
+                  && group.active()
+                  && group.holds(tab)
+                  && !isBusy()
+                  && !gate.closed());
     }
 
     @Override
@@ -1671,7 +1668,7 @@ public final class EditorPanel extends ToolWindow
           return false;
         navigation.changeSelection(() -> openFiles.detach(tab));
         lsp.closeDocument(tab.editor.file());
-        stateChanged.run();
+        gate.changed();
         return true;
       });
     }
@@ -1679,13 +1676,13 @@ public final class EditorPanel extends ToolWindow
     @Override
     public boolean restore() {
       return onEventThread(() -> {
-        if (disposed || indexOf(tab.editor.file()) >= 0) return false;
+        if (gate.closed() || indexOf(tab.editor.file()) >= 0) return false;
         // Shared history will reopen this editor after the whole replay succeeds.
         if (designHistory.isParked(tab.editor)) return true;
         if (!openFiles.reattach(tab)) return false;
         lsp.openDocument(tab.editor.file(), tab.editor.area().getText());
         refreshTab(tab);
-        stateChanged.run();
+        gate.changed();
         return true;
       });
     }
@@ -1693,7 +1690,7 @@ public final class EditorPanel extends ToolWindow
     @Override
     public boolean detached() {
       return onEventThread(() ->
-          !disposed
+          !gate.closed()
               && (designHistory.isParked(tab.editor) || openFiles.isDetached(tab))
               && indexOf(tab.editor.file()) < 0);
     }
@@ -1724,22 +1721,18 @@ public final class EditorPanel extends ToolWindow
   private final class RenameWrites implements EditorElementRename.Writes {
     @Override
     public boolean blocked() {
-      return disposed
-          || disposeRequested
-          || isBusy()
-          || workspaceEditing.drawing()
-          || operations.pending();
+      return gate.closing() || isBusy() || workspaceEditing.drawing() || operations.pending();
     }
 
     @Override
     public void setWriting(boolean writing) {
-      busy = writing;
+      gate.setBusy(writing);
       formatEditing(!writing);
     }
 
     @Override
     public void changed() {
-      stateChanged.run();
+      gate.changed();
     }
 
     @Override
@@ -1822,16 +1815,17 @@ public final class EditorPanel extends ToolWindow
   /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
   /// typing remains available. File commands, closing and formatting must wait.
   public boolean beginRestore(RestoreApproval approval) {
-    if (disposed || isBusy() || writes().pending() || !approval.current(openTabs)) return false;
-    busy = true;
-    stateChanged.run();
+    if (gate.closed() || isBusy() || writes().pending() || !approval.current(openTabs))
+      return false;
+    gate.setBusy(true);
+    gate.changed();
     return true;
   }
 
   public void finishFileReconciliation() {
-    busy = false;
+    gate.setBusy(false);
     fileOperations.startFollowingDisk(operations);
-    stateChanged.run();
+    gate.changed();
   }
 
   public void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
@@ -1843,7 +1837,7 @@ public final class EditorPanel extends ToolWindow
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    if (!disposed) disk.writtenNotYetReported(files.diskWrites());
+    if (!gate.closed()) disk.writtenNotYetReported(files.diskWrites());
     reconcileRestoredFiles(files, approved, keepHistory, done);
   }
 
@@ -1854,7 +1848,7 @@ public final class EditorPanel extends ToolWindow
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    if (disposed) {
+    if (gate.closed()) {
       done.accept(List.of());
       return;
     }
@@ -1866,7 +1860,7 @@ public final class EditorPanel extends ToolWindow
         approved,
         keepHistory,
         failures -> {
-          if (!disposed) disk.reportToEngine(files.diskWrites());
+          if (!gate.closed()) disk.reportToEngine(files.diskWrites());
           done.accept(failures);
         });
   }
@@ -1900,15 +1894,15 @@ public final class EditorPanel extends ToolWindow
   private final class Replay implements CheckpointReplayRun.Host {
     @Override
     public void hold() {
-      busy = true;
+      gate.setBusy(true);
       formatEditing(false);
     }
 
     @Override
     public void release() {
-      busy = false;
+      gate.setBusy(false);
       formatEditing(true);
-      stateChanged.run();
+      gate.changed();
     }
 
     @Override
@@ -1996,7 +1990,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public SolveAdmission solveAdmission() {
-    if (disposed) return SolveAdmission.CLOSED;
+    if (gate.closed()) return SolveAdmission.CLOSED;
     return isBusy() || operations.pending() ? SolveAdmission.BUSY : SolveAdmission.READY;
   }
 
@@ -2008,13 +2002,13 @@ public final class EditorPanel extends ToolWindow
       BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
     var admission = solveAdmission();
     if (admission != SolveAdmission.READY) return admission;
-    busy = true;
+    gate.setBusy(true);
     formatEditing(false);
     Runnable release =
         () -> {
-          busy = false;
+          gate.setBusy(false);
           formatEditing(true);
-          stateChanged.run();
+          gate.changed();
         };
     new SolveAcceptanceRun(site.root(), fileQueue, disk, lsp, release).start(requests, host, done);
     return SolveAdmission.READY;
@@ -2022,21 +2016,20 @@ public final class EditorPanel extends ToolWindow
 
   @Override
   public boolean isBusy() {
-    return operations.formatLocked() || busy || navigation.opening();
+    return gate.busy();
   }
 
   @Override
   public boolean fileOperationBlocked() {
-    return disposed || busy || operations.formatLocked();
+    return gate.fileOperationBlocked();
   }
 
   public void setFileOperationBusy(boolean value) {
-    busy = value;
+    gate.setBusy(value);
   }
 
-  /// The editor as saves, reloads and disk following see it.
-  private final class FileOperationTabs
-      implements EditorFileOperations.Display, EditorFileOperations.Gate {
+  /// The editor as saves, reloads and disk following show their outcome in its tabs.
+  private final class FileOperationTabs implements EditorFileOperations.Display {
     @Override
     public void showReloaded(Tab tab) {
       EditorPanel.this.showReloaded(tab);
@@ -2061,40 +2054,6 @@ public final class EditorPanel extends ToolWindow
     public void remove(Tab tab) {
       removeTab(tab);
     }
-
-    @Override
-    public boolean blocked() {
-      return fileOperationBlocked();
-    }
-
-    @Override
-    public void setBusy(boolean value) {
-      busy = value;
-    }
-
-    @Override
-    public boolean closed() {
-      return disposed;
-    }
-
-    @Override
-    public boolean closing() {
-      return disposed || disposeRequested;
-    }
-
-    @Override
-    public long selectionGeneration() {
-      return navigation.generation();
-    }
-
-    @Override
-    public void changed() {
-      stateChanged.run();
-    }
-  }
-
-  boolean disposalDeferred() {
-    return disposeRequested;
   }
 
   public List<Tab> openTabs() {
@@ -2114,15 +2073,15 @@ public final class EditorPanel extends ToolWindow
   }
 
   void formatNotify() {
-    stateChanged.run();
+    gate.changed();
   }
 
   public boolean formatDisposed() {
-    return disposed;
+    return gate.closed();
   }
 
   void finishFormat() {
-    if (disposeRequested) disposeNow();
+    gate.finishPendingClose();
   }
 
   /// An open tab as a format run captured it.
@@ -2246,8 +2205,7 @@ public final class EditorPanel extends ToolWindow
 
   public boolean isCurrentDraft(ReloadGuard draft) {
     var tab = current();
-    return !disposed
-        && !disposeRequested
+    return !gate.closing()
         && draft.appliesTo(tab == null ? null : tab.buffer, selectionGeneration());
   }
 
@@ -2356,8 +2314,7 @@ public final class EditorPanel extends ToolWindow
   private record OpenAttempt(Request request, EditorNavigation.Intent intent) {}
 
   private boolean owns(OpenAttempt attempt) {
-    return !disposed
-        && !disposeRequested
+    return !gate.closing()
         && navigation.current(attempt.intent())
         && (!(attempt.request() instanceof Restore restore) || restoring(restore.sequence()));
   }
@@ -2380,7 +2337,7 @@ public final class EditorPanel extends ToolWindow
     var tab = openTab(file);
     if (tab != null) {
       openExistingLocation(attempt, tab);
-      stateChanged.run();
+      gate.changed();
       return;
     }
     var pending = navigation.startLoading(file, attempt.intent(), request.loadMode());
@@ -2389,7 +2346,7 @@ public final class EditorPanel extends ToolWindow
       return;
     }
     if (request instanceof Restore restore) restore.sequence().reading(pending);
-    stateChanged.run();
+    gate.changed();
     startLocationRead(attempt, pending);
   }
 
@@ -2398,13 +2355,12 @@ public final class EditorPanel extends ToolWindow
     var request = attempt.request();
     boolean retired =
         !navigation.loading(pending)
-            || disposed
-            || disposeRequested
+            || gate.closing()
             || !pending.mode().opensInBackground() && (!owns(attempt) || !request.originMatches());
     if (retired || fileOperationBlocked()) {
       navigation.finishLoading(pending);
       refuseOpen(request, retired ? Outcome.SUPERSEDED : Outcome.UNAVAILABLE);
-      if (!disposed) stateChanged.run();
+      if (!gate.closed()) gate.changed();
       return;
     }
     Consumer<Runnable> delivery =
@@ -2482,7 +2438,7 @@ public final class EditorPanel extends ToolWindow
       EditorFileOperations.OpenResult read) {
     var disposition = navigation.finishLoading(pending);
     var request = attempt.request();
-    if (disposed || disposeRequested || disposition == Destination.ABANDON) {
+    if (gate.closing() || disposition == Destination.ABANDON) {
       refuseOpen(request, Outcome.SUPERSEDED);
     } else if (disposition == Destination.BACKGROUND) {
       backgroundOpen(attempt, read);
@@ -2493,7 +2449,7 @@ public final class EditorPanel extends ToolWindow
               && attempt.intent().presentation().show(() -> applyLocationRead(attempt, read));
       if (!presented) refuseOpen(request, Outcome.SUPERSEDED);
     }
-    if (!disposed) stateChanged.run();
+    if (!gate.closed()) gate.changed();
   }
 
   private void applyLocationRead(OpenAttempt attempt, EditorFileOperations.OpenResult read) {
@@ -2504,8 +2460,7 @@ public final class EditorPanel extends ToolWindow
     else {
       var location = prepareLocation(attempt, read.document()::text);
       if (location != null) mountLocation(attempt, read.document(), location);
-      else if (!disposed && !disposeRequested && request instanceof Visit)
-        backgroundOpen(attempt, read);
+      else if (!gate.closing() && request instanceof Visit) backgroundOpen(attempt, read);
     }
   }
 
@@ -2568,7 +2523,7 @@ public final class EditorPanel extends ToolWindow
       if (tabRestoration != restore.sequence()) return;
       if (outcome == Outcome.SUPERSEDED) stopRestoringTabs();
     }
-    if (request instanceof Rename || !disposed && !disposeRequested) request.finish(outcome);
+    if (request instanceof Rename || !gate.closing()) request.finish(outcome);
   }
 
   private void mountLocation(OpenAttempt attempt, StudioDocument loaded, Location location) {
@@ -2601,7 +2556,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void mountInBackground(Request request, Tab tab) {
-    if (disposed || disposeRequested) {
+    if (gate.closing()) {
       discardUnpublishedTab(tab, request, Outcome.SUPERSEDED);
       return;
     }
@@ -2658,7 +2613,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void finishUnselected(Request request, Tab tab) {
-    if (request instanceof Visit && !disposeRequested && hasOpenTab(tab))
+    if (request instanceof Visit && !gate.closeRequested() && hasOpenTab(tab))
       request.finish(Outcome.OPENED);
     else refuseOpen(request, Outcome.SUPERSEDED);
   }
@@ -2789,7 +2744,7 @@ public final class EditorPanel extends ToolWindow
                   language.sourceChanged();
                   lsp.changeDocument(tab.editor.file(), tab.buffer.text());
                 }
-                stateChanged.run();
+                gate.changed();
               }
             });
   }
@@ -2848,11 +2803,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean canGoBack() {
-    return !disposed && !isBusy() && current() != null && navigation.canGoBack();
+    return !gate.closed() && !isBusy() && current() != null && navigation.canGoBack();
   }
 
   public boolean canGoForward() {
-    return !disposed && !isBusy() && current() != null && navigation.canGoForward();
+    return !gate.closed() && !isBusy() && current() != null && navigation.canGoForward();
   }
 
   public boolean goBack() {
@@ -2885,7 +2840,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private void recordLocation(Location location) {
-    if (navigation.record(location)) stateChanged.run();
+    if (navigation.record(location)) gate.changed();
   }
 
   public void saveCurrent(Consumer<SaveOutcome> done) {
@@ -2958,14 +2913,14 @@ public final class EditorPanel extends ToolWindow
   /// loaded from. Says why not when the tab changed since.
   private String switchReload(Tab tab, ReloadState from, ReloadState to, String keptOver) {
     var file = fileName(tab.editor.file());
-    if (disposed || !openTabs.contains(tab))
+    if (gate.closed() || !openTabs.contains(tab))
       return file + " was closed after the reload. Your changes are kept.";
     if (!tab.buffer.restoreReload(from, to, keptOver))
       return file + " changed after the reload. Your changes are kept.";
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), from.text(), to.text()));
     refreshTab(tab);
-    stateChanged.run();
+    gate.changed();
     return null;
   }
 
@@ -2999,7 +2954,7 @@ public final class EditorPanel extends ToolWindow
     designHistory.tabClosed(tab.editor.file(), tab.buffer.savedText());
     unmountTab(tab);
     tab.editor.dispose();
-    stateChanged.run();
+    gate.changed();
   }
 
   private void unmountTab(Tab tab) {
@@ -3012,22 +2967,16 @@ public final class EditorPanel extends ToolWindow
       editing.removeRecovery(tab.editor.file());
       openFiles.remove(tab, selectionStays);
     });
-    if (navigation.afterClose(location(current()))) stateChanged.run();
+    if (navigation.afterClose(location(current()))) gate.changed();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
   }
 
   public void dispose() {
-    if (disposed || disposeRequested) return;
-    if (operations.formatLocked()) {
-      disposeRequested = true;
-      return;
-    }
-    disposeNow();
+    gate.close();
   }
 
   public void disposeNow() {
-    if (disposed) return;
-    disposed = true;
+    if (!gate.markClosed()) return;
     elementRename.close();
     stopRestoringTabs();
     language.sourceChanged();
@@ -3228,7 +3177,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   public boolean canNextTab() {
-    return !disposed && tabs.getTabCount() >= (comparing() ? 1 : 2);
+    return !gate.closed() && tabs.getTabCount() >= (comparing() ? 1 : 2);
   }
 
   public boolean canToggleCommentCurrent() {
@@ -3249,11 +3198,11 @@ public final class EditorPanel extends ToolWindow
   }
 
   boolean canEdit(Tab tab) {
-    return !disposed && !comparing() && !isBusy() && tab != null && tab.editor.area().isEditable();
+    return !comparing() && gate.allowsEdit(tab);
   }
 
   public boolean canGoToLine() {
-    return !disposed && current() != null;
+    return !gate.closed() && current() != null;
   }
 
   /// Moves the caret to what the builder typed: a 1-based line, or `line:column`. Back returns to
@@ -3262,7 +3211,7 @@ public final class EditorPanel extends ToolWindow
   /// @return null once the caret moved, otherwise a plain sentence saying what to fix
   public String goToLine(String text) {
     var tab = current();
-    if (disposed || tab == null) return "Open a design file first.";
+    if (gate.closed() || tab == null) return "Open a design file first.";
     var root = tab.editor.area().getDocument().getDefaultRootElement();
     var target =
         EditorNavigation.parseLine(
@@ -3290,7 +3239,7 @@ public final class EditorPanel extends ToolWindow
   /// Skips a place in a closed design. A caller can continue restoring its other surfaces only if
   /// the workspace and any tab selected here are still current after Swing listeners run.
   public boolean restoreOpenElement(Path file, int line, int column) {
-    if (disposed || disposeRequested) return false;
+    if (gate.closing()) return false;
     var tab = openTab(file);
     if (tab == null || line < 1) return true;
     long intent = navigation.generation();
@@ -3305,8 +3254,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   private boolean ownsReturnSelection(Tab tab, long intent, long selected) {
-    return !disposed
-        && !disposeRequested
+    return !gate.closing()
         && current() == tab
         && intent == navigation.generation()
         && selected == navigation.selectionRevision();
@@ -3431,7 +3379,7 @@ public final class EditorPanel extends ToolWindow
         fileName(tab.editor.file()),
         () -> tab.editor.isDesignFile() ? bannerFor.apply(tab.editor.file()) : null,
         id -> {
-          if (!disposed && current() == tab && actionContext != null)
+          if (!gate.closed() && current() == tab && actionContext != null)
             MenuBars.dispatch(actionContext, id);
         });
     tab.title.mark(

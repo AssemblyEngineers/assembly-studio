@@ -56,34 +56,14 @@ final class EditorFileOperations {
     void remove(Tab tab);
   }
 
-  /// The editor's gate on file operations. Calls are made on the event thread.
-  interface Gate {
-    /// Whether the editor is closed, busy or formatting, so no file operation may start.
-    boolean blocked();
-
-    /// Holds or releases the editor for a file operation.
-    void setBusy(boolean busy);
-
-    /// Whether the editor has closed.
-    boolean closed();
-
-    /// Whether the editor has closed or waits to close once formatting finishes.
-    boolean closing();
-
-    /// The selection generation a reload guard is taken against.
-    long selectionGeneration();
-
-    /// Something a command's availability depends on changed.
-    void changed();
-  }
-
   private final EditorFileQueue queue;
   private final LanguageServer lsp;
   private final SessionOperations operations;
   private final OpenFiles openFiles;
   private final DiskActivity diskActivity;
   private final Display display;
-  private final Gate gate;
+  private final EditorGate gate;
+  private final EditorNavigation navigation;
   private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
   private volatile SaveWrite saveWrite = SaveWrite.DISK;
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
@@ -111,7 +91,8 @@ final class EditorFileOperations {
       OpenFiles openFiles,
       DiskActivity diskActivity,
       Display display,
-      Gate gate) {
+      EditorGate gate,
+      EditorNavigation navigation) {
     this.queue = queue;
     this.lsp = lsp;
     this.operations = operations;
@@ -119,6 +100,7 @@ final class EditorFileOperations {
     this.diskActivity = diskActivity;
     this.display = display;
     this.gate = gate;
+    this.navigation = navigation;
   }
 
   void saveDeliveryForTest(Consumer<Runnable> delivery) {
@@ -172,7 +154,7 @@ final class EditorFileOperations {
       Tab tab, SaveConflict approved, Supplier<String> hold, Consumer<SaveOutcome> done) {
     if (tab == null) return;
     var file = tab.editor.file();
-    if (gate.blocked()) {
+    if (gate.fileOperationBlocked()) {
       done.accept(saveNotStarted(file));
       return;
     }
@@ -308,13 +290,13 @@ final class EditorFileOperations {
       boolean discard,
       Predicate<StudioDocument.ReloadSnapshot> approved,
       Consumer<SaveOutcome> done) {
-    if (tab == null || gate.blocked()) return;
+    if (tab == null || gate.fileOperationBlocked()) return;
     if (!discard && tab.buffer.dirty()) {
       done.accept(new SaveOutcome(tab.editor.file(), SaveResult.CONFLICT, null));
       return;
     }
     gate.setBusy(true);
-    var guard = tab.buffer.guardReload(gate.selectionGeneration());
+    var guard = tab.buffer.guardReload(navigation.generation());
     tab.editor.area().setEditable(false);
     gate.changed();
     queue.read(
@@ -354,7 +336,7 @@ final class EditorFileOperations {
     gate.setBusy(false);
     var selected = openFiles.current();
     boolean stale =
-        !guard.appliesTo(selected == null ? null : selected.buffer, gate.selectionGeneration());
+        !guard.appliesTo(selected == null ? null : selected.buffer, navigation.generation());
     if (read.staged() != null && !stale) {
       publishReload(tab, discard, read.staged());
     } else if (stale && tab.buffer.document() == guard.document()) {
@@ -657,7 +639,7 @@ final class EditorFileOperations {
       return;
     }
     if (pendingDisk == null || readingDisk) return;
-    if (gate.blocked()) {
+    if (gate.fileOperationBlocked()) {
       // File operations release availability after publication. Keep one request until then.
       if (diskWait == null)
         diskWait =
@@ -713,7 +695,7 @@ final class EditorFileOperations {
       List<DiskRead> reads) {
     try {
       if (gate.closing()) return;
-      if (gate.blocked()) {
+      if (gate.fileOperationBlocked()) {
         // The next read must see the bytes after the operation, so discard this staged read.
         rememberDiskRequest(request);
         return;

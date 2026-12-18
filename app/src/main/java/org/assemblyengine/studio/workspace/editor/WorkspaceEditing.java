@@ -26,12 +26,6 @@ final class WorkspaceEditing {
     /// An open file's buffer as an edit sees it, belonging to `group` when a drawing applies it.
     Optional<WorkspaceEditApplier.OpenBuffer> openBuffer(Path file, Drawing group);
 
-    /// Whether the editor is closed or busy, so no edit may start.
-    boolean blocked();
-
-    /// Gives a tab a drawing held back to the builder, unless Studio is closing or formatting.
-    void release(Tab tab);
-
     /// Records an applied edit as one step of the design history.
     DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit);
   }
@@ -45,6 +39,7 @@ final class WorkspaceEditing {
   private final BooleanSupplier replaying;
   private final EditorFileQueue queue;
   private final DiskActivity disk;
+  private final EditorGate gate;
   private final Host host;
 
   // The worker edit and a synchronous finish listener's requests share both the native editor
@@ -60,11 +55,13 @@ final class WorkspaceEditing {
       BooleanSupplier replaying,
       EditorFileQueue queue,
       DiskActivity disk,
+      EditorGate gate,
       Host host) {
     this.siteRoot = siteRoot;
     this.replaying = replaying;
     this.queue = queue;
     this.disk = disk;
+    this.gate = gate;
     this.host = host;
   }
 
@@ -101,7 +98,7 @@ final class WorkspaceEditing {
 
     void release() {
       if (--owners != 0) return;
-      for (var tab : held) host.release(tab);
+      for (var tab : held) gate.release(tab);
       drawing = null;
       held.clear();
       if (result != null) host.remember(title, result);
@@ -225,7 +222,7 @@ final class WorkspaceEditing {
       boolean printed,
       WorkspaceEditApplier applier,
       boolean publishDiskEffects) {
-    if (host.blocked() || drawing != group) {
+    if (gate.closed() || gate.busy() || drawing != group) {
       done.accept(new WorkspaceEditApplier.Refused(BUSY));
       return;
     }
