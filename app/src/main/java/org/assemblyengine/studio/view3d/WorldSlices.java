@@ -27,6 +27,8 @@ final class WorldSlices implements AutoCloseable {
   private final SceneSource source;
   private final Consumer<List<WorldPatch>> painted;
   private final Consumer<Throwable> failed;
+  // The one instance given to the source, so close can take it back.
+  private final Runnable sourceChanged = this::changed;
   private final ExecutorService worker =
       Executors.newSingleThreadExecutor(
           Thread.ofPlatform().daemon().name("studio-slice-world").factory());
@@ -43,7 +45,7 @@ final class WorldSlices implements AutoCloseable {
     this.source = source;
     this.painted = painted;
     this.failed = failed;
-    source.onChange(this::changed);
+    source.onChange(sourceChanged);
   }
 
   private boolean held;
@@ -187,6 +189,8 @@ final class WorldSlices implements AutoCloseable {
     wanted = null;
     if (!queued) cache.clear();
     worker.shutdown();
+    // A change already under way on the publishing thread still finds the slices closed.
+    source.removeChangeListener(sourceChanged);
   }
 
   static WorldPatch project(TileMesh mesh, TextureAtlas atlas, Cut cut, BooleanSupplier canceled) {

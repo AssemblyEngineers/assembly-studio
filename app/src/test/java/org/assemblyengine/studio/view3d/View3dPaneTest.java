@@ -723,11 +723,10 @@ public class View3dPaneTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var pane = new View3dPane(scene, ignored -> {});
-      var subscribed = List.copyOf(listeners);
-      assertFalse(subscribed.isEmpty(), "the pane listens to its scene");
+      assertFalse(listeners.isEmpty(), "the pane listens to its scene");
       pane.close();
-      assertEquals(subscribed.size() - 1, listeners.size(), "close takes back the pane's listener");
-      for (var listener : listeners) assertTrue(subscribed.contains(listener));
+      // The pane and its world slices each listen, and each takes its listener back.
+      assertTrue(listeners.isEmpty(), "close takes back every listener of the pane");
     });
   }
 
