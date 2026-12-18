@@ -99,6 +99,15 @@ final class TabBuffers {
     });
   }
 
+  /// Puts back a tab shared history parked during a replay. It stays read-only while the replay
+  /// runs.
+  void reopen(Tab tab) {
+    tab.editor.area().setEditable(!history.replaying());
+    if (tab.editor.isDesignFile()) lsp.openDocument(tab.editor.file(), tab.buffer.liveText());
+    navigation.changeSelection(() -> files.append(tab));
+    refresh.accept(tab);
+  }
+
   /// A tab's buffer that the owner of an operation that locked the tab, such as a block move,
   /// declares writable: only while `writable` says so on the event thread.
   WorkspaceEditApplier.OpenBuffer heldBy(Tab tab, BooleanSupplier writable) {

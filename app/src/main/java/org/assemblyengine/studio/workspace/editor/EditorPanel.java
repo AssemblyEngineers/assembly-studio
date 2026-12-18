@@ -23,8 +23,6 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -366,13 +364,14 @@ public final class EditorPanel extends ToolWindow
     workspaceEditing =
         new WorkspaceEditing(
             site.root(),
-            this::historyReplaying,
+            site::designFiles,
             fileQueue,
             disk,
             gate,
             openFiles,
             buffers,
-            new WorkspaceEditHost());
+            designHistory,
+            this::removeTab);
     formatParticipant =
         new FormatSession.Participant(
             site.root(), gate, openFiles, disk, fileOperations, workspaceEditing);
@@ -593,10 +592,6 @@ public final class EditorPanel extends ToolWindow
 
   void recheckSiteFiles(List<Path> paths) {
     disk.recheck(paths);
-  }
-
-  void publishDiskWrites(List<Path> paths) {
-    disk.written(paths);
   }
 
   public void diskOwnedElsewhere(BooleanSupplier owned) {
@@ -1041,18 +1036,6 @@ public final class EditorPanel extends ToolWindow
     workspaceEditing.applyDrawing(edit, title, done);
   }
 
-  private boolean historyReplaying() {
-    return designHistory.replaying();
-  }
-
-  /// The editor as workspace edits change its history.
-  private final class WorkspaceEditHost implements WorkspaceEditing.Host {
-    @Override
-    public DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
-      return rememberWorkspaceEdit(title, edit);
-    }
-  }
-
   /// Applies a workspace edit across the site's files as one step, with the open tabs changed by
   /// the same atomic edit a format uses and the closed files written through their documents. The
   /// edit is refused whole when an open tab has changed since it was made. `done` runs on the UI
@@ -1136,95 +1119,6 @@ public final class EditorPanel extends ToolWindow
                                       + String.join(", ", failures)))));
               });
         });
-  }
-
-  private DesignHistory.Step rememberWorkspaceEdit(
-      String title, WorkspaceEditApplier.Applied edit) {
-    var step =
-        new DesignHistory.Step(
-            title,
-            edit.files(),
-            (redo, discard, done) -> replayWorkspaceEdit(title, edit, redo, done),
-            () -> {},
-            edit.textOnly(),
-            null);
-    designHistory.remember(step);
-    return step;
-  }
-
-  private void replayWorkspaceEdit(
-      String title, WorkspaceEditApplier.Applied edit, boolean redo, Consumer<String> done) {
-    boolean textOnly = edit.textOnly();
-    var tabsToPark =
-        textOnly
-            ? List.<Tab>of()
-            : openTabs.stream().filter(tab -> designHistory.shouldPark(tab.editor)).toList();
-    workspaceEditing.tabsEditable(false);
-    fileQueue.submit(deliver -> {
-      var result = edit.replay(redo, title);
-      var gone =
-          textOnly || result.refusal().isPresent()
-              ? List.<Path>of()
-              : result.diskWrites().stream()
-                  .filter(
-                      file -> !Files.exists(site.root().resolve(file), LinkOption.NOFOLLOW_LINKS))
-                  .toList();
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (result.refusal().isEmpty()) {
-              if (!textOnly) filesReplayed(edit.files(), gone, tabsToPark, result.diskWrites());
-              // The engine hears of every file the replay wrote, made or removed from here.
-              publishDiskWrites(result.diskWrites());
-            } else recheckSiteFiles();
-            workspaceEditing.tabsEditable(true);
-            done.accept(result.refusal().orElse(null));
-          });
-    });
-  }
-
-  /// Publishes file creation and deletion before shared history moves the editor cursors.
-  private void filesReplayed(
-      List<Path> files, List<Path> gone, List<Tab> tabsToPark, List<Path> writes) {
-    var deleted = new HashSet<>(gone);
-    var reopened =
-        designHistory.reopenReplayEditors(Set.copyOf(writes), DesignHistory.ReopenReason.RECREATED);
-    for (var editor : reopened) deleted.remove(editor.file());
-    // The transaction detaches a tab for rollback before it removes the file. Only a committed
-    // deletion transfers ownership of the tab and its source history to shared history.
-    for (var tab : tabsToPark) {
-      if (!openFiles.isDetached(tab)) continue;
-      deleted.add(tab.editor.file());
-      parkDetachedWorkspaceTab(tab);
-    }
-    for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
-    // The engine hears of the files made and removed with the rest of the replay's writes.
-    boolean listed = false;
-    for (var file : files) {
-      if (deleted.contains(file)) {
-        designHistory.replayedRevision(file, null);
-        listed = true;
-      } else if (!site.designFiles().contains(file) && file.toString().endsWith(".ae"))
-        listed = true;
-    }
-    if (listed) disk.filesChanged();
-  }
-
-  private void parkDetachedWorkspaceTab(Tab tab) {
-    openFiles.forgetDetached(tab);
-    var deletedText = tab.buffer.liveText();
-    designHistory.parkDeletedDraft(
-        tab.editor,
-        reason -> {
-          if (reason == DesignHistory.ReopenReason.RECREATED) {
-            // The workspace edit recreated the exact text checked at detachment. A disk read
-            // could adopt an outside replacement as the next save's baseline.
-            tab.buffer.publishReload(tab.buffer.document().writtenSnapshot(deletedText));
-            designHistory.replayedRevision(tab.editor.file(), deletedText);
-          }
-          reopenReplayTab(tab);
-        });
-    tab.buffer.removedDuringEdit();
   }
 
   /// Sets what is told, on the event thread, when an undo or redo removed or made a file, so the
@@ -1691,7 +1585,7 @@ public final class EditorPanel extends ToolWindow
 
     @Override
     public void reopen(Tab tab) {
-      reopenReplayTab(tab);
+      buffers.reopen(tab);
     }
 
     @Override
@@ -1707,13 +1601,6 @@ public final class EditorPanel extends ToolWindow
     public void report(String text) {
       reportHistory(text);
     }
-  }
-
-  private void reopenReplayTab(Tab tab) {
-    tab.editor.area().setEditable(!designHistory.replaying());
-    if (tab.editor.isDesignFile()) lsp.openDocument(tab.editor.file(), tab.buffer.liveText());
-    navigation.changeSelection(() -> appendTab(tab));
-    refreshTab(tab);
   }
 
   // Capture every buffer because other windows can remain editable while quit is being prepared.

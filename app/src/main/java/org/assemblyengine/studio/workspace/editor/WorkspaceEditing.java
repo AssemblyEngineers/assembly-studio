@@ -1,12 +1,15 @@
 package org.assemblyengine.studio.workspace.editor;
 
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -19,26 +22,25 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// first edit is delivered, share one history step. The tabs they changed stay read-only until the
 /// last owner releases, and only then is the step recorded. It also owns the settings files its
 /// edits created, which a later edit that empties one removes again.
+///
+/// It records each applied edit as a step of the design history and replays it for undo and redo. A
+/// replay that deletes a file closes its tab; a tab holding typing shared history must keep is
+/// parked there until a redo makes the file again.
 final class WorkspaceEditing {
-  /// What applying an edit asks of the editor. Calls are made on the event thread.
-  interface Host {
-    /// Records an applied edit as one step of the design history.
-    DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit);
-  }
-
   private static final String BUSY = "Studio couldn’t apply the edit while the editor was busy.";
 
   /// Why an edit cannot start while shared history replays a step.
   static final String REPLAYING = "Wait for the current file operation.";
 
   private final Path siteRoot;
-  private final BooleanSupplier replaying;
+  private final Supplier<List<Path>> designFiles;
   private final EditorFileQueue queue;
   private final DiskActivity disk;
   private final EditorGate gate;
   private final OpenFiles files;
   private final TabBuffers buffers;
-  private final Host host;
+  private final DesignHistory history;
+  private final Consumer<Tab> close;
 
   // The worker edit and a synchronous finish listener's requests share both the native editor
   // compound edit and the workspace undo. Hold only affected buffers while a joined request is
@@ -48,23 +50,27 @@ final class WorkspaceEditing {
   // WorkspaceEditApplier writes it on the file worker.
   private final Set<Path> createdSettings = ConcurrentHashMap.newKeySet();
 
+  /// @param designFiles the site's design files as last listed
+  /// @param close closes a tab without asking, as the editor does for a file a replay deleted
   WorkspaceEditing(
       Path siteRoot,
-      BooleanSupplier replaying,
+      Supplier<List<Path>> designFiles,
       EditorFileQueue queue,
       DiskActivity disk,
       EditorGate gate,
       OpenFiles files,
       TabBuffers buffers,
-      Host host) {
+      DesignHistory history,
+      Consumer<Tab> close) {
     this.siteRoot = siteRoot;
-    this.replaying = replaying;
+    this.designFiles = designFiles;
     this.queue = queue;
     this.disk = disk;
     this.gate = gate;
     this.files = files;
     this.buffers = buffers;
-    this.host = host;
+    this.history = history;
+    this.close = close;
   }
 
   /// An edit from a drawing tool that joins the editor's undo history, held open until every owner
@@ -103,7 +109,7 @@ final class WorkspaceEditing {
       for (var tab : held) gate.release(tab);
       drawing = null;
       held.clear();
-      if (result != null) host.remember(title, result);
+      if (result != null) remember(title, result);
     }
 
     /// Whether this is the drawing still in progress.
@@ -146,7 +152,7 @@ final class WorkspaceEditing {
   }
 
   void applyDrawing(WorkspaceEdit edit, String title, Consumer<WorkspaceEditApplier.Outcome> done) {
-    if (drawing != null || replaying.getAsBoolean()) {
+    if (drawing != null || history.replaying()) {
       done.accept(new WorkspaceEditApplier.Refused("Wait for the current drawing to finish."));
       return;
     }
@@ -185,23 +191,107 @@ final class WorkspaceEditing {
       Consumer<WorkspaceEditApplier.Outcome> done,
       boolean printed,
       WorkspaceEditApplier applier) {
-    if (replaying.getAsBoolean()) {
+    if (history.replaying()) {
       done.accept(new WorkspaceEditApplier.Refused(REPLAYING));
       return;
     }
     Consumer<WorkspaceEditApplier.Outcome> remember =
         outcome -> {
           if (outcome instanceof WorkspaceEditApplier.Applied applied && !applied.files().isEmpty())
-            host.remember(title, applied);
+            remember(title, applied);
           done.accept(outcome);
         };
     if (applier == null) apply(edit, remember, null, printed);
     else apply(edit, remember, null, printed, applier, false);
   }
 
-  /// Records an edit applied elsewhere as one step of the design history.
+  /// Records an applied edit as one step of the design history, which undo and redo replay.
   DesignHistory.Step remember(String title, WorkspaceEditApplier.Applied edit) {
-    return host.remember(title, edit);
+    var step =
+        new DesignHistory.Step(
+            title,
+            edit.files(),
+            (redo, discard, done) -> replay(title, edit, redo, done),
+            () -> {},
+            edit.textOnly(),
+            null);
+    history.remember(step);
+    return step;
+  }
+
+  private void replay(
+      String title, WorkspaceEditApplier.Applied edit, boolean redo, Consumer<String> done) {
+    boolean textOnly = edit.textOnly();
+    var tabsToPark =
+        textOnly
+            ? List.<Tab>of()
+            : files.all().stream().filter(tab -> history.shouldPark(tab.editor)).toList();
+    tabsEditable(false);
+    queue.submit(deliver -> {
+      var result = edit.replay(redo, title);
+      var gone =
+          textOnly || result.refusal().isPresent()
+              ? List.<Path>of()
+              : result.diskWrites().stream()
+                  .filter(file -> !Files.exists(siteRoot.resolve(file), LinkOption.NOFOLLOW_LINKS))
+                  .toList();
+      deliver.accept(
+          SwingUtilities::invokeLater,
+          () -> {
+            if (result.refusal().isEmpty()) {
+              if (!textOnly) filesReplayed(edit.files(), gone, tabsToPark, result.diskWrites());
+              // The engine hears of every file the replay wrote, made or removed from here.
+              disk.written(result.diskWrites());
+            } else disk.recheck();
+            tabsEditable(true);
+            done.accept(result.refusal().orElse(null));
+          });
+    });
+  }
+
+  /// Publishes file creation and deletion before shared history moves the editor cursors.
+  private void filesReplayed(
+      List<Path> edited, List<Path> gone, List<Tab> tabsToPark, List<Path> writes) {
+    var deleted = new HashSet<>(gone);
+    var reopened =
+        history.reopenReplayEditors(Set.copyOf(writes), DesignHistory.ReopenReason.RECREATED);
+    for (var editor : reopened) deleted.remove(editor.file());
+    // The transaction detaches a tab for rollback before it removes the file. Only a committed
+    // deletion transfers ownership of the tab and its source history to shared history.
+    for (var tab : tabsToPark) {
+      if (!files.isDetached(tab)) continue;
+      deleted.add(tab.editor.file());
+      parkDetached(tab);
+    }
+    for (var tab : List.copyOf(files.all()))
+      if (deleted.contains(tab.editor.file())) close.accept(tab);
+    // The engine hears of the files made and removed with the rest of the replay's writes.
+    boolean listed = false;
+    for (var file : edited) {
+      if (deleted.contains(file)) {
+        history.replayedRevision(file, null);
+        listed = true;
+      } else if (!designFiles.get().contains(file) && file.toString().endsWith(".ae"))
+        listed = true;
+    }
+    if (listed) disk.filesChanged();
+  }
+
+  private void parkDetached(Tab tab) {
+    files.forgetDetached(tab);
+    var deletedText = tab.buffer.liveText();
+    history.parkDeletedDraft(
+        tab.editor,
+        reason -> {
+          if (reason == DesignHistory.ReopenReason.RECREATED) {
+            // The workspace edit recreated the exact text checked at detachment. A disk read
+            // could adopt an outside replacement as the next save's baseline.
+            tab.buffer.publishReload(tab.buffer.document().writtenSnapshot(deletedText));
+            history.replayedRevision(tab.editor.file(), deletedText);
+          }
+          buffers.reopen(tab);
+        });
+    tab.buffer.removedDuringEdit();
   }
 
   /// An open file's buffer as an edit outside a drawing sees it. Callable from any thread.
