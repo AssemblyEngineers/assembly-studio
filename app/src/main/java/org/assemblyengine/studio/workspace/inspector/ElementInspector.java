@@ -113,14 +113,8 @@ public final class ElementInspector extends ToolWindow {
   private final ElementSelection selection;
   private final Runnable unsubscribe;
   private final Runnable unsubscribePicks;
-  private InspectorHold hold = InspectorHold.FOLLOWING;
-  private Runnable heldSubjectChanged = () -> {};
+  private final HeldElement held;
   private Path shownFile;
-  private static final String FOLLOW_SELECTION = "view.inspector-follow";
-  private final JPanel holdBar = new StudioPanel(new BorderLayout());
-  private final JLabel holdNote = Ui.small("", "text-secondary");
-  private final Prose holdProblem = Prose.small("", "warning-text");
-  private final JButton followSelection = Buttons.link("Follow selection", Buttons.Height.COMPACT);
   private final Runnable unsubscribeTheme;
   private final JPanel content = new StudioPanel(new BorderLayout());
   private final InspectorPage elementPage = new InspectorPage(content);
@@ -820,6 +814,13 @@ public final class ElementInspector extends ToolWindow {
     access = new SettingsAccess(lsp);
     this.view = view;
     this.selection = selection;
+    // The actions arrive with the full constructor, after this one has built the hold bar.
+    held =
+        new HeldElement(
+            selection,
+            id -> {
+              if (actions != null) actions.accept(id);
+            });
     buildElementHeader();
 
     emptyProblem.setOpaque(false);
@@ -840,16 +841,10 @@ public final class ElementInspector extends ToolWindow {
     // Registered last, so a change that arrives while this is built finds every field set.
     unsubscribe =
         selection.onChange(name -> {
-          if (hold instanceof InspectorHold.Holding) {
-            showHold();
-            return;
-          }
+          if (!held.showsSelectionChange()) return;
           if (name != null) showElementTab();
           show(name);
-          if (hold instanceof InspectorHold.Waiting && name != null) {
-            hold = new InspectorHold.Holding(new ElementSelection.Pick(name, selection.file()));
-            showHold();
-          }
+          held.adoptIfWaiting(name);
         });
     unsubscribePicks = selection.onPick(this::picked);
     unsubscribeTheme =
@@ -872,109 +867,49 @@ public final class ElementInspector extends ToolWindow {
 
   /// A deliberate pick replaces what a pinned pane holds. A following pane already shows it.
   private void picked(ElementSelection.Pick pick) {
-    if (hold instanceof InspectorHold.Following) return;
-    var before = held();
-    if (pick.equals(before)) return;
-    hold = new InspectorHold.Holding(pick);
+    var change = held.picked(pick);
+    if (change == null) return;
     showElementTab();
-    show(pick.element());
-    showHold();
-    if (before != null && !before.element().equals(pick.element())) heldSubjectChanged.run();
+    show(change.element());
+    held.showHold();
+    if (change.subjectChanged()) held.announceSubjectChanged();
   }
 
   /// Whether the pane shows the selection, rather than holding an element of its own.
   public boolean following() {
-    return hold instanceof InspectorHold.Following;
+    return held.following();
   }
 
   InspectorHold holdState() {
-    return hold;
+    return held.state();
   }
 
   /// The element a held pane keeps, or empty while it follows or waits for one.
   Optional<String> heldElement() {
-    return Optional.ofNullable(held()).map(ElementSelection.Pick::element);
-  }
-
-  private ElementSelection.Pick held() {
-    return hold instanceof InspectorHold.Holding holding ? holding.element() : null;
+    return held.element();
   }
 
   /// Keeps the element shown now through caret moves, a cleared selection and background reads,
   /// until a pick replaces it or [#follow] returns to the selection. With nothing shown, the pane
   /// holds the first element it shows.
   public void hold() {
-    if (disposed || !following()) return;
-    hold =
-        shown == null
-            ? InspectorHold.WAITING
-            : new InspectorHold.Holding(new ElementSelection.Pick(shown, shownFile));
-    showHold();
+    if (disposed) return;
+    held.hold(shown, shownFile);
   }
 
   /// Shows the current selection at once and follows it from now on.
   public void follow() {
-    if (following()) return;
-    var before = held();
-    hold = InspectorHold.FOLLOWING;
-    showHold();
-    if (selection.current() != null) showElementTab();
-    show(selection.current());
-    if (before != null && !before.element().equals(selection.current())) heldSubjectChanged.run();
+    var change = held.follow();
+    if (change == null) return;
+    if (change.element() != null) showElementTab();
+    show(change.element());
+    if (change.subjectChanged()) held.announceSubjectChanged();
   }
 
   /// Runs when a pick replaces the held element or the pane returns to the selection. A selection
   /// change while following reaches the host through the selection itself.
   public void onHeldSubjectChanged(Runnable listener) {
-    heldSubjectChanged = listener;
-  }
-
-  private String subject() {
-    var held = held();
-    return held == null ? selection.current() : held.element();
-  }
-
-  private Path subjectFile() {
-    var held = held();
-    return held == null ? selection.file() : held.file();
-  }
-
-  /// States what is held, and which element is selected when that differs, on a single line so a
-  /// selection change does not move the settings below. A held element that left the design says so
-  /// in words, because its form and any unsaved draft stay in place.
-  private void showHold() {
-    holdBar.setVisible(!following());
-    if (!(hold instanceof InspectorHold.Holding holding)) {
-      holdProblem.setVisible(false);
-      if (hold instanceof InspectorHold.Waiting)
-        say("Pinned. The Inspector keeps the next element it shows.");
-      return;
-    }
-    var element = holding.element().element();
-    var selected = selection.current();
-    String note =
-        selected == null
-            ? "Held: " + element + ". Nothing is selected."
-            : selected.equals(element)
-                ? "Held: " + element + "."
-                : "Held: " + element + ". Selected: " + selected + ".";
-    say(note);
-    holdProblem.setVisible(holding.missing());
-    if (holding.missing()) {
-      holdProblem.setText(
-          "Studio can’t find "
-              + element
-              + " in the design. It may have been renamed or removed."
-              + " Follow the selection to show another element.");
-    }
-  }
-
-  private void say(String note) {
-    holdNote.setText(Html.literal(note));
-    holdNote.setToolTipText(Html.literal(note));
-    holdNote.getAccessibleContext().setAccessibleName(note);
-    holdBar.revalidate();
-    holdBar.repaint();
+    held.onSubjectChanged(listener);
   }
 
   /// Keeps the selected address and its messages fixed while the settings scroll underneath.
@@ -1026,33 +961,9 @@ public final class ElementInspector extends ToolWindow {
     elementFacts.add(findingMessage, line);
     elementFacts.add(repairMessage, line);
     elementFacts.add(memberEditNotice, line);
-    holdBar.setOpaque(false);
-    holdBar.setName("inspectorHold");
-    holdBar.getAccessibleContext().setAccessibleName("Held element");
-    holdNote.setName("inspectorHoldNote");
-    holdProblem.setName("inspectorHoldProblem");
-    holdProblem.setVisible(false);
-    holdBar.setBorder(Ui.pad(StudioTheme.px("space-4"), inset, 0, inset));
-    // The note and the problem both tell the builder to follow the selection, so the command that
-    // does it sits on the note's line, where Tab reaches it before the settings.
-    followSelection.setName("inspectorFollowSelection");
-    followSelection.putClientProperty("studio.actionId", FOLLOW_SELECTION);
-    followSelection
-        .getAccessibleContext()
-        .setAccessibleDescription("Show the selected element and follow the selection again.");
-    followSelection.addActionListener(event -> {
-      if (actions != null) actions.accept(FOLLOW_SELECTION);
-    });
-    var holdLine = new StudioPanel(new BorderLayout(StudioTheme.px("space-6"), 0));
-    holdLine.setOpaque(false);
-    holdLine.add(holdNote, BorderLayout.CENTER);
-    holdLine.add(followSelection, BorderLayout.LINE_END);
-    holdBar.add(holdLine, BorderLayout.NORTH);
-    holdBar.add(holdProblem, BorderLayout.CENTER);
-    holdBar.setVisible(false);
     var fixed = new StudioPanel(new BorderLayout());
     fixed.setOpaque(false);
-    fixed.add(holdBar, BorderLayout.NORTH);
+    fixed.add(held.bar(), BorderLayout.NORTH);
     fixed.add(elementFacts, BorderLayout.CENTER);
     elementTab.add(fixed, BorderLayout.NORTH);
     name.setName("inspectorElementName");
@@ -1066,14 +977,14 @@ public final class ElementInspector extends ToolWindow {
 
   /// Reads the selected element's facts again, for a server or a slice that has changed.
   public void refresh() {
-    show(subject(), readState(), true);
+    show(held.subject(), readState(), true);
   }
 
   public void refreshFromLanguage() {
     if (disposed) return;
     var read = readState();
     if (!read.equals(lastRead)) {
-      show(subject(), read, false);
+      show(held.subject(), read, false);
     } else if (shown != null) {
       firstFinding = null;
       for (var element : lsp.elements())
@@ -1173,7 +1084,7 @@ public final class ElementInspector extends ToolWindow {
       cachedMembers.clear();
     }
     formState.invalidateRead();
-    boolean selectionChanged = formState.select(element, subjectFile());
+    boolean selectionChanged = formState.select(element, held.subjectFile());
     if (selectionChanged) {
       resetDeclaration();
       elementScroll.getViewport().setViewPosition(new Point());
@@ -1253,24 +1164,12 @@ public final class ElementInspector extends ToolWindow {
           "The engine is starting. " + element + " shows when it is ready.");
       return null;
     }
-    if (keepsMissingHeldElement(element, found)) return null;
+    if (held.keepsMissing(element, found, shown)) return null;
     if (found == null) {
       showEmpty("Element not found", "The engine does not list " + element + ".");
       return null;
     }
     return found;
-  }
-
-  /// Says whether a held element has left the design. Its form stays on show, with any draft in it,
-  /// until the builder follows the selection or picks another element.
-  private boolean keepsMissingHeldElement(String element, Element found) {
-    if (!(hold instanceof InspectorHold.Holding holding)) return false;
-    boolean missing = found == null;
-    if (missing != holding.missing()) {
-      hold = new InspectorHold.Holding(holding.element(), missing);
-      showHold();
-    }
-    return missing && element.equals(shown);
   }
 
   /// Publishes the address after its visible facts and placement belong to the same element.
@@ -1621,7 +1520,7 @@ public final class ElementInspector extends ToolWindow {
             read.source().snapshot(),
             read.source().connection());
     // The selection's solve facts describe the selected element, which a held pane may not show.
-    if (selectedIsShown()) selection.solved(selected.members().solved());
+    if (held.selectedIsShown()) selection.solved(selected.members().solved());
     if (changed) addressChanged.run();
   }
 
@@ -1725,12 +1624,7 @@ public final class ElementInspector extends ToolWindow {
 
   private void clearSolved() {
     solveSource = null;
-    if (selectedIsShown()) selection.solved(Map.of());
-  }
-
-  private boolean selectedIsShown() {
-    var held = held();
-    return held == null || held.element().equals(selection.current());
+    if (held.selectedIsShown()) selection.solved(Map.of());
   }
 
   private void editSiteSetting(SiteSettingsPage.Edit edit) {
