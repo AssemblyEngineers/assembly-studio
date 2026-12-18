@@ -1086,6 +1086,42 @@ class MemberFormTest {
   }
 
   @Test
+  void anExactBoxEditChangesOnlyItsAxisAndItsRefusalStaysOnThatInput() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var writes = new ArrayList<MemberValue>();
+      var panel =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (member, next, current, done) -> {
+                writes.add(next.orElseThrow());
+                done.accept(new MemberForm.Submission(false, "The top is below the bottom."));
+              },
+              id -> {},
+              fixture,
+              null,
+              null);
+      var y = named(panel, "Area 1 Max Y", JTextField.class);
+      y.setText("-58");
+      y.postActionEvent();
+      assertEquals(1, writes.size());
+      var box = ((MemberValue.RecordsValue) writes.getFirst()).rows().getFirst().get("box");
+      assertEquals(
+          new MemberValue.BoxValue(new Span(new Point(4, -64, 4), new Point(10, -58, 10))), box);
+      var number = (NumberField) y.getParent();
+      assertEquals("The top is below the bottom.", number.invalidMessage());
+      for (var other : List.of("Area 1 Max X", "Area 1 Max Z", "Area 1 Min Y")) {
+        var input = named(panel, other, JTextField.class);
+        assertNull(((NumberField) input.getParent()).invalidMessage(), other);
+      }
+      panel.dispose();
+    });
+  }
+
+  @Test
   void conditionsHideUnwrittenSettingsAndKeepWrittenInactiveFieldsRemovable() throws Exception {
     var members = conditionalLandform();
     var closure = members.presentation().get("footprint").closedWhen().orElseThrow();
