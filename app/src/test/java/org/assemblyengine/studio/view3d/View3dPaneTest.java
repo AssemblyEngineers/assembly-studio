@@ -648,6 +648,51 @@ public class View3dPaneTest {
     });
   }
 
+  /// The render thread, and with it the graphics driver, starts only when the pane is shown, and
+  /// never after the pane closed or graphics failed.
+  @Test
+  void theRenderThreadStartsOnlyForAShownLivePane() throws Exception {
+    var failing = new View3dPane[1];
+    var sink = new RenderThread.Sink[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var hidden = new View3dPane(new TestScene(), ignored -> {});
+      try {
+        hidden.setSize(420, 280);
+        layoutAll(hidden);
+        assertFalse(hidden.isRendering(), "a pane laid out but never shown starts no renderer");
+        assertEquals(0, hidden.framesDrawn());
+      } finally {
+        hidden.close();
+      }
+
+      var closed = new View3dPane(new TestScene(), ignored -> {});
+      closed.setSize(420, 280);
+      layoutAll(closed);
+      closed.close();
+      closed.startForTest();
+      assertFalse(closed.isRendering(), "a closed pane starts no renderer");
+      assertEquals(0, closed.framesDrawn());
+
+      failing[0] = new View3dPane(new TestScene(), ignored -> {});
+      failing[0].setSize(420, 280);
+      layoutAll(failing[0]);
+      sink[0] = failing[0].attachFrameSinkForTest(frame -> {});
+    });
+    try {
+      sink[0].failed(new IllegalStateException("fixture graphics failure"));
+      SwingUtilities.invokeAndWait(() -> {
+        var failure = failing[0].failure();
+        assertNotNull(failure);
+        failing[0].startForTest();
+        assertFalse(failing[0].isRendering(), "a failed pane starts no second renderer");
+        assertEquals(failure, failing[0].failure());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(failing[0]::close);
+    }
+  }
+
   /// The scene can outlive the pane, so closing the pane takes back the listener it gave the scene.
   /// Other parts of the pane may still listen.
   @Test
