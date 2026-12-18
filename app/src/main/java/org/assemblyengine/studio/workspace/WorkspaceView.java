@@ -46,7 +46,6 @@ import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
-import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
@@ -160,7 +159,6 @@ import org.assemblyengine.studio.workspace.findings.FindingNavigation;
 import org.assemblyengine.studio.workspace.findings.InlineFindings;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
-import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
 import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
 import org.assemblyengine.studio.workspace.plan.ConfirmedPlan;
@@ -1560,7 +1558,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               .collect(Collectors.toUnmodifiableSet());
       return view3d.pickElement("Pick an element.", names::contains, picked, cancelled);
     });
-    inspector.elementPictures(this::elementPictures);
+    inspector.elementPictures(extensions::pictures);
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
@@ -1583,8 +1581,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .layer()
           .terrain(() -> localScene.streamer().map(TileStreamer::meshes).orElseGet(List::of));
     }
-    tools.externalJobs(
-        this::hasExtensionJobs, () -> extensions.activeJob(), this::cancelExtensionJobs);
+    tools.externalJobs(extensions::busy, extensions::activeJob, extensions::cancelRunning);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
     tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
@@ -1597,7 +1594,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         editor,
         selection,
         this::runAt,
-        this::stopsFor,
+        extensions::stopsFor,
         this::showStopInView,
         this::goToFindingSource);
   }
@@ -1608,7 +1605,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::siteSnapshotWorld,
         () -> unavailableReason("server.fetch-world") == null,
         () -> run("server.fetch-world"));
-    inspector.onMemberWritten(this::memberWritten);
+    inspector.onMemberWritten(edit -> {
+      if (extensions.memberWritten(edit)) refreshExtensionAvailability();
+    });
     inspector.onHeldSubjectChanged(() -> {
       clearHeldSubject();
       notifyCommandAvailability();
@@ -4073,12 +4072,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return dock;
   }
 
-  /// The pictures a loaded extension gives the setting `member` of a `kind` element, if any.
-  Optional<Function<String, Optional<Contributions.Picture>>> elementPictures(
-      String kind, String member) {
-    return extensions.pictures(kind, member);
-  }
-
   private KitEditor focusedKit() {
     return kitPanes == null ? null : kitPanes.focused();
   }
@@ -4113,10 +4106,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return preferences;
   }
 
-  boolean hasExtensionJobs() {
-    return extensions.busy();
-  }
-
   ExtensionCommand toolCommand(String id) {
     return tools == null ? null : tools.command(id);
   }
@@ -4125,18 +4114,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (tools == null || tools.session().tool() == null && tools.session().hostDraft() == null)
       return "";
     return tools.layer().drawingGuide();
-  }
-
-  private void cancelExtensionJobs() {
-    extensions.cancelRunning();
-  }
-
-  private List<ReportedStop> stopsFor(String name) {
-    return extensions.stopsFor(name);
-  }
-
-  private void memberWritten(ElementInspector.MemberChange edit) {
-    if (extensions.memberWritten(edit)) refreshExtensionAvailability();
   }
 
   void runAt(DesignAddress address, String id) {

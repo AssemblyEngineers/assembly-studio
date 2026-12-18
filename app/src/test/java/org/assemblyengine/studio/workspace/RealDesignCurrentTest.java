@@ -239,7 +239,7 @@ class RealDesignCurrentTest {
         + ", cancel available="
         + (view.unavailableReason("solve.cancel") == null)
         + ", extension job running="
-        + view.hasExtensionJobs()
+        + view.extensions().busy()
         + ", finding codes="
         + engine.diagnostics().stream().map(d -> d.code()).distinct().limit(8).toList();
   }

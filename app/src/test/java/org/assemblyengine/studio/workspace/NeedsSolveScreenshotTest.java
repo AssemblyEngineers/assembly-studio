@@ -1199,7 +1199,7 @@ class NeedsSolveScreenshotTest {
           () -> last.get() + " / " + edt(() -> view.statusBar().message()));
       SwingUtilities.invokeAndWait(() -> {
         assertNull(named(inspector, "brokenSolveState"));
-        assertFalse(view.hasExtensionJobs());
+        assertFalse(view.extensions().busy());
         assertEquals("earthworks couldn’t show the solve update.", text(view, "extensionProblem"));
         var details =
             assertInstanceOf(JTextComponent.class, named(view, "extensionProblemDetailsOutput"));

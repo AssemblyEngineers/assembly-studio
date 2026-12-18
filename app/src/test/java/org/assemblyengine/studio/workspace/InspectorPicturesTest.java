@@ -81,7 +81,7 @@ class InspectorPicturesTest {
                 (edit, done) -> {},
                 id -> {},
                 true);
-        inspector[0].elementPictures(view::elementPictures);
+        inspector[0].elementPictures(view.extensions()::pictures);
         inspector[0].onMembers(members -> {
           if (members != null) loaded.complete(null);
         });

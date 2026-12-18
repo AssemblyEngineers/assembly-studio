@@ -7,7 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -44,8 +48,16 @@ class ExtensionlessWindowTest {
     try {
       assertNull(edt(view::extensionSession));
       assertNull(edt(view::extensionPresentation));
-      assertEquals(Optional.empty(), edt(() -> view.elementPictures("cells", "solution")));
-      assertFalse(edt(view::hasExtensionJobs));
+      var extensions = edt(view::extensions);
+      var address = new Jobs.Subject("pad", "solution", OptionalInt.empty(), Optional.empty());
+      assertEquals(Optional.empty(), edt(() -> extensions.pictures("cells", "solution")));
+      assertEquals(Map.of(), edt(() -> extensions.cellRoleNames("fixture.test")));
+      assertNull(edt(() -> extensions.levelReach("fixture.test", address)));
+      assertEquals(List.of(), edt(() -> extensions.stopsFor("pad")));
+      assertFalse(edt(extensions::busy));
+      assertNull(edt(extensions::activeJob));
+      assertEquals(Optional.empty(), edt(extensions::anyStop));
+      assertNull(edt(extensions::solving));
       for (String notice : NOTICES) assertNull(edt(() -> ExtensionUiFixture.named(view, notice)));
     } finally {
       edt(() -> {
