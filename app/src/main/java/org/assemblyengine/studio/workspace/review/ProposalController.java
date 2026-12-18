@@ -25,7 +25,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
@@ -33,7 +32,6 @@ import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
-import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.cli.Invocation;
@@ -225,8 +223,6 @@ public final class ProposalController implements AutoCloseable {
   private final ReviewSteps steps;
   private final Timer refreshTimer;
   private BiPredicate<Rejection, List<Path>> undoConfirmation;
-  private RecoveryChoice recoveryChoice;
-  private RecoveryConfirmation recoveryConfirmation;
   private Consumer<String> notice = text -> showNotice("Checkpoint restore", text);
   private final JobPreviews previews;
   private long lastDesignChange;
@@ -263,6 +259,7 @@ public final class ProposalController implements AutoCloseable {
   private final ReviewNavigation reviewNavigation;
   private final ReviewReturn reviewReturn;
   private final ReviewComparison comparison;
+  private final CheckpointRestore restores;
   private ReviewView view = ReviewView.CHANGES;
 
   public ProposalController(
@@ -339,8 +336,9 @@ public final class ProposalController implements AutoCloseable {
             links);
     var dialogs = new CheckpointDialogs(pane);
     undoConfirmation = dialogs::confirmUndo;
-    recoveryChoice = dialogs::chooseSavedCopy;
-    recoveryConfirmation = dialogs::confirmRecovery;
+    this.restores =
+        new CheckpointRestore(
+            editor, checkpoints, () -> proposal, steps, status, dialogs, new RestoreReview());
     connectComparison();
     this.unsubscribeAvailability = links.actions().onAvailabilityChanged(this::refreshActions);
     this.refreshTimer = new Timer(REFRESH_DELAY_MILLIS, event -> refresh());
@@ -1066,7 +1064,55 @@ public final class ProposalController implements AutoCloseable {
       status.message(why);
       return;
     }
-    steps.background(() -> proposal.pendingRecovery(id), this::confirmRecovery);
+    steps.background(() -> proposal.pendingRecovery(id), restores::confirmRecovery);
+  }
+
+  void recoveryForTest(
+      CheckpointRestore.RecoveryChoice choice,
+      CheckpointRestore.RecoveryConfirmation confirmation) {
+    restores.recoveryForTest(choice, confirmation);
+  }
+
+  /// What putting a checkpoint back reads and changes of Review.
+  private final class RestoreReview implements CheckpointRestore.Review {
+    @Override
+    public String blocked() {
+      if (agentOwnsDisk())
+        return "Wait for the agent to finish, then review the changes before restoring.";
+      return busy() || solves.open() ? CheckpointRestore.CHANGED : null;
+    }
+
+    @Override
+    public void endDecision() {
+      endReviewDecision();
+    }
+
+    @Override
+    public void published(DemoSite.Listing files) {
+      links.sitePublished(files);
+    }
+
+    @Override
+    public void interrupted(String outcome, List<String> reloadFailures) {
+      reportInterruption(outcome, reloadFailures);
+    }
+
+    @Override
+    public boolean moved(Throwable failure) {
+      return decisionMoved(failure);
+    }
+
+    @Override
+    public void settled() {
+      refreshActions();
+      links.changed();
+      jobs.scheduleWaiting();
+    }
+
+    @Override
+    public void restored(boolean agent, String outcome, long backup, List<String> reloadFailures) {
+      ProposalController.this.restored(agent, outcome, backup, reloadFailures);
+    }
   }
 
   /// Keeps agent delivery on the event thread, after the send-back disk step releases busy.
@@ -1129,7 +1175,7 @@ public final class ProposalController implements AutoCloseable {
       return;
     }
     if (id.equals(RECOVER)) {
-      recoverCheckpoint();
+      restores.recover();
       return;
     }
     if (id.equals(ACCEPT)
@@ -2148,7 +2194,8 @@ public final class ProposalController implements AutoCloseable {
     var root = site.root();
     ProposalWork.Operation<CheckpointReview.Restored> apply =
         () -> subject.explainRefusal(root, undo.apply());
-    restore(subject, approval, apply, (result, failures) -> finishUndo(decision, result, failures));
+    restores.restore(
+        subject, approval, apply, (result, failures) -> finishUndo(decision, result, failures));
   }
 
   /// A modal confirmation can dispatch other actions, typing and a refresh. The pressed subject
@@ -2223,83 +2270,6 @@ public final class ProposalController implements AutoCloseable {
         + " is saved as checkpoint "
         + result.backup()
         + ".";
-  }
-
-  /// Swing can dispatch another action during confirmation. Recheck ownership and the approved
-  /// checkpoint before reserving the tabs. The store verifies the bytes on its worker.
-  private void restore(
-      DecisionSubject subject,
-      RestoreApproval approval,
-      ProposalWork.Operation<CheckpointReview.Restored> operation,
-      BiConsumer<CheckpointReview.Restored, List<String>> complete) {
-    if (closed) return;
-    if (agentOwnsDisk()) {
-      endReviewDecision();
-      status.message("Wait for the agent to finish, then review the changes before restoring.");
-      return;
-    }
-    if (busy()
-        || solves.open()
-        || !approval.covers(proposal.checkpoint())
-        || !editor.beginRestore(approval)) {
-      endReviewDecision();
-      status.message("The open files changed or are busy. Review them before restoring.");
-      return;
-    }
-    steps.beginFileChange();
-    steps.checkpointStep(
-        subject,
-        () -> checkpoints.restore(operation),
-        result -> {
-          editor.syncAfterRestore(
-              RestoredFiles.from(result.applied()),
-              approval.revisions(),
-              false,
-              failures -> {
-                finishRestore();
-                links.sitePublished(result.files());
-                result
-                    .interruption()
-                    .ifPresentOrElse(
-                        interruption -> {
-                          endReviewDecision();
-                          reportInterruption(interruption, failures);
-                        },
-                        () -> complete.accept(result, failures));
-              });
-        },
-        this::restoreFailed);
-  }
-
-  private void restoreFailed(Throwable failure) {
-    endReviewDecision();
-    finishRestore();
-    if (decisionMoved(failure)) return;
-    // The backup must succeed before the store records a restore or changes the site files.
-    if (failure instanceof BackupFailed backup) {
-      steps.problem(
-          "Studio couldn’t save a local backup. No site files changed.",
-          "Check disk space and write access to the backup folder, then try again.",
-          backup.getCause().toString(),
-          null,
-          null,
-          null);
-      return;
-    }
-    steps.problem(
-        "Studio couldn’t restore these files. Review them again.",
-        failure.toString(),
-        null,
-        null,
-        null);
-  }
-
-  private void finishRestore() {
-    steps.endFileChange();
-    editor.finishFileReconciliation();
-    refreshActions();
-    links.changed();
-    jobs.scheduleWaiting();
   }
 
   public String acceptUndoName() {
@@ -2820,77 +2790,6 @@ public final class ProposalController implements AutoCloseable {
         && proposal.namedSource().isEmpty();
   }
 
-  // ---- recovering a saved copy ----
-
-  /// Asks which saved copy to recover, or empty to cancel.
-  @FunctionalInterface
-  interface RecoveryChoice {
-    Optional<Long> choose(List<CheckpointStore.Saved> saved);
-  }
-
-  /// Asks whether to make a recovery, showing what it writes and deletes.
-  @FunctionalInterface
-  interface RecoveryConfirmation {
-    boolean confirm(CheckpointStore.Recovery recovery, long backup);
-  }
-
-  void recoveryForTest(RecoveryChoice choice, RecoveryConfirmation confirmation) {
-    recoveryChoice = choice;
-    recoveryConfirmation = confirmation;
-  }
-
-  /// Lists the saved copies, lets the builder choose and confirm one, then puts it back after
-  /// saving today's files as a copy of their own. It changes only local files.
-  private void recoverCheckpoint() {
-    steps.background(
-        proposal::savedCheckpoints,
-        saved -> {
-          if (saved.isEmpty()) {
-            status.message(
-                "No saved checkpoint to recover. Studio saves one each time it puts files back.");
-            return;
-          }
-          var chosen = recoveryChoice.choose(saved);
-          if (chosen.isEmpty()) return;
-          steps.background(
-              () -> proposal.pendingRecovery(chosen.get()), recovery -> confirmRecovery(recovery));
-        });
-  }
-
-  private void confirmRecovery(CheckpointStore.Recovery recovery) {
-    var plan = recovery.plan();
-    if (plan.empty()) {
-      status.message("Your files already match checkpoint " + recovery.id() + ".");
-      return;
-    }
-    var approval = new RestoreApproval(editor.openTabs(), plan, proposal.checkpoint());
-    var unsaved = approval.unsaved();
-    if (!unsaved.isEmpty()) {
-      status.message(
-          "Save or undo your edits to "
-              + unsaved.stream().map(Path::toString).collect(Collectors.joining(", "))
-              + " before recovering checkpoint "
-              + recovery.id()
-              + ".");
-      return;
-    }
-    if (!recoveryConfirmation.confirm(recovery, proposal.nextNumber())) return;
-    restore(
-        null,
-        approval,
-        () -> checkpoints.recover(proposal, recovery),
-        (result, failures) ->
-            restored(
-                false,
-                "Checkpoint "
-                    + recovery.id()
-                    + " recovered. Your files from before are saved as checkpoint "
-                    + result.backup()
-                    + ".",
-                result.backup(),
-                failures));
-  }
-
   /// Whether a focused component is where a decision is made (Review, the agent or the comparison)
   /// rather than the editor, preview or Inspector that Review interrupted.
   private boolean reviewOwns(Component owner) {
@@ -3033,6 +2932,7 @@ public final class ProposalController implements AutoCloseable {
   public void close() {
     if (closed) return;
     closed = true;
+    restores.close();
     retireReviewFileChoices();
     reviewReturn.close();
     editor.reviewDiff(null);
