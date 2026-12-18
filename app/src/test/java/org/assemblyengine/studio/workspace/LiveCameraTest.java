@@ -65,6 +65,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -1583,7 +1584,9 @@ class LiveCameraTest {
                 + live.engine().diagnostics());
     SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
     // The finding can arrive before its buffer version is confirmed. Click the enabled
-    // action in the same event as the hit test so a new check cannot invalidate it.
+    // action in the same event as the hit test so a new check cannot invalidate it. A button
+    // blocked for a design check stays enabled so that its reason can be read, and a click on it
+    // does nothing, so wait until it is not blocked.
     await(
         () ->
             edt(() -> {
@@ -1591,6 +1594,7 @@ class LiveCameraTest {
               return named(view.view3dPane(), "designMessageAction") instanceof AbstractButton b
                   && DesignMessages.MOVE_BLOCK.equals(b.getActionCommand())
                   && b.isEnabled()
+                  && !Buttons.isBlocked(b)
                   && clickIfReady(view, b);
             }),
         () ->
