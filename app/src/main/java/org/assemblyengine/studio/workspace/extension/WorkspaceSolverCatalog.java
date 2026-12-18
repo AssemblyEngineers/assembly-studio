@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.util.List;
 import java.util.concurrent.CompletionException;
@@ -12,7 +12,7 @@ import org.assemblyengine.studio.serve.ServeError;
 
 /// Owns the job catalog for one workspace. A result can establish ownership only on the connection
 /// that supplied it. The previous result can still reserve toolbar space.
-final class WorkspaceSolverCatalog implements AutoCloseable {
+public final class WorkspaceSolverCatalog implements AutoCloseable {
   private record Request(long connection, long revision) {}
 
   private record Catalog(long connection, List<Solver> options) {}
@@ -25,13 +25,13 @@ final class WorkspaceSolverCatalog implements AutoCloseable {
   private boolean failed;
   private boolean closed;
 
-  WorkspaceSolverCatalog(LanguageServer language, Runnable changed) {
+  public WorkspaceSolverCatalog(LanguageServer language, Runnable changed) {
     this.language = language;
     jobs = new JobClient(ServeChannel.over(language));
     this.changed = changed;
   }
 
-  void refresh() {
+  public void refresh() {
     if (closed || !ready() || current() != null) return;
     // The transport is ready before a catalog request can use the design binding.
     if (language.checkingDesign() || language.elementsSnapshot().isEmpty()) return;
@@ -65,7 +65,7 @@ final class WorkspaceSolverCatalog implements AutoCloseable {
   }
 
   /// An empty list is a complete result. Null means there is no usable catalog for this connection.
-  List<Solver> current() {
+  public List<Solver> current() {
     return !closed
             && catalog != null
             && ready()
@@ -74,11 +74,11 @@ final class WorkspaceSolverCatalog implements AutoCloseable {
         : null;
   }
 
-  List<Solver> lastKnown() {
+  public List<Solver> lastKnown() {
     return catalog == null ? null : catalog.options();
   }
 
-  boolean failed() {
+  public boolean failed() {
     return failed && request.connection() == language.connectionGeneration();
   }
 

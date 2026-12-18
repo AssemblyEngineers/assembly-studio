@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,7 +45,7 @@ import org.assemblyengine.studio.workspace.site.SaveFailureMessage;
 /// SHA-256 digest. Unknown keys, missing values and malformed values throw IllegalArgumentException
 /// before I/O. Updates use pending, running, cancelling and the Engine's lowercase terminal outcome
 /// names. Progress is a fraction, or -1 when the worker has not supplied a usable total.
-final class ExtensionJobs implements Jobs, AutoCloseable {
+public final class ExtensionJobs implements Jobs, AutoCloseable {
   private static final Set<String> ARGUMENTS = Set.of("path", "line", "character", "snapshot");
   private final String componentId;
   private final LanguageServer lsp;
@@ -67,7 +67,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   private Handle active;
   private boolean closed;
 
-  ExtensionJobs(
+  public ExtensionJobs(
       String componentId,
       LanguageServer lsp,
       DesignDocuments editor,
@@ -266,18 +266,18 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
     return new ExtensionCalls.Refusal(sentence);
   }
 
-  boolean busy() {
+  public boolean busy() {
     requireEdt();
     return active != null;
   }
 
   /// What this module's job is doing, such as "Solving grade", or null when no job is active.
-  String activeJob() {
+  public String activeJob() {
     requireEdt();
     return active == null ? null : active.solving();
   }
 
-  boolean presentationFailed() {
+  public boolean presentationFailed() {
     return presentationFailed;
   }
 
@@ -291,7 +291,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   /// The newest stop of any element: a current one outranks one the source has been edited since.
-  Optional<StopAge> anyStop() {
+  public Optional<StopAge> anyStop() {
     requireEdt();
     boolean earlier = false;
     for (var stops : stoppedElements.values()) {
@@ -312,7 +312,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         : StopAge.CURRENT;
   }
 
-  List<ReportedStop> stopsFor(String element) {
+  public List<ReportedStop> stopsFor(String element) {
     ArrayList<ReportedStop> result = null;
     for (var entry : stoppedElements.entrySet()) {
       var stops = entry.getValue();
@@ -331,7 +331,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
 
   /// Retire only the notices whose addressed value the write replaced. Other stops still describe
   /// the last attempt, and the complete report remains in Runs.
-  boolean memberWritten(ElementInspector.MemberChange edit) {
+  public boolean memberWritten(ElementInspector.MemberChange edit) {
     boolean changed = false;
     for (var stops = stoppedElements.entrySet().iterator(); stops.hasNext(); ) {
       var entry = stops.next();
@@ -378,19 +378,19 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
   }
 
   /// Cancels only this module's pending or running work, retaining completed observations.
-  void cancelRunning() {
+  public void cancelRunning() {
     requireEdt();
     if (active != null) active.requestCancel();
   }
 
   /// Whether this module's solve is held until the design check in flight settles, when it starts
   /// by itself.
-  boolean waitingForCheck() {
+  public boolean waitingForCheck() {
     requireEdt();
     return active != null && active.waitingForDesign && !active.terminal;
   }
 
-  void connectionChanged() {
+  public void connectionChanged() {
     requireEdt();
     if (active != null && !active.currentConnection()) active.connectionChanged();
   }

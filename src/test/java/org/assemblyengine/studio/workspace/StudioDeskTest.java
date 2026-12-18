@@ -104,6 +104,7 @@ import org.assemblyengine.studio.workspace.dock.PaneLayout;
 import org.assemblyengine.studio.workspace.dock.PaneRegion;
 import org.assemblyengine.studio.workspace.drawing.DrawingTestHooks;
 import org.assemblyengine.studio.workspace.engine.EngineTestHooks;
+import org.assemblyengine.studio.workspace.extension.ExtensionTestHooks;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.run.RunPane;
 import org.assemblyengine.studio.workspace.setup.SetupTestHooks;
@@ -1402,8 +1403,7 @@ class StudioDeskTest {
     var decision = saved.get().get(5, TimeUnit.SECONDS).getFirst();
     var forget = new FutureTask<>(() -> session.forgetDecision(decision.fingerprint()));
     SwingUtilities.invokeAndWait(() -> {
-      var dialog =
-          ExtensionManagement.forgetDialog(decision.name(), decision.fingerprint(), forget);
+      var dialog = ExtensionTestHooks.forgetDialog(decision.name(), decision.fingerprint(), forget);
       dialog.primaryButton().doClick(0);
     });
     forget.get(5, TimeUnit.SECONDS).get(5, TimeUnit.SECONDS);

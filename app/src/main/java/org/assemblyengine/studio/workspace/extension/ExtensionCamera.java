@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -9,11 +9,11 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 
 /// Adapts the workspace's current preview camera for all contexts of the same site, on the EDT.
-final class ExtensionCamera implements Workspace.Camera, AutoCloseable {
+public final class ExtensionCamera implements Workspace.Camera, AutoCloseable {
   private final View3dPane view;
   private final List<Consumer<Workspace.CameraPlace>> listeners = new ArrayList<>();
 
-  ExtensionCamera(View3dPane view) {
+  public ExtensionCamera(View3dPane view) {
     this.view = view;
     view.onCameraChange(this::changed);
   }

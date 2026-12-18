@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -15,11 +15,11 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 /// Each selection starts a new lookup and retires the one before. An answer is kept only when it is
 /// for the latest lookup, the engine still reads the same world snapshot, and the window is open,
 /// so a slow answer never names solvers for an element no longer selected.
-final class SolveOwnerLookup {
+public final class SolveOwnerLookup {
   private static final System.Logger LOG = System.getLogger(SolveOwnerLookup.class.getName());
 
   /// What to look up: the selected declaration, and the snapshot its reply was read from.
-  record Lookup(String element, Path file, String snapshot) {}
+  public record Lookup(String element, Path file, String snapshot) {}
 
   private final Function<Lookup, CompletableFuture<List<LanguageServer.Element>>> finder;
   private final Predicate<String> stillRead;
@@ -36,7 +36,7 @@ final class SolveOwnerLookup {
   ///   solvers found for it
   /// @param changed runs when the solve status may have changed
   /// @param found runs when a lookup found solvers, which can make actions available
-  SolveOwnerLookup(
+  public SolveOwnerLookup(
       Function<Lookup, CompletableFuture<List<LanguageServer.Element>>> finder,
       Predicate<String> stillRead,
       BiConsumer<Boolean, List<String>> marks,
@@ -50,12 +50,12 @@ final class SolveOwnerLookup {
   }
 
   /// The solvers found for the current selection, or empty.
-  List<LanguageServer.Element> owners() {
+  public List<LanguageServer.Element> owners() {
     return owners;
   }
 
   /// Retires the current lookup and its answer.
-  void clear() {
+  public void clear() {
     request++;
     owners = List.of();
     marks.accept(false, List.of());
@@ -63,7 +63,7 @@ final class SolveOwnerLookup {
 
   /// Looks up the solvers for `lookup`, or only clears when it is null because the selection has a
   /// solve of its own or none is needed.
-  void follow(Lookup lookup) {
+  public void follow(Lookup lookup) {
     clear();
     if (closed || lookup == null) {
       changed.run();
@@ -103,7 +103,7 @@ final class SolveOwnerLookup {
   }
 
   /// Drops any answer still on its way.
-  void close() {
+  public void close() {
     closed = true;
     request++;
   }

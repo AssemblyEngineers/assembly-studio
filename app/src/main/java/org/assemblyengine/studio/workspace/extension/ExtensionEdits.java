@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -29,7 +29,7 @@ import org.assemblyengine.studio.workspace.review.ProposalController;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
 /// rechecked by the shared applier; review always owns a checkpoint before any document changes.
-final class ExtensionEdits implements ProposedEdits, AutoCloseable {
+public final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private final String componentId;
   private final Path siteRoot;
   private final LanguageServer lsp;
@@ -47,7 +47,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
 
   /// Tool ownership is scoped to this component and one local tool lifetime. Document text and
   /// versions separately establish freshness.
-  ExtensionEdits(
+  public ExtensionEdits(
       String componentId,
       Path siteRoot,
       LanguageServer lsp,

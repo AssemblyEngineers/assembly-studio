@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -17,9 +17,9 @@ import org.assemblyengine.studio.workspace.site.CommandBindings;
 /// changes, and while the menu's words are unchanged. A choice runs only if its set is still the
 /// one on offer, checked again after each step that can run an extension's code, so a choice made
 /// from a stale menu never runs.
-final class SolveOptions {
+public final class SolveOptions {
   /// The toolbar's menu, which the window builds after the commands are bound.
-  interface Menu {
+  public interface Menu {
     /// Whether the toolbar that shows the menu has been built.
     boolean ready();
 
@@ -40,7 +40,7 @@ final class SolveOptions {
   /// @param actions the site's extension actions, which run a module's option
   /// @param studioCommand runs one of Studio's own commands as a menu item does
   /// @param commandStarting tells the window a command is about to run
-  SolveOptions(
+  public SolveOptions(
       Supplier<ElementSolveWorkflow.Options> offered,
       Supplier<String> missing,
       Menu menu,
@@ -55,7 +55,7 @@ final class SolveOptions {
     this.commandStarting = commandStarting;
   }
 
-  void bind(CommandBindings commands) {
+  public void bind(CommandBindings commands) {
     commands.bind("solve.options", this::show, this::unavailableReason);
   }
 

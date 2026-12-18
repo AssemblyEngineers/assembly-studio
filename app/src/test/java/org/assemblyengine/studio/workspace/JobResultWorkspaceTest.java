@@ -88,6 +88,8 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
+import org.assemblyengine.studio.workspace.extension.ExtensionTestHooks;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ProposalController;
@@ -2162,7 +2164,7 @@ class JobResultWorkspaceTest {
               "external save conflict",
                   WorkspaceView.saveConflictChoice(file, _ -> ran.incrementAndGet()),
               "forget extension decision",
-                  ExtensionManagement.forgetDialog(
+                  ExtensionTestHooks.forgetDialog(
                       "Earthworks", "a".repeat(64), ran::incrementAndGet),
               "undo and discard later", undo);
       for (var entry : destructive.entrySet()) {

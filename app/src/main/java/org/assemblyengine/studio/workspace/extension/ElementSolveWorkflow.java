@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -21,8 +21,8 @@ import org.assemblyengine.studio.workspace.site.PendingSolves;
 /// Owns the run widget's targets on the event thread. A module can report a candidate before the
 /// engine catalog confirms it. Leaving the selection keeps that evidence, while requesting a solve
 /// binds it to one check and one action registration until the extension takes over.
-final class ElementSolveWorkflow implements AutoCloseable {
-  interface Solver {
+public final class ElementSolveWorkflow implements AutoCloseable {
+  public interface Solver {
     Report selectedSolve();
 
     String recallUnavailableReason(Target target);
@@ -30,27 +30,28 @@ final class ElementSolveWorkflow implements AutoCloseable {
 
   /// The standing describes the design. A reason explains unavailable controls, and a candidate can
   /// retain an exact registration while the catalog is still loading.
-  record Report(
+  public record Report(
       SolveStatus standing,
       Target target,
       String candidateAction,
       String unavailableReason,
       Target optionsTarget) {
-    Report(SolveStatus standing) {
+    public Report(SolveStatus standing) {
       this(standing, null, null, null);
     }
 
-    Report(SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
+    public Report(
+        SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
       this(standing, target, candidateAction, unavailableReason, null);
     }
   }
 
   /// A popup borrows these registrations for one selection and one retained declaration. Its target
   /// does not depend on the extension offering a command to start another solve.
-  record Options(Target target, long selectionRevision, List<StudioAction> actions) {}
+  public record Options(Target target, long selectionRevision, List<StudioAction> actions) {}
 
-  record Target(RetainedDeclaration declaration, long connection, long sourceRevision) {
-    static Target find(LanguageServer language, String name, Path file) {
+  public record Target(RetainedDeclaration declaration, long connection, long sourceRevision) {
+    public static Target find(LanguageServer language, String name, Path file) {
       long connection = language.connectionGeneration();
       long source = language.designSourceRevision();
       var declaration = RetainedDeclaration.find(language, name, file);
@@ -110,7 +111,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
           && (selectedFile == null || file().equals(selectedFile));
     }
 
-    boolean stillRetained(LanguageServer language) {
+    public boolean stillRetained(LanguageServer language) {
       return language.retainedTarget(name()).filter(declaration.key()::equals).isPresent()
           && sameSource(language);
     }
@@ -125,10 +126,10 @@ final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   /// Plan recovery chooses a declaration first. A recall also has an exact action registration.
-  record Intent(Target target, StudioAction registration) {}
+  public record Intent(Target target, StudioAction registration) {}
 
-  record Recall(Intent intent, String unavailableReason) {
-    String name() {
+  public record Recall(Intent intent, String unavailableReason) {
+    public String name() {
       return intent.target().name();
     }
   }
@@ -176,7 +177,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   private long selectionRevision;
   private boolean closed;
 
-  ElementSolveWorkflow(
+  public ElementSolveWorkflow(
       LanguageServer language,
       PendingSolves pendingSolves,
       ElementSelection selection,
@@ -210,7 +211,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
             });
   }
 
-  Report refresh() {
+  public Report refresh() {
     if (closed) return null;
     var report = selectedReport();
     var options = resolveOptions(report);
@@ -240,11 +241,11 @@ final class ElementSolveWorkflow implements AutoCloseable {
     }
   }
 
-  String selectedAction() {
+  public String selectedAction() {
     return currentReport == null ? null : action(currentReport.standing());
   }
 
-  Report currentReport() {
+  public Report currentReport() {
     return currentReport;
   }
 
@@ -273,7 +274,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return true;
   }
 
-  Options options() {
+  public Options options() {
     var options = currentOptions;
     return options != null
             && options.selectionRevision() == selectionRevision
@@ -284,7 +285,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
         : null;
   }
 
-  Recall rememberedSolve() {
+  public Recall rememberedSolve() {
     if (closed || selection.current() != null || remembered == null) return null;
     var intent = remembered;
     var target = intent.target();
@@ -307,7 +308,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return new Recall(intent, reason);
   }
 
-  Intent planTarget(List<String> names) {
+  public Intent planTarget(List<String> names) {
     var needed = pendingSolves.blockingPlan();
     for (var name : names) {
       if (!needed.contains(name)) continue;
@@ -317,7 +318,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return null;
   }
 
-  void selectForSolve(Intent intent) {
+  public void selectForSolve(Intent intent) {
     retireStaleRequest();
     if (closed || pending != null || agentWriting.getAsBoolean() || !canSelect(intent)) return;
     var check = Check.capture(language);
@@ -333,11 +334,11 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return recall != null && recall.intent() == intent && recall.unavailableReason() == null;
   }
 
-  boolean waitingForCheck() {
+  public boolean waitingForCheck() {
     return pending != null && current(pending) && language.checkingDesign();
   }
 
-  boolean cancelPending() {
+  public boolean cancelPending() {
     if (pending == null) return false;
     pending = null;
     queued = null;

@@ -6,6 +6,8 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.SolveOwnerText;
+import org.assemblyengine.studio.workspace.extension.ElementSolveWorkflow;
+import org.assemblyengine.studio.workspace.extension.SolveOwnerLookup;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Why the run widget's solve can't run now, and whether one waits for the design check. The

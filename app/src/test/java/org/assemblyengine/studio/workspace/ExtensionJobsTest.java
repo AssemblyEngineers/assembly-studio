@@ -50,6 +50,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.DesignDocuments;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
 import org.assemblyengine.studio.workspace.editor.EditorTestHooks;
+import org.assemblyengine.studio.workspace.extension.ExtensionJobs;
+import org.assemblyengine.studio.workspace.extension.ExtensionTestHooks;
 import org.assemblyengine.studio.workspace.review.JobPreviews;
 import org.assemblyengine.studio.workspace.review.ReviewTestHooks;
 import org.assemblyengine.studio.workspace.run.RunLog;
@@ -110,7 +112,7 @@ class ExtensionJobsTest {
   private void open(JobClient client, DesignDocuments documents) throws Exception {
     ui(() -> {
       jobs =
-          new ExtensionJobs(
+          ExtensionTestHooks.extensionJobs(
               COMPONENT,
               client,
               documents,

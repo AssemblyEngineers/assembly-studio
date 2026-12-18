@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.awt.Component;
 import java.util.List;
@@ -22,7 +22,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceProblems;
 /// Saved permissions are read and changed off the event thread, and each answer comes back on it.
 /// After [#close] every answer is dropped, so a closed site reports no failure, opens no dialog and
 /// forgets nothing. An extension disabled here stays loaded until the site closes.
-final class ExtensionManagement {
+public final class ExtensionManagement {
   private static final String DISABLE = "extensions.disable";
   private static final String MANAGE = "extensions.manage";
   private static final String FORGET = "extensions.forget";
@@ -37,7 +37,7 @@ final class ExtensionManagement {
   ///   with no preferences to keep decisions in, or one that has not finished opening
   /// @param problems reports a failed read or change, with Details and Retry
   /// @param parent the component the choice and confirmation dialogs open over
-  ExtensionManagement(
+  public ExtensionManagement(
       Supplier<ExtensionSession> session,
       StatusBar status,
       WorkspaceProblems problems,
@@ -48,7 +48,7 @@ final class ExtensionManagement {
     this.parent = parent;
   }
 
-  void bind(CommandBindings commands) {
+  public void bind(CommandBindings commands) {
     commands.bind(
         DISABLE,
         this::disable,
@@ -66,7 +66,7 @@ final class ExtensionManagement {
   }
 
   /// Drops every answer still on its way.
-  void close() {
+  public void close() {
     closed = true;
   }
 

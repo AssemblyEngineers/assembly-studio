@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -23,7 +23,7 @@ import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
 /// An extension reads the receipt store off the event thread, from a root it was given. It may open
 /// only a receipt such a read verified for it or one the published catalog lists, so an extension
 /// cannot open the detail on an ID it made up. After [#close] it opens nothing.
-final class ExtensionReceipts {
+public final class ExtensionReceipts {
   private final Path site;
   private final WorkspaceEngine engines;
   private final SiteMemory memory;
@@ -40,7 +40,7 @@ final class ExtensionReceipts {
   /// @param preferences where servers outside the site are kept, or null
   /// @param saved the published catalog, whose receipts an extension may open
   /// @param show shows a receipt in the Plan pane
-  ExtensionReceipts(
+  public ExtensionReceipts(
       Path site,
       WorkspaceEngine engines,
       SiteMemory memory,
@@ -57,7 +57,7 @@ final class ExtensionReceipts {
 
   /// The receipt that applied `element` in the receipt store under `root`, read on the caller's
   /// thread.
-  SiteFiles.AppliedReceipt applied(Path root, String element) {
+  public SiteFiles.AppliedReceipt applied(Path root, String element) {
     var lookup = ReceiptStoreInspection.appliedReceipt(root, element);
     if (!lookup.known()) return new SiteFiles.Unknown();
     var receipt = lookup.receipt();
@@ -69,13 +69,13 @@ final class ExtensionReceipts {
   /// Opens a receipt an extension named.
   ///
   /// @return whether it was one the extension may open, and so opened
-  boolean open(String id) {
+  public boolean open(String id) {
     if (closed || !(verified.contains(id) || saved.receipt(id) != null)) return false;
     show.accept(id);
     return true;
   }
 
-  void close() {
+  public void close() {
     closed = true;
   }
 

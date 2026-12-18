@@ -1,4 +1,4 @@
-package org.assemblyengine.studio.workspace;
+package org.assemblyengine.studio.workspace.extension;
 
 import java.io.IOException;
 import java.net.URI;
@@ -17,10 +17,10 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.workspace.editor.ElementRename;
 
 /// Asks the engine who uses the selected element and which of those elements has a solve.
-final class SolveOwners {
+public final class SolveOwners {
   private SolveOwners() {}
 
-  static CompletableFuture<List<Element>> find(
+  public static CompletableFuture<List<Element>> find(
       Path site, LanguageServer lsp, Element element, String snapshot) {
     var elements = lsp.elements();
     var path = Path.of(element.path());
