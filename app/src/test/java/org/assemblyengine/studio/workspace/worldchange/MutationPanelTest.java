@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import javax.accessibility.AccessibleContext;
@@ -1102,12 +1103,20 @@ class MutationPanelTest {
       awaitHistory(panel, 1);
       SwingUtilities.invokeAndWait(panel::close);
       int before = historyReads.get();
-      release.countDown();
-      runs.history(site).get(0).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
-      // The completion is answered on the event thread; let it and anything it queues run.
-      Thread.sleep(100);
+      long readsBefore = readsStarted(panel);
+      // The run tells completion listeners only after it has completed its completion stage, so
+      // by then the form's own callback on that stage has queued whatever it asks of the event
+      // thread. One pass of the event thread then runs it.
+      var settled = new CountDownLatch(1);
+      var stopListening = runs.onCompletion(settled::countDown);
+      try {
+        release.countDown();
+        assertTrue(settled.await(5, TimeUnit.SECONDS), "the run finished");
+      } finally {
+        stopListening.run();
+      }
       SwingUtilities.invokeAndWait(() -> {});
-      Thread.sleep(100);
+      assertEquals(readsBefore, readsStarted(panel), "a closed form starts no read");
       assertEquals(before, historyReads.get(), "a closed form reads no more history");
     } finally {
       release.countDown();
@@ -1241,6 +1250,12 @@ class MutationPanelTest {
       ((JButton) named(panel[0], "mutationSubmit")).doClick();
       panel[0].close();
     });
+  }
+
+  private static long readsStarted(MutationPanel panel) throws Exception {
+    var reads = new AtomicLong();
+    SwingUtilities.invokeAndWait(() -> reads.set(panel.historyReadsStartedForTest()));
+    return reads.get();
   }
 
   private static MutationPanel openApplyHistory(Path site, Path exe, MutationRuns runs)

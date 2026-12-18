@@ -430,6 +430,10 @@ public final class MutationPanel extends DialogScaffold {
     return dryRun.runs();
   }
 
+  long historyReadsStartedForTest() {
+    return history.readsStartedForTest();
+  }
+
   void attachActions(ActionContext actions) {
     attachActions(actions, null);
   }

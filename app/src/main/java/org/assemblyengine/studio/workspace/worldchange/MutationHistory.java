@@ -144,6 +144,12 @@ final class MutationHistory {
     if (worker != null) worker.cancel(true);
   }
 
+  /// How many reads this list has started, so a test can tell that none started without waiting for
+  /// a worker that may never run.
+  long readsStartedForTest() {
+    return generation;
+  }
+
   private void observeCompletion(Run run) {
     if (!run.running() || !observed.add(run)) return;
     run.completion()
