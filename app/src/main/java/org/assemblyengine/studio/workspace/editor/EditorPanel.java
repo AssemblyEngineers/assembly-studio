@@ -219,7 +219,46 @@ public final class EditorPanel extends ToolWindow
 
   private final JPanel authoring = new StudioPanel(new BorderLayout());
   private final MoveNotice moveNotice = new MoveNotice(() -> actionContext);
-  private final EditorComparison comparison = new EditorComparison(this, authoring);
+  private final EditorComparison comparison =
+      new EditorComparison(new ComparisonSource(), authoring);
+
+  /// The selected source as the comparison covering it sees it.
+  private final class ComparisonSource implements EditorComparison.Source {
+    @Override
+    public AeEditor selectedEditor() {
+      return EditorPanel.this.selectedEditor();
+    }
+
+    @Override
+    public SourceRevision sourceRevision() {
+      return EditorPanel.this.sourceRevision();
+    }
+
+    @Override
+    public void revealCaret() {
+      revealDiagnosticCaret();
+    }
+
+    @Override
+    public boolean isCurrentDraft(ReloadGuard draft) {
+      return EditorPanel.this.isCurrentDraft(draft);
+    }
+
+    @Override
+    public EditorBuffer.DiskConflict diskObservation() {
+      return EditorPanel.this.diskObservation();
+    }
+
+    @Override
+    public void caretVisibilityChanged() {
+      caret.comparisonCaretVisibilityChanged();
+    }
+
+    @Override
+    public void stateChanged() {
+      stateChanged.run();
+    }
+  }
 
   public void reviewDiff(JComponent next) {
     comparison.reviewDiff(next);
@@ -3623,10 +3662,6 @@ public final class EditorPanel extends ToolWindow
   /// Coordinates have a separate status slot from editor outcomes and refusals.
   public void reportCaretPositionTo(Consumer<String> position) {
     caret.reportPositionTo(position);
-  }
-
-  void comparisonCaretVisibilityChanged() {
-    caret.comparisonCaretVisibilityChanged();
   }
 
   /// Reports the caret position and the element under it for the selected tab.

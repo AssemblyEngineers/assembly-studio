@@ -18,6 +18,7 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.FocusReturn;
@@ -40,7 +41,31 @@ public final class EditorComparison {
   /// The action that closes a finding's fix review and returns to its source.
   public static final String CLOSE_FINDING_FIX = "finding.close-fix-review";
 
-  private final EditorPanel editor;
+  /// What a comparison asks of the editor it covers. Calls are made on the event thread.
+  interface Source {
+    /// The selected editor, which a closed disk comparison returns focus to, or null.
+    AeEditor selectedEditor();
+
+    /// The selected source and its revisions, to tell whether a queued reveal still belongs.
+    SourceRevision sourceRevision();
+
+    /// Scrolls the selected editor to its caret once the source is shown again.
+    void revealCaret();
+
+    /// Whether `draft` is still the selected tab's draft in an open editor.
+    boolean isCurrentDraft(ReloadGuard draft);
+
+    /// The selected tab's latest observation of its file on disk, or null.
+    DiskConflict diskObservation();
+
+    /// The comparison hid or showed the source caret.
+    void caretVisibilityChanged();
+
+    /// The comparison opened or closed, which changes what commands can run.
+    void stateChanged();
+  }
+
+  private final Source owner;
   private final CardLayout layout = new CardLayout();
   private final JPanel cards = new StudioPanel(layout);
   private final JPanel card = new StudioPanel(new BorderLayout());
@@ -62,8 +87,8 @@ public final class EditorComparison {
   // A new disk read or card transition retires queued work even if the same card returns later.
   private long revision;
 
-  EditorComparison(EditorPanel editor, JPanel authoring) {
-    this.editor = editor;
+  EditorComparison(Source owner, JPanel authoring) {
+    this.owner = owner;
     cards.add(authoring, "authoring");
     cards.add(card, "comparison");
     card.add(tools, BorderLayout.NORTH);
@@ -179,15 +204,15 @@ public final class EditorComparison {
     SwingUtilities.invokeLater(() -> {
       if (isCurrent(opened) && text != null) FocusReturn.request(text);
     });
-    editor.notifyStateChanged();
+    owner.stateChanged();
   }
 
   void refreshDisk() {
     if (!(display instanceof Disk disk)) return;
     var snapshot = disk.snapshot();
     var matching =
-        editor.isCurrentDraft(snapshot.draft())
-            ? snapshot.atObservation(editor.diskObservation())
+        owner.isCurrentDraft(snapshot.draft())
+            ? snapshot.atObservation(owner.diskObservation())
             : null;
     if (matching == null) closeDisk(hasFocus(focusOwner()));
     else if (matching != snapshot) display = new Disk(disk.body(), matching);
@@ -197,10 +222,10 @@ public final class EditorComparison {
     if (disposed || !(display instanceof Disk)) return;
     long returned = show(Authoring.INSTANCE);
     if (returnFocus && isCurrent(returned)) {
-      var source = editor.selectedEditor();
+      var source = owner.selectedEditor();
       if (source != null) FocusReturn.request(source.area());
     }
-    if (!disposed) editor.notifyStateChanged();
+    if (!disposed) owner.stateChanged();
   }
 
   void leave() {
@@ -237,7 +262,7 @@ public final class EditorComparison {
     layout.show(cards, comparing() ? "comparison" : "authoring");
     cards.revalidate();
     cards.repaint();
-    editor.comparisonCaretVisibilityChanged();
+    owner.caretVisibilityChanged();
     if (!isCurrent(visit)) return visit;
     if (!comparing()) revealSourceAfterLayout(visit);
     else if (replacingFocusedBody || hidingSearch && inside(focus, search)) focus();
@@ -264,19 +289,19 @@ public final class EditorComparison {
   /// CardLayout exposes the source before the resized viewport is laid out. A queued reveal belongs
   /// to this return and caret, even if another comparison opens and closes first.
   private void revealSourceAfterLayout(long visit) {
-    var source = editor.sourceRevision();
+    var source = owner.sourceRevision();
     if (source.editor() == null) return;
     SwingUtilities.invokeLater(() -> {
       if (!sourceReturnCurrent(visit, source)) return;
       var window = SwingUtilities.getWindowAncestor(cards);
       if (window != null) window.validate();
       if (sourceReturnCurrent(visit, source)
-          && (window == null || source.editor().area().isShowing())) editor.revealDiagnosticCaret();
+          && (window == null || source.editor().area().isShowing())) owner.revealCaret();
     });
   }
 
   private boolean sourceReturnCurrent(long visit, SourceRevision source) {
-    return isCurrent(visit) && source.equals(editor.sourceRevision());
+    return isCurrent(visit) && source.equals(owner.sourceRevision());
   }
 
   boolean comparing() {
