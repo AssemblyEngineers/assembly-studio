@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -16,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ManualEngineTimer;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LiveLanguageServer.RequestFailure;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -268,6 +270,44 @@ class ConnectionLifetimeTest {
         () -> server.state() == LanguageServer.State.STOPPED,
         WAIT,
         () -> "the engine to stop");
+  }
+
+  @Test
+  void anUnansweredShutdownIsKilledAtTheDeadlineWithoutAnExit() throws Exception {
+    var serve = ready();
+    var asked = server.request("ae/test", Map.of());
+    serve.next("ae/test");
+
+    server.restart();
+
+    assertEquals(ConnectionEnding.REPLACED, ending(asked));
+    serve.next("shutdown");
+    assertFalse(serve.killed().isDone(), "a polite end waits for the deadline");
+    time.advance(Duration.ofSeconds(2));
+    assertTrue(serve.awaitKilled());
+    assertFalse(serve.unread().contains("exit"), "sent: " + serve.unread());
+    launched().initialize();
+    EngineWaits.awaitReady(server);
+  }
+
+  @Test
+  void aRequestPastItsTimeoutFailsAndTellsTheEngineToCancel() throws Exception {
+    var serve = ready();
+    var asked = server.request("ae/test", Map.of());
+    var question = serve.next("ae/test");
+
+    time.advance(Duration.ofSeconds(150));
+
+    assertInstanceOf(LiveLanguageServer.RequestTimeout.class, failure(asked));
+    // The elements query the handshake began is unanswered too, and times out with it.
+    var cancelled = new ArrayList<Object>();
+    for (int i = 0; i < 2 && !cancelled.contains(question.get("id")); i++)
+      cancelled.add(Json.object(serve.next("$/cancelRequest").get("params")).get("id"));
+    assertTrue(cancelled.contains(question.get("id")), "cancelled: " + cancelled);
+    serve.reply(question, "too late");
+    var next = server.request("ae/test", Map.of());
+    serve.reply(serve.next("ae/test"), "next");
+    assertEquals("next", next.get(WAIT.toNanos(), TimeUnit.NANOSECONDS));
   }
 
   @Test
