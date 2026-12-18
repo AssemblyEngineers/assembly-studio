@@ -1,5 +1,8 @@
 package org.assemblyengine.studio.checkpoint;
 
+import static org.assemblyengine.studio.checkpoint.StoreFiles.deleteTree;
+import static org.assemblyengine.studio.checkpoint.StoreFiles.replace;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryNotEmptyException;
@@ -150,9 +153,6 @@ public final class CheckpointStore {
 
   private static final String STATE = "state.json";
   private static final String RECORD = "restore.json";
-  private static final String MANIFEST = "manifest.json";
-  private static final int LEGACY_FORMAT = 1;
-  private static final int FORMAT = 2;
   private static final Restoration NO_STEPS = new Restoration(List.of(), List.of());
 
   /// The approved version of a path that had no file when it was reviewed.
@@ -482,7 +482,8 @@ public final class CheckpointStore {
   }
 
   private Checkpoint readSaved(long id) throws IOException {
-    return read(id, folder.resolve("saved-checkpoints").resolve(Long.toString(id)));
+    return Checkpoint.read(
+        site, id, folder.resolve("saved-checkpoints").resolve(Long.toString(id)));
   }
 
   /// The source that supplied the restored bytes. The site itself may already have changed again.
@@ -1428,7 +1429,7 @@ public final class CheckpointStore {
               digests,
               cells,
               directory);
-      replace(directory.resolve(MANIFEST), manifestText(taken));
+      taken.writeManifest();
       // A checkpoint can become the only copy of the site's earlier files as soon as the site
       // changes, so it is on disk before anything names it.
       forceTree(directory);
@@ -1869,107 +1870,8 @@ public final class CheckpointStore {
     return replay;
   }
 
-  private static List<String> strings(Object json) {
-    var all = new ArrayList<String>();
-    for (var item : Json.array(json)) all.add((String) item);
-    return all;
-  }
-
   private Checkpoint read(long id) throws IOException {
-    return read(id, checkpoints.resolve(Long.toString(id)));
-  }
-
-  private Checkpoint read(long id, Path directory) throws IOException {
-    var manifest = directory.resolve(MANIFEST);
-    try {
-      var json = Json.object(Json.read(manifest));
-      var format = json.get("format");
-      boolean legacy = Long.valueOf(LEGACY_FORMAT).equals(format);
-      if (!legacy && !Long.valueOf(FORMAT).equals(format))
-        throw new IOException("Unknown checkpoint format in " + manifest);
-      var digests = new LinkedHashMap<String, String>();
-      var design = readEntries(json.get("design"), digests, SiteFiles::designPath);
-      var data = readEntries(json.get("data"), digests, SiteFiles::namedDataPath);
-      var directories =
-          legacy ? List.<String>of() : SiteFiles.storePaths(strings(json.get("store_paths")));
-      var stored =
-          legacy
-              ? List.<String>of()
-              : readEntries(
-                  json.get("store"),
-                  digests,
-                  path -> SiteFiles.coveringStore(directories, path) != null);
-      return new Checkpoint(
-          id,
-          Instant.parse((String) json.get("created")),
-          design,
-          data,
-          strings(json.get("known_data")),
-          directories,
-          stored,
-          json.containsKey("solve_directories")
-              ? Optional.of(readSolveDirectories(json.get("solve_directories")))
-              : Optional.empty(),
-          digests,
-          (Boolean) json.get("design_cells"),
-          directory);
-    } catch (RuntimeException unreadable) {
-      throw new IOException("The checkpoint " + id + " is unreadable: " + manifest, unreadable);
-    }
-  }
-
-  private static List<String> readSolveDirectories(Object values) throws IOException {
-    var directories = strings(values);
-    for (var path : directories)
-      if (!SiteFiles.solveDirectory(path))
-        throw new IOException("Invalid checkpoint folder: " + path);
-    return directories;
-  }
-
-  private List<String> readEntries(
-      Object json, LinkedHashMap<String, String> digests, Predicate<String> covered)
-      throws IOException {
-    var paths = new ArrayList<String>();
-    for (var item : Json.array(json)) {
-      var entry = Json.object(item);
-      var path = (String) entry.get("path");
-      SiteFiles.inside(site, path);
-      if (!covered.test(path) || digests.containsKey(path))
-        throw new IOException("Invalid checkpoint file: " + path);
-      paths.add(path);
-      digests.put(path, (String) entry.get("sha256"));
-    }
-    paths.sort(Comparator.naturalOrder());
-    return paths;
-  }
-
-  private static String manifestText(Checkpoint checkpoint) {
-    var out = new StringBuilder("{\"format\":").append(FORMAT);
-    out.append(",\"id\":").append(checkpoint.id());
-    out.append(",\"created\":").append(quote(checkpoint.created().toString()));
-    out.append(",\"design\":").append(entries(checkpoint, checkpoint.designFiles()));
-    out.append(",\"data\":").append(entries(checkpoint, checkpoint.dataFiles()));
-    out.append(",\"known_data\":").append(list(checkpoint.knownData()));
-    out.append(",\"store_paths\":").append(list(checkpoint.storePaths()));
-    out.append(",\"store\":").append(entries(checkpoint, checkpoint.storeFiles()));
-    checkpoint
-        .solveDirectories()
-        .ifPresent(dirs -> out.append(",\"solve_directories\":").append(list(dirs)));
-    out.append(",\"design_cells\":").append(checkpoint.hasDesignCells());
-    return out.append("}\n").toString();
-  }
-
-  private static String entries(Checkpoint checkpoint, List<String> paths) {
-    var out = new StringBuilder("[");
-    for (var path : paths) {
-      if (out.length() > 1) out.append(',');
-      out.append("{\"path\":")
-          .append(quote(path))
-          .append(",\"sha256\":")
-          .append(quote(checkpoint.digests().get(path)))
-          .append('}');
-    }
-    return out.append(']').toString();
+    return Checkpoint.read(site, id, checkpoints.resolve(Long.toString(id)));
   }
 
   private static String stateText(
@@ -2008,52 +1910,6 @@ public final class CheckpointStore {
 
   private static String versionIn(Checkpoint checkpoint, String path) {
     return checkpoint.digests().getOrDefault(path, MISSING_FILE);
-  }
-
-  private static String list(List<String> items) {
-    var out = new StringBuilder("[");
-    for (var item : items) {
-      if (out.length() > 1) out.append(',');
-      out.append(quote(item));
-    }
-    return out.append(']').toString();
-  }
-
-  private static String quote(String text) {
-    var out = new StringBuilder("\"");
-    for (int i = 0; i < text.length(); i++) {
-      char c = text.charAt(i);
-      switch (c) {
-        case '"' -> out.append("\\\"");
-        case '\\' -> out.append("\\\\");
-        default -> {
-          if (c < 0x20) out.append(String.format("\\u%04x", (int) c));
-          else out.append(c);
-        }
-      }
-    }
-    return out.append('"').toString();
-  }
-
-  /// Replaces `file` whole, so a crash leaves the old text or the new and never part of either.
-  private static void replace(Path file, String text) throws IOException {
-    var parent = file.getParent();
-    Files.createDirectories(parent);
-    var temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
-    try {
-      Files.writeString(temporary, text, StandardCharsets.UTF_8);
-      DurableFiles.force(temporary);
-      DurableFiles.replace(temporary, file);
-    } finally {
-      Files.deleteIfExists(temporary);
-    }
-  }
-
-  private static void deleteTree(Path directory) throws IOException {
-    if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return;
-    try (Stream<Path> all = Files.walk(directory)) {
-      for (var path : all.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-    }
   }
 
   /// The folder name for a site: its name, so a person can tell the folders apart, and a key from

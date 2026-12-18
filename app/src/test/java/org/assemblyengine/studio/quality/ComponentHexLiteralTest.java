@@ -45,11 +45,11 @@ class ComponentHexLiteralTest {
                   "private static final int IDAT = 0x49444154;",
                   "private static final int IEND = 0x49454e44;")),
           entry(
-              "checkpoint/CheckpointStore.java",
-              Set.of("if (c < 0x20) out.append(String.format(\"\\\\u%04x\", (int) c));")),
-          entry(
               "checkpoint/SiteFiles.java",
               Set.of("if (c < 0x80) bytes++;", "else if (c < 0x800) bytes += 2;")),
+          entry(
+              "checkpoint/StoreFiles.java",
+              Set.of("if (c < 0x20) out.append(String.format(\"\\\\u%04x\", (int) c));")),
           entry(
               "cli/RenderBatch.java",
               Set.of("int count = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;")),

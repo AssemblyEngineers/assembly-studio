@@ -4,10 +4,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
 /// Studio's copy of a site's design from one moment: its design files, the data files they name,
@@ -39,6 +44,10 @@ public record Checkpoint(
     Path directory) {
   /// The name of the design cells copy in a checkpoint's folder.
   static final String CELLS = "design-cells.json";
+
+  private static final String MANIFEST = "manifest.json";
+  private static final int LEGACY_FORMAT = 1;
+  private static final int FORMAT = 2;
 
   public Checkpoint {
     designFiles = List.copyOf(designFiles);
@@ -88,5 +97,116 @@ public record Checkpoint(
   public Optional<DesignCellsFile> designCells() throws IOException {
     if (!hasDesignCells) return Optional.empty();
     return Optional.of(DesignCellsFile.readAt(directory.resolve(CELLS)));
+  }
+
+  /// Reads the manifest of the checkpoint in `directory`. Format 1 manifests have no component
+  /// stores; any other unknown format is refused. Every entry must be a plain path inside `site`,
+  /// covered by its category, and named once.
+  ///
+  /// @throws IOException if the manifest is missing, unreadable or breaks one of those rules
+  static Checkpoint read(Path site, long id, Path directory) throws IOException {
+    var manifest = directory.resolve(MANIFEST);
+    try {
+      var json = Json.object(Json.read(manifest));
+      var format = json.get("format");
+      boolean legacy = Long.valueOf(LEGACY_FORMAT).equals(format);
+      if (!legacy && !Long.valueOf(FORMAT).equals(format))
+        throw new IOException("Unknown checkpoint format in " + manifest);
+      var digests = new LinkedHashMap<String, String>();
+      var design = readEntries(site, json.get("design"), digests, SiteFiles::designPath);
+      var data = readEntries(site, json.get("data"), digests, SiteFiles::namedDataPath);
+      var directories =
+          legacy ? List.<String>of() : SiteFiles.storePaths(strings(json.get("store_paths")));
+      var stored =
+          legacy
+              ? List.<String>of()
+              : readEntries(
+                  site,
+                  json.get("store"),
+                  digests,
+                  path -> SiteFiles.coveringStore(directories, path) != null);
+      return new Checkpoint(
+          id,
+          Instant.parse((String) json.get("created")),
+          design,
+          data,
+          strings(json.get("known_data")),
+          directories,
+          stored,
+          json.containsKey("solve_directories")
+              ? Optional.of(readSolveDirectories(json.get("solve_directories")))
+              : Optional.empty(),
+          digests,
+          (Boolean) json.get("design_cells"),
+          directory);
+    } catch (RuntimeException unreadable) {
+      throw new IOException("The checkpoint " + id + " is unreadable: " + manifest, unreadable);
+    }
+  }
+
+  private static List<String> strings(Object json) {
+    var all = new ArrayList<String>();
+    for (var item : Json.array(json)) all.add((String) item);
+    return all;
+  }
+
+  private static List<String> readSolveDirectories(Object values) throws IOException {
+    var directories = strings(values);
+    for (var path : directories)
+      if (!SiteFiles.solveDirectory(path))
+        throw new IOException("Invalid checkpoint folder: " + path);
+    return directories;
+  }
+
+  private static List<String> readEntries(
+      Path site, Object json, LinkedHashMap<String, String> digests, Predicate<String> covered)
+      throws IOException {
+    var paths = new ArrayList<String>();
+    for (var item : Json.array(json)) {
+      var entry = Json.object(item);
+      var path = (String) entry.get("path");
+      SiteFiles.inside(site, path);
+      if (!covered.test(path) || digests.containsKey(path))
+        throw new IOException("Invalid checkpoint file: " + path);
+      paths.add(path);
+      digests.put(path, (String) entry.get("sha256"));
+    }
+    paths.sort(Comparator.naturalOrder());
+    return paths;
+  }
+
+  /// Writes this checkpoint's manifest into its folder. The store writes it last, so a folder
+  /// without one is not a checkpoint.
+  void writeManifest() throws IOException {
+    StoreFiles.replace(directory.resolve(MANIFEST), manifestText());
+  }
+
+  /// The manifest's exact text, which earlier Studio versions also read.
+  String manifestText() {
+    var out = new StringBuilder("{\"format\":").append(FORMAT);
+    out.append(",\"id\":").append(id);
+    out.append(",\"created\":").append(StoreFiles.quote(created.toString()));
+    out.append(",\"design\":").append(entries(designFiles));
+    out.append(",\"data\":").append(entries(dataFiles));
+    out.append(",\"known_data\":").append(StoreFiles.list(knownData));
+    out.append(",\"store_paths\":").append(StoreFiles.list(storePaths));
+    out.append(",\"store\":").append(entries(storeFiles));
+    solveDirectories.ifPresent(
+        dirs -> out.append(",\"solve_directories\":").append(StoreFiles.list(dirs)));
+    out.append(",\"design_cells\":").append(hasDesignCells);
+    return out.append("}\n").toString();
+  }
+
+  private String entries(List<String> paths) {
+    var out = new StringBuilder("[");
+    for (var path : paths) {
+      if (out.length() > 1) out.append(',');
+      out.append("{\"path\":")
+          .append(StoreFiles.quote(path))
+          .append(",\"sha256\":")
+          .append(StoreFiles.quote(digests.get(path)))
+          .append('}');
+    }
+    return out.append(']').toString();
   }
 }
