@@ -121,8 +121,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   // The one instance given to the source, so close can take it back.
   private final Runnable sourceChanged = this::sceneSourceChanged;
   private final Consumer<String> status;
-  private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame, this::fail);
-  private final DisplayedFrame displayed = new DisplayedFrame();
+  private final SceneRendering rendering;
   private final SceneCards cards =
       new SceneCards(
           this::dispatchPreviewAction,
@@ -405,9 +404,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final OpeningPreview openingPreview;
   private final ViewPose pose;
   private ViewMode mode = ViewMode.SCENE;
-  private volatile RenderThread thread;
   private volatile boolean closed;
-  private volatile String failure;
   private Span shownStop;
   private HandleLayer handles;
   private ToolLayer toolLayer;
@@ -669,7 +666,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private Sight sceneSight(SliceSource.Extent box) {
     boolean awaitingDrawing = cards.emptyShowing() || openingShown();
-    if (failure != null || awaitingDrawing && !framing.moved()) return Sight.UNKNOWN;
+    if (rendering.failed() || awaitingDrawing && !framing.moved()) return Sight.UNKNOWN;
     var sight = sceneProjection().sight(box, StudioTheme.px("icon-sm"));
     // The builder's pose can tell what is outside the view before it can show what is inside.
     return awaitingDrawing && sight == Sight.IN ? Sight.UNKNOWN : sight;
@@ -857,7 +854,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private TerrainNotice terrainNotice() {
     var situation = selectionSituation();
     groundPaths.trackSelection(
-        updating || design.olderBinding() || failure != null
+        updating || design.olderBinding() || rendering.failed()
             ? null
             : selection.terrainFootprint(situation));
     if (!situation.showsScene()) return null;
@@ -903,7 +900,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     boolean show =
         mode == ViewMode.SCENE
             && comparison == null
-            && failure == null
+            && !rendering.failed()
             && !cards.showing()
             && !hints.gripVisible()
             && !layers.promptShowing()
@@ -957,6 +954,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private View3dPane(SceneSource source, Consumer<String> status, Camera home, boolean homeReady) {
     super(new BorderLayout());
     this.source = source;
+    rendering = new SceneRendering(source, this::presentLatestFrame, this::fail);
     this.status = status;
     pose = new ViewPose(home);
     framing = new SceneFraming(home, homeReady, this::place, this::outlineDeadlinePassed);
@@ -1318,10 +1316,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void start() {
-    if (closed || thread != null || failure != null) return;
-    var running = RenderThread.start(source, params(), frameMailbox::attach);
-    thread = running;
-    running.sceneChanged(displayed.revision());
+    if (closed) return;
+    rendering.start(this::params);
   }
 
   /// Closes the pane on the event thread and asks the renderer to release its context. Safe to call
@@ -1329,7 +1325,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void close() {
     if (closed) return;
     closed = true;
-    frameMailbox.close(null);
+    // A late frame must find the mailbox sealed before any other part closes.
+    rendering.seal();
     // A notice already on its way from the publishing thread still finds the pane closed.
     source.removeChangeListener(sourceChanged);
     groundPaths.close();
@@ -1351,46 +1348,39 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     terrain.close();
     slices.close();
     renders.close();
-    var running = thread;
-    thread = null;
-    if (running != null) running.close();
-    displayed.clear();
+    rendering.close();
   }
 
   /// Whether the render thread is running, for tests.
   boolean isRendering() {
-    var running = thread;
-    return running != null && running.isAlive();
+    return rendering.isRendering();
   }
 
   /// How many frames the render thread has delivered, or zero before it starts, for tests.
   long framesDrawn() {
-    var running = thread;
-    return running == null ? 0 : running.frames();
+    return rendering.framesDrawn();
   }
 
   /// How many times the render thread has drawn, or zero before it starts, for tests.
   long renderTurns() {
-    var running = thread;
-    return running == null ? 0 : running.turns();
+    return rendering.renderTurns();
   }
 
   /// Waits until the render thread has nothing left to draw or deliver, for tests. False when it
   /// did not get there within `millis` or there is no thread.
   boolean awaitRest(long millis) throws InterruptedException {
-    var running = thread;
-    return running != null && running.awaitRest(millis);
+    return rendering.awaitRest(millis);
   }
 
   /// Whether the pane has published a frame, including an ordinary empty frame, for tests.
   boolean hasFrame() {
-    return displayed.current() != null;
+    return rendering.shown() != null;
   }
 
   /// A capture needs the pixels for the pane's current layout and pose. The render mailbox may
   /// contain a newer readback that the event thread has yet to admit.
   boolean hasCurrentSceneFrame() {
-    return sceneAvailableForInput() && displayed.wasDrawnWith(params());
+    return sceneAvailableForInput() && rendering.wasDrawnWith(params());
   }
 
   /// Whether the opening shows in place of the scene, for tests.
@@ -1405,12 +1395,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// The failure that stopped the render thread from starting, or null, for tests.
   String failure() {
-    return failure;
+    return rendering.failure();
   }
 
   /// Puts a frame on screen as the render thread's delivery would, for tests.
   void showFrameForTest(RenderThread.Frame frame) {
-    displayed.show(frame);
+    rendering.showForTest(frame);
   }
 
   /// Starts the render thread as showing the pane would, for tests with no window.
@@ -1421,12 +1411,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Attaches a producer to the pane's frame mailbox in place of a render thread, for tests that
   /// deliver synthetic readbacks with no graphics driver.
   RenderThread.Sink attachFrameSinkForTest(Consumer<RenderThread.Frame> recycle) {
-    return frameMailbox.attach(recycle);
+    return rendering.attachForTest(recycle);
   }
 
   /// Takes the readback the event thread has yet to present, or null, for tests.
   RenderThread.Frame takePendingFrameForTest() {
-    return frameMailbox.take();
+    return rendering.take();
   }
 
   // ---- camera, as the actions use it ----
@@ -1617,7 +1607,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void refreshOutlineSetupNotice() {
     outlineSetupNotice.setVisible(
         outlineSetupNotice.getText() != null
-            && failure == null
+            && !rendering.failed()
             && outlines.visible()
             && !extensionOverlays.hasShadedCells());
   }
@@ -2416,7 +2406,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         cells == SceneSource.DesignCells.OLDER
             || cells == SceneSource.DesignCells.CURRENT && design.olderBinding();
     boolean oldShapes = design.olderBinding() && outlines.visible();
-    boolean older = failure == null && !cards.emptyShowing() && (oldCells || oldShapes);
+    boolean older = !rendering.failed() && !cards.emptyShowing() && (oldCells || oldShapes);
     var caption =
         older
             ? OlderPreviewNotice.Caption.describing(
@@ -3047,7 +3037,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         g.setClip(clip);
       }
       extensionOverlays.paint(g, pose.camera(), getWidth(), getHeight(), scene);
-      if (failure == null && outlines.hasSceneGeometry())
+      if (!rendering.failed() && outlines.hasSceneGeometry())
         outlines.paintScene(g, pose.camera(), getWidth(), getHeight(), scene);
       if (hasToolSession()) toolLayer.paint(g);
       else if (handles != null) handles.paint(g);
@@ -3098,7 +3088,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       Graphics2D graphics, boolean scene, boolean slice, List<Viewport.LegendEntry> key) {
     var drawing = scene ? editBounds() : sliceView().drawingBounds();
     var shape = new java.awt.Rectangle(0, 0, -1, -1);
-    if (scene ? comparison == null && failure == null : sliceView().hasOutlineInSlice())
+    if (scene ? comparison == null && !rendering.failed() : sliceView().hasOutlineInSlice())
       outlines.includeCurrentBounds(shape);
     if (handles != null && !hasToolSession()) handles.includePaintedBounds(shape);
     if (slice) {
@@ -3230,7 +3220,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     double scale = renderScale();
     return getWidth() > 0
         && getHeight() > 0
-        && displayed.answersInput(
+        && rendering.answersInput(
             pose.camera(),
             pose.seeThrough(),
             (int) Math.round(getWidth() * scale),
@@ -3240,7 +3230,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean sceneAvailableForInput() {
-    return mode == ViewMode.SCENE && !closed && comparison == null && failure == null;
+    return mode == ViewMode.SCENE && !closed && comparison == null && !rendering.failed();
   }
 
   private Optional<DesignLayer.Picked> pickDrawnElement(Ray ray) {
@@ -3273,24 +3263,21 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         pose.seeThrough() ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
         openingPreview.placement(),
-        displayed.revision());
+        rendering.revision());
   }
 
   private void push() {
-    var running = thread;
-    if (running != null) running.update(params());
+    rendering.update(this::params);
   }
 
   private void retireSceneFrame() {
-    long revision = displayed.retire();
-    var running = thread;
-    if (running != null) running.sceneChanged(revision);
+    rendering.sceneChanged();
   }
 
   private void presentLatestFrame() {
     // During a compile, leave the most recent drawing in the mailbox for the handoff.
-    if (closed || failure != null || updating && hasShownMesh()) return;
-    var fresh = frameMailbox.take();
+    if (closed || rendering.failed() || updating && hasShownMesh()) return;
+    var fresh = rendering.take();
     if (fresh == null) return;
     boolean wasPickable = canPickSceneCells();
     var readback =
@@ -3299,11 +3286,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             fresh.isEmpty(),
             !openingPreview.guarded() || frameMatchesViewport(fresh.params()));
     if (readback == OpeningPreview.Readback.DISCARD) {
-      frameMailbox.recycle(fresh);
+      rendering.discard(fresh);
       return;
     }
     boolean wasShown = hasShownMesh();
-    frameMailbox.recycle(displayed.show(fresh));
+    rendering.show(fresh);
     if (readback == OpeningPreview.Readback.FIRST) {
       showReadout();
       pointer.sceneInputsChanged();
@@ -3339,16 +3326,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private boolean hasShownMesh() {
-    return displayed.hasMesh();
+    return rendering.hasMesh();
   }
 
   private void fail(Throwable cause) {
     if (closed) return;
     // The last frame drawn is of a renderer that has stopped, so it must not stay visible behind
     // the empty state or answer a pick.
-    frameMailbox.close(displayed.clear());
-    thread = null;
-    failure = cause.toString();
+    var failure = rendering.fail(cause);
     if (mode == ViewMode.SCENE) elementPicker.clearTarget();
     previewNotices.loading().graphicsFailed(failure);
     cards.graphicsFailed();
@@ -3368,8 +3353,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var presentation =
         openingPreview.presentation(
             hasShownMesh(), outlines.hasSceneGeometry(), drawingActive, updating);
-    boolean blank = failure != null || presentation.empty();
-    boolean loading = failure == null && presentation.preparing();
+    boolean blank = rendering.failed() || presentation.empty();
+    boolean loading = !rendering.failed() && presentation.preparing();
     var card = loading ? SceneCards.Card.OPENING : emptySceneCard();
     boolean offSite = !blank && siteOutOfView && !loading;
     if (offSite) card = SceneCards.Card.OFF_SITE;
@@ -3379,7 +3364,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       SwingUtilities.invokeLater(this::refreshOutOfView);
     refreshOutlineSetupNotice();
     refreshSceneCaption();
-    sceneTools.setVisible(actions != null && failure == null && (!blank || outlines.available()));
+    sceneTools.setVisible(
+        actions != null && !rendering.failed() && (!blank || outlines.available()));
     syncBadge();
     syncReadoutVisibility();
     syncCameraHint();
@@ -3391,7 +3377,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private SceneCards.Card emptySceneCard() {
-    return design.engineStartingSlowly() && actions != null && failure == null
+    return design.engineStartingSlowly() && actions != null && !rendering.failed()
         ? SceneCards.Card.SLOW_ENGINE
         : SceneCards.Card.EMPTY;
   }
@@ -3557,7 +3543,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   @Override
   protected void paintComponent(Graphics graphics) {
     super.paintComponent(graphics);
-    var shown = displayed.current();
+    var shown = rendering.shown();
     if (mode != ViewMode.SCENE || shown == null || shown.isEmpty()) return;
     var g = (Graphics2D) graphics.create();
     // When a frame is smaller than the pane, as it is for a moment after a resize, pixels are
