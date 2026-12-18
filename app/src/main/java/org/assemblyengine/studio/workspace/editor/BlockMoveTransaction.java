@@ -37,35 +37,19 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 /// stopped move has to outlive Studio: after a restart the engine still reports the block in the
 /// source, and moving it again is the safe next step.
 final class BlockMoveTransaction {
-  /// The editor's gate on a move and its hold on the two tabs. Calls are made on the event thread.
+  /// The editor's buffers for the two tabs. Calls are made on the event thread.
   interface Host {
-    /// Why no move can start now, or null.
-    String moveBlocked();
-
-    /// Whether the editor has closed or waits to close once formatting finishes.
-    boolean closing();
-
-    /// Whether the editor has closed.
-    boolean closed();
-
-    /// Whether the builder could type in `tab` now.
-    boolean canEdit(Tab tab);
-
-    /// Holds or releases the editor for a file operation.
-    void setBusy(boolean busy);
-
-    /// Gives a tab the move made read-only back to the builder, unless Studio is closing or
-    /// formatting.
-    void unlock(Tab tab);
-
     /// The tab's text as a workspace edit sees it, from any thread, writable only while `writable`
     /// says so on the event thread.
     WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable);
   }
 
   /// What every move in one editor works through.
+  ///
+  /// @param demo whether the site is a recorded one, whose files are never changed
   record Owners(
       Path root,
+      boolean demo,
       LanguageServer lsp,
       EditorFileQueue queue,
       EditorFileOperations fileOperations,
@@ -73,9 +57,11 @@ final class BlockMoveTransaction {
       DiskActivity disk,
       WorkspaceEditing editing,
       DesignHistory history,
+      EditorGate gate,
       Host host) {}
 
   private final Owners owners;
+  private final EditorGate gate;
   private final Host host;
   private final Path root;
   private final LanguageServer lsp;
@@ -96,6 +82,7 @@ final class BlockMoveTransaction {
       Supplier<String> unavailable,
       Consumer<BlockMove.Outcome> done) {
     this.owners = owners;
+    this.gate = owners.gate();
     this.host = owners.host();
     this.root = owners.root();
     this.lsp = owners.lsp();
@@ -135,13 +122,22 @@ final class BlockMoveTransaction {
   }
 
   private boolean closed() {
-    return host.closing();
+    return gate.closing();
+  }
+
+  /// Why the editor lets no move start now, or null.
+  private String moveBlocked() {
+    if (owners.demo()) return "A recorded site’s files are not changed.";
+    if (gate.closing()) return "This site is closed.";
+    if (gate.busy() || owners.editing().drawing() || owners.history().replaying())
+      return "Wait for the current file operation.";
+    return null;
   }
 
   private String readiness() {
     var problem = unavailable.get();
     if (problem != null) return problem;
-    problem = host.moveBlocked();
+    problem = moveBlocked();
     if (problem != null) return problem;
     if (from().equals(to())
         || !Objects.equals(offer.existing(), destination.createsFile() ? null : to()))
@@ -199,7 +195,7 @@ final class BlockMoveTransaction {
     var finding = offer.finding().diagnostic();
     var block = BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
     var tabs = owners.files().moveTabs(from(), to());
-    if (!tabs.stream().allMatch(host::canEdit)) {
+    if (!tabs.stream().allMatch(gate::canEdit)) {
       decline("Wait for the current file operation.");
       return;
     }
@@ -207,7 +203,7 @@ final class BlockMoveTransaction {
     sourceTab = owners.files().tab(from());
     buffers = new MoveBuffers(tabs, offer.revisions());
     applier = owners.editing().applier(buffers::find);
-    host.setBusy(true);
+    gate.setBusy(true);
     tabs.forEach(tab -> tab.editor.area().setEditable(false));
     if (plan.addition() == null) added(null);
     else submit(this::addOnWorker, this::added, new WorkspaceEditApplier.Refused(NOT_STARTED));
@@ -275,7 +271,7 @@ final class BlockMoveTransaction {
     // engine hears of this half with the second, or when the move stops partway.
     if (addition != null) owners.disk().writtenNotYetReported(addition.diskWrites());
     var target = buffers.unlock(to());
-    host.setBusy(false);
+    gate.setBusy(false);
     if (target == null || !target.needsSave) {
       remove();
       return;
@@ -294,7 +290,7 @@ final class BlockMoveTransaction {
 
   /// The second half. The source changes only while the destination on disk holds the block.
   private void remove() {
-    host.setBusy(true);
+    gate.setBusy(true);
     submit(
         this::removeOnWorker,
         this::removed,
@@ -430,7 +426,7 @@ final class BlockMoveTransaction {
     Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
       return EditorPanel.onEventThread(() -> {
         if (active == null) return owners.editing().openBuffer(file);
-        if (host.closed())
+        if (gate.closed())
           throw new IllegalStateException("The editor was closed during the move.");
         for (var buffer : active)
           if (buffer.file().equals(file))
@@ -443,7 +439,7 @@ final class BlockMoveTransaction {
     MoveBuffer unlock(Path file) {
       for (var buffer : active) {
         if (!buffer.file().equals(file)) continue;
-        host.unlock(buffer.tab);
+        unlock(buffer.tab);
         return buffer;
       }
       return null;
@@ -452,9 +448,15 @@ final class BlockMoveTransaction {
     List<MoveBuffer> release() {
       var released = active;
       active = null;
-      host.setBusy(false);
-      for (var buffer : released) host.unlock(buffer.tab);
+      gate.setBusy(false);
+      for (var buffer : released) unlock(buffer.tab);
       return released;
+    }
+
+    /// Gives a tab the move made read-only back to the builder, unless it closed, the editor closed
+    /// or a format holds the site.
+    private void unlock(Tab tab) {
+      if (owners.files().contains(tab)) gate.release(tab);
     }
   }
 
@@ -498,7 +500,7 @@ final class BlockMoveTransaction {
     }
 
     private boolean writable() {
-      return !host.closed() && owners.files().contains(tab) && approvedToSave();
+      return !gate.closed() && owners.files().contains(tab) && approvedToSave();
     }
 
     @Override

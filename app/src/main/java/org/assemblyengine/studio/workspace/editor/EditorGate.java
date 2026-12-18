@@ -13,6 +13,7 @@ import org.assemblyengine.studio.workspace.editor.EditorPanel.Tab;
 final class EditorGate {
   private final SessionOperations operations;
   private final EditorNavigation navigation;
+  private final EditorComparison comparison;
   private final Runnable closeNow;
   private boolean busy;
   private boolean closeRequested;
@@ -21,9 +22,14 @@ final class EditorGate {
 
   /// @param closeNow closes the editor at once; called at most through [#close] and
   ///   [#finishPendingClose], never during construction
-  EditorGate(SessionOperations operations, EditorNavigation navigation, Runnable closeNow) {
+  EditorGate(
+      SessionOperations operations,
+      EditorNavigation navigation,
+      EditorComparison comparison,
+      Runnable closeNow) {
     this.operations = Objects.requireNonNull(operations);
     this.navigation = Objects.requireNonNull(navigation);
+    this.comparison = Objects.requireNonNull(comparison);
     this.closeNow = Objects.requireNonNull(closeNow);
   }
 
@@ -80,9 +86,14 @@ final class EditorGate {
     if (closeRequested) closeNow.run();
   }
 
-  /// Whether the builder could type in `tab` now, apart from a comparison covering it.
-  boolean allowsEdit(Tab tab) {
-    return !closed && !busy() && tab != null && tab.editor.area().isEditable();
+  /// Whether the builder could type in `tab` now: the editor is open and idle, no comparison covers
+  /// the source, and nothing made the tab read-only.
+  boolean canEdit(Tab tab) {
+    return !closed
+        && !comparison.comparing()
+        && !busy()
+        && tab != null
+        && tab.editor.area().isEditable();
   }
 
   /// Gives a tab an operation made read-only back to the builder, unless the editor has closed or a

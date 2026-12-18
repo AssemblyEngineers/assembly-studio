@@ -331,7 +331,7 @@ public final class EditorPanel extends ToolWindow
       EditorOpenDelivery openDelivery) {
     super("editor", null, "design-file");
     this.operations = Objects.requireNonNull(operations);
-    gate = new EditorGate(operations, navigation, this::disposeNow);
+    gate = new EditorGate(operations, navigation, comparison, this::disposeNow);
     openFiles = new OpenFiles(site.root(), gate::closed, gate::changed);
     tabs = openFiles.strip();
     openTabs = openFiles.all();
@@ -1416,6 +1416,7 @@ public final class EditorPanel extends ToolWindow
     var owners =
         new BlockMoveTransaction.Owners(
             site.root(),
+            site.isDemo(),
             lsp,
             fileQueue,
             fileOperations,
@@ -1423,6 +1424,7 @@ public final class EditorPanel extends ToolWindow
             disk,
             workspaceEditing,
             designHistory,
+            gate,
             new MoveHost());
     new BlockMoveTransaction(
             owners,
@@ -1457,42 +1459,8 @@ public final class EditorPanel extends ToolWindow
     moveNotice.dismiss();
   }
 
-  /// The editor as a Move block holds and releases its tabs.
+  /// The tab buffers a Move block edits through.
   private final class MoveHost implements BlockMoveTransaction.Host {
-    @Override
-    public String moveBlocked() {
-      if (site.isDemo()) return "A recorded site’s files are not changed.";
-      if (gate.closing()) return "This site is closed.";
-      if (isBusy() || workspaceEditing.drawing() || designHistory.replaying())
-        return "Wait for the current file operation.";
-      return null;
-    }
-
-    @Override
-    public boolean closing() {
-      return gate.closing();
-    }
-
-    @Override
-    public boolean closed() {
-      return gate.closed();
-    }
-
-    @Override
-    public boolean canEdit(Tab tab) {
-      return EditorPanel.this.canEdit(tab);
-    }
-
-    @Override
-    public void setBusy(boolean value) {
-      gate.setBusy(value);
-    }
-
-    @Override
-    public void unlock(Tab tab) {
-      if (openFiles.contains(tab)) gate.release(tab);
-    }
-
     /// The owner of an operation that locked the tab decides when it is writable.
     @Override
     public WorkspaceEditApplier.OpenBuffer tabBuffer(Tab tab, BooleanSupplier writable) {
@@ -3174,7 +3142,7 @@ public final class EditorPanel extends ToolWindow
   }
 
   boolean canEdit(Tab tab) {
-    return !comparing() && gate.allowsEdit(tab);
+    return gate.canEdit(tab);
   }
 
   public boolean canGoToLine() {
