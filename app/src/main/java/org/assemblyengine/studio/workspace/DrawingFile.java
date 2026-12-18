@@ -1,0 +1,25 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import org.assemblyengine.studio.contracts.DesignFiles;
+
+/// The design file a drawing tool adds elements to.
+///
+/// That is the open file when it can hold elements. Otherwise it is the last such file the editor
+/// showed, so opening a notes file or a snapshot keeps drawing into the design file the builder was
+/// working in.
+final class DrawingFile {
+  private Path last;
+
+  /// Notes the file the editor now shows, or null.
+  void shown(Path file) {
+    if (file != null && DesignFiles.acceptsElements(file)) last = file;
+  }
+
+  /// The file to draw into when `open` is the editor's file, as the Engine names paths, or null.
+  String enginePath(Path open) {
+    var file = open != null && DesignFiles.acceptsElements(open) ? open : last;
+    // Engine paths use forward slashes on every platform.
+    return file == null ? null : file.toString().replace(file.getFileSystem().getSeparator(), "/");
+  }
+}

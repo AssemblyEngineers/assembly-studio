@@ -57,7 +57,6 @@ import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RenderBatch;
-import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -160,7 +159,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final DemoSite site;
   private final RecordedSite recording;
   private final LayoutStore layoutStore;
-  private Path lastElementDesignFile;
+  private final DrawingFile drawingFile = new DrawingFile();
   private final WorkspaceEngineIssues engineIssues;
   private final StudioPreferences preferences;
   private final MutationRuns mutationRuns;
@@ -1434,14 +1433,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> extensions == null ? null : extensions.activeJob(),
         this::cancelExtensionJobs);
     tools.externalJobWaits(() -> siteCommands.solveAvailability().waitingForCheck());
-    tools.activeFile(() -> {
-      var file = editor.currentFile();
-      if (file == null || !DesignFiles.acceptsElements(file)) file = lastElementDesignFile;
-      // Engine paths use forward slashes on every platform.
-      return file == null
-          ? null
-          : file.toString().replace(file.getFileSystem().getSeparator(), "/");
-    });
+    tools.activeFile(() -> drawingFile.enginePath(editor.currentFile()));
   }
 
   private DesignMessages createDesignMessages() {
@@ -1756,7 +1748,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// live source elements.
   private void linkSelection() {
     editor.onSelectedFileChanged(file -> {
-      if (file != null && DesignFiles.acceptsElements(file)) lastElementDesignFile = file;
+      drawingFile.shown(file);
       if (selection.current() == null) tree.selectFile(file);
       inline.sync();
     });
