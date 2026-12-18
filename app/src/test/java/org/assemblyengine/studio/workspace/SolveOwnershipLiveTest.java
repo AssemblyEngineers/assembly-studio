@@ -85,14 +85,11 @@ class SolveOwnershipLiveTest {
       long sources = engine.designSourceRevision();
       DesignEditUndoTest.apply(view, unrelated, "# before", "# after");
       DesignEditUndoTest.awaitAction(view, "edit.undo-workspace-edit");
-      // Studio writes the closed notes.ae without telling the engine, which learns of it from the
-      // site watcher. That watcher polls, every ten seconds on macOS, and the check it then starts
-      // withdraws the solve options until it ends. Wait for that check here, so it cannot close
-      // the menu later.
-      awaitState(
-          () -> engine.designSourceRevision() > sources && engine.designCurrent(),
-          "the engine to check notes.ae after the site watcher reports it",
-          40);
+      // Studio tells the engine of the closed notes.ae as the edit completes, and the check that
+      // starts withdraws the solve options until it ends. Wait for that check here, so the menu
+      // opens on its result.
+      assertTrue(engine.designSourceRevision() > sources, "the engine heard of notes.ae");
+      awaitState(engine::designCurrent, "the engine to check notes.ae", 10);
       openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
       awaitGradeSolve(view);
       awaitGradeSurface(view);
@@ -295,6 +292,8 @@ class SolveOwnershipLiveTest {
           });
       DesignEditUndoTest.apply(view, unrelated, "# first", "# second");
       DesignEditUndoTest.awaitAction(view, HISTORY_UNDO);
+      // The edit starts a check at once, which withdraws the solve options until it ends.
+      awaitState(engine::designCurrent, "the engine to check notes.ae", 10);
       awaitGradeSolve(view);
       SwingUtilities.invokeAndWait(() -> {
         stale.doClick(0);
