@@ -65,8 +65,6 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
-import org.assemblyengine.studio.checkpoint.RestoreConflict;
-import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -101,8 +99,6 @@ import org.assemblyengine.studio.workspace.dock.PaneChrome;
 import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.editor.EditorBuffer.ReloadGuard;
 import org.assemblyengine.studio.workspace.editor.EditorBuffer.ReloadState;
-import org.assemblyengine.studio.workspace.editor.EditorFileOperations.DiskRead;
-import org.assemblyengine.studio.workspace.editor.EditorFileOperations.OpenDocument;
 import org.assemblyengine.studio.workspace.editor.EditorLanguageActions.PositionalAction;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.Destination;
 import org.assemblyengine.studio.workspace.editor.EditorNavigation.Location;
@@ -1882,145 +1878,54 @@ public final class EditorPanel extends ToolWindow
     fileQueue.releaseHistoryLease(() -> proposal.releaseAcceptance(decision));
   }
 
-  private record CheckpointReplay(
-      CheckpointStore.Restoration restored, String problem, CheckpointStore.PendingReplay pending) {
-    static CheckpointReplay failed(Throwable failure, CheckpointStore.PendingReplay pending) {
-      var completed = failure instanceof RestoreInterrupted stopped ? stopped.completed() : null;
-      var problem =
-          failure.getMessage() == null
-              ? "This acceptance could not be replayed."
-              : failure.getMessage();
-      return new CheckpointReplay(completed, problem, pending);
-    }
-  }
-
   public void replayCheckpoint(
       Proposal proposal,
       Proposal.Acceptance decision,
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
-    var retry = designHistory.checkpointReplayContinuation();
-    var targets = new HashMap<String, OpenDocument>();
-    for (var change : decision.files().changes()) {
-      var path = Path.of(change.path());
-      var tab = openTab(path);
-      if (tab == null) continue;
-      if (dirty(tab) && !designHistory.retainVisibleReplayDraft(tab.editor, redo)) {
-        done.accept(
-            "Studio can’t "
-                + (redo ? "redo" : "undo")
-                + " "
-                + DesignHistory.acceptanceTitle(decision)
-                + " because "
-                + change.path()
-                + " has changed. Your changes are kept.");
-        return;
-      }
-      targets.put(change.path(), OpenDocument.capture(tab));
+    new CheckpointReplayRun(designHistory, openFiles, fileQueue, fileOperations, lsp, new Replay())
+        .start(proposal, decision, redo, discard, done);
+  }
+
+  /// What a checkpoint replay holds and changes of this editor.
+  private final class Replay implements CheckpointReplayRun.Host {
+    @Override
+    public void hold() {
+      busy = true;
+      formatEditing(false);
     }
-    // A replay may advance the saved baseline under a draft that stays in its editor.
-    var approved =
-        TabRevisions.capture(
-            openTabs.stream()
-                .filter(tab ->
-                    retry == null
-                        ? !designHistory.retainsVisibleReplayDraft(tab.editor.file())
-                        : !dirty(tab))
-                .toList());
-    busy = true;
-    formatEditing(false);
-    fileQueue.submit(deliver -> {
-      var replay = restoreCheckpoint(proposal, decision, redo, discard, retry);
-      var observations =
-          replay.problem() == null
-              ? List.<DiskRead>of()
-              : EditorFileOperations.readRefusedReplay(targets, replay.restored());
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> publishCheckpointReplay(decision, redo, approved, replay, observations, done));
-    });
-  }
 
-  private CheckpointReplay restoreCheckpoint(
-      Proposal proposal,
-      Proposal.Acceptance decision,
-      boolean redo,
-      CheckpointStore.Discard discard,
-      CheckpointStore.PendingReplay retry) {
-    try {
-      return new CheckpointReplay(
-          proposal.replayAcceptanceForHistory(decision, redo, discard, retry), null, null);
-    } catch (CheckpointStore.PendingReplay pending) {
-      return CheckpointReplay.failed(pending.failure(), pending);
-    } catch (RestoreConflict stopped) {
-      return new CheckpointReplay(stopped.completed(), RestoreSummary.stopped(stopped), null);
-    } catch (IOException | RuntimeException refused) {
-      return CheckpointReplay.failed(refused, null);
+    @Override
+    public void release() {
+      busy = false;
+      formatEditing(true);
+      stateChanged.run();
     }
-  }
 
-  private void publishCheckpointReplay(
-      Proposal.Acceptance decision,
-      boolean redo,
-      TabRevisions approved,
-      CheckpointReplay replay,
-      List<DiskRead> observations,
-      Consumer<String> done) {
-    designHistory.checkpointReplayJournal(replay.pending());
-    fileOperations.showRefusedReplay(observations);
-    if (replay.restored() == null) {
-      finishCheckpointReplay(done, replay.problem());
-      return;
+    @Override
+    public void unmount(Tab tab) {
+      unmountTab(tab);
     }
-    var source = redo ? decision.files().after() : decision.files().before();
-    var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, replay.restored()));
-    var approval = reconcileReplayTabs(files, approved, replay.problem() == null);
-    files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
-    syncAfterRestore(
-        files,
-        approval,
-        true,
-        failures -> {
-          lsp.watchedFilesChanged();
-          if (!failures.isEmpty())
-            reportHistory(
-                "The files were restored, but Studio couldn’t reload "
-                    + String.join("; ", failures));
-          finishCheckpointReplay(done, replay.problem());
-        });
-  }
 
-  private TabRevisions reconcileReplayTabs(
-      RestoredFiles files, TabRevisions approved, boolean completed) {
-    var reopened =
-        designHistory.reopenReplayEditors(
-            files.written().keySet(), DesignHistory.ReopenReason.RECREATED);
-    if (completed) {
-      for (var tab : List.copyOf(openTabs)) {
-        if (approved.includes(tab)
-            && files.deleted().contains(tab.editor.file())
-            && designHistory.shouldPark(tab.editor)) parkReplayTab(tab);
-      }
-    } else designHistory.checkpointReplayStopped(files);
-    // After a partial undo, the deleted file must stay open for immediate draft recovery.
-    return TabRevisions.capture(
-        openTabs.stream()
-            .filter(tab -> approved.includes(tab) || reopened.contains(tab.editor))
-            .filter(tab -> !deletesReplayDraft(files, tab))
-            .toList());
-  }
+    @Override
+    public void reopen(Tab tab) {
+      reopenReplayTab(tab);
+    }
 
-  private boolean deletesReplayDraft(RestoredFiles files, Tab tab) {
-    var file = tab.editor.file();
-    return files.deleted().contains(file) && designHistory.hasReplayDraft(file);
-  }
+    @Override
+    public void syncAfterRestore(
+        RestoredFiles files,
+        TabRevisions approved,
+        boolean keepHistory,
+        Consumer<List<String>> done) {
+      EditorPanel.this.syncAfterRestore(files, approved, keepHistory, done);
+    }
 
-  /// Replay confirmed deletion. Publish it before the draft can reopen against a recreated file.
-  private void parkReplayTab(Tab tab) {
-    designHistory.parkDeletedDraft(tab.editor, _ -> reopenReplayTab(tab));
-    tab.buffer.removedDuringEdit();
-    unmountTab(tab);
+    @Override
+    public void report(String text) {
+      reportHistory(text);
+    }
   }
 
   private void reopenReplayTab(Tab tab) {
@@ -2028,17 +1933,6 @@ public final class EditorPanel extends ToolWindow
     if (tab.editor.isDesignFile()) lsp.openDocument(tab.editor.file(), tab.buffer.liveText());
     navigation.changeSelection(() -> appendTab(tab));
     refreshTab(tab);
-  }
-
-  private void finishCheckpointReplay(Consumer<String> done, String problem) {
-    // The shared history still has to publish its drafts into the reconciled editors.
-    try {
-      done.accept(problem);
-    } finally {
-      busy = false;
-      formatEditing(true);
-      stateChanged.run();
-    }
   }
 
   // Capture every buffer because other windows can remain editable while quit is being prepared.
