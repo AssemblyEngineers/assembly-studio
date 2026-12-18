@@ -3,13 +3,9 @@ package org.assemblyengine.studio.workspace.drawing;
 import java.awt.Component;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
-import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
-import java.awt.event.WindowFocusListener;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -46,7 +42,6 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.extensions.ModuleContext;
-import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
@@ -122,25 +117,7 @@ public final class ToolPanel {
   private RegisteredTool moduleToolOwner;
   private final Function<String, String> text;
   private Supplier<String> activeFile = () -> null;
-
-  /// Keep the starting control so focus can be handed back after the drawing closes.
-  private Component focusBeforeDrawing;
-
-  private boolean drawingOpen;
-  private Runnable drawingOpened = () -> {};
-  private boolean focusReturnPending;
-  private Window activationWindow;
-  private final WindowFocusListener drawingActivation =
-      new WindowAdapter() {
-        @Override
-        public void windowGainedFocus(WindowEvent event) {
-          clearDrawingActivation();
-          SwingUtilities.invokeLater(() -> {
-            var window = SwingUtilities.getWindowAncestor(view);
-            if (!closed && drawingOpen && window != null && window.isFocused()) focusCanvas();
-          });
-        }
-      };
+  private final DrawingFocus focus;
   private Supplier<List<Path>> designFiles = List::of;
   private Consumer<Path> openDesignFile;
   private BiConsumer<Path, Runnable> openDesignFileForDrawing;
@@ -208,6 +185,7 @@ public final class ToolPanel {
     layer.changeHeightAction(() -> MenuBars.dispatch(context, "inspector.changeHeight"));
     drawingEditor =
         new ToolDrawingEditor(session, context, this::focusCanvas, layer::drawingInputChanged);
+    focus = new DrawingFocus(view, drawingEditor.component());
     layer.coordinateField(drawingEditor.component());
     layer.drawingCommands(this::unavailableReason, id -> MenuBars.dispatch(context, id));
     registerRecoveryActions();
@@ -283,7 +261,7 @@ public final class ToolPanel {
   }
 
   private void updateDrawingLifetime() {
-    followDrawingOpen(session.tool() != null || session.hostDraft() != null);
+    focus.follow(session.tool() != null || session.hostDraft() != null);
     if (session.tool() == null && !session.canRetry()) moduleToolOwner = null;
     var notice = session.notice();
     if (session.session() != null
@@ -293,19 +271,6 @@ public final class ToolPanel {
     if (session.placement() == null || session.busy() || !drawingEditor.matchesStep()) {
       drawingEditor.close();
     }
-  }
-
-  /// Says when a drawing opens, and gives focus back once it has closed.
-  private void followDrawingOpen(boolean open) {
-    if (drawingOpen && !open) {
-      moveFocusOffDrawingOrigin();
-      focusReturnPending = true;
-      clearDrawingActivation();
-    }
-    boolean opened = open && !drawingOpen;
-    drawingOpen = open;
-    if (opened) drawingOpened.run();
-    if (focusReturnPending && !open) returnFocus();
   }
 
   private void updateGestureEditors() {
@@ -416,12 +381,12 @@ public final class ToolPanel {
 
   private void openDrawingEditor(String initial) {
     drawingEditor.open(initial);
-    focusRequest.accept(drawingEditor);
+    focus.request(drawingEditor);
   }
 
   private void submitDrawingInput() {
     drawingEditor.addPoint();
-    if (drawingEditor.isOpen()) focusRequest.accept(drawingEditor);
+    if (drawingEditor.isOpen()) focus.request(drawingEditor);
     else focusCanvas();
   }
 
@@ -840,7 +805,7 @@ public final class ToolPanel {
 
   /// Runs once each time a drawing opens, whichever tool or form opened it.
   public void onDrawingOpened(Runnable listener) {
-    drawingOpened = listener;
+    focus.onOpened(listener);
   }
 
   public void externalJobs(BooleanSupplier running, Supplier<String> name, Runnable cancel) {
@@ -1406,90 +1371,16 @@ public final class ToolPanel {
   }
 
   private void focusCanvas() {
-    var mode = view.mode();
-    var canvas = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? view.sliceView() : view;
-    if (KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner() != canvas)
-      focusRequest.accept(canvas);
-    var window = SwingUtilities.getWindowAncestor(view);
-    if (drawingOpen && window != null && !window.isFocused() && activationWindow != window) {
-      clearDrawingActivation();
-      activationWindow = window;
-      window.addWindowFocusListener(drawingActivation);
-    }
-  }
-
-  private void clearDrawingActivation() {
-    if (activationWindow != null) activationWindow.removeWindowFocusListener(drawingActivation);
-    activationWindow = null;
+    focus.canvas();
   }
 
   private void rememberFocus() {
-    // Replacing a drawing keeps the origin until its focus handoff is complete.
-    if (drawingOpen || focusReturnPending) return;
-    focusBeforeDrawing =
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
-    var window = SwingUtilities.getWindowAncestor(view);
-    if (window != null
-        && focusBeforeDrawing != null
-        && SwingUtilities.getWindowAncestor(focusBeforeDrawing) != window)
-      focusBeforeDrawing = null;
+    focus.remember();
   }
-
-  /// Move focus before the starting control can be disabled or hidden.
-  private void moveFocusOffDrawingOrigin() {
-    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
-    if (owner == null || owner != focusBeforeDrawing || drawingFocus(owner)) return;
-    var mode = view.mode();
-    focusRequest.accept(
-        mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? view.sliceView() : view);
-  }
-
-  /// Keep keys on the canvas unless the builder deliberately moved focus during the drawing.
-  private void returnFocus() {
-    SwingUtilities.invokeLater(() -> {
-      if (!focusReturnPending) return;
-      focusReturnPending = false;
-      if (drawingOpen || closed) return;
-      var target = focusBeforeDrawing;
-      focusBeforeDrawing = null;
-      var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
-      if (owner != null && !drawingFocus(owner) && owner != target) return;
-      if (target instanceof JTextComponent text
-          && text.isEditable()
-          && text.isEnabled()
-          && SwingUtilities.getAncestorOfClass(MemberForm.class, text) != null
-          && visibleInWorkspace(text)) {
-        focusRequest.accept(target);
-      } else {
-        view.focusCanvasWithoutGrip();
-        focusCanvas();
-      }
-    });
-  }
-
-  private Consumer<Component> focusRequest = Component::requestFocusInWindow;
 
   /// Tests with no window stand in for the focus request a window would deliver.
   void focusRequest(Consumer<Component> request) {
-    focusRequest = request;
-  }
-
-  /// The preview canvas and the drawing's own prompt and number field.
-  private boolean drawingFocus(Component component) {
-    return component == view
-        || component == view.sliceView()
-        || SwingUtilities.getAncestorOfClass(DrawingPrompt.class, component) != null
-        || SwingUtilities.isDescendingFrom(component, drawingEditor.component());
-  }
-
-  private boolean visibleInWorkspace(Component component) {
-    Component root = view;
-    while (root.getParent() != null) root = root.getParent();
-    for (var at = component; at != null; at = at.getParent()) {
-      if (!at.isVisible()) return false;
-      if (at == root) return true;
-    }
-    return false;
+    focus.focusRequest(request);
   }
 
   String unavailableReason(String id) {
@@ -1627,7 +1518,7 @@ public final class ToolPanel {
       case "tools.range" -> range();
       case "tools.commit" -> {
         session.commit();
-        if (drawingOpen) focusCanvas();
+        if (focus.open()) focusCanvas();
       }
       case "tools.raise-box-top" -> layer.nudgeBoxEdge(false, 1);
       case "tools.lower-box-top" -> layer.nudgeBoxEdge(false, -1);
@@ -1902,7 +1793,7 @@ public final class ToolPanel {
   public void close() {
     if (closed) return;
     if (escapeFocus != null) escapeFocus.removeKeyEventDispatcher(escapeDrawing);
-    clearDrawingActivation();
+    focus.close();
     closed = true;
     nextDrawingRequest();
     catalog.close();
